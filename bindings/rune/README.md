@@ -69,16 +69,24 @@ receive the event. `tx.key_on_focused()` is true only at the target, while
 dispatch, including Tab navigation. Otherwise Tab and Shift+Tab cycle in view
 order, and other unhandled keys fall through to the app. With
 no focus, the app gets first refusal before Tab enters the first target or
-Shift+Tab enters the last. Focus follows the key across rebuilds. If the target
-disappears or sets `.focusable(false)`, focus moves to the next surviving
-target in the old order, then tries earlier targets, then clears.
+Shift+Tab enters the last. Focus follows a reordered key under the same parents.
+Rune identifies each parent by its key or, without one, its sibling position.
+Use distinct keys among siblings, including containers. The adapter does not
+repair duplicate sibling keys or implement Rune's strict-key diagnostics.
+
+If a target moves to another parent, disappears or sets `.focusable(false)`, focus
+first searches for surviving group members, then for any surviving target.
+Each search starts in the nearest container and works outwards, trying later
+children in the old order, then earlier children, then the container itself.
+If no key survives, focus clears.
 
 Use `.focus_group()` on a container to make its targets one Tab stop. Entering
 from either direction selects the first target. If the group is the only stop,
 Tab keeps the current target. After bubbling, unmodified Left/Up and Right/Down
 wrap within the group in view order. Home and End select its first and last targets.
-Each target belongs to its nearest group. Outer arrows skip inner targets. Tab
-counts each group once, at its focused member or, if unfocused, its first member.
+Outer arrows skip inner groups and the children of focusable members. Those
+children have their own Tab stops. Tab counts each group once, at its focused
+member or, if unfocused, its first member.
 
 The [focus tests](tests/focus.rs) also run against the pinned Rune crate.
 This subset excludes preview handlers, portals, implicit or programmatic focus,

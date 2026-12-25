@@ -1,6 +1,113 @@
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
 
 #[test]
+fn removal_searches_the_wrapper_before_later_group_members() {
+    type State = (bool, String);
+    let view = |(focusable, log): &State, _: &mut Cx<State>| {
+        let item = |id: &'static str| {
+            el().size(100., 30.)
+                .key(id)
+                .focusable(true)
+                .on_key(move |s: &mut State, _, _| {
+                    s.1.push_str(id);
+                    true
+                })
+        };
+        let mut wrapper = col()
+            .size(120., 60.)
+            .key("wrap")
+            .focusable(*focusable)
+            .on_key(|s: &mut State, _, tx| {
+                assert!(tx.key_on_focused());
+                s.1.push('w');
+                true
+            })
+            .child(item("b"));
+        if log.is_empty() {
+            wrapper = wrapper.child(item("t"));
+        }
+        col()
+            .size(200., 200.)
+            .focus_group()
+            .child(wrapper)
+            .child(item("f"))
+    };
+    for (focusable, expected) in [(false, "tb"), (true, "tw")] {
+        let mut rt = Runtime::new(
+            (focusable, String::new()),
+            view,
+            (200., 200.),
+            Env::default(),
+        );
+        rt.frame(0.);
+        rt.pointer_down(10., 45.);
+        rt.pointer_up(10., 45.);
+        rt.frame(0.);
+        for _ in 0..2 {
+            rt.key(Key::Enter.into());
+            rt.frame(0.);
+        }
+        assert_eq!(rt.state.1, expected);
+    }
+}
+
+#[test]
+fn reparenting_and_removal_prefer_surviving_group_peers() {
+    let view = |log: &String, _: &mut Cx<String>| {
+        let item = |id: &'static str| {
+            el().key(id).size(120., 30.).focusable(true).on_key(
+                move |log: &mut String, event, _| {
+                    if event.key != Key::Enter {
+                        return false;
+                    }
+                    log.push_str(id);
+                    true
+                },
+            )
+        };
+        let mut outer = col()
+            .key("outer")
+            .size(200., 200.)
+            .focus_group()
+            .child(item("a"));
+        if log.len() < 3 {
+            let ids: &[&str] = match log.len() {
+                0 => &["b", "c", "d"],
+                1 => &["d", "b", "c"],
+                _ => &["d", "b"],
+            };
+            let inner = col()
+                .key("inner")
+                .size(160., 100.)
+                .focus_group()
+                .children(ids.iter().copied().map(item));
+            outer = outer.child(inner).child(item("f"));
+        }
+        let mut side = col().size(200., 80.).key("side").child(item("y"));
+        if log.len() >= 2 {
+            side = side.child(item("c"));
+        }
+        col().size(300., 300.).child(outer).child(side)
+    };
+    let mut rt = Runtime::new(String::new(), view, (300., 300.), Env::default());
+    rt.frame(0.);
+    for key in [
+        Key::Tab,
+        Key::Tab,
+        Key::Right,
+        Key::Enter,
+        Key::Enter,
+        Key::Enter,
+        Key::Enter,
+    ] {
+        rt.key(key.into());
+        rt.frame(0.);
+    }
+    // Reorder c, move it to another parent, then remove b and its group.
+    assert_eq!(rt.state, "ccba");
+}
+
+#[test]
 fn nested_groups_roam_separately_and_tab_from_the_focused_member() {
     let view = |_: &String, _: &mut Cx<String>| {
         let item = |id: &'static str| {

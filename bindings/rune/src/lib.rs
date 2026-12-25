@@ -60,6 +60,91 @@ struct FocusRun {
     next: usize,
 }
 
+#[derive(PartialEq)]
+enum ParentId {
+    Key(String),
+    Position(usize),
+}
+
+struct FocusScope {
+    children: std::ops::Range<usize>,
+    id: ParentId,
+    focusable: bool,
+    group: bool,
+}
+
+#[derive(Default)]
+struct FocusOrder {
+    targets: Vec<(String, usize)>,
+    runs: Vec<FocusRun>,
+    scopes: Vec<FocusScope>,
+}
+
+impl FocusOrder {
+    fn run_at(&self, i: usize) -> Option<&FocusRun> {
+        self.runs
+            .get(self.runs.partition_point(|r| r.end <= i))
+            .filter(|r| r.start <= i)
+    }
+
+    fn parents(&self, i: usize) -> impl Iterator<Item = &FocusScope> {
+        self.scopes
+            .iter()
+            .filter(move |scope| scope.children.contains(&i))
+    }
+
+    fn restore(&self, old: &Self, i: usize) -> Option<usize> {
+        if self.targets.is_empty() {
+            return None;
+        }
+        let survivor = |j: usize| {
+            self.targets
+                .iter()
+                .position(|(id, _)| *id == old.targets[j].0)
+                .filter(|&k| {
+                    self.parents(k)
+                        .map(|s| &s.id)
+                        .eq(old.parents(j).map(|s| &s.id))
+                })
+        };
+        if let Some(same) = survivor(i) {
+            return Some(same);
+        }
+        // Search inside out, preferring the next child, then the previous
+        // child, then the container itself. Try group peers before any target.
+        let search = |pick: &dyn Fn(usize) -> Option<usize>| {
+            let mut start = i;
+            let mut end = i + 1;
+            for scope in old.parents(i) {
+                let children = &scope.children;
+                let scope_start = children.start - usize::from(scope.focusable);
+                if let Some(next) = (end..children.end)
+                    .chain((scope_start..start).rev())
+                    .find_map(pick)
+                {
+                    return Some(next);
+                }
+                start = scope_start;
+                end = children.end;
+            }
+            (end..old.targets.len())
+                .chain((0..start).rev())
+                .find_map(pick)
+        };
+        if let Some(home) = old.parents(i).find(|s| s.group)
+            && let Some(peer) = search(&|j| {
+                let k = survivor(j)?;
+                self.run_at(k)?;
+                let group = old.parents(j).find(|s| s.group)?;
+                std::ptr::eq(home, group).then_some(k)
+            })
+        {
+            return Some(peer);
+        }
+        search(&survivor)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct TextStyle {
     pub size: f32,
@@ -237,17 +322,20 @@ impl El {
     fn lower(
         mut self,
         handlers: &mut Vec<(Option<String>, Press)>,
-        targets: &mut Vec<(String, usize)>,
+        order: &mut FocusOrder,
         keys: &mut Vec<KeyHandler>,
-        runs: &mut Vec<FocusRun>,
         mut group: Option<&mut Option<usize>>,
         mut parent: Option<usize>,
+        position: usize,
     ) -> Value {
+        let focusable = self.focusable && self.on_key.is_some();
         if let Some(handle) = self.on_key {
             let index = keys.len();
             keys.push(KeyHandler { handle, parent });
             parent = Some(index);
             if self.focusable {
+                let targets = &mut order.targets;
+                let runs = &mut order.runs;
                 let key = self.node["style"]["id"]
                     .as_str()
                     .expect("Rune focus targets require .key(...)");
@@ -298,19 +386,36 @@ impl El {
             handlers.push((key, press));
         }
         if !self.children.is_empty() {
+            let start = order.targets.len();
             let mut head = None;
             let mut active = if self.focus_group {
                 Some(&mut head)
+            } else if focusable {
+                None
             } else {
                 group
             };
             self.node["children"] = self
                 .children
                 .into_iter()
-                .map(|child| {
-                    child.lower(handlers, targets, keys, runs, active.as_deref_mut(), parent)
+                .enumerate()
+                .map(|(i, child)| {
+                    child.lower(handlers, order, keys, active.as_deref_mut(), parent, i)
                 })
                 .collect();
+            if start < order.targets.len() {
+                let id = self.node["style"]["id"]
+                    .as_str()
+                    .map_or(ParentId::Position(position), |id| {
+                        ParentId::Key(id.to_owned())
+                    });
+                order.scopes.push(FocusScope {
+                    children: start..order.targets.len(),
+                    id,
+                    focusable,
+                    group: self.focus_group,
+                });
+            }
         }
         self.node
     }

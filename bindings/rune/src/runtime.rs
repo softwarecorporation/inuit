@@ -1,5 +1,5 @@
 use super::{
-    AppSpec, Cx, Env, FocusRun, Key, KeyEvent, KeyHandler, Mods, OnKey, PhantomData, Press, Tx,
+    AppSpec, Cx, Env, FocusOrder, Key, KeyEvent, KeyHandler, Mods, OnKey, PhantomData, Press, Tx,
     Value, View, json,
 };
 use inuit::{Frame, Host, Input};
@@ -69,9 +69,8 @@ pub struct Runtime<S> {
     ir: Vec<u8>,
     dirty: bool,
     handlers: Vec<(Option<String>, Press)>,
-    targets: Vec<(String, usize)>,
+    order: FocusOrder,
     keys: Vec<KeyHandler>,
-    runs: Vec<FocusRun>,
     focused: Option<usize>,
     centers: Vec<(String, (f32, f32))>,
     down: Option<(usize, f32, f32)>,
@@ -95,9 +94,8 @@ impl<S: 'static> Runtime<S> {
             ir: vec![],
             dirty: true,
             handlers: vec![],
-            targets: vec![],
+            order: FocusOrder::default(),
             keys: vec![],
-            runs: vec![],
             focused: None,
             centers: vec![],
             down: None,
@@ -170,12 +168,12 @@ impl<S: 'static> Runtime<S> {
         let press = hit
             .and_then(|hit| frame.screen.pressable(hit))
             .and_then(|index| frame.screen.node(index)?.event.parse().ok());
-        if focus && !self.targets.is_empty() {
+        if focus && !self.order.targets.is_empty() {
             let mut target = None;
             let mut at = hit;
             while let Some(index) = at {
                 let node = &frame.screen.nodes[index as usize];
-                target = self.targets.iter().position(|(id, _)| id == node.key);
+                target = self.order.targets.iter().position(|(id, _)| id == node.key);
                 if target.is_some() || index == inuit_core::tree::ROOT {
                     break;
                 }
@@ -233,13 +231,10 @@ impl<S: 'static> Runtime<S> {
 
     fn update(&mut self) -> bool {
         let mut dirty = std::mem::take(&mut self.dirty);
-        let runs = &self.runs;
-        let run_at = |i| {
-            runs.get(runs.partition_point(|r| r.end <= i))
-                .filter(|r| r.start <= i)
-        };
+        let runs = &self.order.runs;
+        let run_at = |i| self.order.run_at(i);
         let tab_target = |from: Option<usize>, back: bool| {
-            let n = self.targets.len();
+            let n = self.order.targets.len();
             let current = from.and_then(run_at);
             let advance = |start: usize, end: usize| {
                 if back {
@@ -283,9 +278,9 @@ impl<S: 'static> Runtime<S> {
                 Pending::Key(event, mut tx) => {
                     let tab = event.key == Key::Tab
                         && matches!(event.mods, Mods::NONE | Mods::SHIFT)
-                        && !self.targets.is_empty();
+                        && !self.order.targets.is_empty();
                     if let Some(i) = self.focused {
-                        let mut next = Some(self.targets[i].1);
+                        let mut next = Some(self.order.targets[i].1);
                         tx.key_on_focused = true;
                         while let Some(index) = next {
                             let handler = &self.keys[index];
@@ -347,24 +342,17 @@ impl<S: 'static> Runtime<S> {
         });
         self.centers.clear();
         self.handlers.clear();
-        let previous = std::mem::take(&mut self.targets);
+        let previous = std::mem::take(&mut self.order);
         self.keys.clear();
-        self.runs.clear();
         let root = (self.view)(&self.state, &mut self.cx).lower(
             &mut self.handlers,
-            &mut self.targets,
+            &mut self.order,
             &mut self.keys,
-            &mut self.runs,
             None,
             None,
+            0,
         );
-        // Keep the same key, then try surviving siblings after it, then before it.
-        self.focused = self.focused.and_then(|i| {
-            previous[i..]
-                .iter()
-                .chain(previous[..i].iter().rev())
-                .find_map(|(key, _)| self.targets.iter().position(|(id, _)| id == key))
-        });
+        self.focused = self.focused.and_then(|i| self.order.restore(&previous, i));
         if let Some((key, x, y)) = held
             && let Some(index) = self.unique_handler(&key)
         {
