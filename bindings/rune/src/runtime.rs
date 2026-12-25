@@ -1,6 +1,6 @@
 use super::{
-    AppSpec, Cx, Env, FocusOrder, Key, KeyEvent, KeyHandler, Mods, OnKey, PhantomData, Press, Tx,
-    Value, View, json,
+    AppSpec, Cx, Env, FocusOrder, Key, KeyEvent, KeyHandler, Mods, OnKey, ParentId, PhantomData,
+    Press, Tx, Value, View, json,
 };
 use inuit::{Frame, Host, Input};
 use inuit_core::edit::Move;
@@ -59,6 +59,27 @@ enum Pending {
     Key(KeyEvent, Tx),
 }
 
+struct HeldActivation {
+    key: Key,
+    target: Option<(String, Option<u32>)>,
+    parents: Vec<ParentId>,
+}
+
+impl HeldActivation {
+    fn matches_focus(&self, order: &FocusOrder, focused: Option<usize>) -> bool {
+        match (&self.target, focused) {
+            (None, None) => true,
+            (Some((id, position)), Some(i)) => {
+                let target = &order.targets[i];
+                target.id == *id
+                    && target.positional.then_some(target.position) == *position
+                    && order.parents(i).map(|s| &s.id).eq(&self.parents)
+            }
+            _ => false,
+        }
+    }
+}
+
 pub struct Runtime<S> {
     pub state: S,
     pub on_key: Option<OnKey<S>>,
@@ -72,6 +93,7 @@ pub struct Runtime<S> {
     order: FocusOrder,
     keys: Vec<KeyHandler>,
     focused: Option<usize>,
+    activation: Option<Box<HeldActivation>>,
     centers: Vec<(String, (f32, f32))>,
     down: Option<(usize, f32, f32)>,
     shift: bool,
@@ -97,6 +119,7 @@ impl<S: 'static> Runtime<S> {
             order: FocusOrder::default(),
             keys: vec![],
             focused: None,
+            activation: None,
             centers: vec![],
             down: None,
             shift: false,
@@ -252,6 +275,24 @@ impl<S: 'static> Runtime<S> {
     }
 
     fn update(&mut self) -> bool {
+        // Pointer events refer to indices in the hit-tested view. Finish those
+        // before rebuilding, then let each queued key see the preceding edit.
+        let mut queue = std::mem::take(&mut self.queued);
+        let prefix = queue
+            .iter()
+            .rposition(|e| !matches!(e, Pending::Key(..)))
+            .map_or(1, |i| i + 1);
+        let mut events = queue.drain(..);
+        let mut changed = self.dispatch(events.by_ref().take(prefix));
+        while !events.as_slice().is_empty() {
+            changed |= self.dispatch(events.by_ref().take(1));
+        }
+        drop(events);
+        self.queued = queue;
+        changed
+    }
+
+    fn dispatch(&mut self, events: impl Iterator<Item = Pending>) -> bool {
         let mut dirty = std::mem::take(&mut self.dirty);
         let runs = &self.order.runs;
         let run_at = |i| self.order.run_at(i);
@@ -289,7 +330,7 @@ impl<S: 'static> Runtime<S> {
             }
             Some(i)
         };
-        'events: for event in self.queued.drain(..) {
+        'events: for event in events {
             match event {
                 Pending::Focus(target) => self.focused = target,
                 Pending::Press(index) => {
@@ -298,6 +339,32 @@ impl<S: 'static> Runtime<S> {
                     dirty = true;
                 }
                 Pending::Key(event, mut tx) => {
+                    if tx.key_repeat() {
+                        if let Some(held) = &self.activation
+                            && held.key == event.key
+                            && !held.matches_focus(&self.order, self.focused)
+                        {
+                            continue;
+                        }
+                    } else {
+                        self.activation = (matches!(event.key, Key::Enter | Key::Escape)
+                            || matches!(&event.key, Key::Text(t) if t == " "))
+                        .then(|| {
+                            Box::new(HeldActivation {
+                                key: event.key.clone(),
+                                target: self.focused.map(|i| {
+                                    let t = &self.order.targets[i];
+                                    (t.id.clone(), t.positional.then_some(t.position))
+                                }),
+                                parents: self
+                                    .focused
+                                    .into_iter()
+                                    .flat_map(|i| self.order.parents(i))
+                                    .map(|s| s.id.clone())
+                                    .collect(),
+                            })
+                        });
+                    }
                     let tab = event.key == Key::Tab
                         && matches!(event.mods, Mods::NONE | Mods::SHIFT)
                         && !self.order.targets.is_empty();

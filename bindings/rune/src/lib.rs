@@ -61,7 +61,7 @@ struct FocusRun {
     next: usize,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 enum ParentId {
     Key(String),
     Position(usize),

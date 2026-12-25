@@ -120,7 +120,10 @@ Shift does not change a script's `name`.
 
 `{"type":"key","name":"Down","repeat":true}` queues one held-key repeat,
 just like `Runtime::repeat_key`. The callback sees `tx.key_repeat()` as true
-only for that event. `Runtime::key` and script steps without a boolean `true`
+only for that event. A handled key can change focus before the next queued
+key runs. Repeats of Enter, Escape and Space stop if focus leaves the original
+target. Navigation repeats follow the current focus. A fresh key press starts
+a new sequence. `Runtime::key` and script steps without a boolean `true`
 send ordinary presses, even for consecutive identical keys. Linux windows
 report repeats from the Wayland host timer or X11 detectable auto-repeat.
 macOS uses AppKit’s `isARepeat` for keys and text committed during key down.

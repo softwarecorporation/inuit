@@ -1,6 +1,50 @@
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
 
 #[test]
+fn queued_activation_repeats_do_not_transfer_to_the_next_control() {
+    type State = (bool, String);
+    let view = |(remove, log): &State, _: &mut Cx<State>| {
+        let mut root = col().size(200., 150.).focus_group();
+        for id in ['a', 'b', 'c'] {
+            let gone = id == 'a' && !log.is_empty();
+            if gone && *remove {
+                continue;
+            }
+            root = root.child(
+                el().key(id.to_string())
+                    .size(100., 40.)
+                    .focusable(!gone)
+                    .on_key(move |s: &mut State, event, tx| {
+                        s.1.push(if tx.key_repeat() {
+                            id.to_ascii_uppercase()
+                        } else {
+                            id
+                        });
+                        event.key == Key::Enter
+                    })
+                    .on_press(|s: &mut State| s.1.push('!')),
+            );
+        }
+        root
+    };
+    for remove in [false, true] {
+        for (key, expected) in [(Key::Enter, "aBcC"), (Key::Text(" ".into()), "a!Bc!C")] {
+            let mut rt = Runtime::new((remove, String::new()), view, (200., 150.), Env::default());
+            rt.frame(0.);
+            rt.key(Key::Tab.into());
+            rt.frame(0.);
+            rt.key(key.clone().into());
+            rt.repeat_key(key.clone().into());
+            rt.repeat_key(Key::Right.into());
+            rt.key(key.clone().into());
+            rt.repeat_key(key.into());
+            rt.frame(0.);
+            assert_eq!(rt.state.1, expected);
+        }
+    }
+}
+
+#[test]
 fn bare_target_consumes_space_without_pressing_its_parent_or_invoking_its_peer() {
     type State = (bool, String);
     let view = |(first, _): &State, _: &mut Cx<State>| {
