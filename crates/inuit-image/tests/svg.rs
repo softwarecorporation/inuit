@@ -67,6 +67,15 @@ fn opacity_applies_after_overlapping_children_and_after_stroking() {
     )
     .unwrap();
     assert_eq!(image.pixels, [0, 0, 255, 128].repeat(16));
+
+    let image = decode(
+        br#"<svg width='3' height='1' opacity='.4'>
+        <g opacity='.5' fill='red'><rect width='2' height='1'/>
+        <rect x='2' width='1' height='1' fill-opacity='.003'/></g>
+        <g opacity='.5' fill='blue'><rect width='1' height='1'/></g></svg>"#,
+    )
+    .unwrap();
+    assert_eq!(image.pixels, [85, 0, 170, 77, 255, 0, 0, 51, 0, 0, 0, 0]);
 }
 
 #[test]

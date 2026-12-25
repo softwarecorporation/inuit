@@ -196,7 +196,15 @@ pub(super) fn decode(
             [dw / scale, dh / scale]
         },
     };
-    scene.draw(&root, Style::default(), matrix, &mut image.pixels, 0, None)?;
+    scene.draw(
+        &root,
+        Style::default(),
+        matrix,
+        &mut image.pixels,
+        0,
+        true,
+        None,
+    )?;
     Ok(image)
 }
 
@@ -322,13 +330,14 @@ pub(super) fn decode_glyph(
         matrix,
         &mut [],
         0,
+        true,
         Some(&mut bounds),
     )?;
     let (width, height) = bounds.size()?;
     scene.width = width;
     let mut pixels = blank(width * height * 4)?;
     let shifted = Matrix::offset(-f64::from(bounds.left), -f64::from(bounds.top)).times(matrix);
-    scene.draw(&root, Style::default(), shifted, &mut pixels, 0, None)?;
+    scene.draw(&root, Style::default(), shifted, &mut pixels, 0, true, None)?;
 
     // Geometry can include transparent paint or subpixel edges with no ink.
     let mut ink = Bounds::empty();
@@ -428,6 +437,7 @@ impl<'a> Scene<'a> {
         matrix: Matrix,
         out: &mut [u8],
         layers: usize,
+        clear: bool,
         mut bounds: Option<&mut Bounds>,
     ) -> Result<(), ImageError> {
         let group = core::ptr::eq(node, self.root) || node.name == "g";
@@ -456,7 +466,8 @@ impl<'a> Scene<'a> {
         let style = style.inherit(node)?;
         // Apply opacity once to the union, even when siblings or a fill and its stroke overlap.
         let mut layer = Vec::new();
-        let target = if alpha < 1. {
+        let isolate = alpha < 1. && !clear;
+        let target = if isolate {
             if out.len() > 268_435_456 / (layers + 2) {
                 return Err(FULL);
             }
@@ -466,13 +477,14 @@ impl<'a> Scene<'a> {
             &mut *out
         };
         if group {
-            for child in &node.children {
+            for (index, child) in node.children.iter().enumerate() {
                 self.draw(
                     child,
                     style,
                     m,
                     target,
-                    layers + usize::from(alpha < 1.),
+                    layers + usize::from(isolate),
+                    index == 0 && (clear || isolate),
                     bounds.as_deref_mut(),
                 )?
             }
@@ -521,7 +533,7 @@ impl<'a> Scene<'a> {
                 paint(&outline, false, &stroke, style.stroke_alpha)?;
             }
         }
-        if alpha < 1. {
+        if isolate {
             for (dst, src) in out
                 .as_chunks_mut::<4>()
                 .0
@@ -529,6 +541,19 @@ impl<'a> Scene<'a> {
                 .zip(layer.as_chunks::<4>().0)
             {
                 scan::over(dst, src, alpha)
+            }
+        } else if alpha < 1. {
+            // Straight RGBA over transparent black keeps its colour until alpha rounds to zero.
+            for pixel in out.as_chunks_mut::<4>().0 {
+                if pixel[3] == 0 {
+                    continue;
+                }
+                let scaled = f64::from(pixel[3]) * alpha;
+                if scaled < 0.5 {
+                    *pixel = [0; 4];
+                } else {
+                    pixel[3] = (scaled + 0.5) as u8;
+                }
             }
         }
         Ok(())

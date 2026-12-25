@@ -1410,6 +1410,10 @@ it needs.
    SVG, then a bitmap (`sbix` PNG or JPEG, CBDT PNG or BGRA), before falling
    back to an outline. If the SVG names glyphs, even in its definitions,
    an absent ID cannot borrow the rest of the drawing.
+   For both SVG pictures and glyphs, the [rasterizer](../../crates/inuit-image/src/svg/mod.rs)
+   applies group opacity after drawing all children. The first child of a
+   clear surface can reuse it and scale alpha in place. Later translucent
+   siblings need a separate layer to preserve the ink beneath them.
    A CBDT bitmap must fit its CBLC record. Equal offsets mean no bitmap.
    The atlas keeps the shaped advance and positions the picture
    relative to the baseline. When the host assembles a frame it gives
