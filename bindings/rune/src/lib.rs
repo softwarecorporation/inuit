@@ -255,6 +255,8 @@ pub enum Key {
     Text(String),
     Command(char),
     Enter,
+    Backspace,
+    Delete,
     Escape,
     Left,
     Right,

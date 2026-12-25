@@ -22,6 +22,8 @@ fn linux_shortcut(mut name: &str) -> Option<KeyEvent> {
     mods.cmd = mods.ctrl;
     let key = match name {
         "enter" => Key::Enter,
+        "backspace" => Key::Backspace,
+        "delete" => Key::Delete,
         "escape" => Key::Escape,
         "left" => Key::Left,
         "right" => Key::Right,
@@ -290,6 +292,8 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
                 Input::Key(inuit::Key::Up) => self.send_key(Key::Up, self.shift),
                 Input::Key(inuit::Key::Down) => self.send_key(Key::Down, self.shift),
                 Input::Key(inuit::Key::Enter) => self.send_key(Key::Enter, self.shift),
+                Input::Key(inuit::Key::Backspace) => self.send_key(Key::Backspace, self.shift),
+                Input::Key(inuit::Key::Delete) => self.send_key(Key::Delete, self.shift),
                 Input::Key(inuit::Key::Escape) => self.send_key(Key::Escape, self.shift),
                 Input::PressDown(x, y) => self.pointer_down(x / scale, y / scale),
                 Input::PressUp(x, y) => self.pointer_up(x / scale, y / scale),
@@ -391,6 +395,8 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
                     let mods = script_mods(&step);
                     let key = match step["name"].as_str().expect("expected a key name") {
                         "Enter" => Key::Enter,
+                        "Backspace" => Key::Backspace,
+                        "Delete" => Key::Delete,
                         "Escape" => Key::Escape,
                         "Left" => Key::Left,
                         "Right" => Key::Right,
@@ -541,6 +547,8 @@ fn linux_shortcuts_distinguish_primary_from_super_and_script_control() {
             chord("ctrl+space"),
             chord("ctrl+f12"),
             Input::Text("x".into()),
+            chord("ctrl+backspace"),
+            chord("alt+delete"),
         ],
         &mut |_| {},
     )
@@ -551,7 +559,7 @@ fn linux_shortcuts_distinguish_primary_from_super_and_script_control() {
     };
     assert_eq!(script_mods(&json!({"ctrl":true})), Mods::CTRL);
     assert_eq!(script_mods(&json!({"cmd":true})), primary);
-    assert_eq!(rt.state.len(), 6);
+    assert_eq!(rt.state.len(), 8);
     assert!(rt.state[0].is_command('A'));
     assert_eq!(rt.state[0].mods, primary);
     assert_eq!(
@@ -576,6 +584,20 @@ fn linux_shortcuts_distinguish_primary_from_super_and_script_control() {
     assert_eq!(rt.state[4].key, Key::Text(" ".into()));
     assert!(rt.state[4].is_command(' '));
     assert_eq!(rt.state[5], Key::Text("x".into()).into());
+    assert_eq!(
+        rt.state[6],
+        KeyEvent {
+            key: Key::Backspace,
+            mods: primary
+        }
+    );
+    assert_eq!(
+        rt.state[7],
+        KeyEvent {
+            key: Key::Delete,
+            mods: Mods::ALT
+        }
+    );
 }
 
 #[test]
@@ -606,7 +628,11 @@ fn navigation_preserves_shift_across_window_frames() {
         1.,
         &[
             Input::Key(K::Up),
+            Input::Key(K::Backspace),
+            Input::Key(K::Delete),
             shift(false),
+            Input::Key(K::Delete),
+            Input::Key(K::Backspace),
             Input::Key(K::Down),
             Input::Key(K::BackTab),
             Input::Key(K::Tab),
@@ -626,6 +652,10 @@ fn navigation_preserves_shift_across_window_frames() {
         rt.state,
         [
             (Key::Up, Mods::SHIFT),
+            (Key::Backspace, Mods::SHIFT),
+            (Key::Delete, Mods::SHIFT),
+            (Key::Delete, Mods::NONE),
+            (Key::Backspace, Mods::NONE),
             (Key::Down, Mods::NONE),
             (Key::Tab, Mods::SHIFT),
             (Key::Tab, Mods::NONE),

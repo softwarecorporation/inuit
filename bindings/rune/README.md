@@ -56,7 +56,9 @@ The binding embeds [Geist](../../examples/fonts/README.md) instead of Rune's
 default font. Distribute its [OFL](../../examples/fonts/OFL.txt) with binaries.
 `--tree` writes Inuit JSON. `--script` runs keyed taps, clicks and key events in
 file order without timing or animation. A key step takes a `name` of `Enter`,
-`Escape`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `Tab` or one character.
+`Escape`, `Backspace`, `Delete`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`,
+`Tab` or one character. `Backspace` and `Delete` reach `on_key` as distinct
+keys. The application decides what to remove; the binding edits no text.
 Key steps accept boolean `shift`, `alt`, `ctrl`, `logo` and `cmd`. For example,
 `{"type":"key","name":"k","cmd":true}` sends `Key::Command('k')` with the
 primary modifier and its physical key (Control off Apple, Command on Apple).
