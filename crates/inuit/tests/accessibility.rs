@@ -10,6 +10,47 @@ fn host() -> Host {
 }
 
 #[test]
+fn overflow_centering_moves_hits_without_changing_reader_identity() {
+    use inuit_window::{Frames, Input};
+    use std::{cell::RefCell, rc::Rc};
+
+    let mut ir = json!({"version":7,"root":[{"kind":"stack","axis":"row","justifyContent":"center",
+        "style":{"id":"bar","width":-1,"height":60},"children":[
+            {"kind":"stack","axis":"row","style":{"width":140}},
+            {"kind":"button","label":"Hold","onClick":"hold","style":{"id":"held","width":100,"height":60}},
+            {"kind":"text","content":"Changed","style":{"width":100}}
+        ]}]});
+    let mut renderer = host();
+    for (classes, left) in [(json!([]), 140.), (json!(["inuit-center-overflow"]), 120.), (json!([]), 140.)] {
+        ir["root"][0]["style"]["classes"] = classes;
+        let bytes = serde_json::to_vec(&ir).unwrap();
+        let frame = renderer.frame(&bytes, b"{}", 300., 60., 1.).unwrap();
+        let tree = tree_json(&frame);
+        let held = entry(&tree, "held");
+        assert_eq!(held["path"], "screen/bar/held");
+        assert_eq!(held["rect"], json!([left, 0., 100., 60.]));
+    }
+
+    ir["root"][0]["style"]["classes"] = json!(["inuit-center-overflow"]);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let mut app = inuit::ScreenFrames::from_ir(host(), serde_json::to_vec(&ir).unwrap(), b"{}").unwrap()
+        .on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+    app.frame(400., 60., 1., &[], &mut |_| {}).unwrap();
+    let press = app.accessibility()[0].activate.clone();
+    app.frame(300., 60., 1., &[Input::Tap(130., 30.)], &mut |_| {}).unwrap();
+    assert_eq!(app.reader_key(0), "screen/bar/held");
+    press();
+    app.frame(300., 60., 1., &[], &mut |_| {}).unwrap();
+    let actions = events.take();
+    assert_eq!(actions.len(), 2);
+    for action in actions {
+        assert_eq!(action["event"], "hold");
+        assert_eq!(action["path"], "screen/bar/held");
+    }
+}
+
+#[test]
 fn rounded_scroll_reports_only_the_visible_part_of_each_button() {
     use inuit_window::{Frames, Input};
     use std::{cell::RefCell, rc::Rc};

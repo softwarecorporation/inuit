@@ -49,6 +49,9 @@ to apply, so the tree reads `Live: 2   Preview: 0`.
 ## Limits
 
 This is source compatibility for the subset above, not binary or pixel parity.
+Centered rows use Inuit's `inuit-center-overflow` class to center the measured
+line even when it extends past both edges. Auto-width text uses its natural
+width. This adds no extra nodes to the hit or accessibility tree.
 The binding embeds [Geist](../../examples/fonts/README.md) instead of Rune's
 default font. Distribute its [OFL](../../examples/fonts/OFL.txt) with binaries.
 `--tree` writes Inuit JSON. `--script` runs keyed taps, clicks and key events in

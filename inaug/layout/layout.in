@@ -168,7 +168,7 @@ fn inuit-layout-gaps(count: Int) -> Int {
 }
 
 // Place one stack or wrapped line. Between expands the gap but never
-// shrinks it; an overflowing line starts at the leading edge.
+// shrinks it. Mode 4 centers overflow; other modes keep the leading edge.
 fn inuit-layout-justify(room: Int, used: Int, gap: Int, count: Int, mode: Int, out: Int) -> Int {
   let free = f32_from_bits(room) - f32_from_bits(used);
   let base = f32_from_bits(gap);
@@ -177,10 +177,11 @@ fn inuit-layout-justify(room: Int, used: Int, gap: Int, count: Int, mode: Int, o
   if mode == 3 && count > 1 {
     let spaces = f32_from_bits(inuit-layout-gaps(count));
     step = (free / spaces).max(base);
-  } else if mode == 1 || mode == 2 {
+  } else if mode == 1 || mode == 2 || mode == 4 {
     let spaces = f32_from_bits(inuit-layout-gaps(count));
-    cursor = (free - base * spaces).max(0.0);
-    if mode == 1 { cursor = cursor / 2.0; }
+    cursor = free - base * spaces;
+    if mode != 4 { cursor = cursor.max(0.0); }
+    if mode != 2 { cursor = cursor / 2.0; }
   }
   out[0] = cursor.to_bits();
   out[1] = step.to_bits();

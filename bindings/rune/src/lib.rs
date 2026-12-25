@@ -127,6 +127,9 @@ impl El {
     pub fn center(mut self) -> Self {
         self.node["alignItems"] = json!("center");
         self.node["justifyContent"] = json!("center");
+        if self.node["axis"] == "row" {
+            self.node["style"]["classes"] = json!(["inuit-center-overflow"]);
+        }
         self
     }
 

@@ -170,6 +170,7 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             let cursor = match mode {
                 1 => leftover / 2.0,
                 2 => leftover,
+                4 => (room - used - gap * spaces) / 2.0,
                 _ => 0.0,
             };
             vec![bits(cursor), bits(gap)]
@@ -394,7 +395,7 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         for used in [0., 0.125, 12.75, 33., 1100., f32::MAX] {
             for gap in [0., 0.1, 2.5, 40., f32::MAX] {
                 for count in [0, 1, 2, 3, 7, 16_777_217] {
-                    for mode in 0..=3 {
+                    for mode in 0..=4 {
                         visit(&Ask::Justify(room, used, gap, count, mode));
                         given += 1;
                     }

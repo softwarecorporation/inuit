@@ -473,7 +473,7 @@ pub fn align_of(_: (f32, f32), _: bool, _: f32, _: f32, _: f32, _: u8) -> Option
     None
 }
 
-/// First child offset and gap for start, centre, end or space-between.
+/// First child offset and gap for start, centre, end, space-between or centre including overflow (4).
 #[cfg(inauguration_layout)]
 pub fn justify_of(room: f32, used: f32, gap: f32, count: usize, mode: u8) -> Option<(f32, f32)> {
     layout()?;

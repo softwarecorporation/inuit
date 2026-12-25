@@ -1466,12 +1466,14 @@ pub fn gap_points(token: &str) -> Option<f32> {
     Some(token.parse::<f32>().ok()? * 4.0)
 }
 
+const CENTER_OVERFLOW: &str = "inuit-center-overflow";
+
 /// Layout reads these classes after lowering. A snapshot that drops the
 /// original classes cannot reconstruct this node's geometry from Style alone.
 pub fn uses_layout_classes(node: &Node<'_>, scale: f32) -> bool {
     let mut gap = false;
     for class in node.classes.iter().filter_map(|c| c.str()) {
-        if class == "grid" || class.starts_with("col-") || class.starts_with("row-") {
+        if class == CENTER_OVERFLOW || class == "grid" || class.starts_with("col-") || class.starts_with("row-") {
             return true;
         }
         gap |= class.starts_with("gap-");
@@ -2135,7 +2137,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // A row with no children has one line that holds nothing: its range of
         // children is empty, so no child is placed.
         for (first, count, tallest, used) in lines.as_slice().iter().copied() {
-            let (mut cursor, gap) = justify_line(node.justify, room, used, gap_x, count);
+            let (mut cursor, gap) = justify_line(node.justify, room, used, gap_x, count, false);
             for position in first..first + count {
                 let child_node = self.node(plan[position].index).ok_or(Full { needed: 0 })?;
                 let margins = child_node.style.margin;
@@ -2232,6 +2234,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let spacing = stack_gaps_through(&node, self.screen.scale);
         let main_gap = along_through(spacing, axis);
         let scrollable = matches!(node.kind, Kind::Scroll | Kind::List);
+        let center_overflow = row && !scrollable && !style.wrap && node.justify == Justify::Center
+            && node.classes.iter().any(|c| c.str() == Some(CENTER_OVERFLOW));
         let width = width.map(|w| clamp(w, style.min_width, style.max_width));
         let height = height.map(|h| clamp(h, style.min_height, style.max_height));
         let limit_width = width.or(limit_width.map(|w| w.min(style.max_width)));
@@ -2327,7 +2331,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     // wraps: a child that has no room on its line moves whole
                     // to the next one, so it is measured against a whole line
                     // and keeps its own width and height there.
-                    let left = inner_main.filter(|_| !scrollable).map(|room| {
+                    // A row that centers overflow measures auto text at its natural width.
+                    let intrinsic = center_overflow && child.kind == Kind::Text && child.style.width == Size::Auto;
+                    let left = inner_main.filter(|_| !scrollable && !intrinsic).map(|room| {
                         // Measure siblings against the same width before dividing
                         // a shortage. Otherwise the last text pays for it all.
                         let fills = child.style.width == Size::Fill || (child.style.flex_grow > 0.0 && child.kind != Kind::Text);
@@ -2521,7 +2527,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         if let Some(entry) = self.memo.get_mut(index as usize) {
             entry.replay = Replay::Stack;
         }
-        let (mut cursor, gap) = justify_line(node.justify, main, used, main_gap, count);
+        let (mut cursor, gap) = justify_line(node.justify, main, used, main_gap, count, center_overflow);
         if scrollable && !self.measuring {
             let scroll_max = (content_main - main).max(0.0);
             let scroll = clamp(node.scroll, 0.0, scroll_max);
@@ -2747,12 +2753,14 @@ fn align_offset(align: Align, size: (f32, f32), axis: Axis, room: f32, near: f32
     })
 }
 
-fn justify_line(justify: Justify, room: f32, used: f32, gap: f32, count: usize) -> (f32, f32) {
+fn justify_line(justify: Justify, room: f32, used: f32, gap: f32, count: usize, center_overflow: bool) -> (f32, f32) {
     let mode = match justify {
+        Justify::Center if center_overflow => 4,
         Justify::Start => 0, Justify::Center => 1, Justify::End => 2, Justify::Between => 3,
     };
     inuit_inaug::justify_of(room, used, gap, count, mode).unwrap_or_else(|| {
-        let spare = (room - used - gap * gaps(count)).max(0.);
+        let free = room - used - gap * gaps(count);
+        let spare = if center_overflow { free } else { free.max(0.) };
         match justify {
             Justify::Center => (spare / 2., gap),
             Justify::End => (spare, gap),

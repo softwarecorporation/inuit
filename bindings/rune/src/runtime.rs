@@ -338,6 +338,32 @@ fn window_keys_and_presses_keep_input_order() {
 }
 
 #[test]
+fn centered_auto_text_keeps_its_measured_width_on_overflow() {
+    use crate::{el, row, text};
+    let centers = |width| {
+        let mut rt = Runtime::new(
+            (),
+            |_, _| {
+                row()
+                    .w_full()
+                    .h_full()
+                    .center()
+                    .child(el().key("box").size(240., 60.))
+                    .child(text("Changed today").key("label"))
+            },
+            (width, 120.),
+            Env::new(false, 2.),
+        );
+        rt.frame(0.);
+        (rt.find("box").unwrap(), rt.find("label").unwrap())
+    };
+    let (wide, _) = centers(400.);
+    let (narrow, label) = centers(240.);
+    assert!((wide.0 - narrow.0 - 80.).abs() < 0.01);
+    assert_eq!(label, (240., 60.));
+}
+
+#[test]
 fn adding_press_handlers_preserves_unstyled_and_square_boxes() {
     use crate::{Color, el, row};
     let mut rt = Runtime::new(
