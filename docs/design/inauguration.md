@@ -583,11 +583,12 @@ first part of `inuit_key`, are written again in [`inaug/input/keys.in`](../../in
 After capture, `inuit_key` uses `inuit-key-route` to choose a visual row move,
 a newline or a chord to report. A reported chord can still edit the field:
 `inuit-key-input` accepts committed text from AltGr even when the keyboard
-also reports Control. It handles printable keys without shortcuts directly,
-asks `inuit-key-edit` about other keys and tells the host whether to suppress
-a later text event. Rust validates buffers, walks rows and maps horizontal
-movement to the field direction. For Delete and Backspace it snaps both ends
-of a selection before calling `inuit_edit`, so a selection that collapses
+also reports Control. It handles printable keys without shortcuts directly
+and returns both directions for horizontal arrows in one call. Meta+arrows
+still move to logical endpoints. Rust validates buffers, walks rows and reads
+the field direction only when the edit has an alternative. For Delete and
+Backspace, Inauguration asks Rust to snap both ends of a nonempty selection
+before calling `inuit_edit`, so a selection that collapses
 deletes a neighbouring grapheme. Key edits use the same `inuit-edit-entry`
 and Rust fallback as direct edits. The [dispatch comparison](../../crates/inuit-abi/tests/inauguration-key-edit.rs)
 checks every modifier combination with and without committed text.
@@ -597,7 +598,7 @@ checks every modifier combination with and without committed text.
 | `inuit-key-place` | `code`, `out`, `room` | The length of the name of the key with a usage code `code` of a keyboard, or 0 when it has none. |
 | `inuit-key-modifier` | `code`, `out`, `room` | The length of the name of the key with the usage code `code` when it modifies others, or 0. |
 | `inuit-key-route` | `code`, `modifiers`, `screen`, `focused` | 0 to continue, 1 for vertical movement, 2 for newline, or 3 plus the modifiers to report. |
-| `inuit-key-input` | `code`, `modifiers`, `letter-a`, `committed`, `newline` | The edit in the low byte and a suppression flag in bit 8. A successful insert also suppresses duplicate text. |
+| `inuit-key-input` | `code`, `modifiers`, `letter-a`, `committed`, `newline` | The low byte is the edit. Bit 8 suppresses text, bit 9 requests selection snapping, and bits 16–23 give the RTL edit or zero for no change. A successful insert also suppresses duplicate text. |
 | `inuit-key-edit` | `code`, `modifiers`, `letter-a`, `insert` | An `inuit_edit` operation, or 0 for a key that does not edit. |
 
 The Rust gives each name as text that lives as long as the program runs. A

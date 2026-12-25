@@ -34,6 +34,11 @@ int boot(void) {
         k.caret = k.anchor = end;
         k.logical = k.usage = forward == 79 ? 80 : 79;
         CHECK(inuit_key(&k, &r) == 0 && r.op == 4 && r.caret == 0 && r.anchor == end);
+        // Meta+Right always moves to the logical end, including on RTL lines.
+        k.logical = k.usage = 79;
+        k.modifiers = INUIT_LEFT_META | INUIT_LEFT_SHIFT;
+        CHECK(inuit_key(&k, &r) == 0 && r.op == 7 && r.caret == end + 1 && r.anchor == end);
+        k.modifiers = INUIT_LEFT_SHIFT;
         k.logical = k.usage = 77; // Shift+End keeps the anchor before '!'.
         CHECK(inuit_key(&k, &r) == 0 && r.op == 7 && r.caret == end + 1 && r.anchor == end);
         k.logical = k.usage = 74; // Shift+Home uses logical start even in RTL.

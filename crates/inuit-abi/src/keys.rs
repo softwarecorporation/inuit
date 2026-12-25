@@ -212,8 +212,9 @@ fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut Key
     };
     let letter_a = name.eq_ignore_ascii_case("a");
     let committed = !commit.is_empty();
-    let KeyInput { op, suppress_text } = inuit_inaug::key_input(named, mods, letter_a, committed, newline)
-        .unwrap_or_else(|| rust_input(named, mods, letter_a, committed, newline));
+    let KeyInput { op, rtl_op, snap_selection, suppress_text } =
+        inuit_inaug::key_input(named, mods, letter_a, committed, newline)
+            .unwrap_or_else(|| rust_input(named, mods, letter_a, committed, newline));
     out.suppress_text = u32::from(suppress_text);
     if op == 0 || e.focused == 0 {
         return Ok(());
@@ -226,27 +227,11 @@ fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut Key
     {
         return Err(INVALID);
     }
-    let op = if matches!(named, 79 | 80) && inuit_text::starts_right(field) {
-        match op {
-            edit::MOVE_BACKWARD => edit::MOVE_FORWARD,
-            edit::MOVE_FORWARD => edit::MOVE_BACKWARD,
-            _ => op,
-        }
-    } else {
-        op
-    };
-    // The host snaps a selection before handling a key. If both ends land
-    // on the same grapheme, Delete and Backspace act on a single caret.
-    let (caret, anchor) = if matches!(op, edit::DELETE_BACKWARD | edit::DELETE_FORWARD) && e.caret != e.anchor {
-        (super::grapheme_boundary(field, e.caret as usize) as u32, super::grapheme_boundary(field, e.anchor as usize) as u32)
-    } else {
-        (e.caret, e.anchor)
-    };
-    let request = EditRequest {
+    let mut request = EditRequest {
         text: e.text,
         text_len: e.text_len,
-        caret,
-        anchor,
+        caret: e.caret,
+        anchor: e.anchor,
         op,
         inserted: commit.as_ptr(),
         inserted_len: commit.len() as u32,
@@ -254,6 +239,14 @@ fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut Key
         out: e.out,
         out_len: e.out_len,
     };
+    if rtl_op != 0 && inuit_text::starts_right(field) {
+        request.op = u32::from(rtl_op);
+    }
+    // If both ends snap to the same grapheme, delete from a single caret.
+    if snap_selection && e.caret != e.anchor {
+        request.caret = super::grapheme_boundary(field, e.caret as usize) as u32;
+        request.anchor = super::grapheme_boundary(field, e.anchor as usize) as u32;
+    }
     let mut edit = EditReport {
         code: OK,
         needed: 0,
@@ -267,7 +260,7 @@ fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut Key
     if code != OK { return Err(code); }
     out.caret = edit.caret;
     out.anchor = edit.anchor;
-    out.op = op;
+    out.op = request.op;
     out.effect = EDIT;
     out.handled = 1;
     out.suppress_text = 1;
@@ -303,7 +296,17 @@ fn rust_input(named: u32, mods: u32, letter_a: bool, committed: bool, newline: b
             _ => 0,
         }
     };
-    KeyInput { op, suppress_text: shortcut || !printable }
+    let rtl_op = match op {
+        edit::MOVE_BACKWARD => edit::MOVE_FORWARD as u8,
+        edit::MOVE_FORWARD => edit::MOVE_BACKWARD as u8,
+        _ => 0,
+    };
+    KeyInput {
+        op,
+        rtl_op,
+        snap_selection: matches!(op, edit::DELETE_BACKWARD | edit::DELETE_FORWARD),
+        suppress_text: shortcut || !printable,
+    }
 }
 
 fn vertical(e: &KeyRequest, screen: &super::RenderRequest, out: &mut KeyReport) -> Result<(), u32> {

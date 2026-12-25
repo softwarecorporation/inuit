@@ -43,9 +43,13 @@ pub fn key_route(code: u32, modifiers: u32, screen: bool, focused: bool) -> Opti
 /// The logical edit and whether the host should suppress subsequent text.
 pub struct KeyInput {
     pub op: u32,
+    /// Zero when the edit is independent of the field direction.
+    pub rtl_op: u8,
+    pub snap_selection: bool,
     pub suppress_text: bool,
 }
 
+#[inline]
 pub fn key_input(
     code: u32, modifiers: u32, letter_a: bool, committed: bool, newline: bool,
 ) -> Option<KeyInput> {
@@ -58,7 +62,12 @@ pub fn key_input(
         let result = input(
             code as usize, modifiers as usize, letter_a as usize, committed as usize, newline as usize,
         );
-        return Some(KeyInput { op: (result & 0xff) as u32, suppress_text: result & 0x100 != 0 });
+        return Some(KeyInput {
+            op: (result & 0xff) as u32,
+            rtl_op: (result >> 16) as u8,
+            snap_selection: result & 0x200 != 0,
+            suppress_text: result & 0x100 != 0,
+        });
     }
     #[cfg(not(inauguration_keys))]
     let _ = (code, modifiers, letter_a, committed, newline);

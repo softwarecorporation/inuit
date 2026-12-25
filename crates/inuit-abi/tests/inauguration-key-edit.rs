@@ -20,7 +20,9 @@ fn key_edits_match_for_every_modifier_combination() {
                         usage_page: 7, usage: code, kind: if code == 0 { 2 } else { 1 },
                         logical: if code == 0 { 'A' as u32 } else { code }, modifiers,
                         buffer: commit.as_ptr(), buffer_len: commit.len() as u32, commit_len: commit.len() as u32,
-                        focused: 1, text: text.as_ptr(), text_len: text.len() as u32, caret: 4, anchor: 4,
+                        // Exercise both a caret and a selection collapsing at the emoji.
+                        focused: 1, text: text.as_ptr(), text_len: text.len() as u32, caret: 4,
+                        anchor: if matches!(code, 42 | 76) && !commit.is_empty() { 8 } else { 4 },
                         out: output.as_mut_ptr(), out_len: output.len() as u32, ..KeyRequest::default()
                     };
                     let mut report = MaybeUninit::<KeyReport>::uninit();
