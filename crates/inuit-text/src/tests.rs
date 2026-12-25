@@ -300,6 +300,14 @@ fn repeated_joiners_restore_kerning_only_while_the_pair_shares_a_line() {
     let a = face.glyph('a');
     let kern = face.kerning(a, face.glyph('b')) * 20.;
     assert!(kern < 0.);
+    let tracked = Style { letter_spacing: -3., ..style };
+    for marked in ["a\u{200d}\u{301}b", "a\u{200d}\u{200d}\u{300}b"] {
+        let cells = plain_cells(&face, marked, &tracked, 24., &mut Scratch::new(&mut bytes)).unwrap();
+        assert_eq!(cells[1].left, face.advance(a) * 20. + kern - 3.);
+        let wrapped = layout(&face, marked, 20., 15., &mut Scratch::new(&mut bytes)).unwrap();
+        assert_eq!(wrapped.lines, 2);
+        assert_eq!(wrapped.glyphs[wrapped.glyphs.len() - 2].x, face.advance(a) * 20.);
+    }
     let cells = plain_cells(&face, text, &style, 35., &mut Scratch::new(&mut bytes)).unwrap();
     assert_eq!(cells.len(), 3);
     assert_eq!(cells[1].left, face.advance(a) * 20. + kern);

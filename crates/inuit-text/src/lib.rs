@@ -1563,6 +1563,7 @@ fn plain_run<'a>(
     let resolve_script = levels.is_some() && (!check_boundaries || Levels::marked_link(face, text));
     let mut previous = (0, false);
     let mut latin_base = None;
+    let mut marked_word = None;
     let mut last_pair = None;
     let mut blank_slots = None;
     let mut joiner_slots = None;
@@ -1672,9 +1673,22 @@ fn plain_run<'a>(
             // Keep its adjustment out of both the mark advance and the
             // ordinary pair cache, which also includes adjacent-only rules.
             if fallback == 0 && !matches!(ch, '\u{300}'..='\u{36f}')
-                && let Some(at) = previous_base && at + 1 < shaped.len()
                 && let Some(gpos) = face.kerning.gpos
-                && shaped.as_slice()[at + 1..].iter().all(|m| m.fallback == 0 && face.is_mark(m.glyph))
+                // A joiner interrupts mark attachment. Recover the base only
+                // for kerning in a plain Latin word, never across a ligature.
+                && let Some(at) = previous_base.or_else(|| {
+                    if !check_boundaries || !spans.is_empty() || !ch.is_ascii_alphabetic() { return None; }
+                    let head = &text[..start];
+                    let unmarked = head.trim_end_matches(|c| matches!(c, '\u{300}'..='\u{36f}'));
+                    if head.len() == unmarked.len() || !unmarked.ends_with('\u{200d}') { return None; }
+                    if !*marked_word.get_or_insert_with(|| text.chars()
+                        .all(|c| c.is_ascii_alphabetic() || matches!(c, '\u{200d}' | '\u{300}'..='\u{36f}'))) { return None; }
+                    let letters = unmarked.trim_end_matches('\u{200d}');
+                    let base = letters.chars().next_back()?;
+                    if !base.is_ascii_alphabetic() || latin_ligatures(face)(base, ch, text[end..].chars().next()).is_some() { return None; }
+                    shaped.len().checked_sub(head[letters.len()..].chars().count() + 1)
+                }) && at + 1 < shaped.len()
+                && shaped.as_slice()[at + 1..].iter().all(|m| m.fallback == 0 && (m.control || face.is_mark(m.glyph)))
             {
                 let font = reader.as_deref().unwrap_or(&face.face);
                 let cluster = &mut shaped.as_mut_slice()[at..];

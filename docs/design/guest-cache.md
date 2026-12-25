@@ -121,6 +121,10 @@ The plain measurer applies kerning across an attached mark on a hyphen or slash
 when the font's pair lookup ignores marks. An internal zero-width joiner and
 the emoji presentation selector keep blank glyph slots without adding width.
 A following accent [cannot attach across a blank slot](../../crates/inuit-text/src/tests.rs).
+In a plain word of ASCII letters, joiners and accents, a pair lookup that
+ignores marks can still kern two letters across a joiner and its accents
+unless they form a ligature. If the letters wrap, the blank and the accents
+return to the first letter's unkerned edge.
 Joined emoji, skin tones and pairs of regional indicators share
 [one caret interval per grapheme](../../crates/inuit-layout/tests/audit_space_wrap.rs).
 In otherwise ASCII text, a letter, space or hyphen can kern with a following
