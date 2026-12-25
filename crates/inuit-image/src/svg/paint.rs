@@ -1,5 +1,6 @@
 use super::{FULL, INVALID, ImageError, Matrix, Node, Point, Scene, length, path::Contour};
 use alloc::vec::Vec;
+use inuit_inaug::{SvgStop, svg_stop};
 
 type Rgba = [u8; 4];
 
@@ -100,7 +101,7 @@ pub(super) enum Paint {
         inverse: Matrix,
         radial: bool,
         spread: Spread,
-        stops: Vec<(f64, Rgba)>,
+        stops: Vec<SvgStop>,
     },
 }
 fn gradient_sources<'a>(scene: &'a Scene, id: &str) -> Option<[&'a Node<'a>; 8]> {
@@ -189,9 +190,9 @@ impl Paint {
             let mut c = colour(property(stop, "stop-color").unwrap_or("black"))?;
             c[3] =
                 (c[3] as f64 * opacity(property(stop, "stop-opacity").unwrap_or("1"))? + 0.5) as u8;
-            stops.push((offset, c));
+            stops.push(SvgStop { offset, rgba: c });
         }
-        let Some(&(_, last)) = stops.last() else {
+        let Some(&last) = stops.last() else {
             return Ok(None);
         };
         let (units, [w, h]) = if space.attr("gradientUnits") == Some("userSpaceOnUse") {
@@ -241,11 +242,15 @@ impl Paint {
                 },
                 stops,
             },
-            None => Self::Solid(last),
+            None => Self::Solid(last.rgba),
         }))
     }
 
-    pub(super) fn sample(&self, p: Point) -> Rgba {
+    pub(super) fn uniform_row(&self) -> bool {
+        matches!(self, Self::Gradient { inverse, radial: false, .. } if inverse.0[0] == 0.)
+    }
+
+    pub(super) fn sample(&self, p: Point, uniform_row: bool) -> Rgba {
         match self {
             Self::Solid(c) => *c,
             Self::Gradient {
@@ -265,18 +270,7 @@ impl Paint {
                     Spread::Repeat => inuit_inaug::svg_spread(t, false),
                     Spread::Reflect => inuit_inaug::svg_spread(t, true),
                 };
-                let i = stops.partition_point(|(at, _)| *at <= t);
-                if i == 0 {
-                    return stops[0].1;
-                }
-                let (a, lo) = stops[i - 1];
-                let Some(&(b, hi)) = stops.get(i) else {
-                    return lo;
-                };
-                let u = (t - a) / (b - a);
-                core::array::from_fn(|k| {
-                    (lo[k] as f64 + (hi[k] as f64 - lo[k] as f64) * u + 0.5) as u8
-                })
+                svg_stop(stops, t, uniform_row)
             }
         }
     }

@@ -65,6 +65,7 @@ pub(super) fn fill(
     let mut coverage = Vec::new();
     coverage.try_reserve_exact(width).map_err(|_| FULL)?;
     coverage.resize(width, 0.);
+    let uniform = paint.uniform_row();
     for row in top..bottom.min(height) {
         let mut left = width;
         let mut right = 0;
@@ -100,11 +101,14 @@ pub(super) fn fill(
                 start = end;
             }
         }
+        let row_colour = (uniform && right > left + 1)
+            .then(|| paint.sample([0.5, row as f64 + 0.5], true));
         for (col, value) in coverage.iter_mut().enumerate().take(right).skip(left) {
             let at = (row * width + col) * 4;
             let amount = core::mem::take(value);
             if amount > 0. {
-                let colour = paint.sample([col as f64 + 0.5, row as f64 + 0.5]);
+                let colour = row_colour
+                    .unwrap_or_else(|| paint.sample([col as f64 + 0.5, row as f64 + 0.5], false));
                 over(&mut out[at..at + 4], &colour, alpha * amount / 8.);
             }
         }

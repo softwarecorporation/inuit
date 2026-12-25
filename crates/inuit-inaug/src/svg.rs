@@ -99,6 +99,38 @@ pub fn svg_spread(t: f64, reflect: bool) -> f64 {
     if reverse { 1. - part } else { part }
 }
 
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct SvgStop {
+    pub offset: f64,
+    pub rgba: [u8; 4],
+}
+
+/// Sample sorted stops at a position already folded by the spread method.
+#[inline]
+pub fn svg_stop(stops: &[SvgStop], t: f64, uniform_row: bool) -> [u8; 4] {
+    if stops.is_empty() { return [0; 4]; }
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    if uniform_row && crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-svg-stop"]
+            fn sample(stops: *const SvgStop, count: usize, position: u64) -> u64;
+        }
+        // SAFETY: the nonempty C-layout slice has a 16-byte stride. The reader
+        // accesses only the double and four colour bytes, never the padding.
+        return (unsafe { sample(stops.as_ptr(), stops.len(), t.to_bits()) } as u32).to_le_bytes();
+    }
+    let _ = uniform_row;
+    let i = stops.partition_point(|stop| stop.offset <= t);
+    if i == 0 { return stops[0].rgba; }
+    let lo = stops[i - 1];
+    let Some(hi) = stops.get(i) else { return lo.rgba; };
+    let u = (t - lo.offset) / (hi.offset - lo.offset);
+    core::array::from_fn(|k| {
+        (lo.rgba[k] as f64 + (hi.rgba[k] as f64 - lo.rgba[k] as f64) * u + 0.5) as u8
+    })
+}
+
 /// Return the two scales and translations from a viewBox to a viewport.
 /// Alignment is a fraction of the spare (or cropped) space on each axis.
 pub fn svg_view(

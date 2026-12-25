@@ -120,5 +120,37 @@ fn picture_and_glyph_viewports_match_across_targets() {
         templates.extend(chain.into_iter().flatten());
         templates.extend(expected);
     }
-    guest::compare("svg", [file, pairs, gradients, spreads, templates].into_iter());
+    let mut samples = b"INUITCG1".to_vec();
+    samples.extend(44u32.to_le_bytes());
+    samples.extend(0u32.to_le_bytes());
+    let mut count = 0u32;
+    let stops = [
+        inuit_inaug::SvgStop { offset: 0.125, rgba: [0, 255, 19, 128] },
+        inuit_inaug::SvgStop { offset: 0.5, rgba: [255, 0, 220, 1] },
+        inuit_inaug::SvgStop { offset: 0.5, rgba: [3, 7, 12, 255] },
+        inuit_inaug::SvgStop { offset: 0.875, rgba: [254, 2, 90, 0] },
+    ];
+    for n in 1..=stops.len() {
+        let row = &stops[..n];
+        for edge in -1..=65 {
+            let t = edge as f64 / 64.;
+            for at in [t.next_down(), t, t.next_up()] {
+                choose(Way::Rust);
+                let expected = inuit_inaug::svg_stop(row, at, true);
+                choose(Way::Built);
+                assert_eq!(inuit_inaug::svg_stop(row, at, true), expected, "{at} with {n} stops");
+                samples.extend((n as u64).to_le_bytes());
+                samples.extend(at.to_le_bytes());
+                samples.extend(u64::from(u32::from_le_bytes(expected)).to_le_bytes());
+                for stop in row {
+                    samples.extend(stop.offset.to_le_bytes());
+                    samples.extend(stop.rgba);
+                    samples.extend([0xa5; 4]);
+                }
+                count += 1;
+            }
+        }
+    }
+    samples[12..16].copy_from_slice(&count.to_le_bytes());
+    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples].into_iter());
 }

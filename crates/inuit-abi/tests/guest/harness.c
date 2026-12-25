@@ -169,7 +169,8 @@ static const char *functions[] = {
     "inuit-scene-rounded", "inuit-scene-clip-row",
     "inuit-scroll-delta", "inuit-scroll-axis", "inuit-scroll-band", "inuit-layout-grow",
     "inuit-scene-scroll-interior", "inuit-scroll-clip", "inuit-number-read", "inuit-svg-view",
-    "inuit-svg-compose", "inuit-svg-gradient", "inuit-svg-spread", "inuit-svg-inherit"
+    "inuit-svg-compose", "inuit-svg-gradient", "inuit-svg-spread", "inuit-svg-inherit",
+    "inuit-svg-stop"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -2157,7 +2158,22 @@ static int path_scale_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
-enum { SVG_VIEW = 39, SVG_COMPOSE = 40, SVG_GRADIENT = 41, SVG_SPREAD = 42, SVG_INHERIT = 43 };
+enum { SVG_VIEW = 39, SVG_COMPOSE = 40, SVG_GRADIENT = 41, SVG_SPREAD = 42, SVG_INHERIT = 43, SVG_STOP = 44 };
+static int stop_cases(Span object, Span cases, uint32_t count) {
+    Word (*sample)(const void *, Word, Word) = load(object, functions[SVG_STOP]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word args[3];
+        memcpy(args, take(&cases, sizeof args), sizeof args);
+        if (!args[0] || args[0] > 8) fail("invalid SVG stop count");
+        const void *stops = take(&cases, 16 * args[0]);
+        if ((uint32_t)sample(stops, args[0], args[1]) != args[2]) ++differed;
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, SVG_STOP, differed);
+    return differed ? 1 : 0;
+}
+
 static int inherit_cases(Span object, Span cases, uint32_t count) {
     void (*inherit)(const void *, Word, void *) = load(object, functions[SVG_INHERIT]);
     uint32_t differed = 0;
@@ -2305,6 +2321,7 @@ int main(int argc, char **argv) {
     if (kind == SVG_GRADIENT) return gradient_cases(read_file(argv[1]), cases, count);
     if (kind == SVG_SPREAD) return spread_cases(read_file(argv[1]), cases, count);
     if (kind == SVG_INHERIT) return inherit_cases(read_file(argv[1]), cases, count);
+    if (kind == SVG_STOP) return stop_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;

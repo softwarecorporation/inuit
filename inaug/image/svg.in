@@ -95,6 +95,40 @@ fn inuit-svg-spread(bits: Int, reflect: Int) -> Int {
   return part.to_bits();
 }
 
+// A vertical gradient has one colour per scanline. Find the first stop
+// strictly past the sample so coincident stops produce a hard edge.
+fn inuit-svg-stop(stops: Int, count: Int, position: Int) -> Int {
+  let t = f64_from_bits(position);
+  let first = 0;
+  let end = count;
+  while first < end {
+    let middle = (first + end) >> 1;
+    if f64_from_bits(load64(stops + middle * 16)) <= t {
+      first = middle + 1;
+    } else { end = middle; }
+  }
+  if first == 0 { return load32(stops + 8); }
+  let right = stops + first * 16;
+  let left = right - 16;
+  if first == count { return load32(left + 8); }
+  let a = f64_from_bits(load64(left));
+  let b = f64_from_bits(load64(right));
+  let u = (t - a) / (b - a);
+  let rgba = 0;
+  let channel = 0;
+  // Adjacent doubles at 2^52 are one unit apart.
+  let base = 0x4330000000000000;
+  while channel < 4 {
+    let low = f64_from_bits(base + load8(left + 8 + channel)) - f64_from_bits(base);
+    let high = f64_from_bits(base + load8(right + 8 + channel)) - f64_from_bits(base);
+    let biased = (low + (high - low) * u + 0.5).to_bits();
+    let byte = ((biased & 0xfffffffffffff) | (1 << 52)) >> (1075 - (biased >> 52));
+    rgba = rgba | (byte << (channel * 8));
+    channel = channel + 1;
+  }
+  return rgba;
+}
+
 // Align the unused space for meet and the cropped space for slice.
 // Stretch keeps the two independent scales and ignores alignment.
 fn inuit-svg-view(input: Int, mode: Int, out: Int) -> void {

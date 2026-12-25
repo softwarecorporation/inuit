@@ -2184,7 +2184,7 @@ origin receives the parent's translation. The [guest comparison](../../crates/in
 checks meet, slice, stretch and all ordered pairs of five transforms against Rust.
 For each gradient, Inauguration maps a unit line or circle to the endpoints
 or centre and radius, then composes that axis with the parent transform.
-Rust still parses the XML, inverts the result and samples the stops. Moving
+Rust still parses the XML and inverts the result. Moving
 the inverse into Inauguration slowed 128 small linear fills by 28–33% in
 the freestanding x86-64 build. The guest checks 30 combinations of gradient
 geometry and parent transforms, including zero radius, coincident endpoints
@@ -2203,6 +2203,14 @@ interval before stop lookup. Reflection alternates direction on odd intervals;
 repeat wraps negative positions toward the far end. The default `pad` needs
 no conversion. The guest checks 144 signed positions and modes, including
 adjacent doubles at the seams and the last exactly representable odd integer.
+
+When the inverse linear gradient has zero horizontal slope, every pixel
+in a scanline has the same colour. For spans wider than one pixel,
+`inuit-svg-stop` searches the borrowed stop list once and interpolates all
+four channels. The last stop at a repeated offset wins. Coverage and alpha
+still apply per pixel. Radial gradients, nonzero slopes and single pixels
+keep the inline Rust sampler. The guest checks 804 combinations of stop
+counts and positions, including both neighbours of each hard edge.
 
 SVG fills, strokes and gradient stops use the same [hex colour reader](../../inaug/scene/color.in)
 as View IR. The [image tests](../../crates/inuit-image/tests/svg.rs) check all four
