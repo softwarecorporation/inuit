@@ -1,0 +1,31 @@
+struct ViewBox { Float x; Float y; Float width; Float height }
+struct Viewport { Float width; Float height }
+
+fn coordinate(bits: Int) -> Float { return f64_from_bits(bits); }
+
+// Align the unused space for meet and the cropped space for slice.
+// Stretch keeps the two independent scales and ignores alignment.
+fn inuit-svg-view(input: Int, mode: Int, out: Int) -> void {
+  let view = ViewBox { x: coordinate(input[0]), y: coordinate(input[1]), width: coordinate(input[2]), height: coordinate(input[3]) };
+  let target = Viewport { width: coordinate(input[4]), height: coordinate(input[5]) };
+  let sx: Float = target.width / view.width;
+  let sy: Float = target.height / view.height;
+  let left = f64_from_bits(0);
+  let top = f64_from_bits(0);
+  if mode != 2 {
+    let scale = sx;
+    if mode == 0 {
+      if sy < sx { scale = sy; }
+    } else if sy > sx { scale = sy; }
+    sx = scale;
+    sy = scale;
+    left = (target.width - view.width * scale) * coordinate(input[6]);
+    top = (target.height - view.height * scale) * coordinate(input[7]);
+  }
+  out[0] = sx.to_bits();
+  out[1] = sy.to_bits();
+  let x: Float = left - view.x * sx;
+  let y: Float = top - view.y * sy;
+  out[2] = x.to_bits();
+  out[3] = y.to_bits();
+}

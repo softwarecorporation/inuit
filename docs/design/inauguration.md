@@ -2052,6 +2052,18 @@ draws on a rebuild. The [image tests](../../crates/inuit/tests/image_href.rs)
 and [cache tests](../../crates/inuit-abi/tests/cache.rs) change geometry without
 changing the image box.
 
+### SVG pictures and glyphs
+
+[Inauguration](../../inaug/image/svg.in) fits a viewBox to the picture or em
+viewport with double precision. The [binding](../../crates/inuit-inaug/src/svg.rs)
+borrows eight numbers for the box, target and alignment. It returns two scales
+and two offsets without allocating. The XML reader parses the alignment names.
+The [guest comparison](../../crates/inuit-abi/tests/inauguration-svg-guest.rs)
+checks the same transforms against Rust for meet, slice and stretch.
+SVG fills, strokes and gradient stops use the same [hex colour reader](../../inaug/scene/color.in)
+as View IR. The [image tests](../../crates/inuit-image/tests/svg.rs) check all four
+hex lengths, mixed case, channel order and malformed digits.
+
 ### Reader identity
 
 [`reader.in`](../../inaug/accessibility/reader.in) marks both sides of a duplicate key and

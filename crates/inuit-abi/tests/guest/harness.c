@@ -168,7 +168,7 @@ static const char *functions[] = {
     "inuit-scene-offscreen", "inuit-path-mask", "inuit-path-read", "inuit-path-scale",
     "inuit-scene-rounded", "inuit-scene-clip-row",
     "inuit-scroll-delta", "inuit-scroll-axis", "inuit-scroll-band", "inuit-layout-grow",
-    "inuit-scene-scroll-interior", "inuit-scroll-clip", "inuit-number-read"
+    "inuit-scene-scroll-interior", "inuit-scroll-clip", "inuit-number-read", "inuit-svg-view"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -2135,6 +2135,22 @@ static int path_scale_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+enum { SVG_VIEW = 39 };
+static int svg_cases(Span object, Span cases, uint32_t count) {
+    void (*view)(const Word *, Word, Word *) = load(object, functions[SVG_VIEW]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word input[9], out[6] = {UINT64_MAX, 0, 0, 0, 0, UINT64_MAX};
+        memcpy(input, take(&cases, sizeof input), sizeof input);
+        view(input, input[8], out + 1);
+        if (out[0] != UINT64_MAX || out[5] != UINT64_MAX) fail("SVG view overrun");
+        if (memcmp(out + 1, take(&cases, 4 * sizeof(Word)), 4 * sizeof(Word))) ++differed;
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, SVG_VIEW, differed);
+    return differed ? 1 : 0;
+}
+
 enum { SCROLL_DELTA = 32, SCROLL_AXIS, SCROLL_BAND, SCROLL_CLIP = 37 };
 static int scroll_cases(Span object, Span cases, uint32_t count, uint32_t kind) {
     void *fn = load(object, functions[kind]);
@@ -2202,6 +2218,7 @@ int main(int argc, char **argv) {
     if (kind == PATH_MASK) return path_cases(read_file(argv[1]), cases, count);
     if (kind == PATH_READ) return path_read_cases(read_file(argv[1]), cases, count);
     if (kind == PATH_SCALE) return path_scale_cases(read_file(argv[1]), cases, count);
+    if (kind == SVG_VIEW) return svg_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;

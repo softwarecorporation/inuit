@@ -114,15 +114,19 @@ fn view_box(root: &Node) -> Result<Option<[f64; 4]>, ImageError> {
     }
 }
 
-fn fit_view(root: &Node, [x, y, w, h]: [f64; 4], [dw, dh]: Point) -> Matrix {
-    let (sx, sy) = (dw / w, dh / h);
+fn fit_view(root: &Node, view: [f64; 4], target: Point) -> Matrix {
+    use inuit_inaug::SvgFit;
+    let place = |align, fit| {
+        let [sx, sy, x, y] = inuit_inaug::svg_view(view, target, align, fit);
+        Matrix([sx, 0., 0., sy, x, y])
+    };
     let mut parts = root
         .attr("preserveAspectRatio")
         .unwrap_or_default()
         .split_ascii_whitespace();
     let (align, slice) = match (parts.next(), parts.next(), parts.next()) {
         (Some("none"), None | Some("meet" | "slice"), None) => {
-            return Matrix::scale(sx, sy).times(Matrix::offset(-x, -y));
+            return place([0., 0.], SvgFit::Stretch);
         }
         (Some(align), mode @ (None | Some("meet" | "slice")), None) => {
             (align, mode == Some("slice"))
@@ -140,10 +144,7 @@ fn fit_view(root: &Node, [x, y, w, h]: [f64; 4], [dw, dh]: Point) -> Matrix {
         .and_then(|s| s.split_once('Y'))
         .and_then(|(a, b)| Some((fraction(a)?, fraction(b)?, slice)))
         .unwrap_or((0.5, 0.5, false));
-    let fit = if slice { sx.max(sy) } else { sx.min(sy) };
-    Matrix::offset((dw - w * fit) * ax, (dh - h * fit) * ay)
-        .times(Matrix::scale(fit, fit))
-        .times(Matrix::offset(-x, -y))
+    place([ax, ay], if slice { SvgFit::Slice } else { SvgFit::Meet })
 }
 
 pub(super) fn decode(

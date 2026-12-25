@@ -28,6 +28,9 @@ pub(super) fn opacity(s: &str) -> Result<f64, ImageError> {
 fn colour(s: &str) -> Result<Rgba, ImageError> {
     let mut rgba = [255; 4];
     if let Some(hex) = s.strip_prefix('#') {
+        if let Some(reader) = inuit_inaug::color() {
+            return reader.from_hex_of(s).map(u32::to_be_bytes).ok_or(INVALID);
+        }
         let step = match hex.len() {
             3 | 4 => 1,
             6 | 8 => 2,

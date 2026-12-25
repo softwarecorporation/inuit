@@ -134,6 +134,22 @@ fn unsupported_subtrees_do_not_paint_or_hide_siblings() {
 }
 
 #[test]
+fn hex_paints_preserve_channel_order_and_reject_invalid_digits() {
+    for (ink, expected) in [
+        ("#a3F", [170, 51, 255, 255]),
+        ("#a3F5", [170, 51, 255, 85]),
+        ("#0123Cd", [1, 35, 205, 255]),
+        ("#0123CdEf", [1, 35, 205, 239]),
+    ] {
+        let svg =
+            format!("<svg width='1' height='1'><rect width='1' height='1' fill='{ink}'/></svg>");
+        assert_eq!(decode(svg.as_bytes()).unwrap().pixels, expected);
+    }
+    let bad = br#"<svg width='1' height='1'><rect width='1' height='1' fill='#1g3'/></svg>"#;
+    assert!(matches!(decode(bad), Err(ImageError::Damaged(_))));
+}
+
+#[test]
 fn rotated_square_cap_and_gradient_coordinates() {
     let source = br#"<svg width='5' height='5'><line x1='2' y1='2.5' x2='3' y2='2.5'
         transform='rotate(90 2.5 2.5)' style='stroke:blue;stroke-linecap:square;stroke-width:2'/></svg>"#;
