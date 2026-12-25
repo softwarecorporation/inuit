@@ -58,6 +58,46 @@ fn shift_keeps_the_keyboard_anchor_when_deletion_joins_an_accent() {
 }
 
 #[test]
+fn arrows_recheck_order_after_surrounding_deletion_and_replacement() {
+    use inuit_core::edit::Move;
+    let mut app = screen("input bind=query w-60 h-12\n", br#"{"query":"A\r\u00e9\nB"}"#).autofocus();
+    app.frame(300., 60., 1., &[], &mut |_| {}).unwrap();
+    let left = Input::Key(Key::Move { to: Move::Backward, extend: false });
+    app.apply(&left).unwrap();
+    app.offset_caret(-2);
+    app.delete_surrounding(0, 1, true).unwrap(); // Join CRLF, leaving only ASCII.
+    app.apply(&left).unwrap();
+    assert_eq!(app.field().unwrap().caret, 0);
+
+    app.apply(&Input::Replace { range: 0..4, text: "אב".into() }).unwrap();
+    app.apply(&left).unwrap(); // The end of a Hebrew line is already leftmost.
+    assert_eq!(app.field().unwrap().caret, 2);
+}
+
+#[test]
+fn arrows_after_cancelling_or_confirming_a_mark() {
+    use inuit_core::edit::Move;
+    let left = Input::Key(Key::Move { to: Move::Backward, extend: false });
+    for (finish, text, expected) in [
+        (Input::Text(String::new()), "a", 0),
+        (Input::Text("אב".into()), "אב", 2),
+        (Input::Unmarked, "אב", 2),
+    ] {
+        let mut app = screen("input bind=query w-60 h-12\n", br#"{"query":"a"}"#).autofocus();
+        app.frame(300., 60., 1., &[], &mut |_| {}).unwrap();
+        app.apply(&left).unwrap(); // Remember ASCII order.
+        if text != "a" { app.apply(&Input::Key(Key::SelectAll)).unwrap(); }
+        app.apply(&Input::Marked { text: "אב".into(), selected: 2..2 }).unwrap();
+        app.apply(&finish).unwrap();
+        app.apply(&left).unwrap();
+        let field = app.field().unwrap();
+        assert_eq!(field.marked, None);
+        assert_eq!(field.text, text);
+        assert_eq!((field.caret, field.anchor), (expected, expected));
+    }
+}
+
+#[test]
 fn capture_reports_one_key_without_editing_the_bar() {
     let lines = Rc::new(RefCell::new(Vec::new()));
     let sink = lines.clone();

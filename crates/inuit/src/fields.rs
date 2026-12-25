@@ -36,6 +36,14 @@ pub struct Change {
     pub value: String,
 }
 
+/// Remember only when a field needs no visual stop map, until its text changes.
+#[derive(Debug, PartialEq)]
+enum ArrowOrder {
+    Check,
+    Ascii,
+    Logical,
+}
+
 /// The state of the input that has the focus.
 #[derive(Debug)]
 struct Focused {
@@ -45,6 +53,7 @@ struct Focused {
     /// context.
     bind: String,
     text: String,
+    arrows: ArrowOrder,
     /// The text as it was last reported in a change, which the text of a
     /// composition is not part of until it is confirmed.
     confirmed: String,
@@ -320,6 +329,7 @@ impl Fields {
                     selection: Selection::at(text.len()),
                     confirmed: text.clone(),
                     text,
+                    arrows: ArrowOrder::Check,
                     marked: None,
                     paragraph: input.multiline.then(Paragraph::default),
                 });
@@ -434,9 +444,18 @@ impl Fields {
             Input::Key(Key::Delete) => self.edit(|field, scratch| edit::delete_grapheme(field, false, scratch))?,
             Input::Key(Key::Move { to, extend }) => {
                 let field = Field { text: &focused.text, selection: focused.selection };
-                focused.selection = if matches!(to, Move::Start | Move::End) || field.text.is_ascii() {
+                let mut stops = None;
+                if focused.arrows == ArrowOrder::Check && matches!(to, Move::Backward | Move::Forward) {
+                    if field.text.is_ascii() {
+                        focused.arrows = ArrowOrder::Ascii;
+                    } else {
+                        stops = inuit_text::shaping::reordered_bytes(field.text);
+                        if stops.is_none() { focused.arrows = ArrowOrder::Logical; }
+                    }
+                }
+                focused.selection = if matches!(to, Move::Start | Move::End) || focused.arrows == ArrowOrder::Ascii {
                     edit::move_grapheme(&field, *to, *extend).selection
-                } else if let Some(stops) = inuit_text::shaping::reordered_bytes(field.text) {
+                } else if let Some(stops) = stops {
                     edit::move_visual(&field, *to, *extend, &stops).selection
                 } else if !edit::is_grapheme_boundary(field.text, field.selection.caret) {
                     // A keyboard can leave a scalar offset between visual stops.
@@ -524,6 +543,7 @@ impl Fields {
             p.dirty |= focused.text != after.0;
         }
         (focused.text, focused.selection) = after;
+        focused.arrows = ArrowOrder::Check;
         focused.select_whole_graphemes();
         self.scratch = scratch;
         Ok(())
@@ -557,6 +577,7 @@ impl Fields {
         if left == 0 && right == 0 { return None; }
         field.text.replace_range(keep.end..keep.end + right, "");
         field.text.replace_range(keep.start - left..keep.start, "");
+        field.arrows = ArrowOrder::Check;
         field.selection.anchor -= left;
         field.selection.caret -= left;
         if let Some(p) = &mut field.paragraph { p.column = None; }
