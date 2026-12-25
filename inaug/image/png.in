@@ -168,6 +168,11 @@ fn inuit-png-alpha(line: Int, depth: Int, colour: Int, count: Int, out: Int, ste
 // Compact ordinary RGBA8 in the inflater's own storage. Check every filter
 // before writing: another filter needs the original rows intact.
 fn inuit-png-compact(raw: Int, width: Int, height: Int) -> Int {
+  // Without a row above, Paeth predicts the left byte exactly. A single
+  // row has no later filter that could require the original input.
+  if height == 1 {
+    if load8(raw) == 4 { store8(raw, 1); }
+  }
   let stride = width * 4;
   let end = raw + height * (stride + 1);
   let row = raw;

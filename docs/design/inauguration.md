@@ -1985,9 +1985,17 @@ checks every filter before changing a byte. If all rows use None, Sub or Up,
 it writes the restored pixels over the filter bytes. Up reads the preceding
 output row. Sub starts each row at zero and adds the four channel deltas in
 separate 16-bit lanes, discarding carries after each pixel. A
-[late Average filter](../../crates/inuit-image/src/png.rs#L685)
+[late Average or Paeth filter](../../crates/inuit-image/src/png.rs#L701)
 leaves the whole input intact for the ordinary decoder. The 128 MiB limit
 still applies before inflation, regardless of the filters.
+
+A single RGBA8 scanline can also use Paeth: both upper neighbours are
+zero, so the prediction is exactly the left byte. Reusing Sub reduced
+allocation requests from 32,770 to 16,386 bytes for a 4,096 × 1 strip on
+Apple Silicon. The returned buffer keeps two extra bytes. Twelve samples
+of 30 decodes gave overlapping CPU ranges (32–44 versus 30–37 µs).
+Multi-row images stay on the ordinary Paeth path: changing their first row
+also selected a slower restoration loop for some later rows on Linux.
 
 The 780 × 1,688 companion PNG requested 5,268,249 bytes instead of
 10,534,809 for the two buffers. The returned vector retains 1,689 extra

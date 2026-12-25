@@ -689,11 +689,20 @@ mod tests {
     }
 
     #[test]
-    fn rgba_up_reads_wrapped_sub_channels_even_before_a_late_average_filter() {
+    fn rgba_paeth_matches_sub_only_when_the_row_above_is_empty() {
+        let mut header = RGB;
+        header[9] = 6;
+        let row = [4, 255, 2, 3, 240, 1, 255, 4, 30];
+        let image = decode(&picture(header, &[], &row)).unwrap();
+        assert_eq!(image.pixels, [255, 2, 3, 240, 0, 1, 7, 14]);
+    }
+
+    #[test]
+    fn rgba_up_reads_wrapped_sub_channels_even_before_a_late_filter() {
         let mut header = RGB;
         header[7] = 3;
         header[9] = 6;
-        for last in [0, 1, 2, 3] {
+        for last in 0..=4 {
             let rows = [
                 1, 255, 2, 3, 240, 1, 255, 4, 30,
                 2, 1, 10, 20, 30, 5, 6, 7, 8,
@@ -707,6 +716,7 @@ mod tests {
                 [5, 6, 7, 8, 6, 8, 10, 12],
                 [5, 18, 30, 22, 6, 9, 17, 26],
                 [5, 12, 18, 15, 6, 11, 19, 22],
+                [5, 18, 30, 22, 6, 14, 26, 26],
             ];
             assert_eq!(&image.pixels[16..], &expected[last as usize]);
         }
