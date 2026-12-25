@@ -167,23 +167,10 @@ fn plain_pen(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>
 
 // A missing Latin accent can have a .notdef advance, but it still belongs
 // to its base. Use the same span for shaping and replaying the field stops.
-fn missing_accent(face: &inuit_text::Face<'_>, text: &str, style: &Style, multiline: bool) -> Option<Inline<'static>> {
-    let mut latin = false;
-    let mut missing = false;
-    let mut chars = text.chars();
-    while let Some(ch) = chars.next() {
-        if matches!(ch, '\u{300}'..='\u{36f}') && latin {
-            missing |= face.glyph(ch) == 0;
-        } else if multiline && latin && ch == '\u{200d}' {
-            // A joiner interrupts attachment, but the missing glyph still
-            // advances inside the cluster. Leave other joiners to plain text.
-            let mark = chars.find(|&c| c != '\u{200d}')?;
-            if !matches!(mark, '\u{300}'..='\u{36f}') || face.glyph(mark) != 0 { return None; }
-            missing = true;
-        } else if ch.is_ascii() || matches!(ch, 'À'..='ÿ') {
-            latin = ch.is_ascii_alphabetic() || (multiline && ch == ' ');
-        } else { return None; }
-    }
+fn missing_accent(face: &inuit_text::Face<'_>, node: &Node<'_>, cached: &mut Option<bool>) -> Option<Inline<'static>> {
+    let text = node.text;
+    let style = &node.style;
+    let missing = cached.get_or_insert_with(|| inuit_inaug::missing_accent_of(text, node.multiline, |ch| face.glyph(ch) != 0));
     missing.then_some(Inline { end: text.len(), family: style.family, font_weight: style.font_weight,
         font_size: style.font_size, axes: style.axes, letter_spacing: style.letter_spacing,
         color: style.color, link: None, focused: false })
@@ -1160,7 +1147,7 @@ fn layout_from<'a>(
     // width and again at the room the stack has, so a node keeps its last rooms.
     // Reserve paragraph maps only for text. Four copies of an empty text
     // layout on every container would exhaust the arena on long lists.
-    let texts = scratch.init_with(count, |_| None)?;
+    let texts = scratch.init_with(count, |_| TextProbes::default())?;
     let mut warnings = ScratchVec::<Warning>::new(scratch)?;
     let mut placer = Placer { screen, nodes: &mut *nodes, cache, texts, flex: &mut [], grid_tables: grid::Tables::default(),
         warnings: &mut warnings, text, measuring: false, memo, previous, borrowed };
@@ -1212,6 +1199,13 @@ pub fn paint_order<'a>(nodes: &'a [Node<'_>], grouped: bool) -> impl Iterator<It
 /// asks for a child at its own size and again at the room the stack has.
 const PROBES: usize = 4;
 const ROOMS: usize = 4;
+
+#[derive(Default)]
+struct TextProbes<'a> {
+    rooms: Option<&'a mut [Option<(f32, TextLayout<'a>)>; ROOMS]>,
+    // The same field and font are measured at several widths in one pass.
+    missing_accent: Option<bool>,
+}
 
 /// A size that was measured for one node under one set of constraints.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1345,7 +1339,7 @@ struct Placer<'p, 'a, T: TextMeasurer> {
     cache: &'p mut [[Option<Cached>; PROBES]],
     /// The text of each node as it was last laid out in this pass, and the
     /// room it was laid out for.
-    texts: &'p mut [Option<&'a mut [Option<(f32, TextLayout<'a>)>]>],
+    texts: &'p mut [TextProbes<'a>],
     /// A distribution finishes before placement recurses, so all stacks can share these triples.
     flex: &'a mut [[usize; 3]],
     grid_tables: grid::Tables<'a>,
@@ -1758,9 +1752,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let joined_row = rtl_field && style.line_clamp != 1 && node.text.contains('\u{200d}')
             && rtl::field_run(node.text, self.text.plain_face()) == rtl::FieldRun::Controls;
         let plain_rtl = (single && (rtl || mixed)) || hebrew_rows || joined_row;
+        let probes = &mut self.texts[index as usize];
         let accent = if (single && !plain_rtl && style.line_clamp == 0)
             || (node.multiline && node.kind == Kind::Input && node.inline.is_empty() && !node.text.is_ascii()) {
-            self.text.plain_face().and_then(|face| missing_accent(face, node.text, &style, node.multiline))
+            self.text.plain_face().and_then(|face| missing_accent(face, node, &mut probes.missing_accent))
         } else { None };
         let old = self.memo.get_mut(index as usize).and_then(|entry| {
             let same = entry.room == Some(room);
@@ -1774,7 +1769,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // A text that was laid out in this pass for this room keeps its glyphs.
         // Each stack around it measures it again, and that lays it out no
         // second time.
-        let slot = &mut self.texts[index as usize];
+        let slot = &mut probes.rooms;
         let kept = slot.as_ref().and_then(|rooms| rooms.iter().flatten().find_map(|(kept, laid)| (*kept == room).then_some(*laid)));
         // Single-line inputs always measure at infinite room. The first probe
         // already left visual glyphs, their word width and stops on the node.
@@ -1809,7 +1804,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     if !single_line {
                         let rooms = match slot {
                             Some(rooms) => rooms,
-                            None => slot.insert(scratch.filled(ROOMS, None)?),
+                            None => slot.insert(scratch.filled(ROOMS, None)?.first_chunk_mut().unwrap()),
                         };
                         rooms.rotate_right(1);
                         rooms[0] = Some((room, laid));

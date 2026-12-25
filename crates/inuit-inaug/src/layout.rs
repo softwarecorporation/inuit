@@ -1,5 +1,5 @@
-//! The binding of `inaug/layout/layout.in`, the small helpers of the layout that work
-//! on numbers alone. That file imports `inaug/layout/style.in`, which imports
+//! The binding of `inaug/layout/layout.in` for geometry and text decisions.
+//! That file imports `inaug/layout/style.in`, which imports
 //! `inaug/layout/decimal.in` and `inaug/layout/soft.in`, so the library of `inaug/layout/paint.in`
 //! holds all their functions.
 
@@ -463,6 +463,52 @@ pub fn justify_of(room: f32, used: f32, gap: f32, count: usize, mode: u8) -> Opt
 #[cfg(not(inauguration_layout))]
 pub fn justify_of(_: f32, _: f32, _: f32, _: usize, _: u8) -> Option<(f32, f32)> {
     None
+}
+
+/// Whether an input needs a synthetic span for missing accents.
+#[doc(hidden)]
+pub fn missing_accent_of(text: &str, multiline: bool, maps: impl Fn(char) -> bool) -> bool {
+    #[cfg(inauguration_layout)]
+    if layout().is_some() {
+        unsafe extern "C" {
+            #[link_name = "inuit-layout-missing-accent"]
+            fn scan(chars: *mut (), font: *const (), multiline: usize) -> usize;
+        }
+        let mut chars = text;
+        let font: &dyn Fn(char) -> bool = &maps;
+        // SAFETY: the scan only forwards the two handles to the matching
+        // Rust accessors, one call at a time, and retains neither.
+        return unsafe { scan((&raw mut chars).cast(), (&raw const font).cast(), multiline.into()) != 0 };
+    }
+    let mut latin = false;
+    let mut missing = false;
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        if matches!(ch, '\u{300}'..='\u{36f}') && latin {
+            missing |= !maps(ch);
+        } else if multiline && latin && ch == '\u{200d}' {
+            let Some(mark @ '\u{300}'..='\u{36f}') = chars.find(|&c| c != '\u{200d}') else { return false; };
+            if maps(mark) { return false; }
+            missing = true;
+        } else if ch.is_ascii() || matches!(ch, 'À'..='ÿ') {
+            latin = ch.is_ascii_alphabetic() || (multiline && ch == ' ');
+        } else { return false; }
+    }
+    missing
+}
+
+#[test]
+fn joined_missing_marks_require_a_multiline_base_and_a_missing_first_mark() {
+    for (text, single, multi) in [
+        ("a\u{305}", true, true), ("a \u{305}", false, true),
+        ("-a\u{200d}\u{200d}\u{305}", false, true), ("a-\u{200d}\u{305}", false, false),
+        ("a\u{305}b\u{200d}\u{301}\u{305}", false, false), ("a\u{305}b\u{200d}", false, false),
+        ("אa\u{200d}\u{305}", false, false), ("a\u{301}\u{305}", true, true),
+    ] {
+        for (multiline, expected) in [(false, single), (true, multi)] {
+            assert_eq!(missing_accent_of(text, multiline, |ch| ch != '\u{305}'), expected, "{text:?} {multiline}");
+        }
+    }
 }
 
 /// Count the pens in a printable ASCII row, or reject it for ordinary layout.

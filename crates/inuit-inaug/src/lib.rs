@@ -23,7 +23,7 @@
 
 #![no_std]
 
-#[cfg(any(inauguration_binding, inauguration_edit, inauguration_json, inauguration_mask))]
+#[cfg(any(inauguration_binding, inauguration_edit, inauguration_json, inauguration_mask, inauguration_layout))]
 #[path = "../utf8.rs"]
 mod utf8;
 

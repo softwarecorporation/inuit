@@ -1,3 +1,24 @@
+// The layout borrows these handles only for the synchronous scan. Rust owns
+// the string and font lookup; neither crosses the boundary by value.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn inuit_scalar_or_ascii_tail(cursor: *mut &str) -> isize {
+    let text = unsafe { &mut *cursor };
+    let Some(ch) = text.chars().next() else { return -1; };
+    if ch.is_ascii() {
+        let end = text.bytes().position(|b| !b.is_ascii()).unwrap_or(text.len());
+        let last = text.as_bytes()[end - 1];
+        *text = &text[end..];
+        return last as isize;
+    }
+    *text = &text[ch.len_utf8()..];
+    ch as isize
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn inuit_font_maps(font: *const &dyn Fn(char) -> bool, scalar: usize) -> usize {
+    usize::from(char::from_u32(scalar as u32).is_some_and(unsafe { *font }))
+}
+
 // SAFETY: callers lend a readable span for the call. A null pointer is valid
 // only for an empty span, which must not be passed to from_raw_parts.
 #[unsafe(no_mangle)]

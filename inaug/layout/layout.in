@@ -222,6 +222,33 @@ fn inuit-layout-gap-fits(pen: Int, advance: Int, alone: Int, tracking: Int, next
   return 0;
 }
 
+extern c fn inuit_scalar_or_ascii_tail(chars: Int) -> Int;
+extern c fn inuit_font_maps(font: Int, scalar: Int) -> Int;
+
+// Give a missing accent its font advance without splitting the field stop.
+// A run of joiners must lead to a missing accent, even when an earlier
+// cluster already needs the span. Other joiners stay with plain shaping.
+fn inuit-layout-missing-accent(chars: Int, font: Int, multiline: Int) -> Int {
+  let base = 0;
+  let missing = 0;
+  // Every ASCII character resets the base. Only the last in a run matters.
+  let ch = inuit_scalar_or_ascii_tail(chars);
+  while ch >= 0 {
+    if base == 1 && ch >= 768 && ch <= 879 {
+      if missing == 0 && inuit_font_maps(font, ch) == 0 { missing = 1; }
+    } else if multiline == 1 && base == 1 && ch == 8205 {
+      while ch == 8205 { ch = inuit_scalar_or_ascii_tail(chars); }
+      if ch < 768 || ch > 879 || inuit_font_maps(font, ch) != 0 { return 0; }
+      missing = 1;
+    } else if ch < 128 || (ch >= 192 && ch <= 255) {
+      base = 0;
+      if (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (multiline == 1 && ch == 32) { base = 1; }
+    } else { return 0; }
+    ch = inuit_scalar_or_ascii_tail(chars);
+  }
+  return missing;
+}
+
 // A printable ASCII row has one pen per nonblank byte unless shaping
 // joined letters. Reject other rows before reusing measured positions.
 fn inuit-layout-ink-count(text: Int, len: Int) -> Int {
