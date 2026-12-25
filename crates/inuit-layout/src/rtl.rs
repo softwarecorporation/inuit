@@ -258,6 +258,7 @@ pub(super) fn visual_rows(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayou
 
 // Trailing spaces are selectable to the left of an RTL line's origin.
 fn rtl_origin(node: &Node<'_>, space: f32) -> f32 {
+    if let Some(x) = inuit_inaug::rtl_origin_of(node.text, space, node.style.letter_spacing) { return x; }
     -node.text.bytes().rev().take_while(|b| matches!(b, b' ' | b'\t'))
         .map(|b| space * if b == b'\t' { 4. } else { 1. } + node.style.letter_spacing).sum::<f32>()
 }
@@ -289,12 +290,14 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
     let base = u8::from(inuit_text::starts_right(node.text));
     // Reverse nested level-2 runs first so the enclosing RTL reversal
     // restores the reading order of digits and Latin ligatures.
-    for group in cells.chunk_by_mut(|a, b| (a.level == 0) == (b.level == 0)) {
-        if group[0].level == 0 { continue; }
-        for run in group.chunk_by_mut(|a, b| a.level == b.level) {
-            if run[0].level == 2 { run.reverse(); }
+    if inuit_inaug::field_order_of(cells).is_none() {
+        for group in cells.chunk_by_mut(|a, b| (a.level == 0) == (b.level == 0)) {
+            if group[0].level == 0 { continue; }
+            for run in group.chunk_by_mut(|a, b| a.level == b.level) {
+                if run[0].level == 2 { run.reverse(); }
+            }
+            group.reverse();
         }
-        group.reverse();
     }
 
     let mut ink = ScratchVec::with_capacity(scratch, laid.glyphs.len())?;

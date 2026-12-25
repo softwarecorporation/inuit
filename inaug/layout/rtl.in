@@ -1,0 +1,46 @@
+// Resolved levels come from the shaper. Keep whole cells together, including
+// their glyph ranges, when changing from logical to visual order.
+extern c fn inuit-reverse-cells(cells: Int, first: Int, end: Int) -> void;
+
+fn inuit-layout-field-order(cells: Int, count: Int, levels: Int, stride: Int) -> void {
+  let at = 0;
+  while at < count {
+    if load8(levels + at * stride) == 0 {
+      at = at + 1;
+    } else {
+      let group = at;
+      while at < count {
+        let level = load8(levels + at * stride);
+        if level == 0 { break; }
+        let run = at;
+        at = at + 1;
+        if level == 2 {
+          // The outer reversal must restore Latin letters and digits.
+          while at < count {
+            if load8(levels + at * stride) != 2 { break; }
+            at = at + 1;
+          }
+          if at - run > 1 { inuit-reverse-cells(cells, run, at); }
+        }
+      }
+      if at - group > 1 { inuit-reverse-cells(cells, group, at); }
+    }
+  }
+}
+
+// The trailing blanks stay selectable to the left of the aligned text.
+// Accumulate from the visual start, rounding each tracked step separately.
+fn inuit-layout-rtl-origin(text: Int, len: Int, space-bits: Int, tracking-bits: Int) -> Int {
+  let space = f32_from_bits(space-bits);
+  let tracking = f32_from_bits(tracking-bits);
+  let width = f32_from_bits(0x80000000);
+  let at = len;
+  while at > 0 {
+    at = at - 1;
+    let ch = load8(text + at);
+    if ch == 9 { width = width + (space * 4.0 + tracking); }
+    else if ch == 32 { width = width + (space + tracking); }
+    else { break; }
+  }
+  return width.to_bits() ^ 0x80000000;
+}

@@ -9,6 +9,16 @@ fn cell(start: usize, left: f32, top: f32, level: u8) -> Cell {
 }
 
 #[test]
+fn embedded_numbers_keep_their_order_between_separate_rtl_groups() {
+    let levels = [0, 1, 2, 2, 1, 0, 1, 2, 2, 2];
+    let original: [_; 10] = core::array::from_fn(|i| cell(i, i as f32, 0., levels[i]));
+    let mut cells = original;
+    if inuit_inaug::field_order_of(&mut cells).is_none() { return; }
+    assert_eq!(cells, [0, 4, 2, 3, 1, 5, 7, 8, 9, 6].map(|i| original[i]));
+    assert_eq!(inuit_inaug::rtl_origin_of("א \t ", 2.5, -1.), Some(-12.));
+}
+
+#[test]
 fn mixed_pen_uses_the_outer_edge_of_each_embedded_run() {
     let text = "Aא12ב";
     let mut cells = [cell(0, 0., 0., 0), cell(5, 7., 0., 1), cell(3, 11., 0., 2),

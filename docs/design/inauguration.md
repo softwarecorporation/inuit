@@ -2345,6 +2345,14 @@ It also checks all cells if the nearest span starts with an attached mark:
 a row made entirely of such marks has no insertion point of its own.
 Mixed-direction single lines keep their separate visual stops.
 
+[Field ordering](../../inaug/layout/rtl.in) reads the levels resolved by the
+shaper. It reverses each level-2 run before reversing the enclosing group of
+nonzero levels, so embedded digits keep their reading order. The Rust callback
+`inuit-reverse-cells` reverses whole cells in place, including their glyph
+ranges. For a right-to-left line, `inuit-layout-rtl-origin` offsets the start
+by the width of trailing spaces and tabs, including letter spacing. Rust still
+positions the glyph spans and handles both operations without the library.
+
 For a source byte, Rust's slice search selects the first containing cell
 and locates the run boundaries needed for that direction.
 `inuit-scene-mixed-pen` reads its direction and returns the stored edge
