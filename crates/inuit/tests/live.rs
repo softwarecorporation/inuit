@@ -9,6 +9,81 @@ fn screen(source: &str, data: &[u8]) -> ScreenFrames {
 }
 
 #[test]
+fn replacing_ir_retires_actions_but_keeps_the_window_connections() {
+    let source = "button #save w-full h-14 @click=\"save\"\n  \"{label}\"";
+    let ir = inuit_crepus::lower_for_inuit(source).unwrap().into_bytes();
+    let data = br#"{"label":"Save"}"#;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let layouts = Rc::new(std::cell::Cell::new(0));
+    let count = layouts.clone();
+    let mut app = screen(source, data)
+        .on_event(move |s| log.borrow_mut().push(serde_json::from_str::<Value>(s).unwrap()))
+        .on_layout(move |_| count.set(count.get() + 1));
+    let frame = |app: &mut ScreenFrames, inputs: &[Input]| {
+        app.frame(150., 56., 1., inputs, &mut |_| {}).unwrap();
+    };
+    let old = app.handle();
+    let capture = app.key_capture().unwrap();
+    frame(&mut app, &[]);
+    let key = app.reader_key(0).into_owned();
+    let activate = app.accessibility()[0].activate.clone();
+    old.activate("save");
+    old.capture_next_key();
+    assert!(app.replace_ir(ir.clone(), b"[]").is_err());
+    assert!(app.replace_ir(br#"{"version":7,"root":false}"#.to_vec(), data).is_err());
+    assert_eq!(app.reader_key(0), key);
+    assert!(capture.replace(false));
+    frame(&mut app, &[]);
+    assert_eq!(events.take()[0]["event"], "save");
+
+    frame(&mut app, &[Input::PressDown(20., 20.)]);
+    old.activate("save");
+    old.capture_next_key();
+    let before = layouts.get();
+    app.replace_ir(ir, data).unwrap();
+    assert!(app.needs_frame());
+    assert!(app.accessibility().is_empty());
+    assert!(!capture.get());
+    old.capture_next_key();
+    old.activate("save");
+    old.set_data(br#"{"label":"Wrong"}"#).unwrap();
+    activate();
+    assert!(!capture.get());
+    frame(&mut app, &[Input::PressUp(20., 20.)]);
+    assert!(events.take().is_empty());
+    assert!(layouts.get() > before);
+    assert!(!app.needs_frame());
+    assert_eq!(app.accessibility()[0].name, "Save");
+    assert_ne!(app.reader_key(0), key);
+    app.handle().capture_next_key();
+    assert!(capture.replace(false));
+    assert!(Rc::ptr_eq(&capture, &app.key_capture().unwrap()));
+    (app.accessibility()[0].activate)();
+    frame(&mut app, &[]);
+    assert_eq!(events.take()[0]["event"], "save");
+}
+
+#[test]
+fn repeated_rows_do_not_recycle_reader_keys_between_documents() {
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemBody":[
+        {"kind":"text","parts":[{"kind":"literal","value":"A","link":"a","onClick":"go"}]}]}]}"#;
+    let data = br#"{"rows":[{"id":1}]}"#;
+    let mut app = screen("span\n  \"Start\"", b"{}");
+    let mut keys = std::collections::HashSet::new();
+    for _ in 0..3 {
+        app.replace_ir(ir.to_vec(), data).unwrap();
+        app.frame(150., 56., 1., &[], &mut |_| {}).unwrap();
+        assert!(keys.insert(app.reader_key(0).into_owned()));
+        let stale = app.accessibility()[0].activate.clone();
+        app.replace_ir(ir.to_vec(), data).unwrap();
+        app.frame(150., 56., 1., &[], &mut |_| {}).unwrap();
+        stale();
+        assert!(!app.needs_frame());
+    }
+}
+
+#[test]
 fn both_template_forms_cancel_a_press_when_its_action_changes() {
     for source in [
         "button #save bg-[#4297ce] w-full h-14 @click=\"{save}\"\n  \"Save\"",

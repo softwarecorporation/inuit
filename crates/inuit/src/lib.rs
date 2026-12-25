@@ -1673,6 +1673,7 @@ mod live {
         }
     }
 
+    #[derive(Default)]
     struct Updates {
         bytes: Vec<u8>,
         data: Option<Value>,
@@ -1680,8 +1681,7 @@ mod live {
         has_controls: bool,
         focus: Vec<Input>,
         activations: Vec<Activation>,
-        /// An input was applied to a field before the frame, which must now
-        /// be drawn to show it.
+        /// A field edit or a document replacement needs a new frame.
         edited: bool,
         capture: Rc<Cell<bool>>,
     }
@@ -1762,6 +1762,7 @@ mod live {
         // The paint cache keeps neither paths nor events.
         keyboard_pressable: bool,
         readers: reader::Readers,
+        document: u64,
         caret: Option<(f32, f32, f32, f32)>,
         layout: Option<Box<dyn FnMut(&[Placed])>>,
     }
@@ -1804,13 +1805,7 @@ mod live {
         pub fn from_ir(host: Host, ir: Vec<u8>, data: &[u8]) -> Result<Self, String> {
             let handle = ScreenHandle(Rc::new(RefCell::new(Updates {
                 bytes: data.to_vec(),
-                data: None,
-                reveal: None,
-                has_controls: false,
-                focus: Vec::new(),
-                activations: Vec::new(),
-                edited: false,
-                capture: Rc::default(),
+                ..Updates::default()
             })));
             Ok(Self {
                 retained: Some(Retained::default()),
@@ -1823,6 +1818,7 @@ mod live {
                 row_ids: Vec::new(),
                 keyboard_pressable: false,
                 readers: reader::Readers::default(),
+                document: 0,
                 caret: None,
                 layout: None,
                 handle,
@@ -1831,6 +1827,42 @@ mod live {
                 native_keyboard: false,
                 pointer: pointer::Pointer::default(),
             })
+        }
+
+        /// Replace the document without replacing the host, callbacks or window.
+        /// Validate the data and lower the IR before retiring the old controls.
+        /// Layout and paint still run on the next frame. Obtain a fresh handle
+        /// after success: previous handles and reader actions become detached.
+        pub fn replace_ir(&mut self, ir: Vec<u8>, data: &[u8]) -> Result<(), String> {
+            let context = parse(data)?;
+            let (width, _, scale) = self.retained.as_ref().map(|r| r.viewport).unwrap_or_default();
+            let view = inuit_core::lower::Viewport { width, scale: if scale > 0. { scale } else { 1. } };
+            let mut scratch = Scratch::new(&mut self.host.arena);
+            let mut rows = &[][..];
+            inuit_core::lower::read_with_rows(&ir, Some(data), view, &mut scratch, &mut rows, &mut |_, _| {})
+                .map_err(|e| e.to_string())?;
+
+            // The native keyboard holds the cell for the lifetime of the window.
+            // Move it to a fresh queue so stale handles cannot capture a key.
+            let capture = self.handle.0.take().capture;
+            capture.set(false);
+            self.handle = ScreenHandle(Rc::new(RefCell::new(Updates {
+                bytes: data.to_vec(), capture, edited: true, ..Updates::default()
+            })));
+            self.ir = ir;
+            self.context = context;
+            self.retained = Some(Retained::default());
+            self.redraw.clear();
+            self.fields = Fields::new();
+            self.pointer = pointer::Pointer::default();
+            self.controls.clear();
+            self.row_ids.clear();
+            self.readers = reader::Readers::default();
+            self.document += 1;
+            self.keyboard_pressable = false;
+            self.caret = None;
+            self.autofocus = false;
+            Ok(())
         }
 
         /// Makes the first field that is bound take the focus when the screen
@@ -2330,10 +2362,11 @@ mod live {
         }
 
         fn reader_key(&self, index: usize) -> std::borrow::Cow<'_, str> {
-            match self.row_ids[index] {
+            let key: std::borrow::Cow<'_, str> = match self.row_ids[index] {
                 Some(id) => format!("row:{id}").into(),
                 None => self.controls[index].path.as_str().into(),
-            }
+            };
+            if self.document == 0 { key } else { format!("doc:{}:{key}", self.document).into() }
         }
 
         fn key_capture(&mut self) -> Option<Rc<Cell<bool>>> {

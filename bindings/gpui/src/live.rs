@@ -98,11 +98,11 @@ impl<T: Render> Live<T> {
     fn refresh(&mut self) -> Result<(), String> {
         let scene = self.view.scene(&mut self.window)?;
         if scene.ir != self.ir {
-            return Err(
-                "interactive views can change text and listeners, not structure or styling".into(),
-            );
+            self.screen.replace_ir(scene.ir.clone(), &scene.data)?;
+            self.ir = scene.ir;
+        } else {
+            self.screen.handle().set_data(&scene.data)?;
         }
-        self.screen.handle().set_data(&scene.data)?;
         self.clicks = scene.clicks;
         Ok(())
     }
@@ -122,30 +122,32 @@ impl<T: Render> Frames for Live<T> {
             self.window.size = viewport;
             self.refresh()?;
         }
-        // ScreenFrames owns the press, drag and release sequence. Do not present
-        // stale records if a listener will change the view in this same frame.
-        self.screen
-            .frame(width, height, scale, input, &mut |source| {
-                if self.events.borrow().is_empty() {
-                    draw(source);
+        let mut pending = input;
+        loop {
+            self.screen
+                .frame(width, height, scale, pending, &mut |source| {
+                    if self.events.borrow().is_empty() {
+                        draw(source);
+                    }
+                })?;
+            let events = std::mem::take(&mut *self.events.borrow_mut());
+            if events.is_empty() {
+                return Ok(());
+            }
+            pending = &[];
+            for id in events {
+                if let Some(click) = self.clicks.get(&id) {
+                    let mut app = App {
+                        opened: true,
+                        notified: false,
+                    };
+                    click(&ClickEvent, &mut self.window, &mut app);
+                    if app.notified {
+                        self.refresh()?;
+                    }
                 }
-            })?;
-        if self.events.borrow().is_empty() {
-            return Ok(());
-        }
-        let mut app = App {
-            opened: true,
-            notified: false,
-        };
-        for id in self.events.borrow_mut().drain(..) {
-            if let Some(click) = self.clicks.get(&id) {
-                click(&ClickEvent, &mut self.window, &mut app);
             }
         }
-        if app.notified {
-            self.refresh()?;
-        }
-        self.screen.frame(width, height, scale, &[], draw)
     }
     fn needs_frame(&self) -> bool {
         self.screen.needs_frame()
@@ -188,14 +190,15 @@ mod tests {
 
     #[test]
     fn release_updates_the_current_button_in_one_frame() {
+        use inuit_window::Key;
         let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
-        let host = inuit::Host::new(font.to_vec(), 0).unwrap();
         let mut window = Window {
             size: size(px(100.), px(60.)),
             rem_size: px(16.),
         };
         let view = Entity(Rc::new(RefCell::new(Count(0))));
         let scene = view.scene(&mut window).unwrap();
+        let host = inuit::Host::new(font.to_vec(), 0).unwrap();
         let mut live = Live::new(host, view, window, scene).unwrap();
         let mut frame = |width, input: &[Input], expected: &str| {
             let mut draws = 0;
@@ -211,5 +214,86 @@ mod tests {
         frame(300., &[], "1");
         frame(300., &[PressDown(50., 20.), PressUp(50., 20.)], "1");
         frame(300., &[PressDown(150., 20.), PressUp(150., 20.)], "2");
+        frame(300., &[Input::Key(Key::Tab)], "2");
+        frame(300., &[Input::Key(Key::Enter)], "3");
+        frame(300., &[Input::Key(Key::Enter)], "4");
+    }
+
+    #[test]
+    fn notification_replaces_controls_and_ignores_removed_actions() {
+        struct Panel(bool);
+        impl Render for Panel {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let open = self.0;
+                let row = div().size_full().flex().child(
+                    div()
+                        .id("toggle")
+                        .w(px(70.))
+                        .h(px(50.))
+                        .bg(if open { green() } else { red() })
+                        .child(if open { "Close" } else { "Open" })
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.0 = !open;
+                            cx.notify();
+                        })),
+                );
+                if open {
+                    row.child(
+                        div()
+                            .id("extra")
+                            .w(px(70.))
+                            .h(px(50.))
+                            .child("Extra")
+                            .on_click(|_, _, _| panic!("removed action fired")),
+                    )
+                } else {
+                    row
+                }
+            }
+        }
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut window = Window {
+            size: size(px(160.), px(60.)),
+            rem_size: px(16.),
+        };
+        let view = Entity(Rc::new(RefCell::new(Panel(false))));
+        let scene = view.scene(&mut window).unwrap();
+        let host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        let mut live = Live::new(host, view, window, scene).unwrap();
+        let frame = |live: &mut Live<Panel>, input: &[Input]| {
+            let mut draws = 0;
+            live.frame(160., 60., 1., input, &mut |_| draws += 1)
+                .unwrap();
+            assert_eq!(draws, 1);
+            let controls = live.accessibility();
+            // The first control is the toggle. Exclude its text and other labels.
+            controls
+                .iter()
+                .filter(|c| c.role == controls[0].role)
+                .map(|c| c.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(frame(&mut live, &[]), ["Open"]);
+        assert_eq!(
+            frame(&mut live, &[Input::Tap(30., 20.)]),
+            ["Close", "Extra"]
+        );
+        let stale = live
+            .accessibility()
+            .iter()
+            .find(|c| c.name == "Extra" && c.role == live.accessibility()[0].role)
+            .unwrap()
+            .activate
+            .clone();
+        assert_eq!(
+            frame(&mut live, &[Input::Tap(30., 20.), Input::Tap(110., 20.)]),
+            ["Open"]
+        );
+        assert_eq!(
+            frame(&mut live, &[Input::Tap(30., 20.)]),
+            ["Close", "Extra"]
+        );
+        stale();
+        assert_eq!(frame(&mut live, &[]), ["Close", "Extra"]);
     }
 }

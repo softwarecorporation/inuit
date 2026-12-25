@@ -471,6 +471,14 @@ the preview. [Composition tests](../../crates/inuit/tests/composition_tap.rs)
 cover these transitions and commits arriving before or after blur.
 The callback and headless script share the change, tap and command lines.
 
+`ScreenFrames::replace_ir` validates the data object and lowers the new View IR
+before retiring the old document. Layout and painting wait for the next frame.
+The window keeps its host, font caches, callbacks and native key capture cell.
+Replacement cancels pending input and capture, resets focus and pointer state,
+and retires reader keys even when the new controls have identical paths.
+Obtain a new `ScreenHandle` after replacement. For a label edit, use `set_data`
+on the current handle to keep focus and retained layout.
+
 ### What a live screen keeps
 
 `ScreenFrames` owns one previous frame's layout inputs, glyph positions and

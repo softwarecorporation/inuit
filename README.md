@@ -54,7 +54,7 @@ freestanding renderer produces.
 - [Tauri](bindings/tauri/) renders a trusted `.inui` template and JSON data to a PNG at the requested scale. The app owns the WebView and handles input.
 - [Rune](bindings/rune/) supports a subset of Rust view builders, named scenes, press handlers and app-level text, Enter and Escape events in desktop windows and scripts. It omits modifier tracking, focused key routing, animation and mobile hosts.
 - [React Native](bindings/react-native/) accepts a resolved `View` and `Text` tree without running React. [Native UI](bindings/native-ui/) translates a subset of `.native` views without running app logic.
-- [GPUI](bindings/gpui/) supports a Rust source subset for one window or a single PNG. In a window, clickable divs can call `cx.notify()` to refresh text and listeners. The view structure, IDs and styles must stay fixed.
+- [GPUI](bindings/gpui/) supports a Rust source subset for one window or a single PNG. In a window, clickable divs can call `cx.notify()` to refresh text, listeners, styles and children.
 - [Inauguration](bindings/inauguration/) runs the [counter](examples/window/), [studio booking](examples/studio/) and [trail list](examples/trails/) in native windows or renders PNGs on x86-64 GNU/Linux. Each app keeps layout in `.inui` and state in `.in`.
 
 ## Documentation
