@@ -126,6 +126,7 @@ fn paths_survive_reordering_and_descendants_stop_at_the_moving_clip() {
             x: 2,
             y: 3,
         },
+        Translation { path: "screen/port/rot", ..ROW },
         ROW,
     ];
     let reordered = std::str::from_utf8(VIEW).unwrap().replace(

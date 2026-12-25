@@ -1,13 +1,4 @@
-// A sampled translation is four words: path, byte count, dx and dy.
-// Match the full path, not the current position among siblings.
-fn motion-match(path: Int, len: Int, name: Int) -> Int {
-  let i = 0;
-  while i < len {
-    if load8(path + i) != load8(name + i) { return 0; }
-    i = i + 1;
-  }
-  return 1;
-}
+extern c fn memcmp(left: Int, right: Int, count: Int) -> Int;
 
 // The pinned Apple backend needs a typed integer at the bit conversion.
 fn motion-number(word: Int) -> f32 {
@@ -24,7 +15,10 @@ fn inuit-motion-place(path: Int, len: Int, tracks: Int, count: Int, points: Int)
   while i < count {
     let base = i * 4;
     if tracks[base + 1] == len {
-      if motion-match(path, len, tracks[base]) == 1 {
+      // Reject unrelated paths before calling the library for a shared prefix.
+      // Only the low 32 bits hold the C int result.
+      let name = tracks[base];
+      if path == name || len == 0 || (load8(path) == load8(name) && (len == 1 || (memcmp(path, name, len) & 0xffffffff) == 0)) {
         dx = dx + motion-number(tracks[base + 2]);
         dy = dy + motion-number(tracks[base + 3]);
       }

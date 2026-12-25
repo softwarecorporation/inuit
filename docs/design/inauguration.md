@@ -2924,7 +2924,9 @@ report short allocations as `[0, bytes_needed]`. They index the second word
 as `out[1]` because a byte offset of eight would skip both words on ARMv7.
 [Motion](../../inaug/animation/motion.in) indexes each [translation](../../crates/inuit-inaug/src/motion.rs)
 as four words, so the second record starts at word four (byte 16 on ARMv7,
-byte 32 on 64-bit targets).
+byte 32 on 64-bit targets). Inauguration matches the entire borrowed path.
+It checks lengths, shared pointers and the first byte before calling `memcmp`
+for longer paths that start alike. Only the low 32 bits of the C result count.
 
 Before enabling ARMv7, check these contracts against Rust:
 
