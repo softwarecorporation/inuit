@@ -21,13 +21,7 @@ type Frame = [[u64; 2]; SPRINGS];
 
 unsafe extern "C" {
     fn zig_springs(segments: *const Segment, times: *const f64, count: usize, out: *mut Frame);
-    fn in_springs(
-        segments: *const Segment,
-        times: *const f64,
-        count: usize,
-        out: *mut Frame,
-        sample: *mut [u64; 4],
-    );
+    fn in_springs(segments: *const Segment, times: *const f64, count: usize, out: *mut Frame);
 }
 
 fn inputs(store: &mut Store<'_>) -> Vec<Segment> {
@@ -80,8 +74,6 @@ fn foreign(lang: usize, segments: &[Segment], times: &[f64], out: &mut [Frame]) 
     assert_eq!(segments.len(), SPRINGS);
     assert_eq!(times.len(), out.len());
     // SAFETY: both ports read SPRINGS segments and write one frame per time.
-    // inuit-spring-value uses two extra words for the sine and cosine, so
-    // it cannot write directly into a two-word position and velocity pair.
     unsafe {
         if lang == 1 {
             zig_springs(
@@ -96,7 +88,6 @@ fn foreign(lang: usize, segments: &[Segment], times: &[f64], out: &mut [Frame]) 
                 times.as_ptr(),
                 times.len(),
                 out.as_mut_ptr(),
-                &mut [0; 4],
             );
         }
     }

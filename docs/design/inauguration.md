@@ -3029,10 +3029,10 @@ being one operation as it is in the Rust. Every number comes and goes as the
 | `inuit-spring-duration` | seconds, bounce and four words | The same four parameters and status. Zero seconds gives four zeros. |
 | `inuit-spring-decay` | one number | The exponential of its negative. |
 | `inuit-spring-sin-cos` | one number and two words | The sine and the cosine, in the two words. Returns 1. |
-| `inuit-spring-basis` | the stiffness, half the damping, the gap between the roots, the time, and four words | The two functions a spring is made of, in the first two words. Returns 1. |
-| `inuit-spring-value` | where the spring started, its value and velocity, the target, the three of the spring, the time, and four words | The value and the velocity, in the first two words. Returns 1. |
-| `inuit-spring-sample` | eight segment words, clock, thirteen zero-initialized frame words and four output words | Rejects a nonfinite or early clock with 0. Otherwise returns 1 and writes position and velocity. |
-| `inuit-spring-retarget` | old and proposed segments, thirteen initially zero curve-cache words per store, four scratch words | 0 keeps the old segment, 1 replaces it with the sampled position and velocity, 2 rejects the clock, 3 rejects a nonfinite value. |
+| `inuit-spring-basis` | stiffness, half damping, root gap, time and two output words | Writes the two basis functions. Returns 1. |
+| `inuit-spring-value` | starting value and velocity, target, three spring coefficients, time and two output words | Writes value and velocity. Returns 1. |
+| `inuit-spring-sample` | eight segment words, clock, thirteen zero-initialized frame words and two output words | Rejects a nonfinite or early clock with 0. Otherwise returns 1 and writes position and velocity. |
+| `inuit-spring-retarget` | old and proposed segments, thirteen initially zero curve-cache words per store, two output words | 0 keeps the old segment, 1 replaces it with the sampled position and velocity, 2 rejects the clock, 3 rejects a nonfinite value. |
 
 `spring-round` rounds the exponent for decay and the quadrant for sine and
 cosine. Both fit the same unsigned 32-bit conversion: decay returns zero at
@@ -3040,13 +3040,11 @@ cosine. Both fit the same unsigned 32-bit conversion: decay returns zero at
 2^52 bias as the JSON reader to convert the result back to `Float`. The spring equations
 use decimal literals. The C boundary still passes each `Float` as integer bits.
 
-The first `inuit-spring-value` wrote the sine and the cosine into the fifth and
-the sixth word after `out`, and the Rust lent four. Nothing saw it: the
-comparison read the first two words only, and the two words beyond them
-belonged to the stack of the caller. So the binding and the harness now hold a
-guard in the two words after the four lent, and fail when a function writes it.
-The function now lends `inuit-spring-basis` the same four words and reads its
-result before it writes its own in their place.
+Sampling reuses one pair of words for sine and cosine, then the basis, then
+position and velocity. Each stage reads both values before replacing them.
+The Rust binding and guest harness check guards immediately after the pair.
+Only constructors need four words. The language benchmark writes each sample
+directly into its frame without a separate scratch buffer.
 
 [`crates/inuit-anim/tests/inauguration-spring.rs`](../../crates/inuit-anim/tests/inauguration-spring.rs)
 calls the five arithmetic functions through C on the same numbers as the Rust, over the cases

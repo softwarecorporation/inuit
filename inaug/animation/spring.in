@@ -206,13 +206,9 @@ fn inuit-spring-basis(stiffness: Int, half-damping: Int, root-gap: Int, t: Int, 
       out[1] = ((slow - fast) * 0.5 / b).to_bits();
     }
   } else {
-    let sine = 0;
-    let cosine = 0;
-    // The function takes the address of the two words it writes.
-    let pair = out + 16;
-    inuit-spring-sin-cos((b * time).to_bits(), pair);
-    sine = pair[0];
-    cosine = pair[1];
+    inuit-spring-sin-cos((b * time).to_bits(), out);
+    let sine = out[0];
+    let cosine = out[1];
     let e = f64_from_bits(inuit-spring-decay((a * time).to_bits()));
     out[0] = (e * f64_from_bits(cosine)).to_bits();
     out[1] = (e * f64_from_bits(sine) / b).to_bits();
@@ -226,9 +222,7 @@ fn inuit-spring-basis(stiffness: Int, half-damping: Int, root-gap: Int, t: Int, 
 // stiffness, half the damping and the gap between the roots of the spring.
 // Writes the value to `out[0]` and the velocity to `out[1]`. Returns 1.
 fn inuit-spring-value(start-value: Int, start-velocity: Int, target: Int, stiffness: Int, half-damping: Int, root-gap: Int, t: Int, out: Int) -> Int {
-  // The two functions of the spring are written to `out[0]` and `out[1]`, and
-  // the two words after them hold the sine and the cosine for a moment. The
-  // results take their place once they are read.
+  // Each stage reads both values before replacing the same pair.
   inuit-spring-basis(stiffness, half-damping, root-gap, t, out);
   return spring-apply(start-value, start-velocity, target, stiffness, half-damping, out, out);
 }

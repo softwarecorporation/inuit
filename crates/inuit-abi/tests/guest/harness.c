@@ -2034,6 +2034,7 @@ static int spring_cases(Span object, Span cases, uint32_t count) {
             }
             Word segment[] = {0, 0, UINT64_C(0x3ff0000000000000), out[0], out[1], out[2], out[3], 0};
             Word proposed[] = {0, 0, segment[2], out[0], out[1], out[2], out[3], in[4]};
+            out[2] = out[3] = UINT64_MAX;
             // A repeat at the deadline must leave the cache for moving tracks.
             Word settled[13] = {0};
             proposed[7] = segment[6];
@@ -2053,8 +2054,8 @@ static int spring_cases(Span object, Span cases, uint32_t count) {
             break;
         }
         }
-        // A function is lent four words at the most, so the two after them keep the guard.
-        int kept = out[4] == UINT64_MAX && out[5] == UINT64_MAX;
+        // Only constructors use four words. Sampling writes one pair in place.
+        int kept = out[2] == UINT64_MAX && out[3] == UINT64_MAX && out[4] == UINT64_MAX && out[5] == UINT64_MAX;
         int same = kept && same_double(out[0], expected[0]);
         // The first two functions give one number and the others give two.
         same = same && (function < 2 || same_double(out[1], expected[1]));
@@ -2063,7 +2064,7 @@ static int spring_cases(Span object, Span cases, uint32_t count) {
                 fprintf(stderr, "%s case %u: got (%" PRIx64 ", %" PRIx64 "), expected (%" PRIx64 ", %" PRIx64 ")\n",
                         spring_functions[function], i + 1, out[0], out[1], expected[0], expected[1]);
             } else {
-                fprintf(stderr, "%s case %u: wrote past the four words it was lent\n", spring_functions[function], i + 1);
+                fprintf(stderr, "%s case %u: wrote past its output\n", spring_functions[function], i + 1);
             }
         }
     }

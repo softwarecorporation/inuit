@@ -7,7 +7,7 @@
 ///
 /// # Safety
 ///
-/// Lend two writable words to `sin_cos` and four to the other output pointers.
+/// Lend four writable words to the constructors and two to every other result.
 pub struct Spring {
     retarget: unsafe extern "C" fn(*const f64, *const f64, *mut u64, *mut u64) -> usize,
     sample: unsafe extern "C" fn(*const f64, u64, *mut u64, *mut u64) -> usize,
@@ -31,7 +31,7 @@ pub struct Spring {
 const GUARD: u64 = u64::MAX;
 
 /// True when the words a function was not lent still hold the guard.
-fn guarded(out: &[u64; 6], lent: usize) -> bool {
+fn guarded(out: &[u64], lent: usize) -> bool {
     out[lent..].iter().all(|word| *word == GUARD)
 }
 
@@ -58,11 +58,11 @@ impl Spring {
     /// Only a replacement inherits the sample taken at the event time.
     #[inline]
     pub fn retarget(&self, segment: &[f64; 8], proposed: &[f64; 8], curves: &mut SpringCurves) -> Retarget {
-        let mut out = [GUARD; 6];
+        let mut out = [GUARD; 4];
         // SAFETY: Spring exists only with inauguration_spring, so the cache has
         // thirteen words. Both segments are read-only and the output is separate.
         let code = unsafe { (self.retarget)(segment.as_ptr(), proposed.as_ptr(), curves.0.as_mut_ptr(), out.as_mut_ptr()) };
-        debug_assert!(guarded(&out, 4));
+        debug_assert!(guarded(&out, 2));
         match code {
             0 => Retarget::Keep,
             1 => Retarget::Replace { value: f64::from_bits(out[0]), velocity: f64::from_bits(out[1]) },
@@ -74,10 +74,10 @@ impl Spring {
     /// Sample a retained segment, or reject a clock before its start or outside finite time.
     /// Start each frame with thirteen zero words and reuse them for all its tracks.
     pub fn sample(&self, segment: &[f64; 8], time: f64, frame: &mut [u64; 13]) -> Option<(f64, f64)> {
-        let mut out = [GUARD; 6];
-        // SAFETY: eight input doubles, two six-word entries and a cursor, four separate output words.
+        let mut out = [GUARD; 4];
+        // SAFETY: eight input doubles, two six-word entries and a cursor, two separate output words.
         let valid = unsafe { (self.sample)(segment.as_ptr(), time.to_bits(), frame.as_mut_ptr(), out.as_mut_ptr()) };
-        debug_assert!(guarded(&out, if valid == 1 { 4 } else { 0 }));
+        debug_assert!(guarded(&out, if valid == 1 { 2 } else { 0 }));
         (valid == 1).then(|| (f64::from_bits(out[0]), f64::from_bits(out[1])))
     }
 
@@ -105,7 +105,7 @@ impl Spring {
 
     /// The sine and the cosine of a number, as `sin_cos` does in the Rust.
     pub fn sin_cos_of(&self, angle: f64) -> (f64, f64) {
-        let mut out = [GUARD; 6];
+        let mut out = [GUARD; 4];
         // SAFETY: the function is lent two words to write.
         unsafe { (self.sin_cos)(angle.to_bits(), out.as_mut_ptr()) };
         debug_assert!(guarded(&out, 2), "inuit-spring-sin-cos wrote past the two words it was lent");
@@ -116,10 +116,10 @@ impl Spring {
     /// `Spring::basis` does in the Rust: the stiffness, half the damping and the
     /// gap between the roots of the spring.
     pub fn basis_of(&self, stiffness: f64, half_damping: f64, root_gap: f64, t: f64) -> (f64, f64) {
-        let mut out = [GUARD; 6];
-        // SAFETY: the function is lent four words: it writes its result in the first two and keeps the rest for a moment.
+        let mut out = [GUARD; 4];
+        // SAFETY: the basis replaces the sine and cosine in the same pair.
         unsafe { (self.basis)(stiffness.to_bits(), half_damping.to_bits(), root_gap.to_bits(), t.to_bits(), out.as_mut_ptr()) };
-        debug_assert!(guarded(&out, 4), "inuit-spring-basis wrote past the four words it was lent");
+        debug_assert!(guarded(&out, 2));
         (f64::from_bits(out[0]), f64::from_bits(out[1]))
     }
 
@@ -127,12 +127,12 @@ impl Spring {
     /// from where it started, the target and the spring itself, as
     /// `Slot::sample` does in the Rust.
     pub fn value_of(&self, start: (f64, f64), target: f64, spring: (f64, f64, f64), t: f64) -> (f64, f64) {
-        let mut out = [GUARD; 6];
-        // SAFETY: the function is lent four words: it writes its result in the first two and keeps the rest for a moment.
+        let mut out = [GUARD; 4];
+        // SAFETY: position and velocity replace the basis in the same pair.
         unsafe {
             (self.value)(start.0.to_bits(), start.1.to_bits(), target.to_bits(), spring.0.to_bits(), spring.1.to_bits(), spring.2.to_bits(), t.to_bits(), out.as_mut_ptr())
         };
-        debug_assert!(guarded(&out, 4), "inuit-spring-value wrote past the four words it was lent");
+        debug_assert!(guarded(&out, 2));
         (f64::from_bits(out[0]), f64::from_bits(out[1]))
     }
 }

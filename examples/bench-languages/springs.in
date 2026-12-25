@@ -2,7 +2,7 @@ import "../../inaug/animation/spring.in";
 
 // Every sample is in flight. Use Slot::sample's production arithmetic rather
 // than the frame cache: adjacent springs have different damping coefficients.
-fn in_springs(segments: Int, times: Int, count: Int, dst: Int, sample: Int) -> void {
+fn in_springs(segments: Int, times: Int, count: Int, dst: Int) -> void {
   for i in 0..count {
     let clock = spring-number(times[i]);
     for j in 0..1000 {
@@ -15,10 +15,8 @@ fn in_springs(segments: Int, times: Int, count: Int, dst: Int, sample: Int) -> v
       let damping = segments[base + 4];
       let gap = segments[base + 5];
       let elapsed = clock - spring-number(segments[base + 7]);
-      inuit-spring-value(start, velocity, target, stiffness, damping, gap, elapsed.to_bits(), sample);
-      let pair = (i * 1000 + j) * 2;
-      dst[pair] = sample[0];
-      dst[pair + 1] = sample[1];
+      let pair = dst + (i * 1000 + j) * 16;
+      inuit-spring-value(start, velocity, target, stiffness, damping, gap, elapsed.to_bits(), pair);
     }
   }
   return;
