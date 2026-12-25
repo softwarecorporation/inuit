@@ -43,6 +43,21 @@ fn script(screen: &str, fixture: &str, steps: Value) -> Vec<Value> {
 }
 
 #[test]
+fn shift_keeps_the_keyboard_anchor_when_deletion_joins_an_accent() {
+    use inuit_core::edit::Move;
+    let mut app = screen("input bind=query w-60 h-12\n", br#"{"query":"AeX\u0301\u0308B"}"#).autofocus();
+    app.frame(300., 60., 1., &[], &mut |_| {}).unwrap();
+    app.offset_caret(-4);
+    app.delete_surrounding(0, 1, true).unwrap(); // Remove X but keep both marks.
+    assert_eq!(app.field().unwrap().caret, 2);
+    for (to, expected) in [(Move::Backward, 1), (Move::Forward, 4)] {
+        app.frame(300., 60., 1., &[Input::Key(Key::Move { to, extend: true })], &mut |_| {}).unwrap();
+        let field = app.field().unwrap();
+        assert_eq!((field.caret, field.anchor), (expected, 2));
+    }
+}
+
+#[test]
 fn capture_reports_one_key_without_editing_the_bar() {
     let lines = Rc::new(RefCell::new(Vec::new()));
     let sink = lines.clone();

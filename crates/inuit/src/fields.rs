@@ -434,10 +434,17 @@ impl Fields {
             Input::Key(Key::Delete) => self.edit(|field, scratch| edit::delete_grapheme(field, false, scratch))?,
             Input::Key(Key::Move { to, extend }) => {
                 let field = Field { text: &focused.text, selection: focused.selection };
-                focused.selection = if !field.text.is_ascii() && matches!(to, Move::Backward | Move::Forward) {
-                    edit::move_visual(&field, *to, *extend, &inuit_text::shaping::visual_bytes(field.text)).selection
-                } else {
+                focused.selection = if matches!(to, Move::Start | Move::End) || field.text.is_ascii() {
                     edit::move_grapheme(&field, *to, *extend).selection
+                } else if let Some(stops) = inuit_text::shaping::reordered_bytes(field.text) {
+                    edit::move_visual(&field, *to, *extend, &stops).selection
+                } else if !edit::is_grapheme_boundary(field.text, field.selection.caret) {
+                    // A keyboard can leave a scalar offset between visual stops.
+                    edit::move_caret(&field, *to, *extend).selection
+                } else {
+                    let mut next = edit::move_grapheme(&field, *to, false).selection;
+                    if *extend { next.anchor = field.selection.anchor; }
+                    next
                 };
             }
             Input::Key(Key::SelectAll) => {

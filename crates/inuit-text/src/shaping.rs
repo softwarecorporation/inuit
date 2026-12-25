@@ -348,6 +348,23 @@ pub fn visual_bytes(text: &str) -> Vec<usize> {
     if text.is_ascii() && !text.as_bytes().contains(&b'\r') {
         return (0..=text.len()).collect();
     }
+    reordered_bytes(text).unwrap_or_else(|| {
+        text.grapheme_indices(true).map(|(at, _)| at).chain(core::iter::once(text.len())).collect()
+    })
+}
+
+/// Return a visual stop map only when the text may need reordering.
+/// Without right-to-left letters, Arabic numbers or directional controls,
+/// every grapheme stays in logical order, even across paragraph breaks.
+pub fn reordered_bytes(text: &str) -> Option<Vec<usize>> {
+    use unicode_bidi::BidiClass::*;
+    let may_reorder = text.chars().any(|ch| {
+        !ch.is_ascii() && matches!(unicode_bidi::bidi_class(ch),
+            R | AL | AN | RLE | RLO | RLI | LRE | LRO | LRI | FSI | PDI | PDF)
+    });
+    if !may_reorder {
+        return None;
+    }
     let bidi = BidiInfo::new(text, None);
     let mut bytes = Vec::new();
     let mut levels = Vec::new();
@@ -361,10 +378,10 @@ pub fn visual_bytes(text: &str) -> Vec<usize> {
     }
     bytes.push(text.len());
     levels.push(base);
-    BidiInfo::reorder_visual(&levels)
+    Some(BidiInfo::reorder_visual(&levels)
         .into_iter()
         .map(|i| bytes[i])
-        .collect()
+        .collect())
 }
 
 fn gap_after(text: &str, clusters: &[Cluster], index: usize, spacing: f32, marker: bool) -> f32 {

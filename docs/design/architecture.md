@@ -390,6 +390,11 @@ whole character and its actual range. Edit positions inside a pair round down
 to its start, as they do in the field. The four arrow keys are key events for the program, `up`, `down`,
 `left` and `right`, in a window of Inuit's own as in a panel of another
 program. Left and right also move the caret of the field that has the focus.
+When no character can reorder the line, arrows step through graphemes in
+Inauguration without building a visual stop map. Right-to-left letters,
+Arabic numbers and direction controls still use the Unicode bidirectional
+algorithm. Shift retains the anchor even when deleting a character leaves
+it between a letter and its combining mark.
 The view reports shortcuts before editing. It uses the lowercase character
 from `charactersIgnoringModifiers` or a physical key name such as `space`,
 `page-up` or `f12`. Every line of a key also carries `physical`, the same key
