@@ -156,6 +156,14 @@ and recover their own advances when the pair wraps. The gap adds only
 tracking, and no width at the end of a row before an ellipsis-only row.
 When the font classifies a following Latin accent as a mark, the space
 and accent share one tracking interval but keep separate caret stops.
+If wrapping separates stacked marks from their base, an isolated row uses
+the font's default (`DFLT`) mark anchors. A following Latin letter supplies
+the script on the same row, or across a break for leading marks. The guest
+does not infer an attachment across a gap beside a digit or punctuation.
+New bases and controls end the stack. After a line break moves a run of
+zero-advance glyphs with nonnegative tracking, the next row can stop at
+the first cluster beyond its width. Negative tracking, separators and
+soft breaks still require the full search.
 Only kerning lookups that ignore marks can adjust the surrounding letters.
 For more than 253 intervening blanks, the pair keeps its adjustment
 across a wrap: HarfRust 0.12's `set_glyph_flags` skips ranges longer

@@ -375,6 +375,39 @@ fn zero_width_space_keeps_a_stop_and_tracking_without_missing_ink() {
 }
 
 #[test]
+fn accents_across_gaps_use_the_script_of_the_wrapped_row() {
+    // Instrument Sans shares its mark lookups between DFLT and latn.
+    // Remove only DFLT's default language to distinguish the two paths.
+    let mut latin_only = FONT.to_vec();
+    let gpos = font().face.raw_face().table_records.into_iter()
+        .find(|r| r.tag == ttf_parser::Tag::from_bytes(b"GPOS")).unwrap();
+    let table = &mut latin_only[gpos.offset as usize..];
+    let offset = |i| usize::from(u16::from_be_bytes([table[i], table[i + 1]]));
+    let scripts = offset(4);
+    assert_eq!(&table[scripts + 2..scripts + 6], b"DFLT");
+    let default = scripts + offset(scripts + 6);
+    table[default..default + 2].fill(0);
+    for (data, stacked) in [(FONT, true), (latin_only.as_slice(), false)] {
+        let face = Face::new(data, 0, 400).unwrap();
+        let mut bytes = [0; 8192];
+        let style = Style { font_size: 20., ..Style::plain_text(1.) };
+        let leading = "\u{200b}\u{301}\u{200b}\u{301}b";
+        let wrapped = "a\u{200b}\u{301}\u{200b}\u{301}b";
+        for (text, width, lines, first, attach) in [
+            (wrapped, 8., 3, 2, stacked), (leading, 8., 2, 1, true), (leading, 96., 1, 1, true),
+            ("b\t\u{200b}\u{301}\u{200b}\u{301}", 96., 1, 2, stacked),
+            ("a\n\u{200b}\u{301}\u{200b}\u{301}ffi", 13., 3, 2, true),
+            ("a\n\u{200b}\u{301}\u{200b}\u{301}1\u{200b}\u{301}\u{200b}\u{301}b", 13., 3, 7, true),
+        ] {
+            let row = SingleFace(&face).measure_styled(text, &style, width, &mut Scratch::new(&mut bytes)).unwrap();
+            assert_eq!(row.lines, lines);
+            let rise = row.glyphs[first].baseline - row.glyphs[first + 2].baseline;
+            assert!((rise - if attach { 4.6 } else { 0. }).abs() < 0.001, "width {width}: {rise}");
+        }
+    }
+}
+
+#[test]
 fn separated_gaps_restore_the_pair_before_an_ellipsis_only_row() {
     let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
     let text = "A\u{200b}V\u{200b}A";

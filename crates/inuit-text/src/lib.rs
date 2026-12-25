@@ -194,8 +194,15 @@ impl<'a> Kerning<'a> {
     }
 }
 
-fn positioning_language<'a>(gpos: &LayoutTable<'a>, hebrew: bool) -> Option<LanguageSystem<'a>> {
-    let preferred = hebrew.then_some(ttf_parser::Tag::from_bytes(b"hebr"));
+#[derive(Clone, Copy)]
+enum PositioningScript { Latin, Hebrew, Common }
+
+fn positioning_language<'a>(gpos: &LayoutTable<'a>, script: PositioningScript) -> Option<LanguageSystem<'a>> {
+    let preferred = match script {
+        PositioningScript::Latin => None,
+        PositioningScript::Hebrew => Some(ttf_parser::Tag::from_bytes(b"hebr")),
+        PositioningScript::Common => Some(ttf_parser::Tag::from_bytes(b"DFLT")),
+    };
     let script = preferred.into_iter().chain(SCRIPTS).find_map(|tag| gpos.scripts.find(tag))
         .or_else(|| gpos.scripts.get(0))?;
     script.default_language.or_else(|| script.languages.get(0))
@@ -205,7 +212,7 @@ fn positioning_language<'a>(gpos: &LayoutTable<'a>, hebrew: bool) -> Option<Lang
 /// added together over its lookups. The result is None when the feature
 /// names no pair subtable, so that the `kern` table is read instead.
 fn gpos_adjustment(face: &ttf_parser::Face<'_>, gpos: &LayoutTable<'_>, left: GlyphId, right: GlyphId, across_marks: bool) -> Option<i32> {
-    let langsys = positioning_language(gpos, false)?;
+    let langsys = positioning_language(gpos, PositioningScript::Latin)?;
     let mut total = 0i32;
     let mut found = false;
     for feature_index in langsys.feature_indices {
@@ -655,11 +662,11 @@ impl<'a> Face<'a> {
         let mut reader = self.face.clone();
         let _ = reader.set_variation(WEIGHT, f32::from(span.font_weight));
         Face::set_axes(&mut reader, self.axes, span.axes);
-        self.mark_origin(&reader, parent, mark, px, stacked, false)
+        self.mark_origin(&reader, parent, mark, px, stacked, PositioningScript::Latin)
     }
 
-    fn mark_origin(&self, reader: &ttf_parser::Face<'_>, parent: Placed, mark: u16, px: f32, stacked: bool, hebrew: bool) -> Option<(u16, (f32, f32))> {
-        let (index, offset) = self.mark_offset(reader, parent.glyph, mark, stacked, hebrew)?;
+    fn mark_origin(&self, reader: &ttf_parser::Face<'_>, parent: Placed, mark: u16, px: f32, stacked: bool, script: PositioningScript) -> Option<(u16, (f32, f32))> {
+        let (index, offset) = self.mark_offset(reader, parent.glyph, mark, stacked, script)?;
         Some((index, inuit_inaug::mark_origin_of((parent.x, parent.baseline), offset, (0., 0.), self.scale(px))))
     }
 
@@ -672,7 +679,7 @@ impl<'a> Face<'a> {
         let cluster = [Shaped { glyph: base, ..Default::default() }];
         let id = contextual_glyph(self, &cluster, GlyphId(mark), None, b"locl")?;
         (id != 0 && id < self.face.number_of_glyphs() && self.advance(id) == 0.
-            && self.mark_offset(&self.face, base, id, false, false).is_none()).then_some(id)
+            && self.mark_offset(&self.face, base, id, false, PositioningScript::Latin).is_none()).then_some(id)
     }
 
     // HarfRust positions the mark relative to the pen after the base. Moving
@@ -682,17 +689,17 @@ impl<'a> Face<'a> {
         let units = f32::from(self.face.glyph_hor_advance(GlyphId(base)).unwrap_or(0));
         let pen = x + units * self.per_unit * px;
         if mark == 0 { return pen; }
-        let Some((_, (dx, _))) = self.mark_offset(&self.face, base, mark, false, false) else { return pen };
+        let Some((_, (dx, _))) = self.mark_offset(&self.face, base, mark, false, PositioningScript::Latin) else { return pen };
         inuit_inaug::mark_origin_of((pen, 0.), (dx, 0.), (units, 0.), self.scale(px)).0
     }
 
-    fn mark_offset(&self, reader: &ttf_parser::Face<'_>, parent: u16, mark: u16, stacked: bool, hebrew: bool) -> Option<(u16, (f32, f32))> {
+    fn mark_offset(&self, reader: &ttf_parser::Face<'_>, parent: u16, mark: u16, stacked: bool, script: PositioningScript) -> Option<(u16, (f32, f32))> {
         let gpos = self.kerning.gpos.as_ref()?;
         let tag = ttf_parser::Tag::from_bytes(if stacked { b"mkmk" } else { b"mark" });
         // The first matching subtable wins within a lookup, but a later
         // lookup can replace that attachment even in the same feature.
         let mut result = None;
-        for index in positioning_language(gpos, hebrew)?.feature_indices {
+        for index in positioning_language(gpos, script)?.feature_indices {
             let Some(feature) = gpos.features.get(index) else { continue };
             if feature.tag != tag { continue; }
             for i in (0..feature.lookup_indices.len()).rev() {
@@ -766,7 +773,7 @@ impl<'a> Face<'a> {
             mark.baseline = letter.baseline;
             for (parent, stacked) in [(previous, true), (Some(base), false)] {
                 if let Some(parent) = parent
-                    && let Some((_, origin)) = self.mark_origin(&self.face, parent, mark.glyph, px, stacked, true) {
+                    && let Some((_, origin)) = self.mark_origin(&self.face, parent, mark.glyph, px, stacked, PositioningScript::Hebrew) {
                     (mark.x, mark.baseline) = origin;
                     break;
                 }
@@ -1062,7 +1069,7 @@ fn unanchored_mark(face: &Face<'_>, glyph: u16, mark: char) -> bool {
     if mark == '\u{305}' {
         if face.field_overline(glyph, id) != Some(id) { return false; }
     } else if id == 0 || face.advance(id) != 0. || !face.is_mark(id)
-        || face.mark_offset(&face.face, glyph, id, false, false).is_some() { return false; }
+        || face.mark_offset(&face.face, glyph, id, false, PositioningScript::Latin).is_some() { return false; }
     !gpos.lookups.into_iter().any(|lookup| lookup.subtables.into_iter::<PositioningSubtable>().any(|table| {
         matches!(table, PositioningSubtable::MarkToLigature(pair) if pair.ligature_coverage.contains(GlyphId(glyph))
             && pair.mark_coverage.contains(GlyphId(id)))
@@ -1719,7 +1726,7 @@ fn plain_run<'a>(
             } else { face.kerning(base.glyph, glyph) };
             // A base attachment also makes breaks through the blanks unsafe,
             // even when the font does not kern across marks.
-            if adjustment != 0. || marked && face.mark_offset(&face.face, base.glyph, last.glyph, false, false).is_some() {
+            if adjustment != 0. || marked && face.mark_offset(&face.face, base.glyph, last.glyph, false, PositioningScript::Latin).is_some() {
                 base.advance += adjustment * px;
                 if last.control {
                     last.after = BreakAfter::KernedMark;
@@ -2067,6 +2074,8 @@ fn plain_spans<'a>(
     let mut base: Option<Placed> = None;
     let mut mark: Option<Placed> = None;
     let mut blank_glyph = None;
+    let mut gap_script = None;
+    let mut gap_span = (0, None, None);
     let mut stack = None;
     let mut run = None;
     let kept = &shaped.as_slice()[..visible];
@@ -2104,6 +2113,7 @@ fn plain_spans<'a>(
         if run != Some((item.line, item.fallback)) || item.space || item.newline || item.glyph == 0 {
             base = None;
             mark = None;
+            gap_script = None;
         }
         if item.space || item.newline || (item.control && item.glyph == 0) { continue; }
         run = Some((item.line, item.fallback));
@@ -2114,11 +2124,31 @@ fn plain_spans<'a>(
             // after the previous tracking interval.
             if let Some(parent) = &mut base {
                 parent.x += kept[i - 1].spacing;
-                if let Some(previous) = &mut mark { previous.x += kept[i - 1].spacing; }
-            } else {
-                // A wrap left no base on this row to carry the stack.
-                mark = None;
+            } else if mark.is_some() {
+                // Replay only an isolated stack. A neighbouring neutral can
+                // inherit a script across a safe break or lose it at an unsafe one.
+                let script = gap_script.get_or_insert_with(|| {
+                    // Find the neighbours once per stack, not once per row.
+                    // Only the following letter's line test depends on the wrap.
+                    if i >= gap_span.0 {
+                        let (_, (start, end, ..)) = sources.find(|&(index, _)| index == i)?;
+                        let accent = |c| matches!(c, '\u{200b}' | '\u{300}'..='\u{36f}');
+                        let before = text[..start].trim_end_matches(accent).as_bytes().last();
+                        // Each gap and mark occupies one slot; stop before any ligature.
+                        let after = text[end..].chars().enumerate().find(|&(_, c)| !accent(c));
+                        gap_span = (after.map_or(visible, |(n, _)| i + 1 + n), before, after.map(|(_, c)| c));
+                    }
+                    let (next, before, after) = gap_span;
+                    if before.is_some_and(|b| !b.is_ascii_control() && !b.is_ascii_alphabetic())
+                        || after.is_some_and(|c| !c.is_ascii_control() && !c.is_ascii_alphabetic()) { return None; }
+                    let leading = before.is_none_or(u8::is_ascii_control);
+                    let latin = after.is_some_and(|c| c.is_ascii_alphabetic())
+                        && (leading || kept.get(next).is_some_and(|g| g.line == item.line));
+                    Some(if latin { PositioningScript::Latin } else { PositioningScript::Common })
+                });
+                if script.is_none() { mark = None; }
             }
+            if let Some(previous) = &mut mark { previous.x += kept[i - 1].spacing; }
             glyphs.push(scratch, placed)?;
             continue;
         }
@@ -2127,6 +2157,7 @@ fn plain_spans<'a>(
             // carry an accent anchored to the preceding letter.
             base = None;
             mark = None;
+            gap_script = None;
         } else if item.advance == 0. && item.glyph != 0
             && let Some(source) = core::iter::once(face).chain(fallbacks).nth(usize::from(item.fallback))
         {
@@ -2149,7 +2180,7 @@ fn plain_spans<'a>(
                 let parent = parent?;
                 match span {
                     Some(s) => source.varied_mark(s, parent, item.glyph, px, stacked),
-                    None => source.mark_origin(&source.face, parent, item.glyph, px, stacked, false),
+                    None => source.mark_origin(&source.face, parent, item.glyph, px, stacked, gap_script.flatten().unwrap_or(PositioningScript::Latin)),
                 }
             }).max_by_key(|&(index, _)| index);
             if let Some((_, origin)) = origin {
@@ -2161,6 +2192,7 @@ fn plain_spans<'a>(
         } else if item.glyph != 0 {
             base = Some(placed);
             mark = None;
+            gap_script = None;
         }
         glyphs.push(scratch, placed)?;
     }
@@ -2281,6 +2313,7 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
     let mut cut = None;
     let mut widest = 0.0f32;
     let last_line = clamp.map_or(u32::MAX, |(last, _)| last);
+    let mut retry_end = 0;
     let mut index = 0;
     while index < shaped.len() {
         let item = shaped.as_slice()[index];
@@ -2311,7 +2344,8 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
                 if next.after != BreakAfter::InsideCluster { break; }
             }
         }
-        if !inside && advance > 0. && pen + advance > max_width + FITS && index > line_start {
+        if !inside && index > line_start && pen + advance > max_width + FITS
+            && (advance > 0. || index < retry_end && !shaped.as_slice()[index - 1].after.inside()) {
             if line == last_line { break; }
             if item.separator() && ink > 0. && shaped.as_slice().get(index + 1).is_some_and(|next| !next.newline) {
                 // Break after the separator, not before it. Its advance is
@@ -2326,6 +2360,7 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
                 index = word_start;
                 ink = ink_before_space;
             } else {
+                let overflow = index;
                 index = cut.unwrap_or(index);
                 // Removing the next letter can undo negative kerning. Move
                 // the last letter too if it no longer fits by itself.
@@ -2340,6 +2375,13 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
                     if fits || base == line_start || last.after == BreakAfter::JoinedLigature { ink = edge; break; }
                     index = base;
                 }
+                // On replay, once the pen is outside the row, no later
+                // zero-width cluster can fit before the same overflowing
+                // letter. A separator or soft break would change the cut.
+                if overflow > retry_end && index < overflow && cut.is_none() && !item.separator()
+                    && shaped.as_slice()[index..overflow].iter().all(|g| g.advance == 0. && g.spacing >= 0.) {
+                    retry_end = overflow;
+                }
             }
             // Replay from the new origin: even on an empty row the moved
             // word and the letter that triggered the break may not fit.
@@ -2353,7 +2395,8 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
             }
             widest = widest.max(ink);
             line += 1;
-            if shaped.as_slice()[index].after.kerned_gap() {
+            // An early retry has not written the later pens used by gap_rows.
+            if advance > 0. && shaped.as_slice()[index].after.kerned_gap() {
                 index += repeat_gap_rows(&mut shaped.as_mut_slice()[line_start..], index - line_start,
                     max_width + FITS, &mut line, last_line, |i, item| line_end(line_start + i, item));
             }
