@@ -29,6 +29,28 @@ pub fn svg_compose(parent: [f64; 6], local: [f64; 6]) -> [f64; 6] {
     ]
 }
 
+/// Gradient to screen coordinates, given two endpoints or [cx, cy, radius, 0].
+pub fn svg_gradient(parent: [f64; 6], geometry: [f64; 4], radial: bool) -> [f64; 6] {
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-svg-gradient"]
+            fn gradient(parent: *const f64, geometry: *const f64, radial: usize, out: *mut f64);
+        }
+        let mut out = [0.; 6];
+        // SAFETY: the call reads six and four doubles and writes six separate doubles.
+        unsafe { gradient(parent.as_ptr(), geometry.as_ptr(), radial as usize, out.as_mut_ptr()) };
+        return out;
+    }
+    let [x, y, u, v] = geometry;
+    let axis = if radial {
+        [u, 0., 0., u, x, y]
+    } else {
+        [u - x, v - y, -(v - y), u - x, x, y]
+    };
+    svg_compose(parent, axis)
+}
+
 /// Return the two scales and translations from a viewBox to a viewport.
 /// Alignment is a fraction of the spare (or cropped) space on each axis.
 pub fn svg_view(

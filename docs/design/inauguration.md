@@ -2182,6 +2182,14 @@ rotation and skew angles. Inauguration composes the parent and local affine
 matrices in list order for shapes, groups, gradients and glyphs. Only the
 origin receives the parent's translation. The [guest comparison](../../crates/inuit-abi/tests/inauguration-svg-guest.rs)
 checks meet, slice, stretch and all ordered pairs of five transforms against Rust.
+For each gradient, Inauguration maps a unit line or circle to the endpoints
+or centre and radius, then composes that axis with the parent transform.
+Rust still parses the XML, inverts the result and samples the stops. Moving
+the inverse into Inauguration slowed 128 small linear fills by 28–33% in
+the freestanding x86-64 build. The guest checks 30 combinations of gradient
+geometry and parent transforms, including zero radius, coincident endpoints
+and overflow.
+
 SVG fills, strokes and gradient stops use the same [hex colour reader](../../inaug/scene/color.in)
 as View IR. The [image tests](../../crates/inuit-image/tests/svg.rs) check all four
 hex lengths, mixed case, channel order and malformed digits.

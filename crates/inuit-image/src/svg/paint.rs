@@ -153,27 +153,24 @@ impl Paint {
             if right == x || bottom == y {
                 return Ok(None);
             }
-            (
-                matrix
-                    .times(Matrix::offset(x, y))
-                    .times(Matrix::scale(right - x, bottom - y)),
-                [1., 1.],
-            )
+            let bounds = Matrix([right - x, 0., 0., bottom - y, x, y]);
+            (matrix.times(bounds), [1., 1.])
         };
         let get = |key, default, base| coordinate(gradient.attr(key).unwrap_or(default), base);
         let radial = gradient.name == "radialGradient";
-        // Reduce linear gradients to the unit x axis and radial ones to the unit circle.
-        let axis = if radial {
+        let geometry = if radial {
             let r = get("r", "50%", libm::sqrt((w * w + h * h) / 2.))?;
-            Matrix::offset(get("cx", "50%", w)?, get("cy", "50%", h)?).times(Matrix::scale(r, r))
+            [get("cx", "50%", w)?, get("cy", "50%", h)?, r, 0.]
         } else {
-            let (x, y) = (get("x1", "0", w)?, get("y1", "0", h)?);
-            let (dx, dy) = (get("x2", "100%", w)? - x, get("y2", "0", h)? - y);
-            Matrix([dx, dy, -dy, dx, x, y])
+            [
+                get("x1", "0", w)?,
+                get("y1", "0", h)?,
+                get("x2", "100%", w)?,
+                get("y2", "0", h)?,
+            ]
         };
-        let map = units
-            .transform(gradient.attr("gradientTransform").unwrap_or(""))?
-            .times(axis);
+        let parent = units.transform(gradient.attr("gradientTransform").unwrap_or(""))?;
+        let map = Matrix(inuit_inaug::svg_gradient(parent.0, geometry, radial));
         Ok(Some(match map.inverse() {
             Some(inverse) => Self::Gradient {
                 inverse,

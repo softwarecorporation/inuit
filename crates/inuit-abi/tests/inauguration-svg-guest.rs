@@ -1,7 +1,7 @@
 #[path = "common/guest.rs"]
 mod guest;
 
-use inuit_inaug::{SvgFit, Way, choose, svg_compose, svg_view};
+use inuit_inaug::{SvgFit, Way, choose, svg_compose, svg_gradient, svg_view};
 
 #[test]
 fn picture_and_glyph_viewports_match_across_targets() {
@@ -57,5 +57,31 @@ fn picture_and_glyph_viewports_match_across_targets() {
             }
         }
     }
-    guest::compare("svg", [file, pairs].into_iter());
+    let axes = [
+        (false, [0., 0., 1., 0.]),
+        (false, [-0.75, 1.25, 4., -3.]),
+        (false, [2., 3., 2., 3.]),
+        (true, [0.75, -0.25, 3.5, 0.]),
+        (true, [1., 2., 0., 0.]),
+        (true, [1., 2., f64::MAX, 0.]),
+    ];
+    let mut gradients = b"INUITCG1".to_vec();
+    gradients.extend(41u32.to_le_bytes());
+    gradients.extend(((transforms.len() * axes.len()) as u32).to_le_bytes());
+    for parent in transforms {
+        for (radial, axis) in axes {
+            choose(Way::Rust);
+            let expected = svg_gradient(parent, axis, radial);
+            choose(Way::Built);
+            assert_eq!(svg_gradient(parent, axis, radial), expected);
+            for word in parent.into_iter().chain(axis) {
+                gradients.extend(word.to_le_bytes());
+            }
+            gradients.extend(u64::from(radial).to_le_bytes());
+            for word in expected {
+                gradients.extend(word.to_le_bytes());
+            }
+        }
+    }
+    guest::compare("svg", [file, pairs, gradients].into_iter());
 }

@@ -169,7 +169,7 @@ static const char *functions[] = {
     "inuit-scene-rounded", "inuit-scene-clip-row",
     "inuit-scroll-delta", "inuit-scroll-axis", "inuit-scroll-band", "inuit-layout-grow",
     "inuit-scene-scroll-interior", "inuit-scroll-clip", "inuit-number-read", "inuit-svg-view",
-    "inuit-svg-compose"
+    "inuit-svg-compose", "inuit-svg-gradient"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -2153,7 +2153,23 @@ static int path_scale_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
-enum { SVG_VIEW = 39, SVG_COMPOSE = 40 };
+enum { SVG_VIEW = 39, SVG_COMPOSE = 40, SVG_GRADIENT = 41 };
+static int gradient_cases(Span object, Span cases, uint32_t count) {
+    void (*gradient)(const Word *, const Word *, Word, Word *) = load(object, functions[SVG_GRADIENT]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word input[11], out[8] = {UINT64_MAX, 0, 0, 0, 0, 0, 0, UINT64_MAX};
+        memcpy(input, take(&cases, sizeof input), sizeof input);
+        gradient(input, input + 6, input[10], out + 1);
+        if (out[0] != UINT64_MAX || out[7] != UINT64_MAX) fail("SVG gradient overrun");
+        const void *expected = take(&cases, 6 * sizeof(Word));
+        if (memcmp(out + 1, expected, 6 * sizeof(Word))) ++differed;
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, SVG_GRADIENT, differed);
+    return differed ? 1 : 0;
+}
+
 static int compose_cases(Span object, Span cases, uint32_t count) {
     void (*compose)(const Word *, const Word *, Word *) = load(object, functions[SVG_COMPOSE]);
     uint32_t differed = 0;
@@ -2253,6 +2269,7 @@ int main(int argc, char **argv) {
     if (kind == PATH_SCALE) return path_scale_cases(read_file(argv[1]), cases, count);
     if (kind == SVG_VIEW) return svg_cases(read_file(argv[1]), cases, count);
     if (kind == SVG_COMPOSE) return compose_cases(read_file(argv[1]), cases, count);
+    if (kind == SVG_GRADIENT) return gradient_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;

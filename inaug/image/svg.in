@@ -26,6 +26,28 @@ fn inuit-svg-compose(current: Int, next: Int, out: Int) -> void {
   out[5] = (m.b * n.x + m.d * n.y + m.y).to_bits();
 }
 
+// Map the unit line or circle to screen coordinates once per paint.
+// The output first holds the gradient axis, then the composed transform.
+fn inuit-svg-gradient(parent: Int, geometry: Int, radial: Int, out: Int) -> void {
+  let x = f64_from_bits(load64(geometry));
+  let y = f64_from_bits(load64(geometry + 8));
+  let dx = f64_from_bits(load64(geometry + 16));
+  if radial == 0 {
+    dx = dx - x;
+    let dy: Float = f64_from_bits(load64(geometry + 24)) - y;
+    out[1] = dy.to_bits();
+    out[2] = dy.to_bits() ^ (1 << 63);
+  } else {
+    out[1] = 0;
+    out[2] = 0;
+  }
+  out[0] = dx.to_bits();
+  out[3] = dx.to_bits();
+  out[4] = x.to_bits();
+  out[5] = y.to_bits();
+  inuit-svg-compose(parent, out, out);
+}
+
 // Align the unused space for meet and the cropped space for slice.
 // Stretch keeps the two independent scales and ignores alignment.
 fn inuit-svg-view(input: Int, mode: Int, out: Int) -> void {
