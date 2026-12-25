@@ -7,6 +7,24 @@ pub enum SvgFit {
     Stretch,
 }
 
+pub fn svg_visible(value: &str, parent: bool) -> bool {
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-svg-visible"]
+            fn visible(text: *const u8, size: usize, parent: usize, words: *const u8) -> usize;
+        }
+        let words = b"hiddencollapsevisibleinitial";
+        // SAFETY: the call borrows the input bytes and the four complete keywords.
+        return unsafe { visible(value.as_ptr(), value.len(), parent as usize, words.as_ptr()) != 0 };
+    }
+    if value.eq_ignore_ascii_case("hidden") || value.eq_ignore_ascii_case("collapse") {
+        false
+    } else {
+        parent || value.eq_ignore_ascii_case("visible") || value.eq_ignore_ascii_case("initial")
+    }
+}
+
 /// Resolve stop, gradient, defs and root colors in declaration order.
 pub fn svg_color(values: [&str; 4]) -> &str {
     #[cfg(all(inauguration_svg, target_pointer_width = "64"))]

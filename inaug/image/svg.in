@@ -14,6 +14,17 @@ fn svg-keyword(text: Int, word: Int, size: Int) -> Bool {
   return true;
 }
 
+// Hidden containers still pass their style to descendants. Unknown values,
+// inherit and unset leave the parent's visibility intact.
+fn inuit-svg-visible(text: Int, size: Int, parent: Int, words: Int) -> Int {
+  if size == 6 && svg-keyword(text, words, 6) { return 0; }
+  if size == 8 && svg-keyword(text, words + 6, 8) { return 0; }
+  if size == 7 {
+    if svg-keyword(text, words + 14, 7) || svg-keyword(text, words + 21, 7) { return 1; }
+  }
+  return parent;
+}
+
 // Resolve currentColor at the declaration, never at the referring shape.
 // Each pointer/length pair is a trimmed color, from stop back to svg.
 fn inuit-svg-color(declarations: Int, words: Int) -> Int {

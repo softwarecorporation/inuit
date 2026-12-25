@@ -258,5 +258,20 @@ fn picture_and_glyph_viewports_match_across_targets() {
         edges.extend(last.to_le_bytes());
         edges.extend(expected.to_le_bytes());
     }
-    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples, rows, colors, columns, edges].into_iter());
+    let mut visibility = b"INUITCG1".to_vec();
+    visibility.extend(50u32.to_le_bytes());
+    let values = ["", "hidden", "HIDDEN", "collapse", "visible", "Initial", "inherit", "unset", "invalid", "visible!"];
+    visibility.extend((values.len() as u32 * 2).to_le_bytes());
+    for parent in [false, true] {
+        for value in values {
+            choose(Way::Rust);
+            let expected = inuit_inaug::svg_visible(value, parent);
+            choose(Way::Built);
+            assert_eq!(inuit_inaug::svg_visible(value, parent), expected, "{value} {parent}");
+            visibility.extend([parent as u8, value.len() as u8]);
+            visibility.extend(value.as_bytes());
+            visibility.push(expected as u8);
+        }
+    }
+    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples, rows, colors, columns, edges, visibility].into_iter());
 }

@@ -367,6 +367,7 @@ struct Style<'a> {
     stroke: &'a str,
     colour: &'a str,
     even_odd: bool,
+    visible: bool,
     fill_alpha: f64,
     stroke_alpha: f64,
     width: f64,
@@ -381,6 +382,7 @@ impl Default for Style<'_> {
             stroke: "none",
             colour: "black",
             even_odd: false,
+            visible: true,
             fill_alpha: 1.,
             stroke_alpha: 1.,
             width: 1.,
@@ -430,7 +432,7 @@ impl<'a> Scene<'a> {
     fn draw(
         &self,
         node: &'a Node,
-        style: Style<'a>,
+        mut style: Style<'a>,
         matrix: Matrix,
         out: &mut [u8],
         layers: usize,
@@ -447,6 +449,12 @@ impl<'a> Scene<'a> {
             return Ok(());
         }
         if property(node, "display") == Some("none") {
+            return Ok(());
+        }
+        if let Some(value) = property(node, "visibility") {
+            style.visible = inuit_inaug::svg_visible(value, style.visible);
+        }
+        if !group && !style.visible {
             return Ok(());
         }
         let alpha = property(node, "opacity")

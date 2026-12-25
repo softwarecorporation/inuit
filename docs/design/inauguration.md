@@ -2275,6 +2275,12 @@ the black default. The reader looks up the original `defs` only once per
 paint and only when a stop needs it. The [guest test](../../crates/inuit-abi/tests/inauguration-svg-guest.rs)
 compares all 2,401 combinations of seven declarations across four levels.
 
+`inuit-svg-visible` resolves `visibility` before measuring or painting a shape.
+Hidden and collapsed groups still pass their styles to children, which can
+restore visibility. `display="none"` skips the whole subtree. The guest checks
+ten declarations with both parent states. The picture and glyph regression
+also puts a hidden rectangle 70,000 units away to catch inflated ink bounds.
+
 ### Reader identity
 
 [`reader.in`](../../inaug/accessibility/reader.in) marks both sides of a duplicate key and

@@ -119,6 +119,22 @@ fn viewbox_aligns_spare_space_and_crops_the_requested_edge() {
 }
 
 #[test]
+fn hidden_groups_allow_visible_children_but_display_none_suppresses_the_subtree() {
+    let svg = br#"<svg width='4' height='1' visibility='hidden'>
+        <g fill='red'><rect width='4' height='1'/>
+          <rect x='1' width='1' height='1' style='visibility:visible'/>
+          <g display='none'><rect visibility='visible' width='4' height='1'/></g>
+        </g>
+        <rect visibility='visible' style='visibility:collapse' width='4' height='1'/>
+        <rect x='-70000' width='1' height='1'/>
+    </svg>"#;
+    assert_eq!(decode(svg).unwrap().pixels, [0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let (glyph, left, top) = inuit_image::decode_svg_glyph(svg, 1, 16, 16.).unwrap();
+    assert_eq!((left, top), (1, 0));
+    assert_eq!(glyph.pixels, [255, 0, 0, 255]);
+}
+
+#[test]
 fn unsupported_subtrees_do_not_paint_or_hide_siblings() {
     let mut skipped = Vec::new();
     let source = br#"<svg viewBox='0 0 3 1'>
