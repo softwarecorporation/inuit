@@ -1,5 +1,20 @@
 # Benchmarks of Inuit against GPUI and Rune
 
+## Inuit on 2026-12-25
+
+On the [320-row trace](#repeat-the-320-row-trace), `39ebc398` submitted edits
+in 590 µs (490–669 across five release runs), up from 322 µs on December 24.
+Peak footprint rose from 102.3 to 103.4 MiB (102.9–103.6), and peak RSS from
+31.5 to 32.7 MiB (32.2–32.9). The one-minute load average was 18.0 versus
+7.2–7.8 yesterday. These runs cannot isolate a code regression. Rune and GPUI
+were not rerun. Submission excludes completion and display time.
+
+All 1,405 frames had consecutive numbers, positive GPU times, the expected
+record counts and 780 × 1688 pixels. The edit changed 102 pixels and reverting
+restored the original PNG byte for byte. The separate [stage history](history.json)
+added 29 samples. Median software renders took 2,567 µs for the companion,
+580 µs for the panel and 46 µs for the keycap.
+
 ## Daily comparison, 2026-12-24
 
 On the [320-row trace](#repeat-the-320-row-trace), Inuit submitted a changed
