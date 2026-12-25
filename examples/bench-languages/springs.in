@@ -1,98 +1,25 @@
-// Counts here are nonnegative and smaller than 1024. Shift out the
-// fractional bits, or encode a count as the low bits of 2^52 + count.
-fn truncate_count(x: Float) -> Int {
-  let bits = x.to_bits();
-  let exponent = bits >> 52;
-  if exponent < 1023 { return 0; }
-  return ((bits & 4503599627370495) + 4503599627370496) >> (1075 - exponent);
-}
+import "../../inaug/animation/spring.in";
 
-fn double_count(n: Int) -> Float {
-  return f64_from_bits((1075 << 52) + n) - 4503599627370496.0;
-}
-
-fn decay(x: Float) -> Float {
-  let ln2: Float = 0.6931471805599453;
-  let n: Int = truncate_count(x / ln2 + 0.5);
-  let r: Float = double_count(n) * ln2 - x;
-  let sum: Float = 1.0;
-  let i: Float = 13.0;
-  while i > 0.0 {
-    sum = 1.0 + r * sum / i;
-    i = i - 1.0;
-  }
-  return f64_from_bits((1023 - n) << 52) * sum;
-}
-
-// All samples are in flight, outside the repeated-root series threshold.
-fn sample_spring(p: Int, time: Float, dst: Int) -> void {
-  let target: Float = f64_from_bits(load64(p + 16));
-  let x: Float = f64_from_bits(load64(p)) - target;
-  let v: Float = f64_from_bits(load64(p + 8));
-  let k: Float = f64_from_bits(load64(p + 24));
-  let a: Float = f64_from_bits(load64(p + 32));
-  let b: Float = f64_from_bits(load64(p + 40));
-  let t: Float = time - f64_from_bits(load64(p + 56));
-  let c: Float = 0.0;
-  let s: Float = 0.0;
-  if b == 0.0 {
-    c = decay(a * t);
-    s = t * c;
-  } else if k < a * a {
-    let slow: Float = decay(k / (a + b) * t);
-    let fast: Float = decay((a + b) * t);
-    c = (slow + fast) * 0.5;
-    s = (slow - fast) * 0.5 / b;
-  } else {
-    let half_pi: Float = 1.5707963267948966;
-    let angle: Float = b * t;
-    let quadrant: Int = truncate_count(angle / half_pi + 0.5);
-    let z: Float = angle - double_count(quadrant) * half_pi;
-    let sin: Float = 1.0;
-    let cos: Float = 1.0;
-    let n: Float = 16.0;
-    while n > 0.0 {
-      sin = 1.0 - z * z * sin / (n * (n + 1.0));
-      cos = 1.0 - z * z * cos / (n * (n - 1.0));
-      n = n - 2.0;
+// Every sample is in flight. Use Slot::sample's production arithmetic rather
+// than the frame cache: adjacent springs have different damping coefficients.
+fn in_springs(segments: Int, times: Int, count: Int, dst: Int, sample: Int) -> void {
+  for i in 0..count {
+    let clock = spring-number(times[i]);
+    for j in 0..1000 {
+      // Eight words per Segment in springs.rs. Only the clock needs conversion.
+      let base = j * 8;
+      let start = segments[base];
+      let velocity = segments[base + 1];
+      let target = segments[base + 2];
+      let stiffness = segments[base + 3];
+      let damping = segments[base + 4];
+      let gap = segments[base + 5];
+      let elapsed = clock - spring-number(segments[base + 7]);
+      inuit-spring-value(start, velocity, target, stiffness, damping, gap, elapsed.to_bits(), sample);
+      let pair = (i * 1000 + j) * 2;
+      dst[pair] = sample[0];
+      dst[pair + 1] = sample[1];
     }
-    sin = z * sin;
-    let q: Int = quadrant % 4;
-    if q == 0 {
-      s = sin;
-      c = cos;
-    } else if q == 1 {
-      s = cos;
-      c = 0.0 - sin;
-    } else if q == 2 {
-      s = 0.0 - sin;
-      c = 0.0 - cos;
-    } else {
-      s = 0.0 - cos;
-      c = sin;
-    }
-    let e: Float = decay(a * t);
-    c = e * c;
-    s = e * s / b;
-  }
-  let d: Float = a * s;
-  let value = (target + (c + d) * x + s * v).to_bits();
-  let velocity = ((c - d) * v - k * s * x).to_bits();
-  store64(dst, value);
-  store64(dst + 8, velocity);
-  return;
-}
-
-fn in_springs(segments: Int, times: Int, count: Int, dst: Int) -> void {
-  let i: Int = 0;
-  while i < count {
-    let time: Float = f64_from_bits(load64(times + i * 8));
-    let j: Int = 0;
-    while j < 1000 {
-      sample_spring(segments + j * 64, time, dst + (i * 1000 + j) * 16);
-      j = j + 1;
-    }
-    i = i + 1;
   }
   return;
 }

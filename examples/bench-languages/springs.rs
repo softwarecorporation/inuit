@@ -21,7 +21,13 @@ type Frame = [[u64; 2]; SPRINGS];
 
 unsafe extern "C" {
     fn zig_springs(segments: *const Segment, times: *const f64, count: usize, out: *mut Frame);
-    fn in_springs(segments: *const Segment, times: *const f64, count: usize, out: *mut Frame);
+    fn in_springs(
+        segments: *const Segment,
+        times: *const f64,
+        count: usize,
+        out: *mut Frame,
+        sample: *mut [u64; 4],
+    );
 }
 
 fn inputs(store: &mut Store<'_>) -> Vec<Segment> {
@@ -73,15 +79,26 @@ fn rust(store: &Store<'_>, times: &[f64], out: &mut [Frame]) {
 fn foreign(lang: usize, segments: &[Segment], times: &[f64], out: &mut [Frame]) {
     assert_eq!(segments.len(), SPRINGS);
     assert_eq!(times.len(), out.len());
-    let sample = if lang == 1 { zig_springs } else { in_springs };
-    // Both ports read SPRINGS segments and write one full frame per time.
+    // SAFETY: both ports read SPRINGS segments and write one frame per time.
+    // inuit-spring-value uses two extra words for the sine and cosine, so
+    // it cannot write directly into a two-word position and velocity pair.
     unsafe {
-        sample(
-            segments.as_ptr(),
-            times.as_ptr(),
-            times.len(),
-            out.as_mut_ptr(),
-        )
+        if lang == 1 {
+            zig_springs(
+                segments.as_ptr(),
+                times.as_ptr(),
+                times.len(),
+                out.as_mut_ptr(),
+            );
+        } else {
+            in_springs(
+                segments.as_ptr(),
+                times.as_ptr(),
+                times.len(),
+                out.as_mut_ptr(),
+                &mut [0; 4],
+            );
+        }
     }
 }
 

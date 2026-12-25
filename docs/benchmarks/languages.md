@@ -1,19 +1,19 @@
 # Benchmarks of languages on Inuit’s work
 
-**Short run, provisional timings: 3 rounds at 1% of the full workload.** Machine load: ` 2:23  up 16 days,  2:51, 1 user, load averages: 15.77 18.79 21.42`.
+**Short run, provisional timings: 3 rounds at 1% of the full workload.** Machine load: ` 2:35  up 16 days,  3:03, 1 user, load averages: 20.01 20.80 21.44`.
 Every comparison with Rust gave **zero differences**. Each cell gives the
 shortest elapsed time and that time divided by Rust’s
 shortest time. A ratio below 1 means less time. A dash means no measurement.
 
 | Work | Rust | Zig | Inauguration |
 | --- | ---: | ---: | ---: |
-| Companion data × 100 | 0.10 ms (1.00×) | 0.04 ms (0.38×) | 0.11 ms (1.11×) |
-| Field edit × 1000 | 0.04 ms (1.00×) | 0.01 ms (0.33×) | 0.07 ms (1.59×) |
-| 1,000 springs × 1000 moments | 33.78 ms (1.00×) | 27.55 ms (0.82×) | 361.92 ms (10.71×) |
-| 100000 points | 3.55 ms (1.00×) | 1.77 ms (0.50×) | 26.73 ms (7.53×) |
-| Six rectangles × 1 | 0.87 ms (1.00×) | 0.32 ms (0.37×) | 4.64 ms (5.31×) |
-| Whole companion × 1 | 0.90 ms (1.00×) | 0.49 ms (0.55×) | 5.38 ms (6.00×) |
-| 37-node layout × 1 | 0.10 ms (1.00×) | — No layout port | 0.03 ms (0.30×) |
+| Companion data × 100 | 0.13 ms (1.00×) | 0.05 ms (0.37×) | 0.15 ms (1.11×) |
+| Field edit × 1000 | 0.06 ms (1.00×) | 0.01 ms (0.27×) | 0.09 ms (1.62×) |
+| 1,000 springs × 1000 moments | 48.03 ms (1.00×) | 43.73 ms (0.91×) | 501.18 ms (10.44×) |
+| 100000 points | 3.71 ms (1.00×) | 2.42 ms (0.65×) | 33.98 ms (9.15×) |
+| Six rectangles × 1 | 0.95 ms (1.00×) | 0.34 ms (0.36×) | 5.79 ms (6.13×) |
+| Whole companion × 1 | 1.26 ms (1.00×) | 0.55 ms (0.43×) | 6.65 ms (5.28×) |
+| 37-node layout × 1 | 0.04 ms (1.00×) | — No layout port | 0.03 ms (0.82×) |
 
 ## What ran and what matched
 
