@@ -7,6 +7,28 @@ pub enum SvgFit {
     Stretch,
 }
 
+/// Compose a local SVG transform with its parent, in column order.
+pub fn svg_compose(parent: [f64; 6], local: [f64; 6]) -> [f64; 6] {
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-svg-compose"]
+            fn compose(parent: *const f64, local: *const f64, out: *mut f64);
+        }
+        let mut out = [0.; 6];
+        // SAFETY: the two inputs and the separate output each hold six aligned words.
+        unsafe { compose(parent.as_ptr(), local.as_ptr(), out.as_mut_ptr()) };
+        return out;
+    }
+    let [a, b, c, d, e, f] = parent;
+    let [i, j, k, l, x, y] = local;
+    [
+        a * i + c * j, b * i + d * j,
+        a * k + c * l, b * k + d * l,
+        a * x + c * y + e, b * x + d * y + f,
+    ]
+}
+
 /// Return the two scales and translations from a viewBox to a viewport.
 /// Alignment is a fraction of the spare (or cropped) space on each axis.
 pub fn svg_view(

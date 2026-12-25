@@ -58,7 +58,8 @@ including text, scripts, filters, and external images.
   fit is `xMidYMid meet`. Use `preserveAspectRatio="none"` to stretch.
 - Nest groups with `g`. Use `rect`, `circle`, `ellipse`, `line`, `polyline`,
   `polygon`, or `path` with absolute or relative M, L, H, V, C, S, Q, T, A,
-  and Z commands. Transforms include `translate`, `scale`, `rotate`, and `matrix`.
+  and Z commands. Transforms include `translate`, `scale`, `rotate`, `skewX`,
+  `skewY`, and `matrix`. Angles are in degrees.
 - Set fills and strokes with presentation attributes or inline `style`.
   Use `fill-rule="evenodd"` for holes. Strokes accept width, cap, join, and
   miter limit. Group opacity applies after the group paints its children.

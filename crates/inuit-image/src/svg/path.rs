@@ -91,13 +91,14 @@ impl Input<'_> {
     }
 }
 
-pub(super) fn numbers(s: &str) -> Result<Vec<f64>, ImageError> {
+pub(super) fn numbers<'a>(s: &str, values: &'a mut [f64]) -> Result<&'a [f64], ImageError> {
     let mut input = Input(s.trim_start());
-    let mut values = Vec::new();
+    let mut count = 0;
     while !input.0.is_empty() {
-        push(&mut values, input.number()?)?;
+        *values.get_mut(count).ok_or(INVALID)? = input.number()?;
+        count += 1;
     }
-    Ok(values)
+    Ok(&values[..count])
 }
 
 fn finite(p: Point) -> Result<Point, ImageError> {
@@ -416,7 +417,7 @@ mod tests {
     #[test]
     fn compact_coordinates_and_numbers() {
         assert_eq!(
-            numbers(" -1e-2+.5.4, 2E+1 ").unwrap(),
+            numbers(" -1e-2+.5.4, 2E+1 ", &mut [0.; 4]).unwrap(),
             [-0.01, 0.5, 0.4, 20.0]
         );
         let contours = path("m2 3 4 5h-2V6Zl1 2", 1.0).unwrap();

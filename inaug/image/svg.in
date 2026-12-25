@@ -3,6 +3,29 @@ struct Viewport { Float width; Float height }
 
 fn coordinate(bits: Int) -> Float { return f64_from_bits(bits); }
 
+struct Affine { Float a; Float b; Float c; Float d; Float x; Float y }
+
+// Postmultiply the current transform. Only the new origin is a point;
+// the other two columns are directions and receive no translation.
+fn inuit-svg-compose(current: Int, next: Int, out: Int) -> void {
+  let m = Affine {
+    a: f64_from_bits(load64(current)), b: f64_from_bits(load64(current + 8)),
+    c: f64_from_bits(load64(current + 16)), d: f64_from_bits(load64(current + 24)),
+    x: f64_from_bits(load64(current + 32)), y: f64_from_bits(load64(current + 40))
+  };
+  let n = Affine {
+    a: f64_from_bits(load64(next)), b: f64_from_bits(load64(next + 8)),
+    c: f64_from_bits(load64(next + 16)), d: f64_from_bits(load64(next + 24)),
+    x: f64_from_bits(load64(next + 32)), y: f64_from_bits(load64(next + 40))
+  };
+  out[0] = (m.a * n.a + m.c * n.b).to_bits();
+  out[1] = (m.b * n.a + m.d * n.b).to_bits();
+  out[2] = (m.a * n.c + m.c * n.d).to_bits();
+  out[3] = (m.b * n.c + m.d * n.d).to_bits();
+  out[4] = (m.a * n.x + m.c * n.y + m.x).to_bits();
+  out[5] = (m.b * n.x + m.d * n.y + m.y).to_bits();
+}
+
 // Align the unused space for meet and the cropped space for slice.
 // Stretch keeps the two independent scales and ignores alignment.
 fn inuit-svg-view(input: Int, mode: Int, out: Int) -> void {

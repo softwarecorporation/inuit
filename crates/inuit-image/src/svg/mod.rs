@@ -30,17 +30,7 @@ impl Matrix {
         [a * x + c * y + e, b * x + d * y + f]
     }
     fn times(self, other: Self) -> Self {
-        let [a, b, c, d, _, _] = self.0;
-        let [i, j, k, l, x, y] = other.0;
-        let [e, f] = self.map([x, y]);
-        Self([
-            a * i + c * j,
-            b * i + d * j,
-            a * k + c * l,
-            b * k + d * l,
-            e,
-            f,
-        ])
+        Self(inuit_inaug::svg_compose(self.0, other.0))
     }
     fn inverse(self) -> Option<Self> {
         let [a, b, c, d, e, f] = self.0;
@@ -61,20 +51,23 @@ impl Matrix {
         while !s.trim().is_empty() {
             let (name, args) = s.split_once('(').ok_or(INVALID)?;
             let (args, rest) = args.split_once(')').ok_or(INVALID)?;
-            let args = path::numbers(args)?;
-            let m = match (name.trim(), args.as_slice()) {
+            let mut values = [0.; 6];
+            let args = path::numbers(args, &mut values)?;
+            let m = match (name.trim(), args) {
                 ("matrix", [a, b, c, d, e, f]) => Self([*a, *b, *c, *d, *e, *f]),
                 ("translate", [x]) => Self::offset(*x, 0.),
                 ("translate", [x, y]) => Self::offset(*x, *y),
                 ("scale", [x]) => Self::scale(*x, *x),
                 ("scale", [x, y]) => Self::scale(*x, *y),
+                ("skewX", [angle]) => Self([1., 0., libm::tan(angle.to_radians()), 1., 0., 0.]),
+                ("skewY", [angle]) => Self([1., libm::tan(angle.to_radians()), 0., 1., 0., 0.]),
                 ("rotate", [angle] | [angle, _, _]) => {
                     let x = args.get(1).copied().unwrap_or(0.);
                     let y = args.get(2).copied().unwrap_or(0.);
                     let (sin, cos) = libm::sincos(angle.to_radians());
-                    Self::offset(x, y)
-                        .times(Self([cos, sin, -sin, cos, 0., 0.]))
-                        .times(Self::offset(-x, -y))
+                    // The translation keeps the pivot fixed after rotation.
+                    let [tx, ty] = Self([cos, sin, -sin, cos, x, y]).map([-x, -y]);
+                    Self([cos, sin, -sin, cos, tx, ty])
                 }
                 _ => return Err(INVALID),
             };
@@ -106,10 +99,9 @@ fn view_box(root: &Node) -> Result<Option<[f64; 4]>, ImageError> {
     if root.name != "svg" {
         return Err(ImageError::Damaged("expected an SVG root"));
     }
-    let view = root.attr("viewBox").map(path::numbers).transpose()?;
-    match view.as_deref() {
-        Some(&[x, y, w, h]) if w > 0. && h > 0. => Ok(Some([x, y, w, h])),
-        None => Ok(None),
+    let Some(view) = root.attr("viewBox") else { return Ok(None) };
+    match path::numbers(view, &mut [0.; 4])? {
+        &[x, y, w, h] if w > 0. && h > 0. => Ok(Some([x, y, w, h])),
         _ => Err(INVALID),
     }
 }

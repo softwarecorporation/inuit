@@ -150,6 +150,25 @@ fn hex_paints_preserve_channel_order_and_reject_invalid_digits() {
 }
 
 #[test]
+fn skew_uses_degrees_in_transform_list_order() {
+    let render = |transform| {
+        let svg = format!("<svg viewBox='0 0 12 10'><g transform='translate(3 4) {transform} scale(2 1)'><rect width='2' height='3'/></g></svg>");
+        decode(svg.as_bytes()).map(|image| image.pixels)
+    };
+    for (skew, matrix) in [
+        ("skewX(45)", "matrix(1 0 1 1 0 0)"),
+        ("skewY(-45)", "matrix(1 -1 0 1 0 0)"),
+    ] {
+        let pixels = render(skew).unwrap();
+        assert_ne!(pixels, render("").unwrap());
+        assert_eq!(pixels, render(matrix).unwrap());
+    }
+    for bad in ["skewX()", "skewY(1 2)", "matrix(1 0 0 1 0 0 1)"] {
+        assert!(matches!(render(bad), Err(ImageError::Damaged(_))));
+    }
+}
+
+#[test]
 fn rotated_square_cap_and_gradient_coordinates() {
     let source = br#"<svg width='5' height='5'><line x1='2' y1='2.5' x2='3' y2='2.5'
         transform='rotate(90 2.5 2.5)' style='stroke:blue;stroke-linecap:square;stroke-width:2'/></svg>"#;

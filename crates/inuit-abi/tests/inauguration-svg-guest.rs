@@ -1,7 +1,7 @@
 #[path = "common/guest.rs"]
 mod guest;
 
-use inuit_inaug::{SvgFit, Way, choose, svg_view};
+use inuit_inaug::{SvgFit, Way, choose, svg_compose, svg_view};
 
 #[test]
 fn picture_and_glyph_viewports_match_across_targets() {
@@ -36,5 +36,26 @@ fn picture_and_glyph_viewports_match_across_targets() {
         }
     }
     file[12..16].copy_from_slice(&count.to_le_bytes());
-    guest::compare("svg", core::iter::once(file));
+    let transforms = [
+        [1., 0., 0., 1., -4.75, 9.125],
+        [-0.25, 0., 0., 2.5, 0., 0.],
+        [1., 0., 0.5773502691896257, 1., 0., 0.],
+        [1., -1.7320508075688772, 0., 1., 0., 0.],
+        [0.6, 0.8, -0.8, 0.6, 3.1, -7.2],
+    ];
+    let mut pairs = b"INUITCG1".to_vec();
+    pairs.extend(40u32.to_le_bytes());
+    pairs.extend((transforms.len() as u32).pow(2).to_le_bytes());
+    for parent in transforms {
+        for local in transforms {
+            choose(Way::Rust);
+            let expected = svg_compose(parent, local);
+            choose(Way::Built);
+            assert_eq!(svg_compose(parent, local), expected);
+            for word in parent.into_iter().chain(local).chain(expected) {
+                pairs.extend(word.to_le_bytes());
+            }
+        }
+    }
+    guest::compare("svg", [file, pairs].into_iter());
 }

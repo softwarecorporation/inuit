@@ -2068,8 +2068,11 @@ changing the image box.
 viewport with double precision. The [binding](../../crates/inuit-inaug/src/svg.rs)
 borrows eight numbers for the box, target and alignment. It returns two scales
 and two offsets without allocating. The XML reader parses the alignment names.
-The [guest comparison](../../crates/inuit-abi/tests/inauguration-svg-guest.rs)
-checks the same transforms against Rust for meet, slice and stretch.
+It reads up to six transform arguments into a fixed array and uses `libm` for
+rotation and skew angles. Inauguration composes the parent and local affine
+matrices in list order for shapes, groups, gradients and glyphs. Only the
+origin receives the parent's translation. The [guest comparison](../../crates/inuit-abi/tests/inauguration-svg-guest.rs)
+checks meet, slice, stretch and all ordered pairs of five transforms against Rust.
 SVG fills, strokes and gradient stops use the same [hex colour reader](../../inaug/scene/color.in)
 as View IR. The [image tests](../../crates/inuit-image/tests/svg.rs) check all four
 hex lengths, mixed case, channel order and malformed digits.
