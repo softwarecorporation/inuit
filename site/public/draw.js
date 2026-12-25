@@ -152,7 +152,7 @@ const metric = $('#metric');
 metric.onchange = () => {
   const [unit, ...values] = timings[metric.selectedIndex];
   $('figure').innerHTML = ['Inuit', 'Rune', 'GPUI'].map((name, i) => `
-    <div>${name}<svg aria-hidden="true"><line pathLength="1" y1="8" y2="8" x2="${100 * values[i] / Math.max(...values)}%"/></svg>
+    <div>${name}<svg aria-hidden="true"><line pathLength="1" y1="4" y2="4" x2="${100 * values[i] / Math.max(...values)}%"/></svg>
     <span>${values[i].toLocaleString('en-US')} ${unit}</span></div>`).join('');
 };
 metric.onchange();

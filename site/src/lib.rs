@@ -138,7 +138,10 @@ fn particles(scene: &mut Scene, blend: f32, time: f32, dt: f32, still: bool, nig
             }
         }
         let energy = (near + dot.grip + dot.offset[0].abs() / 200.).min(1.);
-        let d = 4.45 + blend * (v * 4. - 2.2) + energy * 3.;
+        // A halftone crest runs across the lettering before it opens into the tide.
+        let depth = (dot.home[1] - 345. - 80. * (u * 8.).sin()) / 180.;
+        let letter = 4.6 - 2.3 * (1. - depth.abs()).max(0.).powi(2);
+        let d = letter + blend * (2.25 + v * 4. - letter) + energy * 3.;
         let color = match (night, energy > 0.23) {
             (true, true) => 0xffc083ff,
             (true, false) => {

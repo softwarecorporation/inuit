@@ -9,18 +9,23 @@
 <script defer src="draw.js"></script>
 <nav aria-label="Main">
   <a href="#intro" class="brand"><svg width="31" height="26" viewBox="0 0 39 32" aria-hidden="true"><path fill="currentColor" d="M0 29 15 3l3 5L6 29zm10 0L25 3l3 5-12 21zm10 0 10-17 9 17h-6l-3-6-4 6z"/></svg>Inuit</a>
-  <a href="#wave">Play</a><a href="#speed">Benchmarks</a><button id="code">Inside Inuit</button>
+  <a href="#wave">Demos</a><a href="#speed">Benchmarks</a><button id="code">About</button>
   <a href="https://github.com/softwarecorporation/inuit">GitHub ↗</a>
 </nav>
 <main>
-  <section id="intro"><div class="shot">
-    <h1>Inuit</h1>
-    <div class="caption"><p>A native UI renderer, running in your browser.</p>
-    <span class="mouse">Hover to scatter. Drag to stretch.</span><span class="touch">Drag across the letters to stretch them.</span></div>
-  </div></section>
+  <div class="artwork">
+    <canvas width="1440" height="720" tabindex="0" aria-label="Interactive dots. Use arrow keys to move the pointer, hold Space to pull."></canvas>
+    <span id="status" role="status">Loading Inuit…</span>
+    <div class="caption">
+      <h1>Inuit</h1>
+      <p>A native UI renderer running in your browser.</p>
+      <span class="mouse">Hover to scatter. Drag to stretch.</span><span class="touch">Drag across the letters to stretch them.</span>
+    </div>
+  </div>
+  <section id="intro" aria-label="Inuit"></section>
   <section id="wave"><div class="shot">
     <h2>Part the tide.</h2>
-    <p>Pull the dots apart. Let go to feel the spring.</p>
+    <p>Drag through the current and let go.</p>
   </div></section>
   <section id="beat"><div class="shot">
     <h2>Draw a melody.</h2>
@@ -56,8 +61,6 @@
     <div><a id="source" href="https://github.com/softwarecorporation/inuit/blob/4c878bd1/docs/design/coverage.md#B1">Sources ↗</a> · <a href="https://github.com/softwarecorporation/inuit/blob/main/docs/research/windows-graphics.md#what-direct3d-12-would-buy">Why no Direct3D? ↗</a></div>
   </div></section>
 </main>
-<canvas width="1440" height="720" tabindex="0" aria-label="Interactive dots. Use arrow keys to move the pointer, hold Space to pull."></canvas>
-<span id="status" role="status">Loading Inuit…</span>
 <footer>
   <button id="pause" hidden>Pause</button>
   <a id="next" href="#wave">Scroll ↓</a>
