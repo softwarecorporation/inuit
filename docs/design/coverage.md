@@ -137,6 +137,8 @@ Columns cover the [comparison subjects](comparison.md?plain=1#L8), separate fork
 
 ## Drawing
 
+**Box borders ([D2](#D2)).** [Pixel tests](../../crates/inuit/tests/borders.rs) check that `border-dashed` leaves the fill visible in gaps and keeps its phase when clipped. [Guest tests](../../crates/inuit-abi/tests/selection_qemu.rs) compare square, rounded and rotated borders with the host. This covers box borders, not dashed vector paths.
+
 **Paths and strokes ([D3](#D3)).** [Templates](../../crates/inuit/tests/image_href.rs) select nonzero or even-odd fills and centered strokes with round caps and joins at 1×, 1.5× and 2×. [Scene export and replay](../../crates/inuit-abi/tests/scene.rs) preserve the mask. The [guest test](../../crates/inuit-abi/tests/inauguration-path-guest.rs) compares mask bytes, limits and rendered output with the Rust reference.
 
 **Gradients and shadows ([D4](#D4), [D5](#D5)).** The [parity scene](../../crates/inuit-gpu/tests/parity.rs#L316-L360) stacks eight translucent draws at 1× and 2×. It compares linear and radial fills, hard and blurred shadows, solid fills, rounded borders, images and masks. The [software test](../../crates/inuit-soft/tests/edges.rs#L161-L169) checks a fractional rounded box with translucent radial stops. At pixel (32, 28), alpha falls just below 16.5 and must round to 16 before blending.

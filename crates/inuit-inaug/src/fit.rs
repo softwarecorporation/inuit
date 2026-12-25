@@ -31,6 +31,7 @@ pub type Placing = unsafe extern "C" fn(
 
 /// The functions of `inaug/layout/fit.in`, each with the C calling convention.
 pub struct Fit {
+    dash: unsafe extern "C" fn(*mut usize, usize, usize, *mut u8, usize) -> usize,
     /// 1 when the four widths of a border are the same, and 0.
     pub even: Four,
     /// How many rings a border of four widths draws.
@@ -43,6 +44,8 @@ pub struct Fit {
 // library declares.
 #[cfg(inauguration_fit)]
 unsafe extern "C" {
+    #[link_name = "inuit-scene-dash"]
+    pub(crate) fn dash(spec: *mut usize, cols: usize, rows: usize, pixels: *mut u8, room: usize) -> usize;
     #[link_name = "inuit-scene-even"]
     pub(crate) fn even(top: usize, right: usize, bottom: usize, left: usize) -> usize;
     #[link_name = "inuit-scene-ring-count"]
@@ -63,6 +66,7 @@ unsafe extern "C" {
 /// The functions of `inaug/layout/fit.in`.
 #[cfg(inauguration_fit)]
 static FIT: Fit = Fit {
+    dash,
     even,
     ring_count,
     place,
@@ -80,6 +84,15 @@ pub fn fit() -> Option<&'static Fit> {
 }
 
 impl Fit {
+    /// Fill a clipped strip from its local origin, box size, widths and radii.
+    pub fn dash_of(&self, spec: [f32; 12], cols: usize, pixels: &mut [u8]) -> bool {
+        if cols == 0 || pixels.is_empty() || pixels.len() % cols != 0 { return false; }
+        let mut words = [0usize; 24];
+        words[..12].copy_from_slice(&spec.map(|v| v.to_bits() as usize));
+        // SAFETY: twelve inputs and twelve work words, plus exactly rows × cols writable bytes.
+        unsafe { (self.dash)(words.as_mut_ptr(), cols, pixels.len() / cols, pixels.as_mut_ptr(), pixels.len()) == 1 }
+    }
+
     /// True when the four widths of a border are the same, as `even` does in
     /// the Rust.
     pub fn even_of(&self, sides: [f32; 4]) -> bool {

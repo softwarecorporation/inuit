@@ -1,5 +1,301 @@
 import "./layout.in";
 
+// The pinned Apple backend needs a typed word before float conversion.
+fn dash-number(word: Int) -> f32 { return f32_from_bits(word); }
+
+// Fit once per side, in border widths. Square edges finish with a full
+// dash. Short edges squeeze their gap or become solid (period zero).
+fn dash-period(length: f32, rounded: Int) -> f32 {
+  if rounded == 0 {
+    length = length - 2.0;
+    if length <= 2.0 { return 0.0; }
+  } else if length < 3.0 { return 0.0; }
+  // A negative period selects mean coverage beyond f32 phase precision.
+  if length >= 8388608.0 { return 0.0 - 1.0; }
+  let count: f32 = (length / 3.0).to_i32();
+  return length / count.max(1.0);
+}
+
+// Reduce atan to [0,1] by reflection about the quadrant diagonal.
+fn dash-angle(tangent: f32, normal: f32) -> f32 {
+  let z: f32 = 0.0;
+  if tangent > normal { z = normal / tangent; } else { z = tangent / normal; }
+  let q = z * z;
+  return z * (0.999866 - q * (0.3302995 - q * (0.180141 - q * (0.085133 - q * 0.0208351))));
+}
+
+fn dash-alpha(position: f32, period: f32, width: f32) -> Int {
+  if period == 0.0 { return 255; }
+  if period < 0.0 { return 170; }
+  let shifted = position + period * 0.5 - 1.0;
+  let quotient = shifted / period;
+  let cycle: f32 = quotient.to_i32();
+  if cycle > quotient { cycle = cycle - 1.0; }
+  let centre = shifted - cycle * period - period * 0.5;
+  if centre < 0.0 { centre = 0.0 - centre; }
+  let coverage = 0.5 - (centre - 1.0) * width;
+  if coverage >= 1.0 { return 255; }
+  if coverage <= 0.0 { return 0; }
+  return (coverage * 255.0 + 0.5).to_i32();
+}
+
+// Rotate the nearest corner into the top right. Its incoming edge runs
+// along x; the outgoing edge runs down y. One pixel has just one owner.
+fn dash-pixel(box: Int, x: f32, y: f32, w: f32, h: f32, rounded: Int) -> Int {
+  let side = 0;
+  let along = x;
+  let depth = y;
+  let span = w;
+  if x < w * 0.5 {
+    if y < h * 0.5 {
+      side = 3;
+      along = h - y;
+      depth = x;
+      span = h;
+    } else {
+      side = 2;
+      along = w - x;
+      depth = h - y;
+    }
+  } else if y >= h * 0.5 {
+    side = 1;
+    along = y;
+    depth = w - x;
+    span = h;
+  }
+  let next = (side + 1) & 3;
+  let width = dash-number(box[4 + side]);
+  let other = dash-number(box[4 + next]);
+  let radius = dash-number(box[8 + next]);
+  let tangent = along - (span - radius);
+  let normal = radius - depth;
+  let alpha = 0;
+  if radius > 0.0 && tangent > 0.0 && normal > 0.0 {
+    let stroke = width;
+    if tangent > normal { stroke = other; }
+    if stroke <= 0.0 { return 0; }
+    let square = tangent * tangent + normal * normal;
+    let inner = radius - stroke - 0.5;
+    if (inner > 0.0 && square <= inner * inner) || square >= (radius + 0.5) * (radius + 0.5) { return 0; }
+    let unit = width;
+    if other > width { unit = other; }
+    let angle = dash-angle(tangent, normal);
+    if tangent > normal { angle = 1.5707964 - angle; }
+    let phase = dash-number(box[16 + side]) + radius * angle / unit;
+    alpha = dash-alpha(phase, dash-number(box[20 + side]), unit);
+    if alpha == 0 { return 0; }
+    depth = radius - dash-root(square);
+    width = stroke;
+  } else {
+    if width <= 0.0 || (other > 0.0 && span - along - other < depth - width) {
+      let incoming = depth;
+      depth = span - along;
+      along = incoming;
+      side = next;
+      width = other;
+    }
+    if width <= 0.0 || depth >= width + 0.5 { return 0; }
+    let position: f32 = 0.0;
+    if rounded != 0 {
+      let run = along - dash-number(box[8 + side]);
+      if run < 0.0 { run = 0.0; }
+      position = dash-number(box[12 + side]) + run / width;
+    } else { position = along / width; }
+    alpha = dash-alpha(position, dash-number(box[20 + side]), width);
+  }
+  return dash-cover(alpha, depth, width);
+}
+
+fn dash-cover(alpha: Int, depth: f32, width: f32) -> Int {
+  let coverage = 0.5 + depth;
+  let inside = 0.5 + width - depth;
+  if inside < coverage { coverage = inside; }
+  if width < coverage { coverage = width; }
+  if coverage >= 1.0 { return alpha; }
+  if coverage <= 0.0 { return 0; }
+  let ink: f32 = alpha;
+  return (ink * coverage + 0.5).to_i32();
+}
+
+// As in scene/math.in (a separate library), widen before Newton iteration.
+fn dash-root(square: f32) -> f32 {
+  if square <= 0.0 { return 0.0; }
+  let wide: Float = square;
+  let root = f64_from_bits((wide.to_bits() >> 1) + (1023 << 51));
+  let step = 0;
+  while step < 5 {
+    root = (root + wide / root) * 0.5;
+    step = step + 1;
+  }
+  // Force the f32 rounding before subtracting from the radius.
+  let rounded: f32 = root;
+  return f32_from_bits(rounded.to_bits());
+}
+
+fn dash-grid(value: f32) -> Bool {
+  let twice: f32 = value * 2.0;
+  let whole: f32 = twice.to_i32();
+  return twice == whole;
+}
+
+extern c fn memset(dest: Int, byte: Int, count: Int) -> Int;
+
+// The first twelve words are local origin, size, widths and radii. The
+// remaining twelve hold straight starts, arc starts and fitted periods.
+// Write one disjoint clipped strip. The caller owns all storage.
+fn inuit-scene-dash(box: Int, cols: Int, rows: Int, pixels: Int, room: Int) -> Int {
+  if cols <= 0 || rows <= 0 || rows > room / cols { return 0; }
+  memset(pixels, 0, rows * cols);
+  let x = dash-number(box[0]);
+  let y = dash-number(box[1]);
+  let w = dash-number(box[2]);
+  let h = dash-number(box[3]);
+  let total: f32 = 0.0;
+  let rounded = 0;
+  let side = 0;
+  while side < 4 {
+    let next = (side + 1) & 3;
+    let span = dash-number(box[2 + (side & 1)]);
+    let start = dash-number(box[8 + side]);
+    let end = dash-number(box[8 + next]);
+    let width = dash-number(box[4 + side]);
+    let unit = width.max(dash-number(box[4 + next]));
+    if end > 0.0 { rounded = 1; }
+    box[12 + side] = total.to_bits();
+    if width > 0.0 { total = total + (span - start - end) / width; }
+    box[16 + side] = total.to_bits();
+    if unit > 0.0 { total = total + end * 1.5707964 / unit; }
+    side = side + 1;
+  }
+  side = 0;
+  while side < 4 {
+    let length = total;
+    let width = dash-number(box[4 + side]);
+    if rounded == 0 && width > 0.0 { length = dash-number(box[2 + (side & 1)]) / width; }
+    box[20 + side] = dash-period(length, rounded).to_bits();
+    side = side + 1;
+  }
+  // Intersect each scanline with the outer and inner circles. With equal
+  // radii both corners share the same bounds; use the widest stroke for
+  // the inner circle. Otherwise keep the full corner squares.
+  let radius = dash-number(box[8]);
+  let arcs = radius > 0.0 && box[8] == box[9] && box[8] == box[10] && box[8] == box[11] && w <= 16384.0 && h <= 16384.0;
+  let stroke = dash-number(box[4]).max(dash-number(box[5])).max(dash-number(box[6])).max(dash-number(box[7]));
+  // Allow more than the accumulated f32 rounding error at this size.
+  let outer = radius + 0.52;
+  let inner = radius - stroke - 0.52;
+  // A complete, grid-aligned cap has identical distances on both sides.
+  // Half-pixel coordinates make the rotated subtractions exact in f32.
+  let across: f32 = cols;
+  let even = stroke > 0.0 && box[4] == box[5] && box[4] == box[6] && box[4] == box[7];
+  let grid = dash-grid(radius) && dash-grid(h) && dash-grid(y);
+  let paired = arcs && x == 0.0 && w == across && even && grid && radius * 2.0 <= w && radius * 2.0 <= h;
+  let left = dash-number(box[8]).max(dash-number(box[11])).max(dash-number(box[7]) + 0.5);
+  let right = dash-number(box[9]).max(dash-number(box[10])).max(dash-number(box[5]) + 0.5);
+  let row = 0;
+  while row < rows {
+    let j: f32 = row;
+    let py = y + j + 0.5;
+    let line = pixels + row * cols;
+    let start = 0;
+    let end = cols;
+    let first = cols;
+    let last = cols;
+    if arcs {
+      let dy = radius - py;
+      if py > h * 0.5 { dy = radius - (h - py); }
+      if dy > 0.0 {
+        let outside = radius - dash-root(outer * outer - dy * dy);
+        let lo: f32 = outside - x + 0.48;
+        let hi: f32 = w - outside - x + 0.52;
+        start = lo.to_i32();
+        end = hi.to_i32();
+        if start < 0 { start = 0; }
+        if end > cols { end = cols; }
+        if end < 0 { end = 0; }
+        if start > end { start = end; }
+      }
+      if dy > 0.0 && dy < inner {
+        let inside = radius - dash-root(inner * inner - dy * dy);
+        let a: f32 = inside - x + 0.52;
+        let b: f32 = w - inside - x + 0.48;
+        first = a.to_i32();
+        last = b.to_i32();
+      }
+      if paired && dy > 0.0 {
+        let leftArc = dash-number(box[19]);
+        let rightArc = dash-number(box[16]);
+        if py >= h * 0.5 {
+          leftArc = dash-number(box[18]);
+          rightArc = dash-number(box[17]);
+        }
+        let period = dash-number(box[20]);
+        let limit = radius.to_i32();
+        if limit > cols / 2 { limit = cols / 2; }
+        if limit > first { limit = first; }
+        while start < limit {
+          let offset: f32 = start;
+          let dx = radius - (offset + 0.5);
+          let depth = radius - dash-root(dx * dx + dy * dy);
+          let angle = dash-angle(dx, dy);
+          let a = angle;
+          let b = angle;
+          if dy > dx { a = 1.5707964 - angle; }
+          if dx > dy { b = 1.5707964 - angle; }
+          if py >= h * 0.5 { let tmp = a; a = b; b = tmp; }
+          let lhs = dash-alpha(leftArc + radius * a / stroke, period, stroke);
+          let rhs = dash-alpha(rightArc + radius * b / stroke, period, stroke);
+          store8(line + start, dash-cover(lhs, depth, stroke));
+          store8(line + cols - 1 - start, dash-cover(rhs, depth, stroke));
+          start = start + 1;
+        }
+        end = cols - start;
+        // Between mirrored arcs the horizontal edge owns the whole run
+        // when the stroke fits inside the corner radius.
+        if start == radius.to_i32() && stroke <= radius {
+          let inset = radius - dy;
+          if inset < stroke + 0.5 {
+            let base = dash-number(box[12]);
+            let step = 1;
+            let dst = start;
+            if py >= h * 0.5 {
+              base = dash-number(box[14]);
+              step = -1;
+              dst = end - 1;
+            }
+            while start < end {
+              let index: f32 = start;
+              let phase = base + (index + 0.5 - radius) / stroke;
+              store8(line + dst, dash-cover(dash-alpha(phase, period, stroke), inset, stroke));
+              dst = dst + step;
+              start = start + 1;
+            }
+          }
+          start = end;
+        }
+      }
+    } else if py > dash-number(box[4]) + 0.5 && h - py > dash-number(box[6]) + 0.5 {
+      let c: f32 = left - x + 1.0;
+      let d: f32 = w - right - x - 1.0;
+      first = c.to_i32();
+      last = d.to_i32();
+    }
+    if first < start { first = start; }
+    if last > end { last = end; }
+    let col = start;
+    while col < end {
+      if col == first && last > first { col = last; }
+      else {
+        let i: f32 = col;
+        store8(line + col, dash-pixel(box, x + i + 0.5, py, w, h, rounded));
+        col = col + 1;
+      }
+    }
+    row = row + 1;
+  }
+  return 1;
+}
+
 // The host and guest lend the same rectangle and draw-record words. Keep
 // unmodified fields as words so even their original NaN bits survive a copy.
 

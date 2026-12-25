@@ -26,12 +26,22 @@ fn pictures_and_rings_in_inauguration_match_rust() {
     };
 
     let mut out = [MARK; 16];
+    // Three widths before the top edge is the same phase as its start.
+    let mut strip = [0; 1];
+    assert!(inaug.dash_of([-0.875, -0.5, 10., 12., 0.125, 0., 0., 0., 0., 0., 0., 0.], 1, &mut strip));
+    assert_eq!(strip, [16]);
     let mut cases = 0;
     fit::for_each(1, |ask| {
         let expected = fit::answer(ask);
         // SAFETY: the functions are lent only the words that `out` holds.
         let given: Vec<u64> = unsafe {
             match ask {
+                fit::Ask::Dash(spec) => {
+                    let mut pixels = [0xa5; 18];
+                    assert!(inaug.dash_of(*spec, 8, &mut pixels[1..17]));
+                    assert_eq!((pixels[0], pixels[17]), (0xa5, 0xa5));
+                    pixels[1..17].iter().copied().map(u64::from).collect()
+                }
                 fit::Ask::Even(sides) => vec![(inaug.even)(sides[0] as usize, sides[1] as usize, sides[2] as usize, sides[3] as usize) as u64],
                 fit::Ask::Rings(sides) => vec![(inaug.ring_count)(sides[0] as usize, sides[1] as usize, sides[2] as usize, sides[3] as usize) as u64],
                 fit::Ask::Place(way, rect_words, width, height, clip, page, radius) => {

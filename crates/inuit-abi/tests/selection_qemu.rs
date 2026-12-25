@@ -6,6 +6,34 @@ use std::{env, fs, io::Write, path::Path, process::{Command, Stdio}};
 mod subset;
 
 #[test]
+#[ignore = "requires the freestanding release library and QEMU"]
+fn dashed_masks_match_host_pixels() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
+    let mut input = Vec::new();
+    let mut expected = Vec::new();
+    for (radius, angle, color) in [(0, 0, "#000000"), (8, 0, "#000000"), (16, 0, "#000000"), (6, 12, "#00000080")] {
+        let ir = serde_json::json!({"version":7,"root":[{"kind":"stack","axis":"column","style":{
+            "width":96,"height":32,"borderColor":color,"backgroundColor":"#ffffff","rotate":angle,
+            "cornerRadius":radius,"borderWidth":1.5,"classes":["border-dashed"]
+        }}]}).to_string();
+        let frame = host.frame(ir.as_bytes(), b"{}", 96., 32., 1.).unwrap();
+        let pixels = inuit::software(&frame);
+        if angle == 0 {
+            let edge = &pixels[16 * 4..80 * 4];
+            assert!(edge.chunks_exact(4).any(|p| p[0] == 0));
+            assert!(edge.chunks_exact(4).any(|p| p[0] == 255));
+        } else {
+            assert!(pixels.chunks_exact(4).any(|p| p[0] == 127));
+        }
+        input.extend_from_slice(ir.as_bytes());
+        input.extend_from_slice(b"\0{}\0");
+        expected.extend(pixels);
+    }
+    assert!(guest(font, &input, &[]) == expected, "dashed border pixels differ");
+}
+
+#[test]
 #[ignore = "requires the freestanding release library, QEMU and a Hebrew font"]
 fn single_line_selection_matches_the_shaped_host() {
     let font = env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());

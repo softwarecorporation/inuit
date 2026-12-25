@@ -9,6 +9,15 @@ struct Palette;
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         assert_eq!(window.viewport_size(), size(px(128.), px(96.)));
+        if std::env::var("PALETTE_CHILD").as_deref() == Ok("dashed") {
+            return div()
+                .w(px(22.))
+                .h(px(22.))
+                .bg(gpui::blue())
+                .border(px(2.))
+                .border_color(gpui::red())
+                .border_dashed();
+        }
         if std::env::var("PALETTE_CHILD").as_deref() == Ok("column") {
             window.set_rem_size(px(12.));
             return div()
@@ -77,6 +86,10 @@ fn palette() {
                 image.pixels[start..start + 3].try_into().unwrap()
             }
         };
+        let dashed = render("dashed");
+        assert_eq!(dashed(3, 0), [255, 0, 0]);
+        assert_eq!(dashed(4, 0), [0, 0, 255]);
+        assert_eq!(dashed(6, 0), [255, 0, 0]);
         let pixel = render("centered");
         // Swatch centers from GPUI 0.2.2's Hello World, including half-intensity green.
         assert_eq!(pixel(14, 62), [255, 0, 0]);

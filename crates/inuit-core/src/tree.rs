@@ -315,6 +315,7 @@ pub struct Style {
     /// The width of the border on one side alone, at the top, the right, the
     /// bottom and the left, in device pixels, as `border-b` names it.
     pub border_sides: Option<[f32; 4]>,
+    pub border_dashed: bool,
     pub border_color: Color,
     pub flex_grow: f32,
     pub flex_shrink: f32,
@@ -368,6 +369,7 @@ impl Style {
             corners: None,
             border_width: 0.0,
             border_sides: None,
+            border_dashed: false,
             border_color: 0,
             flex_grow: 0.0,
             flex_shrink: 0.0,

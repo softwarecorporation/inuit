@@ -20,6 +20,80 @@ fn rgb(pixels: &[u8], size: u32, x: u32, y: u32) -> [u8; 3] {
 }
 
 #[test]
+fn square_dashes_fit_each_edge_and_leave_the_fill_visible() {
+    let style = r##""backgroundColor":"#102238","borderColor":"#fc9640","borderWidth":2,"classes":["border-dashed"]"##;
+    let ink = [252, 150, 64];
+    let fill = [16, 34, 56];
+    let square = pixels(style, 22);
+    for i in 0..22 {
+        let expected = if i % 6 < 4 { ink } else { fill };
+        for (x, y) in [(i, 0), (21, i), (i, 21), (0, i)] {
+            assert_eq!(rgb(&square, 22, x, y), expected, "{x},{y}");
+        }
+    }
+    let tiny = pixels(style, 6);
+    assert!((0..6).all(|i| rgb(&tiny, 6, i, 0) == ink));
+    assert_eq!(rgb(&tiny, 6, 3, 3), fill);
+    let solid = pixels(&style.replace("dashed\"", "dashed\",\"border-solid\""), 22);
+    assert!((0..22).all(|i| rgb(&solid, 22, i, 0) == ink));
+    let reversed = pixels(&style.replace("border-dashed", "border-solid\",\"border-dashed"), 22);
+    assert_eq!(reversed, square);
+    let translucent = pixels(&style.replace("#fc9640", "#fc964080"), 22);
+    assert_eq!(rgb(&translucent, 22, 0, 0), [134, 92, 60]);
+    assert_eq!(rgb(&translucent, 22, 4, 0), fill);
+    let thin = pixels(&style.replace("Width\":2", "Width\":0.0000001"), 22);
+    assert!((0..22).all(|i| rgb(&thin, 22, i, 0) == fill));
+}
+
+#[test]
+fn rounded_dashes_keep_phase_through_a_clip_at_fractional_scale() {
+    use inuit_core::{math::Rect, scratch::Scratch};
+    use inuit_scene::{build, record_buffer, ImageSource};
+    struct NoImages;
+    impl ImageSource for NoImages {
+        fn image(&mut self, _: &str) -> Option<(u32, u32, u32)> { None }
+    }
+    let ir = br##"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"width":80,"height":60,
+        "borderColor":"#000000","borderWidth":2,"cornerRadius":8,"classes":["border-dashed"]}}]}"##;
+    let mut host = BorrowedHost::from_font(GEIST, 0).unwrap();
+    let frame = host.frame(ir, b"{}", 80., 60., 1.25).unwrap();
+    let full = inuit::software(&frame);
+    assert_eq!(rgb(&full, 100, 0, 0), [255; 3]);
+    assert_eq!(rgb(&full, 100, 10, 0), [0; 3]);
+    assert_eq!(rgb(&full, 100, 16, 0), [255; 3]);
+    assert!((110..145).contains(&rgb(&full, 100, 11, 2)[0]));
+    assert!((1..9).any(|x| rgb(&full, 100, x, 3)[0] < 100));
+
+    let mut nodes = frame.layout.nodes.to_vec();
+    nodes[1].clip = Some(Rect::new(14., 0., 27., 3.));
+    let layout = inuit_layout::Layout { nodes: &nodes, ..frame.layout };
+    let face = inuit_text::Face::new(GEIST, 0, 400).unwrap();
+    for bytes in [80, 81] {
+        let mut buf = vec![0xa5; bytes];
+        let mut scratch = Scratch::new(&mut buf);
+        let mut storage = [0; 2048];
+        let mut arena = Scratch::new(&mut storage);
+        let mut masks = inuit_text::ScratchMasks::new(&face, &mut arena).unwrap();
+        let out = record_buffer(&frame.screen, &layout, &mut arena).unwrap();
+        let result = build(&frame.screen, &layout, &mut masks, &mut NoImages, &mut scratch, out);
+        if bytes == 80 {
+            assert_eq!(result.unwrap_err().needed, 81);
+            continue;
+        }
+        let records = &out[..result.unwrap()];
+        assert_eq!(masks.pages().len(), 1);
+        let page = masks.pages()[0];
+        assert_eq!((page.width, page.height), (27, 3));
+        assert!(records.iter().any(|r| r.rect == [14., 0., 27., 3.]));
+        for y in 0..3 {
+            for x in 0..27 {
+                assert_eq!(page.pixels[y * 27 + x], 255 - rgb(&full, 100, 14 + x as u32, y as u32)[0]);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_translucent_border_shows_the_fill_of_its_box_under_it() {
     // A translucent white border over #1b1b1f, with white behind the box.
     let pixels = pixels(r##""backgroundColor":"#1b1b1f","borderWidth":1.0,"borderColor":"#ffffff1f""##, 40);

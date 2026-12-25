@@ -29,6 +29,7 @@ fn cases() -> Vec<u8> {
     let mut count = 0u32;
     fit::for_each(EVERY, |ask| {
         let (function, words): (u64, Vec<u64>) = match ask {
+            fit::Ask::Dash(sample) => (3, sample.iter().map(|v| u64::from(v.to_bits())).collect()),
             fit::Ask::Even(sides) => (0, sides.iter().map(|bits| u64::from(*bits)).collect()),
             fit::Ask::Rings(sides) => (1, sides.iter().map(|bits| u64::from(*bits)).collect()),
             fit::Ask::Place(way, rect, width, height, clip, page, radius) => {

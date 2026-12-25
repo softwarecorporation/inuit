@@ -19,6 +19,7 @@ use inuit_scene::{even, place, ring_count};
 /// One call.
 #[derive(Clone, Debug)]
 pub enum Ask {
+    Dash([f32; 12]),
     /// Four widths of a border.
     Even([u32; 4]),
     /// Four widths of a border.
@@ -44,6 +45,11 @@ fn way(fit: u8) -> Fit {
 /// What the Rust gives for one call, as words.
 pub fn answer(ask: &Ask) -> Vec<u64> {
     match ask {
+        Ask::Dash(spec) => {
+            let mut pixels = [0; 16];
+            assert!(inuit_scene::dash_strip(*spec, 8, &mut pixels));
+            pixels.map(u64::from).to_vec()
+        }
         Ask::Even(sides) => vec![u64::from(even(sides.map(f32::from_bits)))],
         Ask::Rings(sides) => vec![ring_count(sides.map(f32::from_bits)) as u64],
         Ask::Place(fit, box_words, width, height, clip, page, radius) => {
@@ -111,7 +117,27 @@ impl Gen {
 /// other case.
 pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
     let mut random = Gen(0x517c_c1b7_2722_0a95);
-    let mut given = 0;
+    // The first sample is three widths before the start of the top edge.
+    visit(&Ask::Dash([-0.875, -0.5, 10., 12., 0.125, 0., 0., 0., 0., 0., 0., 0.]));
+    // The rounded distance must be f32 before subtracting from a large radius.
+    visit(&Ask::Dash([374.7389, 5.962721, 5768.1265, 1794.2914, 4.571751, 2.2858756, 4.571751, 4.571751,
+                      458.56238, 458.56238, 458.56238, 458.56238]));
+    // Mirrored corners share distances but not their clockwise phase.
+    visit(&Ask::Dash([0., 7.5, 8., 9.5, 1.25, 1.25, 1.25, 1.25, 2.5, 2.5, 2.5, 2.5]));
+    let mut given = 3;
+    for w in [8., 9., 10., 13.25, 22., 93.5] {
+        for x in [-0.875, -0.25, 0., w * 0.5 - 4., w - 8.] {
+            for y in [-0.75, 0., 1.25, 3., 5., 7., 9., 10.] {
+                for d in [0., 1e-30, 0.125, 0.75, 1., 1.25, 2., 3.5] {
+                    for spec in [[x,y,w,12.,d,d,d,d,0.,0.,0.,0.], [x,y,w,12.,d,d,d,d,4.,4.,4.,4.],
+                                 [x,y,w,12.,d,0.,1.5,2.25,0.,3.75,1.,2.5]] {
+                        visit(&Ask::Dash(spec));
+                        given += 1;
+                    }
+                }
+            }
+        }
+    }
     for a in EDGES {
         for b in EDGES {
             for sides in [[a, b, b, a], [a, a, b, b], [a, b, a, b]] {

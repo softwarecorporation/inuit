@@ -28,6 +28,8 @@ use inuit_layout::Layout;
 use inuit_text::MaskSource;
 
 pub mod control;
+mod dash;
+pub use dash::dash_strip;
 mod hidden;
 pub mod path;
 mod transform;
@@ -584,7 +586,7 @@ fn viewport_run<'a>(
     let visible = laid.rect.intersect(Rect::new(x, y, w, h))?;
     if let Some(clip) = laid.clip { visible.intersect(clip)?; }
     let clip = laid.clip.map_or(view, bounds);
-    (node.kind != Kind::Image && node.style.gradient.is_none() && node.style.shadow.is_none()
+    (node.kind != Kind::Image && !node.style.border_dashed && node.style.gradient.is_none() && node.style.shadow.is_none()
         && run.iter().all(|r| matches!(r.operation(), op::RECT | op::BLIT) && r.clip == clip)).then_some(run)
 }
 
@@ -670,12 +672,13 @@ fn glyph_spans<'a>(node: &Node<'a>, laid: &inuit_layout::LayoutNode<'a>, text: i
 fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32, has_box: bool, has_ink: bool) -> Option<usize> {
     let total = if has_box {
         let sides = node.style.borders();
-        let rings = if alpha(node.style.border_color) == 0 { 0 } else { ring_count_through(sides) };
+        let rings = if alpha(node.style.border_color) == 0 { 0 }
+            else if node.style.border_dashed { 4 } else { ring_count_through(sides) };
         // A box draws its fill and, over it, a ring for a border that is
         // translucent or that has a width of its own on a side. A border that
         // is as wide and opaque on every side is drawn with the fill, as one.
         let filled = node.style.background.is_some_and(|color| alpha(color) != 0) || node.style.gradient.is_some();
-        let merged = filled && rings > 0 && even_through(sides) && alpha(node.style.border_color) == 255;
+        let merged = !node.style.border_dashed && filled && rings > 0 && even_through(sides) && alpha(node.style.border_color) == 255;
         let box_records = usize::from(node.kind == Kind::Divider)
             + 2 * usize::from(node.style.shadow.is_some())
             + usize::from(filled && !merged) + usize::from(node.style.gradient.is_some())
@@ -898,7 +901,7 @@ fn emit<'a, const VIEWPORT: bool>(
         // A cover that moved may reveal a whole node or just a few glyphs.
         // The last cached run can include the previous frame's table. Indices
         // depend on which boxes survive compaction, so rebuild effect draws.
-        if !VIEWPORT && !grouped && node.kind != Kind::Image && let Some(Some(run)) = previous.get(index)
+        if !VIEWPORT && !grouped && node.kind != Kind::Image && !node.style.border_dashed && let Some(Some(run)) = previous.get(index)
             && let (run, _) = split_effects(run) && !run.is_empty() && node.style.gradient.is_none()
             && node.style.shadow.is_none()
             && !run.iter().any(|r| matches!(r.operation(), op::EFFECT | op::BEGIN))
@@ -964,7 +967,7 @@ fn emit<'a, const VIEWPORT: bool>(
                 over.intersect(Rect::new(clip[0], clip[1], clip[2], clip[3])).filter(|part| !part.is_empty()).map(|part| [part.x, part.y, part.w, part.h])
             };
             // A border as wide and opaque on every side is drawn with the fill, as one.
-            let merged = visible_border && even_through(sides) && style.border_color & 0xff == 255
+            let merged = !style.border_dashed && visible_border && even_through(sides) && style.border_color & 0xff == 255
                 && (style.background.is_some() || style.gradient.is_some());
             if let Some(background) = style.gradient.map(|_| index as u32).or(style.background) {
                 if node.focus_ring {
@@ -996,7 +999,9 @@ fn emit<'a, const VIEWPORT: bool>(
             }
             if visible_border && !merged {
                 // A box without a fill still draws its border, over a fill that shows nothing.
-                if even_through(sides) {
+                if style.border_dashed {
+                    dash::paint(rect, clip, sides, radii, style.border_color, masks, scratch, &mut push)?;
+                } else if even_through(sides) {
                     push(ring(sides[0], clip))?;
                 } else {
                     for (side, width) in sides.iter().enumerate().filter(|(_, width)| **width > 0.0) {

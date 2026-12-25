@@ -554,6 +554,10 @@ or `bl` before the size to set one side or corner. The last class that
 names each corner wins, so `rounded-lg rounded-bl-none` squares only the
 bottom left.
 
+Use `border-2 border-dashed border-[#465950]` for a dashed border. The
+pattern restarts on each square side and continues around rounded corners.
+`border-solid` switches back to a continuous line. Neither style sets the width.
+
 Give a box or button `bg-gradient-to-r from-blue-500 to-red-500` for a
 two-colour linear gradient. Replace `r` with `l`, `t`, `b`, `tr`, `tl`, `br`
 or `bl` to run towards another edge or corner. Crepus also accepts literal

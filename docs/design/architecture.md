@@ -445,6 +445,20 @@ A rectangle with a border keeps its fill on every backend: the shader fills
 the inside of the border with the fill colour and the border itself with the
 border colour, and the parity test draws a bordered box.
 
+`border-dashed` keeps the fill separate. The scene emits up to four disjoint
+mask blits over it, using the same pages as paths. The clipped caps include
+the corners; only the side strips need storage between them. Coverage costs
+one byte per sampled pixel, at most the pixel-aligned clipped box, from caller
+scratch. A short arena returns `Full`. Rust lends each strip to
+`inaug/layout/fit.in` in one call, with twelve work words on the stack.
+Inauguration assigns pixels to edges and corners and fits two widths
+of ink followed by a variable gap, restarting each square side with ink or
+continuing clockwise around rounded corners. Equal radii let the rasterizer
+skip empty spans between the inner and outer scanline intersections. On
+complete, grid-aligned caps with equal widths, mirrored samples share a
+distance and a reduced angle but keep separate phases. `border-solid` restores the
+ordinary ring. Neither class sets a width.
+
 `ScreenFrames` lowers the template once. Its `ScreenHandle` compares data
 bytes before parsing, and queues a changed object for the next frame. The
 view checks `Frames::needs_frame` even when no input arrived. Callbacks can

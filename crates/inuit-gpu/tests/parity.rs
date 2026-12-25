@@ -271,6 +271,16 @@ pub(crate) fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu
         assert_eq!(beyond, 0);
     };
     let mut host = host();
+    for (angle, scale) in [(0, 1.), (12, 1.25)] {
+        let ir = format!(r##"{{"version":7,"root":[{{"kind":"stack","axis":"column","style":{{
+            "width":112,"height":76,"marginLeft":24,"marginTop":32,"rotate":{angle},"cornerRadius":10,
+            "backgroundColor":"#162c38","borderColor":"#ffe8b080","borderWidth":2,"classes":["border-dashed"]
+        }}}}]}}"##);
+        let frame = host.frame(ir.as_bytes(), b"{}", 160., 140., scale).unwrap();
+        assert!(frame.records.iter().any(|r| r.operation() == inuit_scene::op::BLIT && r.color == 0xffe8b080));
+        assert_eq!(frame.records.iter().any(|r| r.operation() == inuit_scene::op::BEGIN), angle != 0);
+        check(&frame, (160. * scale) as u32, (140. * scale) as u32);
+    }
     host.set_folder(example("examples/effects"));
     let ir = inuit_crepus::lower_for_inuit(include_str!("../../../examples/effects/turned.inui")).unwrap();
     let frame = host.frame(ir.as_bytes(), b"{}", 320., 320., 1.).unwrap();

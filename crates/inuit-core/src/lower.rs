@@ -1718,6 +1718,8 @@ impl<'a> Lower<'a, '_> {
                         Self::apply_edges(&mut style.corner_radius, &mut style.corners, mask, self.pixels(points, at)?);
                         rounded = true;
                     },
+                    b"border-dashed" => style.border_dashed = true,
+                    b"border-solid" => style.border_dashed = false,
                     [b'b', b'o', ..] => if let Some((mask, points)) = border_through(class) {
                         Self::apply_edges(&mut style.border_width, &mut style.border_sides, mask, self.pixels(points, at)?);
                     },

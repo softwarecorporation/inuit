@@ -270,12 +270,12 @@ static const char *soft_functions[] = {
 // the first name because layout_cases loads the rest.
 enum { LAYOUT = 19 };
 
-// Kind 20 reads the widths of a border or places a picture in a box, with one
-// of three functions, which the case names. Its case has a loop of its own too,
+// Kind 20 reads border widths, samples a dash or places a picture, with one
+// of four functions, which the case names. Its case has a loop of its own too,
 // and `functions` holds only the first of its names, so that the kind passes the
 // check.
 enum { FIT = 20 };
-static const char *fit_functions[] = {"inuit-scene-even", "inuit-scene-ring-count", "inuit-scene-place"};
+static const char *fit_functions[] = {"inuit-scene-even", "inuit-scene-ring-count", "inuit-scene-place", "inuit-scene-dash"};
 
 // Kind 21 reads the distance of a point from the edge of a rounded rectangle,
 // or the coverage of a pixel at a distance, with one of two functions, which
@@ -1739,6 +1739,7 @@ static int same_number(Word first, Word second) {
 
 static int fit_cases(Span object, Span cases, uint32_t count) {
     Sides *asked[2];
+    Word (*dash)(Word *, Word, Word, uint8_t *, Word) = load(object, fit_functions[3]);
     Word (*place)(Word, const Word *, Word, Word, const Word *, Word, Word, Word *) = load(object, fit_functions[2]);
     for (int ask = 0; ask < 2; ++ask) asked[ask] = load(object, fit_functions[ask]);
     uint32_t differed = 0;
@@ -1747,13 +1748,22 @@ static int fit_cases(Span object, Span cases, uint32_t count) {
         memcpy(&function, take(&cases, sizeof function), sizeof function);
         memcpy(in, take(&cases, sizeof in), sizeof in);
         memcpy(&results, take(&cases, sizeof results), sizeof results);
-        if (function > 2 || (function == 2) != (results == 16)) fail("a case of kind 20 is not well formed");
+        if (function > 3 || results != (function >= 2 ? 16 : 1)) fail("a case of kind 20 is not well formed");
         Word expected[16], got[16] = {0};
         memcpy(expected, take(&cases, results * sizeof(Word)), results * sizeof(Word));
         if (function == 2) {
             // The box is at the second word, the clip at the sixth, and the
             // width, the height, the page and the radius follow them.
             place(in[0], in + 1, in[9], in[10], in + 5, in[11], in[12], got);
+        } else if (function == 3) {
+            Word spec[24] = {0};
+            memcpy(spec, in, 12 * sizeof(Word));
+            uint8_t pixels[18];
+            memset(pixels, 0xa5, sizeof pixels);
+            if (dash(spec, 8, 2, pixels + 1, 15)) fail("short dash strip accepted");
+            for (int j = 0; j < 18; ++j) if (pixels[j] != 0xa5) fail("short dash strip modified");
+            if (!dash(spec, 8, 2, pixels + 1, 16) || pixels[0] != 0xa5 || pixels[17] != 0xa5) fail("bad dash strip");
+            for (int j = 0; j < 16; ++j) got[j] = pixels[j + 1];
         } else {
             got[0] = asked[function](in[0], in[1], in[2], in[3]);
         }
