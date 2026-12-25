@@ -2275,6 +2275,14 @@ the black default. The reader looks up the original `defs` only once per
 paint and only when a stop needs it. The [guest test](../../crates/inuit-abi/tests/inauguration-svg-guest.rs)
 compares all 2,401 combinations of seven declarations across four levels.
 
+`inuit-svg-properties` reads flat inline SVG declarations in source order.
+It returns borrowed byte ranges for a batch of names, with one priority bit
+per name. The last `!important` declaration wins over ordinary values;
+missing values fall back to presentation attributes. Shapes check display,
+visibility and opacity together before requesting the ten paint properties.
+Gradient stops request `stop-color`, `color` and `stop-opacity` together.
+The guest compares all three output ranges for 81 declaration pairs.
+
 `inuit-svg-visible` resolves `visibility` before measuring or painting a shape.
 Hidden and collapsed groups still pass their styles to children, which can
 restore visibility. `display="none"` skips the whole subtree. The guest checks

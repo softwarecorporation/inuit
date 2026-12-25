@@ -8,7 +8,7 @@ mod xml;
 
 use crate::{Image, ImageError};
 use alloc::vec::Vec;
-use paint::{Paint, opacity, property};
+use paint::{Paint, opacity, properties};
 use xml::Node;
 
 const INVALID: ImageError = ImageError::Damaged("invalid SVG geometry");
@@ -394,31 +394,34 @@ impl Default for Style<'_> {
 }
 impl<'a> Style<'a> {
     fn inherit(mut self, node: &'a Node) -> Result<Self, ImageError> {
-        let get = |name| property(node, name).filter(|v| *v != "inherit");
-        self.fill = get("fill").unwrap_or(self.fill);
-        self.stroke = get("stroke").unwrap_or(self.stroke);
-        self.colour = get("color").unwrap_or(self.colour);
-        if let Some(rule) = get("fill-rule") {
+        let [fill, stroke, color, rule, fill_alpha, stroke_alpha, width, limit, join, cap] = properties(node, [
+            "fill", "stroke", "color", "fill-rule", "fill-opacity", "stroke-opacity",
+            "stroke-width", "stroke-miterlimit", "stroke-linejoin", "stroke-linecap",
+        ]).map(|value| value.filter(|v| *v != "inherit"));
+        self.fill = fill.unwrap_or(self.fill);
+        self.stroke = stroke.unwrap_or(self.stroke);
+        self.colour = color.unwrap_or(self.colour);
+        if let Some(rule) = rule {
             self.even_odd = rule == "evenodd"
         }
-        self.fill_alpha = get("fill-opacity")
+        self.fill_alpha = fill_alpha
             .map(opacity)
             .transpose()?
             .unwrap_or(self.fill_alpha);
-        self.stroke_alpha = get("stroke-opacity")
+        self.stroke_alpha = stroke_alpha
             .map(opacity)
             .transpose()?
             .unwrap_or(self.stroke_alpha);
-        self.width = get("stroke-width")
+        self.width = width
             .map(length)
             .transpose()?
             .unwrap_or(self.width);
-        self.limit = get("stroke-miterlimit")
+        self.limit = limit
             .map(length)
             .transpose()?
             .unwrap_or(self.limit);
-        self.join = get("stroke-linejoin").unwrap_or(self.join);
-        self.cap = get("stroke-linecap").unwrap_or(self.cap);
+        self.join = join.unwrap_or(self.join);
+        self.cap = cap.unwrap_or(self.cap);
         Ok(self)
     }
 }
@@ -448,16 +451,17 @@ impl<'a> Scene<'a> {
         {
             return Ok(());
         }
-        if property(node, "display") == Some("none") {
+        let [display, visibility, alpha] = properties(node, ["display", "visibility", "opacity"]);
+        if display == Some("none") {
             return Ok(());
         }
-        if let Some(value) = property(node, "visibility") {
+        if let Some(value) = visibility {
             style.visible = inuit_inaug::svg_visible(value, style.visible);
         }
         if !group && !style.visible {
             return Ok(());
         }
-        let alpha = property(node, "opacity")
+        let alpha = alpha
             .map(opacity)
             .transpose()?
             .unwrap_or(1.);

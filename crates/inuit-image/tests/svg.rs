@@ -135,6 +135,19 @@ fn hidden_groups_allow_visible_children_but_display_none_suppresses_the_subtree(
 }
 
 #[test]
+fn inline_priority_controls_both_glyph_bounds_and_picture_paint() {
+    let svg = br#"<svg width='3' height='1'>
+        <rect width='3' height='1' style='visibility:hidden !important;visibility:visible'/>
+        <rect x='1' width='1' height='1' fill='black'
+              style='fill: red!important; FILL : blue ! Important; fill: green'/>
+    </svg>"#;
+    assert_eq!(decode(svg).unwrap().pixels, [0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0]);
+    let (glyph, left, top) = inuit_image::decode_svg_glyph(svg, 1, 16, 16.).unwrap();
+    assert_eq!((left, top), (1, 0));
+    assert_eq!(glyph.pixels, [0, 0, 255, 255]);
+}
+
+#[test]
 fn unsupported_subtrees_do_not_paint_or_hide_siblings() {
     let mut skipped = Vec::new();
     let source = br#"<svg viewBox='0 0 3 1'>

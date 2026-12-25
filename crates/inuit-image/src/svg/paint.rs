@@ -4,16 +4,12 @@ use inuit_inaug::{SvgStop, svg_stop};
 
 type Rgba = [u8; 4];
 
-pub(super) fn property<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
-    node.attr("style")
-        .and_then(|s| {
-            s.rsplit(';')
-                .filter_map(|item| item.split_once(':'))
-                .find(|(key, _)| key.trim() == name)
-                .map(|(_, v)| v)
-        })
-        .or_else(|| node.attr(name))
-        .map(str::trim)
+pub(super) fn properties<'a, const N: usize>(node: &'a Node, names: [&str; N]) -> [Option<&'a str>; N] {
+    let Some(style) = node.attr("style") else {
+        return names.map(|name| node.attr(name).map(str::trim));
+    };
+    let values = inuit_inaug::svg_properties(style, names);
+    core::array::from_fn(|i| values[i].or_else(|| node.attr(names[i])).map(str::trim))
 }
 
 fn coordinate(s: &str, base: f64) -> Result<f64, ImageError> {
@@ -188,20 +184,21 @@ impl Paint {
         let mut ancestors = None;
         for stop in gradient.children.iter().filter(|n| n.name == "stop") {
             offset = offset.max(opacity(stop.attr("offset").unwrap_or("0"))?);
-            let mut ink = property(stop, "stop-color").unwrap_or("black");
+            let [ink, color, alpha] = properties(stop, ["stop-color", "color", "stop-opacity"]);
+            let mut ink = ink.unwrap_or("black");
             if ink.eq_ignore_ascii_case("currentColor") {
                 let [parent, defs, root] = *ancestors.get_or_insert_with(|| {
                     let defs = scene.root.children.iter().find(|n| {
                         n.name == "defs" && n.children.iter().any(|g| core::ptr::eq(g, gradient))
                     });
                     [
-                        property(gradient, "color").unwrap_or_default(),
-                        defs.and_then(|n| property(n, "color")).unwrap_or_default(),
-                        property(&scene.root, "color").unwrap_or_default(),
+                        properties(gradient, ["color"])[0].unwrap_or_default(),
+                        defs.and_then(|n| properties(n, ["color"])[0]).unwrap_or_default(),
+                        properties(scene.root, ["color"])[0].unwrap_or_default(),
                     ]
                 });
                 ink = inuit_inaug::svg_color([
-                    property(stop, "color").unwrap_or_default(),
+                    color.unwrap_or_default(),
                     parent,
                     defs,
                     root,
@@ -209,7 +206,7 @@ impl Paint {
             }
             let mut c = colour(ink)?;
             c[3] =
-                (c[3] as f64 * opacity(property(stop, "stop-opacity").unwrap_or("1"))? + 0.5) as u8;
+                (c[3] as f64 * opacity(alpha.unwrap_or("1"))? + 0.5) as u8;
             stops.push(SvgStop { offset, rgba: c });
         }
         let Some(&last) = stops.last() else {

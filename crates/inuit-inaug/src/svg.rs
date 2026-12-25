@@ -7,6 +7,42 @@ pub enum SvgFit {
     Stretch,
 }
 
+/// Resolve distinct lowercase presentation properties in a flat inline style.
+pub fn svg_properties<'a, const N: usize>(style: &'a str, names: [&str; N]) -> [Option<&'a str>; N] {
+    const { assert!(N <= 64) };
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-svg-properties"]
+            fn properties(text: *const u8, size: usize, keys: *const [usize; 2], count: usize,
+                          important: *const u8, out: *mut [usize; 2]);
+        }
+        let keys = names.map(|s| [s.as_ptr() as usize, s.len()]);
+        let mut spans = [[0; 2]; N];
+        // SAFETY: each borrowed key has one output pair. The input and keyword live through the call.
+        unsafe { properties(style.as_ptr(), style.len(), keys.as_ptr(), N, b"important".as_ptr(), spans.as_mut_ptr()) };
+        return spans.map(|[start, end]| style.get(start..end).filter(|value| !value.is_empty()));
+    }
+    let mut result = [None; N];
+    let mut priority = [false; N];
+    for (key, value) in style.split(';').filter_map(|item| item.split_once(':')) {
+        let Some(i) = names.iter().position(|name| key.trim_ascii().eq_ignore_ascii_case(name)) else { continue };
+        let value = value.trim_ascii();
+        if let Some((body, suffix)) = value.rsplit_once('!')
+            && suffix.trim_ascii().eq_ignore_ascii_case("important")
+        {
+            let body = body.trim_ascii_end();
+            if !body.is_empty() {
+                result[i] = Some(body);
+                priority[i] = true;
+            }
+        } else if !priority[i] && !value.is_empty() {
+            result[i] = Some(value);
+        }
+    }
+    result
+}
+
 pub fn svg_visible(value: &str, parent: bool) -> bool {
     #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
     if crate::asked() != 1 {

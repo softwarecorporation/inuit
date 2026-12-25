@@ -14,6 +14,55 @@ fn svg-keyword(text: Int, word: Int, size: Int) -> Bool {
   return true;
 }
 
+fn css-space(c: Int) -> Bool {
+  return c == 32 || c == 9 || c == 10 || c == 12 || c == 13;
+}
+
+// Walk declarations in source order. Equal priorities replace earlier values;
+// once an important value wins, only another important value can replace it.
+fn inuit-svg-properties(text: Int, size: Int, keys: Int, count: Int, important: Int, out: Int) -> void {
+  let priority = 0;
+  let i = 0;
+  while i < size {
+    while i < size && css-space(load8(text + i)) { i = i + 1; }
+    let start = i;
+    while i < size && load8(text + i) != 58 && load8(text + i) != 59 { i = i + 1; }
+    let end = i;
+    while end > start && css-space(load8(text + end - 1)) { end = end - 1; }
+    if i < size && load8(text + i) == 58 {
+      i = i + 1;
+      let value = i;
+      while i < size && load8(text + i) != 59 { i = i + 1; }
+      let slot = 0;
+      while slot < count && (keys[2 * slot + 1] != end - start || !svg-keyword(text + start, keys[2 * slot], end - start)) {
+        slot = slot + 1;
+      }
+      if slot < count {
+        let limit = i;
+        while value < limit && css-space(load8(text + value)) { value = value + 1; }
+        while limit > value && css-space(load8(text + limit - 1)) { limit = limit - 1; }
+        let marked = false;
+        if limit - value >= 10 && svg-keyword(text + limit - 9, important, 9) {
+          let bang = limit - 9;
+          while bang > value && css-space(load8(text + bang - 1)) { bang = bang - 1; }
+          if bang > value && load8(text + bang - 1) == 33 {
+            marked = true;
+            limit = bang - 1;
+            while limit > value && css-space(load8(text + limit - 1)) { limit = limit - 1; }
+          }
+        }
+        let bit = 1 << slot;
+        if value < limit && (marked || (priority & bit) == 0) {
+          if marked { priority = priority | bit; }
+          out[2 * slot] = value;
+          out[2 * slot + 1] = limit;
+        }
+      }
+    }
+    i = i + 1;
+  }
+}
+
 // Hidden containers still pass their style to descendants. Unknown values,
 // inherit and unset leave the parent's visibility intact.
 fn inuit-svg-visible(text: Int, size: Int, parent: Int, words: Int) -> Int {

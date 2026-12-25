@@ -273,5 +273,27 @@ fn picture_and_glyph_viewports_match_across_targets() {
             visibility.push(expected as u8);
         }
     }
-    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples, rows, colors, columns, edges, visibility].into_iter());
+    let mut properties = b"INUITCG1".to_vec();
+    properties.extend(51u32.to_le_bytes());
+    let declarations = ["", "bad", "fill:", "fill: red", "FILL : blue ! Important", "fill:green!important", "fill:!important", "fill-opacity: .2", "stroke: url(#墨)"];
+    let keys = ["fill", "fill-opacity", "stroke"];
+    properties.extend((declarations.len() as u32).pow(2).to_le_bytes());
+    for first in declarations {
+        for last in declarations {
+            let style = format!("{first};\t{last} ");
+            choose(Way::Rust);
+            let expected = inuit_inaug::svg_properties(&style, keys);
+            choose(Way::Built);
+            assert_eq!(inuit_inaug::svg_properties(&style, keys), expected, "{style}");
+            properties.push(style.len() as u8);
+            properties.extend(style.as_bytes());
+            for slot in expected {
+                properties.extend(slot.map_or([0, 0], |value| {
+                    let start = value.as_ptr() as usize - style.as_ptr() as usize;
+                    [start as u8, (start + value.len()) as u8]
+                }));
+            }
+        }
+    }
+    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples, rows, colors, columns, edges, visibility, properties].into_iter());
 }
