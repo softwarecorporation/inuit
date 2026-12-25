@@ -43,7 +43,8 @@ the same row and prints:
 {"event":"choose:1","key":"items[1]","path":"screen/#0/#0/items[1]","type":"event"}
 ```
 
-On supported Mac and GNU/Linux builds, [Inauguration](inaug/image/snapshot.in)
+Inauguration [decodes embedded Base64 pictures](inaug/image/base64.in) into
+caller-owned storage. On supported Mac and GNU/Linux builds, [Inauguration](inaug/image/snapshot.in)
 validates incoming PNG chunks and encodes the same pixel rows that the
 freestanding renderer produces.
 

@@ -1966,6 +1966,18 @@ safe method of the binding, which lends the function the words it writes. The
 Rust functions stay as they are, as the measure and as the way when nothing is
 linked.
 
+### Embedded pictures
+
+The host reads the address and lends [`inuit-base64`](../../inaug/image/base64.in)
+one output byte per eight available bits, rounded down, plus a 256-byte
+lookup table initialized to 255. Inauguration fills the alphabet, decodes
+whole groups and collects individual digits across line breaks and padding.
+It ignores all non-alphabet bytes and discards incomplete final bits, as
+the Rust fallback does. The guest comparison inserts every byte at four
+input lengths and checks both targets against an independent bit stream.
+This tests the decoder in isolation. The guest still receives picture pixels
+from its caller and does not open files or data addresses.
+
 ### PNG allocation budget
 
 [`inuit-png-size`](../../inaug/image/png.in) uses the decoder's four-byte

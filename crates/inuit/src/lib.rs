@@ -1490,6 +1490,12 @@ fn read_picture(name: &str, folder: &std::path::Path) -> Option<Vec<u8>> {
 
 /// Decodes base64 text, ignoring characters that are not part of it.
 fn unbase64(text: &str) -> Vec<u8> {
+    let mut out = vec![0; text.len() - text.len().div_ceil(4)];
+    if let Some(written) = inuit_inaug::decode_base64(text.as_bytes(), &mut out) {
+        out.truncate(written);
+        return out;
+    }
+    out.clear();
     let value = |byte: u8| match byte {
         b'A'..=b'Z' => byte - b'A',
         b'a'..=b'z' => byte - b'a' + 26,
@@ -1498,7 +1504,6 @@ fn unbase64(text: &str) -> Vec<u8> {
         b'/' => 63,
         _ => 255,
     };
-    let mut out = Vec::new();
     let mut group = [255u8; 4];
     let mut count = 0;
     for byte in text.bytes() {
@@ -1520,6 +1525,22 @@ fn unbase64(text: &str) -> Vec<u8> {
         out.push(((group[1] & 15) << 4) | (group[2] >> 2));
     }
     out
+}
+
+#[test]
+fn embedded_picture_bytes() {
+    let folder = std::path::Path::new(".");
+    for (text, bytes) in [
+        ("", &b""[..]),
+        ("Z", b""),
+        ("Zg==", b"f"),
+        ("Zm8", b"fo"),
+        ("Z=m 9\nv🦀YmFy", b"foobar"),
+        ("+/8=", b"\xfb\xff"),
+    ] {
+        let address = format!("data:image/png;base64,{text}");
+        assert_eq!(read_picture(&address, folder).as_deref(), Some(bytes));
+    }
 }
 
 /// The part of a host that measures text. It is separate so that it can be

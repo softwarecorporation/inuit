@@ -77,6 +77,11 @@ fn main() {
     if !cfg!(feature = "rust-way") {
         sources.remove("handler");
     }
+    // A freestanding guest receives pixels, never picture addresses.
+    if target.ends_with("-none") {
+        sources.remove("base64");
+        println!("cargo::rustc-check-cfg=cfg(inauguration_base64)");
+    }
     if !cfg!(feature = "miniz_oxide_c_api") || !(target.contains("linux-gnu") || target.ends_with("apple-darwin")) {
         sources.remove("snapshot");
         println!("cargo::rustc-check-cfg=cfg(inauguration_snapshot)");
