@@ -187,6 +187,22 @@ fn rotated_square_cap_and_gradient_coordinates() {
 }
 
 #[test]
+fn gradient_spread_on_both_sides_of_the_axis() {
+    for (mode, expected) in [
+        ("pad", [0, 0, 32, 223, 255, 255]),
+        ("repeat", [32, 223, 32, 223, 32, 223]),
+        ("reflect", [223, 32, 32, 223, 223, 32]),
+    ] {
+        let svg = format!("<svg width='12' height='1'><defs>
+            <linearGradient id='a' gradientUnits='userSpaceOnUse' x1='4' x2='8' spreadMethod='{mode}'>
+            <stop stop-color='black'/><stop offset='1' stop-color='white'/></linearGradient>
+            </defs><rect width='12' height='1' fill='url(#a)'/></svg>");
+        let image = decode(svg.as_bytes()).unwrap();
+        assert_eq!([0, 3, 4, 7, 8, 11].map(|x| image.pixels[x * 4]), expected, "{mode}");
+    }
+}
+
+#[test]
 fn malformed_or_truncated_input_is_refused() {
     for end in 0..NOON.trim_ascii_end().len() {
         assert!(

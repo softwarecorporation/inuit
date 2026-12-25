@@ -65,7 +65,9 @@ including text, scripts, filters, and external images.
   miter limit. Group opacity applies after the group paints its children.
 - Use `url(#id)` for a `linearGradient` or centred `radialGradient` in a
   top-level `defs`. Gradients accept stops, `gradientTransform`, and either
-  object bounding box or user space coordinates.
+  object bounding box or user space coordinates. Outside the gradient,
+  `spreadMethod="pad"` holds the end colours by default. Use `repeat` to
+  restart the gradient or `reflect` to reverse every other interval.
 
 ## React input
 

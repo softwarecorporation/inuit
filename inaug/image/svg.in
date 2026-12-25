@@ -48,6 +48,29 @@ fn inuit-svg-gradient(parent: Int, geometry: Int, radial: Int, out: Int) -> void
   inuit-svg-compose(parent, out, out);
 }
 
+// Repeat wraps negative positions backwards; reflection is symmetric about zero.
+// Drop the fractional significand bits to find the interval and its parity.
+fn inuit-svg-spread(bits: Int, reflect: Int) -> Int {
+  let magnitude = bits & 0x7fffffffffffffff;
+  let power = (magnitude >> 52) - 1023;
+  // Above 2^53 all representable intervals are even integers.
+  if power > 52 { return 0; }
+  let part = f64_from_bits(magnitude);
+  let odd = false;
+  if power >= 0 {
+    let unit = 1 << (52 - power);
+    let whole = (magnitude & (0 - unit));
+    part = part - f64_from_bits(whole);
+    odd = power == 0 || (whole & unit) != 0;
+  }
+  if reflect != 0 {
+    if odd { return (1.0 - part).to_bits(); }
+  } else if bits < 0 && part != 0.0 {
+    return (1.0 - part).to_bits();
+  }
+  return part.to_bits();
+}
+
 // Align the unused space for meet and the cropped space for slice.
 // Stretch keeps the two independent scales and ignores alignment.
 fn inuit-svg-view(input: Int, mode: Int, out: Int) -> void {

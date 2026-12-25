@@ -1,7 +1,7 @@
 #[path = "common/guest.rs"]
 mod guest;
 
-use inuit_inaug::{SvgFit, Way, choose, svg_compose, svg_gradient, svg_view};
+use inuit_inaug::{SvgFit, Way, choose, svg_compose, svg_gradient, svg_spread, svg_view};
 
 #[test]
 fn picture_and_glyph_viewports_match_across_targets() {
@@ -83,5 +83,26 @@ fn picture_and_glyph_viewports_match_across_targets() {
             }
         }
     }
-    guest::compare("svg", [file, pairs, gradients].into_iter());
+    let mut spreads = b"INUITCG1".to_vec();
+    spreads.extend(42u32.to_le_bytes());
+    spreads.extend(0u32.to_le_bytes());
+    let mut count = 0u32;
+    for edge in [0., 1., 2., 3., 4., 127., (1u64 << 52) as f64, (1u64 << 53) as f64, f64::MAX] {
+        for t in [edge.next_down(), edge, edge.next_up(), edge + 0.375] {
+            for position in [t, -t] {
+                for reflect in [false, true] {
+                    choose(Way::Rust);
+                    let expected = svg_spread(position, reflect);
+                    choose(Way::Built);
+                    assert_eq!(svg_spread(position, reflect).to_bits(), expected.to_bits(), "{position} reflect={reflect}");
+                    spreads.extend(position.to_le_bytes());
+                    spreads.extend(u64::from(reflect).to_le_bytes());
+                    spreads.extend(expected.to_le_bytes());
+                    count += 1;
+                }
+            }
+        }
+    }
+    spreads[12..16].copy_from_slice(&count.to_le_bytes());
+    guest::compare("svg", [file, pairs, gradients, spreads].into_iter());
 }

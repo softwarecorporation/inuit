@@ -2190,6 +2190,12 @@ the freestanding x86-64 build. The guest checks 30 combinations of gradient
 geometry and parent transforms, including zero radius, coincident endpoints
 and overflow.
 
+`inuit-svg-spread` folds each repeating or reflected position into the unit
+interval before stop lookup. Reflection alternates direction on odd intervals;
+repeat wraps negative positions toward the far end. The default `pad` needs
+no conversion. The guest checks 144 signed positions and modes, including
+adjacent doubles at the seams and the last exactly representable odd integer.
+
 SVG fills, strokes and gradient stops use the same [hex colour reader](../../inaug/scene/color.in)
 as View IR. The [image tests](../../crates/inuit-image/tests/svg.rs) check all four
 hex lengths, mixed case, channel order and malformed digits.

@@ -51,6 +51,26 @@ pub fn svg_gradient(parent: [f64; 6], geometry: [f64; 4], radial: bool) -> [f64;
     svg_compose(parent, axis)
 }
 
+/// Fold a gradient position into a repeating or reflected unit interval.
+pub fn svg_spread(t: f64, reflect: bool) -> f64 {
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-svg-spread"]
+            fn spread(bits: u64, reflect: usize) -> u64;
+        }
+        // SAFETY: only scalar values cross this boundary.
+        return f64::from_bits(unsafe { spread(t.to_bits(), reflect as usize) });
+    }
+    if t.abs() >= (1u64 << 53) as f64 || !t.is_finite() {
+        return 0.;
+    }
+    let interval = t.abs() as u64;
+    let part = t.abs() - interval as f64;
+    let reverse = if reflect { interval % 2 == 1 } else { t < 0. && part != 0. };
+    if reverse { 1. - part } else { part }
+}
+
 /// Return the two scales and translations from a viewBox to a viewport.
 /// Alignment is a fraction of the spare (or cropped) space on each axis.
 pub fn svg_view(

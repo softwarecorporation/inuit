@@ -88,11 +88,18 @@ fn colour(s: &str) -> Result<Rgba, ImageError> {
     Ok([(rgb >> 16) as u8, (rgb >> 8) as u8, *rgb as u8, 255])
 }
 
+pub(super) enum Spread {
+    Pad,
+    Repeat,
+    Reflect,
+}
+
 pub(super) enum Paint {
     Solid(Rgba),
     Gradient {
         inverse: Matrix,
         radial: bool,
+        spread: Spread,
         stops: Vec<(f64, Rgba)>,
     },
 }
@@ -175,6 +182,11 @@ impl Paint {
             Some(inverse) => Self::Gradient {
                 inverse,
                 radial,
+                spread: match gradient.attr("spreadMethod").map(str::trim) {
+                    Some("repeat") => Spread::Repeat,
+                    Some("reflect") => Spread::Reflect,
+                    _ => Spread::Pad,
+                },
                 stops,
             },
             None => Self::Solid(last),
@@ -187,6 +199,7 @@ impl Paint {
             Self::Gradient {
                 inverse,
                 radial,
+                spread,
                 stops,
             } => {
                 let [x, y] = inverse.map(p);
@@ -194,6 +207,11 @@ impl Paint {
                     libm::sqrt(x * x + y * y)
                 } else {
                     x
+                };
+                let t = match spread {
+                    Spread::Pad => t,
+                    Spread::Repeat => inuit_inaug::svg_spread(t, false),
+                    Spread::Reflect => inuit_inaug::svg_spread(t, true),
                 };
                 let i = stops.partition_point(|(at, _)| *at <= t);
                 if i == 0 {
