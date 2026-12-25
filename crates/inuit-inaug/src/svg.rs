@@ -154,6 +154,62 @@ pub fn svg_stop(stops: &[SvgStop], t: f64, uniform_row: bool) -> [u8; 4] {
     })
 }
 
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct SvgEdge(pub f64, pub f64, pub f64, pub f64, pub i32, pub u32);
+
+/// Sweep a path in increasing row order, borrowing its edge storage.
+pub struct SvgSweep<'a> {
+    edges: &'a mut [SvgEdge],
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    window: Option<[usize; 3]>,
+}
+
+impl<'a> SvgSweep<'a> {
+    pub fn new(edges: &'a mut [SvgEdge], rows: usize) -> Self {
+        #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+        let window = {
+            unsafe extern "C" {
+                #[link_name = "inuit-svg-sparse"]
+                fn sparse(edges: *const SvgEdge, count: usize, rows: usize) -> u64;
+            }
+            // SAFETY: the slice lends exactly count initialized five-word records.
+            let sweep = crate::asked() != 1 && unsafe { sparse(edges.as_ptr(), edges.len(), rows) != 0 };
+            sweep.then(|| {
+                edges.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
+                [0; 3]
+            })
+        };
+        let _ = rows;
+        Self {
+            #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+            window,
+            edges,
+        }
+    }
+
+    pub fn row(&mut self, row: usize) -> &[SvgEdge] {
+        let edges = &mut *self.edges;
+        #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+        if let Some(window) = &mut self.window {
+            unsafe extern "C" {
+                #[link_name = "inuit-svg-edges"]
+                fn select(edges: *mut SvgEdge, count: usize, first: u64, last: u64, window: *mut usize);
+            }
+            let first = row as f64 + 0.0625;
+            let last = row as f64 + 0.9375;
+            // SAFETY: the two exclusive buffers hold five-word edges and three
+            // cursor words. Only this sweep advances the cursor for this slice.
+            unsafe {
+                select(edges.as_mut_ptr(), edges.len(), first.to_bits(), last.to_bits(), window.as_mut_ptr());
+            }
+            return &edges[window[0]..window[1]];
+        }
+        let _ = row;
+        edges
+    }
+}
+
 /// For eight single-interval passes, update the opaque span in words 0..2
 /// and write its overlap with the preceding row in words 2..4.
 pub fn svg_columns(coverage: &[f64], left: usize, right: usize, spans: &mut [usize; 4]) -> bool {

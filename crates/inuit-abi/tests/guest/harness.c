@@ -170,7 +170,8 @@ static const char *functions[] = {
     "inuit-scroll-delta", "inuit-scroll-axis", "inuit-scroll-band", "inuit-layout-grow",
     "inuit-scene-scroll-interior", "inuit-scroll-clip", "inuit-number-read", "inuit-svg-view",
     "inuit-svg-compose", "inuit-svg-gradient", "inuit-svg-spread", "inuit-svg-inherit",
-    "inuit-svg-stop", "inuit-svg-row", "inuit-base64", "inuit-svg-color", "inuit-svg-columns"
+    "inuit-svg-stop", "inuit-svg-row", "inuit-base64", "inuit-svg-color", "inuit-svg-columns",
+    "inuit-svg-edges"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -2182,7 +2183,36 @@ static int base64_cases(Span object, Span cases, uint32_t count) {
 }
 
 enum { SVG_VIEW = 39, SVG_COMPOSE = 40, SVG_GRADIENT = 41, SVG_SPREAD = 42,
-       SVG_INHERIT = 43, SVG_STOP = 44, SVG_ROW = 45, SVG_COLOR = 47, SVG_COLUMNS = 48 };
+       SVG_INHERIT = 43, SVG_STOP = 44, SVG_ROW = 45, SVG_COLOR = 47, SVG_COLUMNS = 48,
+       SVG_EDGES = 49 };
+static int svg_edges(Span object, Span cases, uint32_t count) {
+    void (*sweep)(Word *, Word, Word, Word, Word *) = load(object, functions[SVG_EDGES]);
+    Word (*sparse)(const Word *, Word, Word) = load(object, "inuit-svg-sparse");
+    Word edges[12][5], window[3] = {0};
+    const uint8_t *original = take(&cases, sizeof edges);
+    memcpy(edges, original, sizeof edges);
+    if (!sparse(&edges[0][0], 12, count) || sparse(&edges[0][0], 11, count) ||
+        sparse(&edges[0][0], 12, 1)) fail("SVG sweep choice");
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word row[3];
+        memcpy(row, take(&cases, sizeof row), sizeof row);
+        sweep(&edges[0][0], 12, row[0], row[1], window);
+        if (window[0] > window[1] || window[1] > 12) fail("invalid SVG edge window");
+        Word remaining = row[2];
+        for (Word j = window[0]; j < window[1]; ++j) {
+            unsigned k = 0;
+            while (k < 12 && memcmp(edges[j], original + k * sizeof edges[0], sizeof edges[0])) ++k;
+            if (!(remaining & (1u << k))) fail("unexpected or duplicate SVG edge");
+            remaining &= ~(1u << k);
+        }
+        if (remaining) ++differed;
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, SVG_EDGES, differed);
+    return differed ? 1 : 0;
+}
+
 static int svg_columns(Span object, Span cases, uint32_t count) {
     void (*columns)(const Word *, Word, Word, Word *) = load(object, functions[SVG_COLUMNS]);
     uint32_t differed = 0;
@@ -2402,6 +2432,7 @@ int main(int argc, char **argv) {
     if (kind == SVG_ROW) return svg_rows(read_file(argv[1]), cases, count);
     if (kind == SVG_COLOR) return svg_colors(read_file(argv[1]), cases, count);
     if (kind == SVG_COLUMNS) return svg_columns(read_file(argv[1]), cases, count);
+    if (kind == SVG_EDGES) return svg_edges(read_file(argv[1]), cases, count);
     if (kind == BASE64) return base64_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {

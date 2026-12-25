@@ -2230,6 +2230,19 @@ still apply per pixel. Pixels that need individual colours keep the inline
 Rust sampler. The guest checks 804 combinations of stop
 counts and positions, including both neighbours of each hard edge.
 
+`inuit-svg-sparse` estimates the number of edges per row from the sum of
+edge heights plus one row per edge. It keeps the original crossing order
+when the estimate exceeds eight, the path has fewer than twelve edges or it
+occupies fewer than eight rows. Otherwise `SvgSweep` sorts the existing
+edge buffer by minimum y. `inuit-svg-edges` advances a three-word window
+through it in row order. An edge enters at or before the last sample and
+leaves when its upper endpoint is at or below the first sample. The window
+remembers the next expiry, so tall edges need no repeated retirement scan.
+Only crossings are sorted for winding, so the sweep can fill an expired
+slot from the front of the window. Small paths and the Rust fallback still
+test every edge. The guest checks the active set across 16 rows, including
+coincident endpoints, negative coordinates and a gap before another contour.
+
 An opaque horizontal gradient gives the same colour at a column on every
 row. When each of eight sample lines crosses exactly two edges, the fully
 covered columns form one interval, possibly empty. `inuit-svg-columns` probes

@@ -135,6 +135,54 @@ fn svg-round(value: Float) -> Int {
   return ((biased & 0xfffffffffffff) | (1 << 52)) >> (1075 - (biased >> 52));
 }
 
+// Reordering a dense path can destroy the left-to-right order of its
+// crossings. Budget eight edge visits per row, charging one extra row
+// per edge for fractional endpoints and the initial sort.
+fn inuit-svg-sparse(edges: Int, count: Int, rows: Int) -> Int {
+  if rows < 8 || count < 12 || count >= rows * 8 { return 0; }
+  let budget = svg-channel(rows * 8 - count);
+  let i = 0;
+  while i < count {
+    budget = budget - (coordinate(edges[i * 5 + 3]) - coordinate(edges[i * 5 + 1]));
+    if budget < 0.0 { return 0; }
+    i = i + 1;
+  }
+  return 1;
+}
+
+// Edges arrive sorted by their lower y coordinate. Extend the active window
+// through the last sample. Retire an expired edge by filling its slot from
+// the front, leaving the untouched suffix sorted for the next row.
+fn inuit-svg-edges(edges: Int, count: Int, first: Int, last: Int, window: Int) -> void {
+  let start = window[0];
+  let end = window[1];
+  let expiry = window[2];
+  // Sample heights are positive. Signed double bits put negative endpoints
+  // below every sample and preserve the order of nonnegative endpoints.
+  while end < count && edges[end * 5 + 1] <= last {
+    let high = edges[end * 5 + 3];
+    if high < expiry { expiry = high; }
+    end = end + 1;
+  }
+  if expiry <= first {
+    expiry = 0x7ff0000000000000;
+    let i = start;
+    while i < end {
+      let high = edges[i * 5 + 3];
+      if high <= first {
+        if start != i {
+          for field in 0..5 { edges[i * 5 + field] = edges[start * 5 + field]; }
+        }
+        start = start + 1;
+      } else if high < expiry { expiry = high; }
+      i = i + 1;
+    }
+  }
+  window[0] = start;
+  window[1] = end;
+  window[2] = expiry;
+}
+
 // The eight intervals intersect in at most one opaque span. Probe at most
 // one cache line's worth of samples per edge: a thin diagonal can cross
 // the entire row without leaving a single fully covered pixel.

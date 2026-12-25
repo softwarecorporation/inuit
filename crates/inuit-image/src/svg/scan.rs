@@ -2,6 +2,7 @@
 //! all subpaths together makes holes independent of their order in the file.
 use super::{FULL, INVALID, ImageError, Matrix, Paint, path::Contour};
 use alloc::vec::Vec;
+use inuit_inaug::SvgEdge;
 
 pub(super) fn over(dst: &mut [u8], src: &[u8], coverage: f64) {
     let alpha = coverage * src[3] as f64;
@@ -54,7 +55,7 @@ pub(super) fn fill(
             }
             top = top.min(y as usize);
             bottom = bottom.max(libm::ceil(high) as usize);
-            edges.push((x, y, end, high, wind));
+            edges.push(SvgEdge(x, y, end, high, wind, 0));
         }
     }
     if edges.is_empty() {
@@ -68,14 +69,17 @@ pub(super) fn fill(
     let uniform = paint.uniform_row();
     let columns = alpha == 1. && bottom.min(height) > top + 1 && paint.opaque_columns();
     let mut spans = [0; 4];
-    for row in top..bottom.min(height) {
+    let rows = top..bottom.min(height);
+    let mut sweep = inuit_inaug::SvgSweep::new(&mut edges, rows.len());
+    for row in rows {
         let mut left = width;
         let mut right = 0;
         let mut single = columns;
+        let candidates = sweep.row(row);
         for sample in 0..8 {
             let at = row as f64 + (sample as f64 + 0.5) / 8.;
             hits.clear();
-            for &(x, y, end, high, wind) in &edges {
+            for &SvgEdge(x, y, end, high, wind, _) in candidates {
                 if y <= at && at < high {
                     let cross = x + (end - x) * ((at - y) / (high - y));
                     hits.push((cross.clamp(0., width as f64), wind));

@@ -223,5 +223,40 @@ fn picture_and_glyph_viewports_match_across_targets() {
         columns.extend(coverage.into_iter().flat_map(f64::to_le_bytes));
         columns.extend(expected.into_iter().flat_map(|x| (x as u64).to_le_bytes()));
     }
-    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples, rows, colors, columns].into_iter());
+    let mut edges = b"INUITCG1".to_vec();
+    edges.extend(49u32.to_le_bytes());
+    edges.extend(16u32.to_le_bytes());
+    let bounds = [
+        (-5., 5.), (-0., 0.0625), (0.125, 2.0625), (0.9375, 1.),
+        (0.9375f64.next_up(), 3.), (1., 2.0625f64.next_up()), (1., 4.), (2., 3.),
+        (3., 3.01), (4., 5.), (8., 12.), (8., 11.),
+    ];
+    let mut path = core::array::from_fn::<_, 12, _>(|i| {
+        let (y, high) = bounds[i];
+        let x = i as f64;
+        let wind = if i % 2 == 0 { 1i32 } else { -1 };
+        for value in [x, y, -x, high] { edges.extend(value.to_le_bytes()); }
+        edges.extend(wind.to_le_bytes());
+        edges.extend(0u32.to_le_bytes());
+        inuit_inaug::SvgEdge(x, y, -x, high, wind, 0)
+    });
+    path.reverse();
+    let mut sweep = inuit_inaug::SvgSweep::new(&mut path, 16);
+    for row in 0..16 {
+        let first = row as f64 + 0.0625;
+        let last = row as f64 + 0.9375;
+        let mut expected = 0u64;
+        for (i, &(y, high)) in bounds.iter().enumerate() {
+            if y <= last && high > first { expected |= 1 << i; }
+        }
+        let active = sweep.row(row);
+        if active.len() != bounds.len() || option_env!("INUIT_INAUGURATION") == Some("required") {
+            assert_eq!(active.len(), expected.count_ones() as usize);
+            assert_eq!(active.iter().fold(0u64, |mask, e| mask | (1 << e.0 as usize)), expected);
+        }
+        edges.extend(first.to_le_bytes());
+        edges.extend(last.to_le_bytes());
+        edges.extend(expected.to_le_bytes());
+    }
+    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples, rows, colors, columns, edges].into_iter());
 }
