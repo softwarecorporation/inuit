@@ -26,18 +26,29 @@ fn pressed_fill(base: Json<'_>, hover: Option<Json<'_>>) -> color::Color {
     inuit_inaug::pressed_ink(fill.unwrap_or(0))
 }
 
+/// Logical width selects adaptive classes before lengths become device pixels.
+#[derive(Clone, Copy)]
+pub struct Viewport {
+    pub width: f32,
+    pub scale: f32,
+}
+
+impl From<f32> for Viewport {
+    fn from(scale: f32) -> Self { Self { width: 0., scale } }
+}
+
 /// Reads View IR version 7 with the context that binds it.
 ///
-/// `context` is a JSON object, or `None`. `scale` is the number of device
-/// pixels in a point. Everything the screen needs lives in `scratch`. Strings
+/// `context` is a JSON object, or `None`. Passing just a scale in device
+/// pixels per point selects the narrowest width. Everything lives in `scratch`. Strings
 /// of the screen are borrowed from the two documents, which must live as long.
 pub fn read_view_ir<'a>(
     ir: &'a [u8],
     context: Option<&'a [u8]>,
-    scale: f32,
+    viewport: impl Into<Viewport>,
     scratch: &mut Scratch<'a>,
 ) -> Result<Screen<'a>, ReadError> {
-    read_for_cache(ir, context, scale, scratch).map(|(screen, _)| screen)
+    read_for_cache(ir, context, viewport, scratch).map(|(screen, _)| screen)
 }
 
 /// Also report whether replacing a nonempty string with another nonempty
@@ -46,19 +57,19 @@ pub fn read_view_ir<'a>(
 pub fn read_for_cache<'a>(
     ir: &'a [u8],
     context: Option<&'a [u8]>,
-    scale: f32,
+    viewport: impl Into<Viewport>,
     scratch: &mut Scratch<'a>,
 ) -> Result<(Screen<'a>, bool), ReadError> {
-    read(ir, context, scale, scratch, false, None, &mut |_, _, _| Ok(()))
+    read(ir, context, viewport.into(), scratch, false, None, &mut |_, _, _| Ok(()))
 }
 
 /// Give the editor the resolved binding before masking. No clear value is
 /// stored in the display tree, its debug output or a retained layout.
 pub fn read_with_fields<'a>(
-    ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>,
+    ir: &'a [u8], context: Option<&'a [u8]>, viewport: impl Into<Viewport>, scratch: &mut Scratch<'a>,
     secure_field: &mut dyn FnMut(&'a str, &'a str),
 ) -> Result<(Screen<'a>, bool), ReadError> {
-    read(ir, context, scale, scratch, true, None, &mut |path, text, _| {
+    read(ir, context, viewport.into(), scratch, true, None, &mut |path, text, _| {
         secure_field(path, text);
         Ok(())
     })
@@ -68,11 +79,11 @@ pub fn read_with_fields<'a>(
 /// headless replay and the guest's fixed layout arena.
 #[cfg(not(target_os = "none"))]
 pub fn read_with_rows<'a>(
-    ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>,
+    ir: &'a [u8], context: Option<&'a [u8]>, viewport: impl Into<Viewport>, scratch: &mut Scratch<'a>,
     rows: &mut &'a [Row<'a>],
     secure_field: &mut dyn FnMut(&'a str, &'a str),
 ) -> Result<(Screen<'a>, bool), ReadError> {
-    read(ir, context, scale, scratch, true, Some(rows), &mut |path, text, _| {
+    read(ir, context, viewport.into(), scratch, true, Some(rows), &mut |path, text, _| {
         secure_field(path, text);
         Ok(())
     })
@@ -81,10 +92,10 @@ pub fn read_with_rows<'a>(
 /// Resolve a secure editor by its final node index. Grouping siblings changes
 /// those indices, so keep the bindings by path until grouping has finished.
 pub fn read_for_edit<'a>(
-    ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>, focused: u32,
+    ir: &'a [u8], context: Option<&'a [u8]>, viewport: impl Into<Viewport>, scratch: &mut Scratch<'a>, focused: u32,
 ) -> Result<(Screen<'a>, Option<&'a str>), ReadError> {
     let mut fields = ScratchVec::with_capacity(scratch, 0)?;
-    let (screen, _) = read(ir, context, scale, scratch, false, None, &mut |path, text, arena| fields.push(arena, (path, text)))?;
+    let (screen, _) = read(ir, context, viewport.into(), scratch, false, None, &mut |path, text, arena| fields.push(arena, (path, text)))?;
     let source = screen.node(focused).and_then(|node| fields.into_slice().iter()
         .find(|(path, _)| *path == node.path).map(|(_, text)| *text));
     Ok((screen, source))
@@ -93,7 +104,7 @@ pub fn read_for_edit<'a>(
 type SecureField<'a, 'f> = dyn FnMut(&'a str, &'a str, &mut Scratch<'a>) -> Result<(), Full> + 'f;
 
 fn read<'a>(
-    ir: &'a [u8], context: Option<&'a [u8]>, scale: f32, scratch: &mut Scratch<'a>,
+    ir: &'a [u8], context: Option<&'a [u8]>, Viewport { width, scale }: Viewport, scratch: &mut Scratch<'a>,
     live: bool,
     rows: Option<&mut &'a [Row<'a>]>,
     secure_field: &mut SecureField<'a, '_>,
@@ -131,6 +142,8 @@ fn read<'a>(
         paths: ScratchVec::with_capacity(scratch, 0)?,
         context,
         scale,
+        tier: inuit_inaug::viewport_tier(width) as u8,
+        dark: context.field("inuit").and_then(|v| v.field("appearance")).and_then(Json::str) == Some("dark"),
         template: ir.field("producer").and_then(Json::str) == Some("inuit-crepus"),
         #[cfg(not(target_os = "none"))]
         location: rows.is_some().then_some([0; json::MAX_DEPTH as usize]),
@@ -297,6 +310,8 @@ struct Lower<'a, 'f> {
     paths: ScratchVec<'a, (u32, &'a [inuit_inaug::PathCommand])>,
     context: Json<'a>,
     scale: f32,
+    tier: u8,
+    dark: bool,
     template: bool,
     #[cfg(not(target_os = "none"))]
     location: Option<[u32; json::MAX_DEPTH as usize]>,
@@ -671,7 +686,13 @@ impl<'a> Lower<'a, '_> {
     ) -> Result<Option<(Semantics<'a>, &'a str)>, ReadError> {
         let parent_path = self.nodes.as_slice().get(parent as usize).map_or("", |parent| parent.path);
         let path = concat_through(scratch, &[parent_path, "/", key])?;
-        let base = node.field("style").unwrap_or(Json::Null);
+        // The compiler writes complete presentations in increasing width order.
+        // Bindings, identity, events and children always come from the original.
+        let visual = node.field("adaptive").and_then(|list| list.arr().iter().rev().find(|v| {
+            v.field("tier").and_then(Json::num).is_some_and(|n| n <= f64::from(self.tier))
+                && v.field("dark").and_then(Json::bool).is_none_or(|dark| dark == self.dark)
+        })).copied().unwrap_or(node);
+        let base = visual.field("style").unwrap_or(Json::Null);
         let disabled = match node.field("disabled") {
             Some(Json::Bool(flag)) => flag,
             Some(Json::Str(condition)) => self.condition(condition, scope, at, scratch)?,
@@ -682,7 +703,7 @@ impl<'a> Lower<'a, '_> {
         let pressed = control && !disabled && state.field("pressPath").and_then(Json::str) == Some(path);
         let focus = if control && !disabled { self.state("focus", path) } else { None };
         let (hover, active) = if disabled {
-            (None, self.state("disabled", path).or_else(|| node.field("disabledStyle")))
+            (None, self.state("disabled", path).or_else(|| visual.field("disabledStyle")))
         } else {
             (self.state("hover", path), self.state("pressed", path))
         };
@@ -813,17 +834,17 @@ impl<'a> Lower<'a, '_> {
         semantics.explicit_name = !spoken.is_empty() || !self.attribute(node, "label", scope).is_empty();
         match kind {
             Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem => {
-                if kind == Kind::Stack && node.field("axis").and_then(Json::str) == Some("overlay") {
+                if kind == Kind::Stack && visual.field("axis").and_then(Json::str) == Some("overlay") {
                     if !matches!(style.width, Size::Points(_)) || !matches!(style.height, Size::Points(_)) {
                         return Err(ReadError::BadField { at, field: "overlay width and height" });
                     }
                     out.style.overlay = true;
                 } else if matches!(kind, Kind::Stack | Kind::Scroll) {
-                    out.axis = self.axis(node, at)?;
-                    out.align = self.align_of(node, "alignItems", at, Align::Stretch)?;
-                    out.justify = self.justify_of(node, at)?;
+                    out.axis = self.axis(visual, at)?;
+                    out.align = self.align_of(visual, "alignItems", at, Align::Stretch)?;
+                    out.justify = self.justify_of(visual, at)?;
                 }
-                out.spacing = match self.spacing(node, at)? {
+                out.spacing = match self.spacing(visual, at)? {
                     Some(spacing) => spacing,
                     None if kind == Kind::List => theme::LIST_SPACING * self.scale,
                     None => 0.0,
@@ -879,7 +900,7 @@ impl<'a> Lower<'a, '_> {
                     // keeps `:placeholder` among the classes.
                     out.text = if placeholder.is_empty() { label } else { placeholder };
                 }
-                out.placeholder_color = node.field("placeholderColor").and_then(Json::str).and_then(color_through);
+                out.placeholder_color = visual.field("placeholderColor").and_then(Json::str).and_then(color_through);
                 if !disabled {
                     // Whoever keeps the state of the field writes its text back
                     // through the binding, so an input inside a loop keeps the
@@ -904,20 +925,20 @@ impl<'a> Lower<'a, '_> {
                 // from Crepuscularity gives a button a label in place of
                 // content, which a native control centres; such a button starts
                 // centred, and the classes move it from there.
-                out.axis = match node.field("axis").and_then(Json::str) {
+                out.axis = match visual.field("axis").and_then(Json::str) {
                     Some("column") => Axis::Column,
                     _ => Axis::Row,
                 };
-                out.align = self.align_of(node, "alignItems", at, Align::Center)?;
-                out.justify = self.justify_of(node, at)?;
+                out.align = self.align_of(visual, "alignItems", at, Align::Center)?;
+                out.justify = self.justify_of(visual, at)?;
                 // A gap named for what the button holds, as `gap-3` is, keeps
                 // its content apart, as it does in a row.
-                out.spacing = self.spacing(node, at)?.unwrap_or(0.0);
+                out.spacing = self.spacing(visual, at)?.unwrap_or(0.0);
                 let content = node.field("children").map(Json::arr).is_some_and(|children| !children.is_empty());
                 if content {
                     out.name = self.attribute(node, "label", scope);
                 }
-                if !content && node.field("justifyContent").is_none() {
+                if !content && visual.field("justifyContent").is_none() {
                     out.justify = Justify::Center;
                 }
                 if !disabled {
@@ -2787,6 +2808,8 @@ mod tests {
             paths: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             context: Json::Null,
             scale: 1.0,
+            tier: 0,
+            dark: false,
             template: false,
             #[cfg(not(target_os = "none"))]
             location: None,

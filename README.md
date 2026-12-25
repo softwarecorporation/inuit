@@ -5,6 +5,8 @@ and controls, handles input, and draws the same scene with Metal, Vulkan, or
 a software renderer.
 
 An `.inui` file uses Crepus syntax. You can also pass a `.crepus` file directly.
+Use [adaptive classes](docs/screens.md#adaptive-classes) such as `sm:flex-row`
+and `dark:bg-black` to change a screen without replacing its controls.
 The [companion screen](examples/companion/CompanionScreen.inui) gets its title
 and rows from a [JSON context](examples/companion/context.json).
 

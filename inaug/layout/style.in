@@ -1,6 +1,16 @@
 import "./decimal.in";
 import "./soft.in";
 
+// Highest inclusive minimum width in logical points: sm, md, lg, xl, 2xl.
+fn inuit-style-viewport(width: Int) -> Int {
+  if width < 640 { return 0; }
+  if width < 768 { return 1; }
+  if width < 1024 { return 2; }
+  if width < 1280 { return 3; }
+  if width < 1536 { return 4; }
+  return 5;
+}
+
 // The class names of a style that name a leading, a border and a radius,
 // written in Inauguration.
 //

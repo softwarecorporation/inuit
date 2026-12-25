@@ -610,9 +610,10 @@ fn with_field_layout<T>(request: &RenderRequest, report: &mut RenderReport, focu
     };
     let font = bytes(request.font, request.font_len)?;
     let scratch = &mut working_memory(request)?;
+    let view = inuit_core::lower::Viewport { width: request.width, scale: request.scale };
     let (screen, source) = match focused {
-        Some(index) => inuit_core::lower::read_for_edit(view_ir, context, request.scale, scratch, index),
-        None => read_view_ir(view_ir, context, request.scale, scratch).map(|tree| (tree, None)),
+        Some(index) => inuit_core::lower::read_for_edit(view_ir, context, view, scratch, index),
+        None => read_view_ir(view_ir, context, view, scratch).map(|tree| (tree, None)),
     }.map_err(|error| refused(error, report))?;
     place(request, report, scratch, &screen, font, |arena, tree, layout, face, report| with(arena, tree, layout, face, report, source))
 }

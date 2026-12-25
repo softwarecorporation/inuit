@@ -135,6 +135,9 @@ impl Lower {
                 let mut nodes = self.element(element)?;
                 for node in &mut nodes {
                     accessibility(element, node);
+                    if element.classes.iter().any(|c| adaptive_class(c).is_some()) {
+                        self.adaptive(element, node)?;
+                    }
                 }
                 Ok(nodes)
             }
@@ -165,6 +168,45 @@ impl Lower {
             Node::RawText(expr) => Ok(vec![text_node(&[TextPart::Expr(expr.clone())], &Value::Null)]),
             Node::RawHtml(_) => Err(LowerError::Unsupported("raw HTML".into())),
         }
+    }
+
+    // Lower only this element's presentation at the widths where it changes.
+    // Never copy a subtree into a variant, including inside loops and includes.
+    fn adaptive(&mut self, element: &Element, node: &mut Value) -> Result<(), LowerError> {
+        let mut rules: Vec<_> = style_classes(element).filter_map(adaptive_class).collect();
+        rules.sort_by_key(|&(tier, dark, _)| (dark.is_some(), tier));
+        let mut variant = Element {
+            tag: element.tag.clone(), id: element.id.clone(), bindings: element.bindings.clone(),
+            classes: element.classes.iter().filter(|c| adaptive_class(c).is_none()).cloned().collect(),
+            conditional_classes: vec![], event_handlers: vec![], animations: vec![],
+            children: if element.tag == "textarea" { element.children.clone() } else { vec![] },
+        };
+        let base = variant.classes.len();
+        let modes: &[Option<bool>] = if rules.iter().any(|r| r.1.is_some()) {
+            &[Some(false), Some(true)]
+        } else { &[None] };
+        let mut choices = Vec::new();
+        for tier in 0..=5 {
+            for &dark in modes {
+                let matches = |mode: Option<bool>| mode.is_none() || mode == dark;
+                if !rules.iter().any(|&(min, mode, _)| min == tier && matches(mode)) { continue; }
+                variant.classes.truncate(base);
+                for &(min, mode, class) in &rules {
+                    if min <= tier && matches(mode) { variant.classes.push(class.to_owned()); }
+                }
+                let Some(mut choice) = self.element(&variant)?.pop() else { continue };
+                accessibility(element, &mut choice);
+                if let Some(fields) = choice.as_object_mut() {
+                    fields.retain(|k, _| matches!(k.as_str(), "style" | "axis" | "spacing" | "alignItems"
+                        | "justifyContent" | "disabledStyle" | "placeholderColor"));
+                }
+                choice["tier"] = json!(tier);
+                if let Some(dark) = dark { choice["dark"] = json!(dark); }
+                choices.push(choice);
+            }
+        }
+        node["adaptive"] = Value::Array(choices);
+        Ok(())
     }
 
     /// The tree node for an element and everything inside it.
@@ -496,7 +538,16 @@ impl Lower {
     fn button(&mut self, element: &Element, classes: &str, known: &Value) -> Result<Vec<Value>, LowerError> {
         let mut children = self.nodes(&element.children)?;
         if children.is_empty() {
-            children.push(text_node(&[], known));
+            let mut label = text_node(&[], known);
+            if element.classes.iter().any(|c| adaptive_class(c).is_some()) {
+                // Keep the label's intrinsic spacing and non-inherited text settings.
+                // Copying the button's paint or hover classes would mask state changes.
+                if let Some(style) = label.get_mut("style").and_then(Value::as_object_mut) {
+                    style.retain(|key, _| key.starts_with("padding") || key.starts_with("margin")
+                        || matches!(key.as_str(), "textAlign" | "lineClamp" | "textOverflow"));
+                }
+            }
+            children.push(label);
         }
         let mut value = json!({ "kind": "button", "style": known["style"].clone(), "children": children });
         self.control_state(element, &mut value);
@@ -767,6 +818,24 @@ fn image_source(element: &Element) -> Result<(&str, bool), LowerError> {
 // The indented parser stores :name=value alongside ordinary classes.
 fn colon_attribute(class: &str) -> Option<(&str, &str)> {
     class.strip_prefix(':')?.split_once('=')
+}
+
+// Width and appearance may be combined in either order. Leave state
+// prefixes on the utility for the normal interaction machinery.
+fn adaptive_class(mut class: &str) -> Option<(u8, Option<bool>, &str)> {
+    let mut tier = 0;
+    let mut dark = None;
+    while let Some((prefix, rest)) = class.split_once(':') {
+        match prefix {
+            "light" | "dark" if dark.is_none() => dark = Some(prefix == "dark"),
+            "sm" | "md" | "lg" | "xl" | "2xl" if tier == 0 => {
+                tier = match prefix { "sm" => 1, "md" => 2, "lg" => 3, "xl" => 4, _ => 5 };
+            }
+            _ => break,
+        }
+        class = rest;
+    }
+    ((tier != 0 || dark.is_some()) && !class.is_empty()).then_some((tier, dark, class))
 }
 
 fn style_classes(element: &Element) -> impl Iterator<Item = &str> {

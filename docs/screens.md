@@ -485,6 +485,42 @@ time. Move the pointer over a row to see `hover:bg-[#354d77]`, scroll with
 the wheel, or use the arrow keys. The host chooses the row and calls
 `handle.scroll_into_view("results[4]")` to reveal it by key.
 
+## Adaptive classes
+
+Use a width prefix to start a utility at a minimum viewport width in points.
+The boundary counts: `sm:` applies at 640 points on both 1× and 2× screens.
+
+| Prefix | `sm:` | `md:` | `lg:` | `xl:` | `2xl:` |
+|---|---:|---:|---:|---:|---:|
+| Minimum width | 640 | 768 | 1024 | 1280 | 1536 |
+
+```text
+div gap-2 sm:flex-row sm:gap-4 bg-white dark:bg-black
+  span text-black dark:text-white "Field recordings"
+  button #export disabled={locked} bg-blue-600 dark:sm:bg-blue-400 hover:bg-blue-500 disabled:bg-gray-400
+    "Export audio"
+```
+
+Set `{"inuit":{"appearance":"dark"}}` in the context to select `dark:`.
+`light:` applies for `"light"` or if appearance is missing or unknown. The
+host supplies this value. Inuit never reads a palette name or the OS setting.
+
+Inuit applies base utilities first, then matching widths from narrow to wide,
+then the matching appearance and its widths. `dark:sm:` and `sm:dark:` mean
+the same thing. Within a group, normal utility order applies. Hover, focus
+and press override the result. A disabled control uses its disabled style
+instead. Put adaptive prefixes before `hover:`, `focus:`, `active:` or
+`disabled:`. A focused button keeps keyboard focus when crossing a
+breakpoint and picks up the new focus style without another Tab.
+
+These variants style individual nodes, not fragments inside a text run.
+Use `inuit ir --for-inuit` to keep them in View IR. Each `adaptive` entry
+contains a complete presentation for a minimum `tier` (0 through 5) and
+an optional `dark` flag. Children, actions and bindings stay on the node.
+The host and guest supply the logical width when reading the tree. A direct
+`read_view_ir` call can pass `inuit_core::lower::Viewport { width, scale }`
+instead of just a scale, which selects the narrowest tier.
+
 ## Styling controls and groups
 
 A held button or input darkens its background by 12%. A clear control

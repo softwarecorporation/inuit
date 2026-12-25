@@ -131,20 +131,30 @@ impl Fields {
             self.keyboard = Some((target.to_owned(), json!({})));
             return Ok(Some((i, json!({"focus":target, "type":"focus"}))));
         }
-        // The `focus:` utilities of the control are extracted as its `hover:`
-        // and `active:` utilities are, and resolved once for the screen. A
-        // control with none keeps the focus border the scene draws by default.
-        let classes = crate::pointer::utilities(node, "focus:").map_or_else(String::new, |(_, classes)| classes);
-        let style = if classes.is_empty() {
-            json!({})
-        } else {
-            crate::pointer::style(&mut self.styles, &classes)?
-        };
+        let style = self.focus_style(node)?;
         self.focus_node(frame, Some(node));
         self.reflow(frame);
         self.keyboard = Some((node.path.to_owned(), style));
         let focus = if node.key.starts_with('#') { node.path.to_owned() } else { format!("#{}", node.key) };
         Ok(Some((i, json!({"focus": focus, "type": "focus"}))))
+    }
+
+    fn focus_style(&mut self, node: &inuit_core::Node<'_>) -> Result<Value, String> {
+        match crate::pointer::utilities(node, "focus:") {
+            Some((_, classes)) => crate::pointer::style(&mut self.styles, &classes),
+            None => Ok(json!({})),
+        }
+    }
+
+    pub(crate) fn refresh_focus(&mut self, frame: &Frame<'_>) -> Result<bool, String> {
+        let Some(path) = self.keyboard_focus() else { return Ok(false) };
+        let Some(node) = frame.screen.nodes.iter().find(|n| n.path == path) else { return Ok(false) };
+        let style = self.focus_style(node)?;
+        if let Some((_, current)) = &mut self.keyboard && *current != style {
+            *current = style;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// The path of the control that has the focus of the keyboard, when one does.

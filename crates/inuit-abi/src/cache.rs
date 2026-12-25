@@ -169,9 +169,10 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
             .map_err(|e| no_room(e, report))?
     } else { None };
     let text_only = rebound.is_some();
+    let view = inuit_core::lower::Viewport { width: req.width, scale: req.scale };
     let (screen, direct) = match rebound {
         Some(screen) => (screen, true),
-        None => inuit_core::lower::read_for_cache(ir, (!req.context.is_null()).then_some(context), req.scale, scratch)
+        None => inuit_core::lower::read_for_cache(ir, (!req.context.is_null()).then_some(context), view, scratch)
             .map_err(|error| refused(error, report))?,
     };
     let (data, saved_context) = pool.split_at_mut(pool.len() - context.len());

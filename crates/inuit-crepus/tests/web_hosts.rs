@@ -10,6 +10,17 @@ fn snapshots(body: &str, data: &Value) -> String {
 }
 
 #[test]
+fn adaptive_classes_keep_one_body_in_all_readers() {
+    let html = r#"<div class="sm:flex-row dark:bg-black"><button class="md:p-4 light:bg-white">Save</button></div>"#;
+    let ir = lower_for_inuit("div sm:flex-row dark:bg-black\n  button md:p-4 light:bg-white\n    \"Save\"\n").unwrap();
+    assert_eq!(lower_for_inuit(html).unwrap(), ir);
+    assert_eq!(lower_html(html).unwrap(), ir);
+    assert_eq!(lower_svelte(html).unwrap(), ir);
+    assert_eq!(snapshots(&html.replace("class=", "className="), &json!({})), ir);
+    assert_eq!(ir.matches("Save").count(), 1);
+}
+
+#[test]
 fn ordinary_field_attributes_match_crepus_in_all_readers() {
     let html = r#"<form><label for="count">Count</label><input id="count" name="count" type="number" min="1" max="9" step="2" value="3" placeholder="How many?" required aria-label="Count" aria-invalid="false"><hr><button disabled>Send</button></form>"#;
     let markup = html

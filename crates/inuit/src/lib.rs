@@ -1243,10 +1243,11 @@ impl<'f> BorrowedHost<'f> {
         } else {
             let mut rows = &[][..];
             let mut field = |path, text| secure_fields.push((path, text));
+            let view = inuit_core::lower::Viewport { width, scale };
             let (screen, direct) = if headless {
-                inuit_core::lower::read_with_fields(ir, Some(context), scale, scratch, &mut field)?
+                inuit_core::lower::read_with_fields(ir, Some(context), view, scratch, &mut field)?
             } else {
-                inuit_core::lower::read_with_rows(ir, Some(context), scale, scratch, &mut rows, &mut field)?
+                inuit_core::lower::read_with_rows(ir, Some(context), view, scratch, &mut rows, &mut field)?
             };
             if let Some(cache) = cache.as_deref_mut() {
                 cache.bindings = if direct { bindings::Bindings::capture(&screen, rows, context, scratch.used()) } else { None };
@@ -1954,7 +1955,9 @@ mod live {
             self.redraw.clear();
             let mut refocus = None;
             let mut focused_row = None;
+            let mut refresh_focus = self.retained.as_ref().is_none_or(|r| r.viewport.0 != width);
             if let Some(data) = self.handle.0.borrow_mut().data.take() {
+                refresh_focus |= self.context["inuit"]["appearance"] != data["inuit"]["appearance"];
                 if self.context != data {
                     // Loop paths name positions, so follow the published action instead.
                     if let Some(path) = self.fields.keyboard_focus() {
@@ -2027,6 +2030,9 @@ mod live {
                         Some(node.path)
                     });
                     changed |= self.fields.move_ring(path);
+                }
+                if std::mem::take(&mut refresh_focus) && self.fields.refresh_focus(&frame)? {
+                    continue;
                 }
                 for activation in activations.by_ref() {
                     if let Activation::Keyboard = activation {

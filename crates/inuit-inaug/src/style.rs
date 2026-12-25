@@ -3,6 +3,21 @@
 //! `inaug/layout/soft.in`, so the library also holds the functions of the reader of
 //! decimals and of the arithmetic in software.
 
+/// Highest matching width tier, before device scaling.
+pub fn viewport_tier(width: f32) -> usize {
+    let points = width as u32;
+    #[cfg(inauguration_style)]
+    if style().is_some() {
+        unsafe extern "C" {
+            #[link_name = "inuit-style-viewport"]
+            fn tier(width: usize) -> usize;
+        }
+        // SAFETY: the function takes only a nonnegative integer by value.
+        return unsafe { tier(points as usize) };
+    }
+    [640, 768, 1024, 1280, 1536].partition_point(|&min| points >= min)
+}
+
 /// What a class gives: nothing, or two words. The first word says whether the
 /// class is read and what it names, as each function says.
 ///

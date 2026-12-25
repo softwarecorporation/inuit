@@ -171,6 +171,140 @@ fn hover_and_scroll_follow_visible_rows() {
 }
 
 #[test]
+fn adaptive_focus_follows_the_same_button_across_width_and_appearance_changes() {
+    let mut bar = screen("button #save h-10 focus:bg-[#112233] sm:focus:bg-[#445566] dark:focus:bg-[#778899]\n  \"Save\"", b"{}");
+    let handle = bar.handle();
+    let mut check = |width, input: &[Input], fill| {
+        bar.frame(width, 100., 1., input, &mut |frame| {
+            assert!(frame.records.iter().any(|r| r.color == fill), "{width}: {fill:#x}");
+        }).unwrap();
+    };
+    check(639., &[Input::Key(Key::Tab)], 0x112233ff);
+    check(640., &[], 0x445566ff);
+    handle.set_data(br#"{"inuit":{"appearance":"dark"}}"#).unwrap();
+    check(640., &[], 0x778899ff);
+    handle.set_data(b"{}").unwrap();
+    check(639., &[], 0x112233ff);
+}
+
+#[test]
+fn retained_frames_update_adaptive_classes_under_a_stationary_pointer() {
+    let source = r#"div flex flex-col items-start gap-0
+  button #responsive disabled={locked} w-[80px] h-[40px] bg-[#112233] hover:bg-[#99aabb] disabled:bg-[#ddeeff] sm:w-[120px] sm:bg-[#223344]
+  button #appearance disabled={locked} w-[80px] h-[40px] bg-[#334455] hover:bg-[#aabbcc] light:bg-[#445566] dark:bg-[#778899]
+"#;
+    for scale in [1.0, 2.0] {
+        let mut bar = screen(source, br#"{"locked":false}"#);
+        let handle = bar.handle();
+        let mut draw = |width, input: &[Input], responsive_width, fills: [u32; 2]| {
+            let mut drawn = false;
+            bar.frame(width, 100., scale, input, &mut |frame| {
+                drawn = true;
+                for (rect, color) in [
+                    ([0., 0., responsive_width * scale, 40. * scale], fills[0]),
+                    ([0., 40. * scale, 80. * scale, 40. * scale], fills[1]),
+                ] {
+                    let colors = frame.records.iter()
+                        .filter(|record| record.rect == rect && record.color & 0xff != 0)
+                        .map(|record| record.color)
+                        .collect::<Vec<_>>();
+                    assert_eq!(colors, [color], "width {width}, scale {scale}, rect {rect:?}, input {input:?}");
+                }
+            }).unwrap();
+            assert!(drawn, "the frame emits records");
+        };
+
+        // The breakpoint uses points, even when 639 points exceed 640 pixels.
+        // With no appearance in the context, light: overrides the base fill.
+        draw(639., &[], 80., [0x112233ff, 0x445566ff]);
+        draw(640., &[], 120., [0x223344ff, 0x445566ff]);
+        draw(639., &[], 80., [0x112233ff, 0x445566ff]);
+        handle.set_data(br#"{"locked":false,"inuit":{"appearance":"dark"}}"#).unwrap();
+        draw(639., &[], 80., [0x112233ff, 0x778899ff]);
+        handle.set_data(br#"{"locked":false,"inuit":{"appearance":"light"}}"#).unwrap();
+        draw(639., &[], 80., [0x112233ff, 0x445566ff]);
+
+        // The pointer is outside the narrow button. Resizing moves its edge
+        // across that stationary pointer, without another Hover input.
+        draw(639., &[Input::Hover(Some((100. * scale, 20. * scale)))], 80., [0x112233ff, 0x445566ff]);
+        draw(640., &[], 120., [0x99aabbff, 0x445566ff]);
+        handle.set_data(br#"{"locked":false,"inuit":{"appearance":"dark"}}"#).unwrap();
+        draw(640., &[], 120., [0x99aabbff, 0x778899ff]);
+        draw(639., &[], 80., [0x112233ff, 0x778899ff]);
+        draw(640., &[], 120., [0x99aabbff, 0x778899ff]);
+
+        // disabled: wins over sm: and hover:. The other button deliberately
+        // has no disabled: fill: suppressing hover must reveal its dark fill.
+        handle.set_data(br#"{"locked":true,"inuit":{"appearance":"dark"}}"#).unwrap();
+        draw(640., &[], 120., [0xddeeffff, 0x778899ff]);
+        draw(640., &[Input::Hover(Some((20. * scale, 60. * scale)))], 120., [0xddeeffff, 0x778899ff]);
+        handle.set_data(br#"{"locked":false,"inuit":{"appearance":"dark"}}"#).unwrap();
+        draw(640., &[], 120., [0x223344ff, 0xaabbccff]);
+        handle.set_data(br#"{"locked":false,"inuit":{"appearance":"light"}}"#).unwrap();
+        draw(640., &[], 120., [0x223344ff, 0xaabbccff]);
+        draw(640., &[Input::Hover(None)], 120., [0x223344ff, 0x445566ff]);
+        handle.set_data(br#"{"locked":false,"inuit":{"appearance":"dark"}}"#).unwrap();
+        draw(640., &[], 120., [0x223344ff, 0x778899ff]);
+        handle.set_data(br#"{"locked":false}"#).unwrap();
+        draw(640., &[], 120., [0x223344ff, 0x445566ff]);
+    }
+}
+
+#[test]
+fn adaptive_states_follow_the_button_under_its_label() {
+    for body in ["\n  \"Send\"", "\n  span \"Send\"", ""] {
+        let source = format!("button #send label=\"Send\" disabled={{locked}} @click=\"send\" \
+            w-[144px] h-[48px] p-2 justify-center items-center bg-[#112233] \
+            sm:hover:bg-[#abcdef] disabled:bg-[#777777] dark:disabled:bg-[#554433]{body}\n");
+        for scale in [1., 2.] {
+            let mut view = screen(&source, br#"{"locked":false}"#);
+            let handle = view.handle();
+            let mut draw = |width, input: &[Input], fill, locked| {
+                view.show(input, width, 80., scale, &mut |frame| {
+                    let button = frame.screen.nodes[1];
+                    assert_eq!((button.name, button.disabled), ("Send", locked));
+                    assert_eq!(button.event, if locked { "" } else { "send" });
+                    assert_eq!(button.style.background, Some(fill), "{source} at {width}");
+                    let pixels = inuit::software(frame);
+                    let offset = (24. * scale) as usize;
+                    let i = (frame.layout.width as usize + 1) * offset * 4;
+                    let [r, g, b, a] = fill.to_be_bytes();
+                    assert_eq!(&pixels[i..i + 4], &[b, g, r, a]);
+                }).unwrap();
+            };
+            draw(639., &[Input::Hover(Some((72. * scale, 24. * scale)))], 0x112233ff, false);
+            draw(640., &[], 0xabcdefff, false);
+            handle.set_data(br#"{"locked":false,"inuit":{"appearance":"dark"}}"#).unwrap();
+            draw(640., &[], 0xabcdefff, false);
+            handle.set_data(br#"{"locked":true,"inuit":{"appearance":"dark"}}"#).unwrap();
+            draw(640., &[], 0x554433ff, true);
+            handle.set_data(br#"{"locked":true,"inuit":{"appearance":"light"}}"#).unwrap();
+            draw(640., &[], 0x777777ff, true);
+            handle.set_data(br#"{"locked":false}"#).unwrap();
+            draw(640., &[], 0xabcdefff, false);
+            draw(639., &[], 0x112233ff, false);
+        }
+    }
+}
+
+#[test]
+fn an_inactive_variant_preserves_the_empty_labels_intrinsic_size() {
+    let mut view = screen(r##"div items-start
+  button label="Send" p-2 text-[22px] font-semibold leading-7 text-right line-clamp-2 bg-[#445566]
+  button label="Send" p-2 text-[22px] font-semibold leading-7 text-right line-clamp-2 bg-[#445566] sm:hover:bg-[#113355]
+"##, b"{}");
+    view.show(&[], 639., 180., 1., &mut |frame| {
+        let buttons = [2, 3];
+        let [a, b] = buttons.map(|i| frame.layout.nodes[i].rect);
+        assert_eq!((a.w, a.h), (b.w, b.h));
+        let nodes = frame.screen.nodes;
+        let [a, b] = buttons.map(|i| nodes[nodes[i].first_child as usize].style);
+        assert_eq!((a.text_align, a.line_clamp, a.line_height), (b.text_align, b.line_clamp, b.line_height));
+        assert_eq!(b.background, None);
+    }).unwrap();
+}
+
+#[test]
 fn the_focused_field_is_reported_to_a_keyboard_in_utf16_units() {
     let source = r#"div
   input #search bind=query h-10
