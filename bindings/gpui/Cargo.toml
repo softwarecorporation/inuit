@@ -11,6 +11,7 @@ quarter-pixel-text = []
 
 [dependencies]
 inuit = { path = "../../crates/inuit" }
+inuit-core = { path = "../../crates/inuit-core" }
 inuit-window = { path = "../../crates/inuit-window" }
 inuit-gpu = { path = "../../crates/inuit-gpu" }
 serde_json = "1"

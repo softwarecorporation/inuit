@@ -14,7 +14,13 @@ Add `features = ["quarter-pixel-text"]` to the dependency to opt into quarter-pi
 
 Run `cargo run --manifest-path bindings/gpui/counter/Cargo.toml` from the Inuit root for a two-button example. Give each clickable div a unique nonempty string `id` and one `on_click(cx.listener(...))`. Inuit handles hit testing and release cancellation. Call `cx.notify()` in the listener after changing the view. The binding renders again after each notified click or a resize. It dispatches queued clicks by ID against the latest listeners and skips removed IDs.
 
-Text and listener changes retain the screen and keyboard focus. Changing styles, IDs or children replaces the document and resets control focus and pointer state. The native window, font and glyph cache stay in place. Static views and PNG output render once.
+For keyboard input, store a `cx.focus_handle()` in the view, call `window.focus(&handle)` and attach `.track_focus(&handle)` to one div. Register `.on_key_down(cx.listener(...))` on that div or its ancestors. Keys bubble from the focused div until `cx.stop_propagation()`. Moving focus affects the next key. Call `cx.notify()` to redraw. Clicks and Tab do not automatically move this focus.
+
+The adapter translates single printable ASCII characters, navigation and editing keys, and command chords supplied by Inuit. Modifier information depends on the native backend. Key-up, capture, physical key codes, IME and non-ASCII text input are unsupported.
+
+Each auto-repeat delivers another key-down with `KeyDownEvent.is_held` set to `false`. This matches GPUI 0.2.2 on X11: for both `q` and Down, the initial press, eight repeats and the press after release all reported `false`. The adapter uses this behavior on all hosts. Other upstream backends have not been verified.
+
+Text and listener changes retain the screen. Changing styles, IDs or children replaces the document and resets Inuit control focus and pointer state. The native window, font, glyph cache and explicit focus handle stay in place. Only a matching `track_focus` in the current view receives keys. Static views and PNG output render once.
 
 The window starts at 16 px per rem. `window.set_rem_size(px(20.))` changes the base font, `rems()` lengths and presets for spacing, size, text and corner radius. Explicit `px()` values and border widths stay fixed. As in GPUI 0.2.2, the default line height is 1.618034 times the effective font size. The binding opts into `Host::with_rounded_layout()`. Inuit measures and distributes space at fractional precision, then rounds each shared box edge to a whole logical point before drawing dashed borders, exposing controls and testing hits. Other hosts keep fractional layout by default.
 

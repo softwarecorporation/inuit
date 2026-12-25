@@ -5,7 +5,10 @@ use std::{
     rc::{Rc, Weak},
 };
 
+mod keys;
 mod live;
+use keys::Keys;
+pub use keys::{FocusHandle, KeyDownEvent, Keystroke, Modifiers};
 
 pub mod prelude {
     pub use crate::{AppContext, IntoElement, Render};
@@ -100,6 +103,7 @@ pub struct TitlebarOptions {
 pub struct Window {
     size: Size<Pixels>,
     rem_size: Pixels,
+    focus: Option<FocusHandle>,
 }
 impl Window {
     pub fn rem_size(&self) -> Pixels {
@@ -118,24 +122,27 @@ type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub struct Context<T> {
     view: Weak<RefCell<T>>,
     notified: bool,
+    stopped: bool,
 }
 impl<T: 'static> Context<T> {
     pub fn notify(&mut self) {
         self.notified = true;
     }
-    pub fn listener(
+    pub fn listener<E: 'static>(
         &self,
-        f: impl Fn(&mut T, &ClickEvent, &mut Window, &mut Context<T>) + 'static,
-    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        f: impl Fn(&mut T, &E, &mut Window, &mut Context<T>) + 'static,
+    ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
         let view = self.view.clone();
         move |event, window, app| {
             if let Some(entity) = view.upgrade() {
                 let mut cx = Context {
                     view: view.clone(),
                     notified: false,
+                    stopped: false,
                 };
                 f(&mut entity.borrow_mut(), event, window, &mut cx);
                 app.notified |= cx.notified;
+                app.stopped |= cx.stopped;
             }
         }
     }
@@ -155,6 +162,7 @@ impl Application {
         let mut app = App {
             opened: false,
             notified: false,
+            stopped: false,
         };
         launch(&mut app);
     }
@@ -162,6 +170,7 @@ impl Application {
 pub struct App {
     opened: bool,
     notified: bool,
+    stopped: bool,
 }
 pub trait AppContext {
     fn new<T>(&mut self, build: impl FnOnce(&mut Context<T>) -> T) -> Entity<T>;
@@ -172,6 +181,7 @@ impl AppContext for App {
             RefCell::new(build(&mut Context {
                 view: view.clone(),
                 notified: false,
+                stopped: false,
             }))
         }))
     }
@@ -201,6 +211,7 @@ impl App {
         let mut window = Window {
             size: viewport,
             rem_size: px(16.),
+            focus: None,
         };
         let view = build(&mut window, self);
         let scene = view.scene(&mut window)?;
@@ -238,7 +249,7 @@ impl App {
                 .titlebar
                 .and_then(|bar| bar.title)
                 .map_or_else(|| "Inuit".into(), |s| s.to_string());
-            if scene.clicks.is_empty() {
+            if scene.clicks.is_empty() && scene.keys.is_empty() {
                 return inuit::show_in_window(host, scene.ir, scene.data, (w, h), title);
             }
             let live = live::Live::new(host, view, window, scene)?;
@@ -282,7 +293,7 @@ pub fn black() -> Rgba {
     rgb(0)
 }
 
-pub struct AnyElement(Value, Vec<(String, Click)>);
+pub struct AnyElement(Value, Vec<(String, Click)>, Keys);
 pub trait IntoElement {
     fn into_element(self) -> AnyElement;
 }
@@ -293,7 +304,11 @@ impl IntoElement for AnyElement {
 }
 impl IntoElement for &str {
     fn into_element(self) -> AnyElement {
-        AnyElement(json!({"kind":"text", "content":self}), vec![])
+        AnyElement(
+            json!({"kind":"text", "content":self}),
+            vec![],
+            Keys::default(),
+        )
     }
 }
 impl IntoElement for String {
@@ -312,6 +327,7 @@ pub struct Div {
     children: Vec<Value>,
     clicks: Vec<(String, Click)>,
     click: Option<Click>,
+    keys: Keys,
 }
 pub fn div() -> Div {
     Div {
@@ -319,6 +335,7 @@ pub fn div() -> Div {
         children: vec![],
         clicks: vec![],
         click: None,
+        keys: Keys::default(),
     }
 }
 impl IntoElement for Div {
@@ -346,7 +363,7 @@ impl IntoElement for Div {
             }
         }
         self.node["children"] = Value::Array(self.children);
-        AnyElement(self.node, self.clicks)
+        AnyElement(self.node, self.clicks, self.keys)
     }
 }
 
@@ -367,9 +384,12 @@ impl Div {
         self
     }
     pub fn child(mut self, child: impl IntoElement) -> Self {
-        let AnyElement(node, clicks) = child.into_element();
+        let AnyElement(node, clicks, keys) = child.into_element();
         self.children.push(node);
         self.clicks.extend(clicks);
+        if !keys.is_empty() {
+            self.keys.children.push(keys);
+        }
         self
     }
     pub fn children(self, children: impl IntoIterator<Item = impl IntoElement>) -> Self {

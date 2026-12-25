@@ -6,6 +6,7 @@ pub(super) struct Scene {
     pub ir: Vec<u8>,
     pub data: Vec<u8>,
     pub clicks: HashMap<String, Click>,
+    pub keys: Keys,
 }
 
 // Give each text leaf a stable binding so Inuit can update the retained screen.
@@ -27,8 +28,9 @@ impl<T: Render> Entity<T> {
         let mut cx = Context {
             view: Rc::downgrade(&self.0),
             notified: false,
+            stopped: false,
         };
-        let AnyElement(mut root, handlers) =
+        let AnyElement(mut root, handlers, keys) =
             self.0.borrow_mut().render(window, &mut cx).into_element();
         resolve_rems(&mut root, window.rem_size());
         let style = &mut root["style"];
@@ -44,7 +46,7 @@ impl<T: Render> Entity<T> {
             }
         }
         let mut data = serde_json::Map::new();
-        if !clicks.is_empty() {
+        if !clicks.is_empty() || !keys.is_empty() {
             bind_text(&mut root, &mut data);
         }
         Ok(Scene {
@@ -52,6 +54,7 @@ impl<T: Render> Entity<T> {
                 .map_err(|e| e.to_string())?,
             data: serde_json::to_vec(&data).map_err(|e| e.to_string())?,
             clicks,
+            keys,
         })
     }
 }
@@ -62,6 +65,8 @@ pub(super) struct Live<T> {
     screen: inuit::ScreenFrames,
     ir: Vec<u8>,
     clicks: HashMap<String, Click>,
+    keys: Keys,
+    shift: bool,
     events: Rc<RefCell<Vec<String>>>,
 }
 
@@ -91,6 +96,8 @@ impl<T: Render> Live<T> {
             screen,
             ir: scene.ir,
             clicks: scene.clicks,
+            keys: scene.keys,
+            shift: false,
             events,
         })
     }
@@ -104,12 +111,11 @@ impl<T: Render> Live<T> {
             self.screen.handle().set_data(&scene.data)?;
         }
         self.clicks = scene.clicks;
+        self.keys = scene.keys;
         Ok(())
     }
-}
 
-impl<T: Render> Frames for Live<T> {
-    fn frame(
+    fn screen_frame(
         &mut self,
         width: f32,
         height: f32,
@@ -117,11 +123,6 @@ impl<T: Render> Frames for Live<T> {
         input: &[Input],
         draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
     ) -> Result<(), String> {
-        let viewport = size(px(width), px(height));
-        if self.window.size != viewport {
-            self.window.size = viewport;
-            self.refresh()?;
-        }
         let mut pending = input;
         loop {
             self.screen
@@ -140,6 +141,7 @@ impl<T: Render> Frames for Live<T> {
                     let mut app = App {
                         opened: true,
                         notified: false,
+                        stopped: false,
                     };
                     click(&ClickEvent, &mut self.window, &mut app);
                     if app.notified {
@@ -149,6 +151,51 @@ impl<T: Render> Frames for Live<T> {
             }
         }
     }
+}
+
+impl<T: Render> Frames for Live<T> {
+    fn frame(
+        &mut self,
+        width: f32,
+        height: f32,
+        scale: f32,
+        input: &[Input],
+        draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
+    ) -> Result<(), String> {
+        let viewport = size(px(width), px(height));
+        if self.window.size != viewport {
+            self.window.size = viewport;
+            self.refresh()?;
+        }
+        if self.keys.is_empty() {
+            return self.screen_frame(width, height, scale, input, draw);
+        }
+        let mut start = 0;
+        for (i, item) in input.iter().enumerate() {
+            let Some(event) = KeyDownEvent::from_input(item, &mut self.shift) else {
+                continue;
+            };
+            // Earlier clicks can move focus or replace the listeners. Present only
+            // the final frame, and never activate an Inuit button with a routed key.
+            if start < i {
+                self.screen_frame(width, height, scale, &input[start..i], &mut |_| {})?;
+                start = i;
+            }
+            let mut app = App {
+                opened: true,
+                notified: false,
+                stopped: false,
+            };
+            if self.keys.dispatch(&event, &mut self.window, &mut app) {
+                start = i + 1;
+                if app.notified {
+                    self.refresh()?;
+                }
+            }
+        }
+        self.screen_frame(width, height, scale, &input[start..], draw)
+    }
+
     fn needs_frame(&self) -> bool {
         self.screen.needs_frame()
     }
@@ -170,6 +217,103 @@ impl<T: Render> Frames for Live<T> {
 mod tests {
     use super::*;
     use Input::{PressDown, PressUp};
+
+    #[test]
+    fn keys_follow_focus_and_refresh_listeners_in_input_order() {
+        use inuit_window::Key;
+        struct Board {
+            first: FocusHandle,
+            second: FocusHandle,
+            log: String,
+        }
+        impl Render for Board {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let initial = self.log.is_empty();
+                div()
+                    .size_full()
+                    .on_key_down(cx.listener(|board, _, _, _| board.log.push('R')))
+                    .child(
+                        div()
+                            .track_focus(&self.first)
+                            .id("start")
+                            .size(px(40.))
+                            .on_click(cx.listener(|board, _, window, _| window.focus(&board.first)))
+                            .on_key_down(cx.listener(|board, _, window, cx| {
+                                board.log.push('A');
+                                board.second.focus(window);
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().track_focus(&self.second).on_key_down(cx.listener(
+                        move |board, event: &KeyDownEvent, _, cx| {
+                            assert!(!initial);
+                            assert!(event.keystroke.modifiers.shift);
+                            assert!(!event.is_held);
+                            board.log.push_str(&event.keystroke.key);
+                            cx.stop_propagation();
+                        },
+                    )))
+            }
+        }
+        let mut window = Window {
+            size: size(px(100.), px(100.)),
+            rem_size: px(16.),
+            focus: None,
+        };
+        let mut app = App {
+            opened: true,
+            notified: false,
+            stopped: false,
+        };
+        let view = app.new(|cx| Board {
+            first: cx.focus_handle(),
+            second: cx.focus_handle(),
+            log: String::new(),
+        });
+        let scene = view.scene(&mut window).unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut live = Live::new(
+            inuit::Host::new(font.to_vec(), 0).unwrap(),
+            view,
+            window,
+            scene,
+        )
+        .unwrap();
+        let mut frame = |input: &[Input]| {
+            let mut draws = 0;
+            live.frame(100., 100., 1., input, &mut |_| draws += 1)
+                .unwrap();
+            assert_eq!(draws, 1);
+            live.view.0.borrow().log.clone()
+        };
+        assert_eq!(frame(&[Input::Key(Key::Up)]), "");
+        assert_eq!(
+            frame(&[
+                Input::Tap(10., 10.),
+                Input::Key(Key::Tab),
+                Input::Text("X".into())
+            ]),
+            "ARx"
+        );
+        frame(&[Input::Key(Key::Modifier {
+            modifier: "shift",
+            pressed: true,
+        })]);
+        assert_eq!(frame(&[Input::Key(Key::Up)]), "ARxup");
+        live.view.0.borrow_mut().log.clear();
+        let mixed = [
+            Input::Key(Key::Down),
+            Input::Hover(None),
+            Input::Key(Key::Down),
+            Input::Key(Key::SelectAll),
+            Input::Text("X".into()),
+            Input::Text("X".into()),
+        ];
+        // GPUI 0.2.2 on X11 delivers repeats as ordinary key-downs.
+        live.frame_with_repeats(100., 100., 1., &mixed, &[2, 4], &mut |_| {})
+            .unwrap();
+        assert_eq!(live.view.0.borrow().log, "downdownxx");
+    }
 
     struct Count(u32);
     impl Render for Count {
@@ -195,6 +339,7 @@ mod tests {
         let mut window = Window {
             size: size(px(100.), px(60.)),
             rem_size: px(16.),
+            focus: None,
         };
         let view = Entity(Rc::new(RefCell::new(Count(0))));
         let scene = view.scene(&mut window).unwrap();
@@ -263,6 +408,7 @@ mod tests {
         let mut window = Window {
             size: size(px(160.), px(60.)),
             rem_size: px(16.),
+            focus: None,
         };
         let view = Entity(Rc::new(RefCell::new(Panel(false))));
         let scene = view.scene(&mut window).unwrap();
