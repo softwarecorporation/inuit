@@ -216,6 +216,13 @@ pub trait Frames {
     /// this frame. The records are valid only until `draw` returns.
     fn frame(&mut self, width: f32, height: f32, scale: f32, input: &[Input], draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String>;
 
+    /// Like `frame`, with the sorted, zero-based indices of inputs generated
+    /// by known keyboard repeats. Hosts without repeat information call
+    /// `frame` directly or supply an empty slice.
+    fn frame_with_repeats(&mut self, width: f32, height: f32, scale: f32, input: &[Input], _repeats: &[usize], draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String> {
+        self.frame(width, height, scale, input, draw)
+    }
+
     /// Where the caret of the field that has the focus is, as a rectangle in
     /// device pixels from the top left of the screen at the size of the last
     /// frame. An input method shows its candidates beside it. `None` when the

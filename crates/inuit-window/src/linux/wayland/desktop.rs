@@ -329,7 +329,9 @@ fn run_connected(mut host: Host, mut c: Connection) -> io::Result<()> {
             if host.capturing_key() {
                 repeat.cancel();
             } else {
+                let start = host.input.len();
                 compose.key(&mut host, code, true, keys.mods, keys.symbol(state, code)?);
+                host.repeats.extend(start..host.input.len());
             }
         }
         if !queued && let Some(free) = available && (reconfigure || host.needs_frame()) {

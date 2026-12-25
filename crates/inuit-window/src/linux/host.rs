@@ -16,6 +16,7 @@ pub fn show(options: Options, mut frames: Box<dyn Frames>) -> Result<(), String>
         size,
         title: options.title,
         input: Vec::new(),
+        repeats: Vec::new(),
         capture: frames.key_capture(),
         frames,
         gpu: inuit_gpu::Renderer::for_desktop(),
@@ -31,6 +32,7 @@ pub(super) struct Host {
     pub size: (u32, u32),
     pub title: String,
     pub input: Vec<Input>,
+    pub repeats: Vec<usize>,
     capture: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     frames: Box<dyn Frames>,
     gpu: Option<inuit_gpu::Renderer>,
@@ -49,7 +51,7 @@ pub(super) fn extent((w, h): (u32, u32), scale: f32) -> io::Result<(u32, u32)> {
 impl Host {
     #[cfg(test)]
     pub(super) fn software(frames: Box<dyn Frames>) -> Self {
-        Self { size: (1, 1), title: String::new(), input: vec![], capture: None, frames, gpu: None }
+        Self { size: (1, 1), title: String::new(), input: vec![], repeats: vec![], capture: None, frames, gpu: None }
     }
 
     pub fn capturing_key(&self) -> bool {
@@ -68,7 +70,7 @@ impl Host {
         let (width, height) = extent(self.size, scale)?;
         let mut result = Err(io::Error::other("screen gave no drawing records"));
         self.frames
-            .frame(self.size.0 as f32, self.size.1 as f32, scale, &self.input, &mut |source| {
+            .frame_with_repeats(self.size.0 as f32, self.size.1 as f32, scale, &self.input, &self.repeats, &mut |source| {
                 if let Some(gpu) = &mut self.gpu {
                     match gpu.render(&source, width, height) {
                         Ok(picture) => {
@@ -92,6 +94,7 @@ impl Host {
             })
             .map_err(io::Error::other)?;
         self.input.clear();
+        self.repeats.clear();
         result
     }
 }

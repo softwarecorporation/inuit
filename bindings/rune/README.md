@@ -68,9 +68,10 @@ Shift does not change a script's `name`.
 `{"type":"key","name":"Down","repeat":true}` queues one held-key repeat,
 just like `Runtime::repeat_key`. The callback sees `tx.key_repeat()` as true
 only for that event. `Runtime::key` and script steps without a boolean `true`
-send ordinary presses, even for consecutive identical keys. Inuit's native
-window input has no repeat flag, so native presses also report false. The
-binding does not generate timed repeats. Physical chords, `code`, `base`,
+send ordinary presses, even for consecutive identical keys. Linux windows
+report repeats from the Wayland host timer or X11 detectable auto-repeat.
+Without confirmed X11 support, or on other platforms, presses report false.
+The binding does not generate timed repeats. Physical chords, `code`, `base`,
 separate modifier steps, key-up and other key options remain unsupported.
 
 Windows forward these keys and nonempty text commits as delivered by the host.

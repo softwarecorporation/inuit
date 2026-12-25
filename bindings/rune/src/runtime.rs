@@ -175,13 +175,6 @@ impl<S: 'static> Runtime<S> {
             .push(Pending::Key(event, Tx { key_repeat: true }));
     }
 
-    fn send_key(&mut self, key: Key, shift: bool) {
-        self.key(KeyEvent {
-            key,
-            mods: if shift { Mods::SHIFT } else { Mods::NONE },
-        });
-    }
-
     pub fn frame(&mut self, _dt: f64) -> bool {
         if !self.update() {
             return false;
@@ -257,6 +250,18 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
         input: &[Input],
         draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
     ) -> Result<(), String> {
+        self.frame_with_repeats(width, height, scale, input, &[], draw)
+    }
+
+    fn frame_with_repeats(
+        &mut self,
+        width: f32,
+        height: f32,
+        scale: f32,
+        input: &[Input],
+        repeats: &[usize],
+        draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
+    ) -> Result<(), String> {
         if self.viewport != (width, height) || self.cx.env.scale != scale {
             self.viewport = (width, height);
             self.cx.env.scale = scale;
@@ -264,17 +269,24 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
             self.dirty = true;
         }
         self.update();
-        for event in input {
+        for (index, event) in input.iter().enumerate() {
+            let tx = || Tx {
+                key_repeat: repeats.binary_search(&index).is_ok(),
+            };
+            let mut key = |key, shift| {
+                let mods = if shift { Mods::SHIFT } else { Mods::NONE };
+                self.queued.push(Pending::Key(KeyEvent { key, mods }, tx()));
+            };
             match *event {
                 Input::Text(ref text) if self.on_key.is_some() && !text.is_empty() => {
-                    self.send_key(Key::Text(text.clone()), self.shift);
+                    key(Key::Text(text.clone()), self.shift)
                 }
                 #[cfg(target_os = "linux")]
                 Input::Key(inuit::Key::Command(ref chord)) if self.on_key.is_some() => {
                     let Some(event) = linux_shortcut(&chord.name) else {
                         continue;
                     };
-                    self.key(event);
+                    self.queued.push(Pending::Key(event, tx()));
                 }
                 Input::Key(inuit::Key::Modifier {
                     modifier: "shift",
@@ -284,22 +296,22 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
                     continue;
                 }
                 Input::Key(inuit::Key::Move { to, extend }) => {
-                    let key = match to {
+                    let direction = match to {
                         Move::Backward => Key::Left,
                         Move::Forward => Key::Right,
                         Move::Start => Key::Home,
                         Move::End => Key::End,
                     };
-                    self.send_key(key, extend);
+                    key(direction, extend)
                 }
-                Input::Key(inuit::Key::Tab) => self.send_key(Key::Tab, false),
-                Input::Key(inuit::Key::BackTab) => self.send_key(Key::Tab, true),
-                Input::Key(inuit::Key::Up) => self.send_key(Key::Up, self.shift),
-                Input::Key(inuit::Key::Down) => self.send_key(Key::Down, self.shift),
-                Input::Key(inuit::Key::Enter) => self.send_key(Key::Enter, self.shift),
-                Input::Key(inuit::Key::Backspace) => self.send_key(Key::Backspace, self.shift),
-                Input::Key(inuit::Key::Delete) => self.send_key(Key::Delete, self.shift),
-                Input::Key(inuit::Key::Escape) => self.send_key(Key::Escape, self.shift),
+                Input::Key(inuit::Key::Tab) => key(Key::Tab, false),
+                Input::Key(inuit::Key::BackTab) => key(Key::Tab, true),
+                Input::Key(inuit::Key::Up) => key(Key::Up, self.shift),
+                Input::Key(inuit::Key::Down) => key(Key::Down, self.shift),
+                Input::Key(inuit::Key::Enter) => key(Key::Enter, self.shift),
+                Input::Key(inuit::Key::Backspace) => key(Key::Backspace, self.shift),
+                Input::Key(inuit::Key::Delete) => key(Key::Delete, self.shift),
+                Input::Key(inuit::Key::Escape) => key(Key::Escape, self.shift),
                 Input::PressDown(x, y) => self.pointer_down(x / scale, y / scale),
                 Input::PressUp(x, y) => self.pointer_up(x / scale, y / scale),
                 Input::Tap(x, y) => {
@@ -520,6 +532,31 @@ fn repeat_belongs_to_one_queued_key() {
             (down, false),
             (Key::Enter.into(), true),
         ]
+    );
+}
+
+#[test]
+fn native_repeat_positions_include_ignored_inputs_and_reset_each_frame() {
+    use inuit_window::Frames;
+    let mut rt = Runtime::new(Vec::new(), |_, _| crate::el(), (80., 40.), Env::default());
+    rt.on_key = Some(|events, _, tx| {
+        events.push(tx.key_repeat());
+        false
+    });
+    let down = Input::Key(inuit::Key::Down);
+    let batch = [
+        down.clone(),
+        Input::Hover(None),
+        down.clone(),
+        down,
+        Input::Text("q".into()),
+    ];
+    rt.frame_with_repeats(80., 40., 1., &batch, &[2, 4], &mut |_| {})
+        .unwrap();
+    Frames::frame(&mut rt, 80., 40., 1., &batch, &mut |_| {}).unwrap();
+    assert_eq!(
+        rt.state,
+        [false, true, false, true, false, false, false, false]
     );
 }
 

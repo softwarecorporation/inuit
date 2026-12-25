@@ -10,12 +10,14 @@ pub(super) struct Keyboard {
     group: u32,
     pending: Pending,
     consumed: [bool; 256],
+    down: Option<[bool; 256]>,
     held: Vec<(u32, &'static str)>,
 }
 
 impl Keyboard {
-    pub(super) fn new(keys: [u8; 2]) -> Self {
-        Self { keys, symbols: [[0; 2]; 256], xkb: None, group: 0, pending: Pending::None, consumed: [false; 256], held: vec![] }
+    pub(super) fn new(keys: [u8; 2], detectable_repeat: bool) -> Self {
+        Self { keys, symbols: [[0; 2]; 256], xkb: None, group: 0, pending: Pending::None,
+            consumed: [false; 256], down: detectable_repeat.then_some([false; 256]), held: vec![] }
     }
 
     pub(super) fn mapping(&mut self, input: &mut impl Read, columns: u8, count: u32) -> io::Result<()> {
@@ -50,6 +52,7 @@ impl Keyboard {
     pub(super) fn focus_out(&mut self, input: &mut Vec<Input>) {
         self.pending.reset();
         self.consumed.fill(false);
+        if let Some(down) = &mut self.down { down.fill(false); }
         while let Some((_, modifier)) = self.held.pop() {
             self.held.retain(|&(_, name)| name != modifier);
             input.push(Input::Key(Key::Modifier { modifier, pressed: false }));
@@ -63,6 +66,8 @@ impl Keyboard {
             self.group = group;
         }
         let index = code as usize + 8;
+        // With detectable repeat, only a physical release ends a press.
+        let repeat = self.down.as_mut().is_some_and(|down| std::mem::replace(&mut down[index], pressed) && pressed);
         // The server repeats presses. Match Wayland: a key that produced no
         // input (Compose prefix or cancellation) stays silent until release.
         if pressed && self.consumed[index] {
@@ -91,6 +96,9 @@ impl Keyboard {
             if was_down == self.held.iter().any(|&(_, name)| name == modifier) {
                 host.input.pop();
             }
+        }
+        if repeat {
+            host.repeats.extend(start..host.input.len());
         }
     }
 }
@@ -241,8 +249,32 @@ fn xkb_uses_the_server_modifier_and_group_policy() {
 }
 
 #[test]
+fn detectable_repeat_tracks_physical_keys_until_release_or_focus_loss() {
+    struct Legacy;
+    impl crate::Frames for Legacy {
+        fn frame(&mut self, _: f32, _: f32, _: f32, input: &[Input], draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String> {
+            assert_eq!(input, [Key::Down, Key::Up, Key::Down, Key::Down, Key::Down].map(Input::Key));
+            draw(inuit_gpu::Source { records: &[], masks: &[], pictures: &[], marks: &[] });
+            Ok(())
+        }
+    }
+    for detectable in [false, true] {
+        let mut host = Host::software(Box::new(Legacy));
+        let mut keyboard = Keyboard::new([8, 255], detectable);
+        for (code, pressed) in [(108, true), (103, true), (108, true), (108, false), (108, true)] {
+            keyboard.key(&mut host, code, pressed, 0);
+        }
+        keyboard.focus_out(&mut host.input);
+        keyboard.key(&mut host, 108, true, 0);
+        assert_eq!(host.repeats, if detectable { vec![2] } else { vec![] });
+        host.draw(1.).unwrap();
+        assert!(host.repeats.is_empty());
+    }
+}
+
+#[test]
 fn dead_keys_preserve_uncomposable_letters_and_reset_on_remap() {
-    let mut keyboard = Keyboard::new([8, 8]);
+    let mut keyboard = Keyboard::new([8, 8], false);
     assert_eq!(keyboard.pending.feed(0xfe51).as_deref(), Some(""));
     assert_eq!(keyboard.pending.feed(0x71).as_deref(), Some("q\u{301}"));
     keyboard.pending.feed(0xfe51);

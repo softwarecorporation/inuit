@@ -1,6 +1,6 @@
 use super::*;
 
-struct Animated(std::sync::mpsc::Sender<Vec<Input>>);
+struct Animated(std::sync::mpsc::Sender<Vec<Input>>, std::sync::mpsc::Sender<Vec<usize>>);
 
 #[derive(Debug, PartialEq)]
 enum Request {
@@ -17,6 +17,13 @@ enum Request {
 impl crate::Frames for Animated {
     fn needs_frame(&self) -> bool {
         true
+    }
+
+    fn frame_with_repeats(&mut self, width: f32, height: f32, scale: f32, input: &[Input], repeats: &[usize], draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String> {
+        if !repeats.is_empty() {
+            self.1.send(repeats.to_vec()).unwrap();
+        }
+        self.frame(width, height, scale, input, draw)
     }
 
     fn frame(
@@ -39,6 +46,7 @@ struct Session {
     peer: UnixStream,
     client: std::thread::JoinHandle<io::Result<()>>,
     rx: std::sync::mpsc::Receiver<Vec<Input>>,
+    repeats: std::sync::mpsc::Receiver<Vec<usize>>,
     wm: u32,
     seat: u32,
     surface: u32,
@@ -54,6 +62,7 @@ fn session(seats: VecDeque<(u32, u32)>) -> io::Result<Session> {
 fn session_with_files(seats: VecDeque<(u32, u32)>, files: VecDeque<File>) -> io::Result<Session> {
     let (socket, mut peer) = UnixStream::pair()?;
     let (tx, rx) = std::sync::mpsc::channel();
+    let (indices, repeats) = std::sync::mpsc::channel();
     // Deadlock guard only. Pongs, not timeouts, delimit the observed requests.
     peer.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
     let client = std::thread::spawn(move || {
@@ -71,7 +80,7 @@ fn session_with_files(seats: VecDeque<(u32, u32)>, files: VecDeque<File>) -> io:
             next: 4,
             recycled: vec![],
         };
-        run_connected(Host::software(Box::new(Animated(tx))), c)
+        run_connected(Host::software(Box::new(Animated(tx, indices))), c)
     });
     let mut wm = 0;
     let mut xdg = 0;
@@ -90,7 +99,7 @@ fn session_with_files(seats: VecDeque<(u32, u32)>, files: VecDeque<File>) -> io:
             _ => {}
         }
     };
-    Ok(Session { peer, client, rx, wm, seat, surface, top, xdg, fractional })
+    Ok(Session { peer, client, rx, repeats, wm, seat, surface, top, xdg, fractional })
 }
 
 const MAP: &[u8] = b"xkb_keymap { xkb_keycodes { <AD01> = 24; <AD02> = 25; };
@@ -108,7 +117,7 @@ fn map_file(map: &[u8]) -> io::Result<File> {
 
 #[test]
 fn release_before_frame_callback_discards_overdue_repeat() -> io::Result<()> {
-    let Session { mut peer, client, rx, seat, surface, top, xdg, .. } =
+    let Session { mut peer, client, rx, repeats, seat, surface, top, xdg, .. } =
         session_with_files([(4, 5)].into(), [map_file(MAP)?].into())?;
     peer.write_all(&message(seat, 0, &[3]))?;
     let mouse = Event::read(&mut peer)?.arg(0)?;
@@ -146,6 +155,7 @@ fn release_before_frame_callback_discards_overdue_repeat() -> io::Result<()> {
     peer.write_all(&message(top, 1, &[]))?;
     client.join().unwrap()?;
     let events = rx.try_recv().unwrap();
+    assert_eq!(repeats.try_iter().collect::<Vec<_>>(), [vec![events.len() - 1]]);
     assert_eq!(events.first(), Some(&Input::Hover(Some((1., 2.)))));
     assert_eq!(events.last(), Some(&Input::Text("w".into())));
     assert!(events.len() < motions + 2);
@@ -336,7 +346,7 @@ fn seat_handoff_cancels_press_and_releases_shift_before_new_input() -> io::Resul
 #[test]
 fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<()> {
     use Request::*;
-    let Session { mut peer, client, rx, wm, seat, surface, top, xdg, fractional } = session([(4, 5)].into())?;
+    let Session { mut peer, client, rx, wm, seat, surface, top, xdg, fractional, .. } = session([(4, 5)].into())?;
     peer.write_all(&message(seat, 0, &[1]))?;
     let mouse = Event::read(&mut peer)?.arg(0)?;
     let mut buffers = Vec::new();

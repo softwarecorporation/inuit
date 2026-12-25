@@ -104,7 +104,7 @@ fn rejecting_xkb_falls_back_to_core_but_declining_detectable_repeat_keeps_xkb() 
         let mapping = sent[sent.len() - 2];
         if accepted {
             assert!(input.is_empty());
-            assert_eq!(xkb, Some(Xkb { opcode: 148, event: 93 }));
+            assert_eq!(xkb, Some(Xkb { opcode: 148, event: 93, detectable_repeat: false }));
             assert_eq!(&sent[6][..4], &[148, 21, 7, 0]);
             assert_eq!(&sent[7][..2], &[148, 1]); // SelectEvents
             assert_eq!(&mapping[..2], &[148, 8]); // GetMap

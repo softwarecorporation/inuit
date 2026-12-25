@@ -169,6 +169,7 @@ struct Close {
 struct Xkb {
     opcode: u8,
     event: u8,
+    detectable_repeat: bool,
 }
 
 impl Setup {
@@ -233,11 +234,12 @@ impl Setup {
             flags[..13].copy_from_slice(&[extension[9], 21, 7, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1]);
             out.write_all(&flags)?;
             out.flush()?;
-            response()?;
+            let reply = response()?;
+            let detectable_repeat = word(&reply, 8) & word(&reply, 12) & 1 != 0;
             // XkbUseExtension 1.0 replaces core map notifications. Select
             // NewKeyboardNotify and MapNotify on the core keyboard (0x100).
             out.write_all(&[extension[9], 1, 4, 0, 0, 1, 3, 0, 0, 0, 3, 0, 255, 0, 255, 0])?;
-            Some(Xkb { opcode: extension[9], event: extension[10] })
+            Some(Xkb { opcode: extension[9], event: extension[10], detectable_repeat })
         } else {
             None
         };
@@ -375,7 +377,7 @@ pub(super) fn run(mut host: super::Host) -> io::Result<()> {
     out.flush()?;
     let server = setup(&mut input, screen)?;
     let (close, xkb) = server.open(&mut input, &mut out, host.size, &host.title)?;
-    let mut keyboard = keyboard::Keyboard::new(server.keys);
+    let mut keyboard = keyboard::Keyboard::new(server.keys, xkb.is_some_and(|x| x.detectable_repeat));
     let mut pointer_down = false;
     // Open requests the first map. Keep events behind each mapping change in
     // wire order, including focus loss and pointer input interleaved with keys.
