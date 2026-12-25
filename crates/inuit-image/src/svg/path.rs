@@ -52,7 +52,21 @@ impl Input<'_> {
         if matches!(self.peek(), Some(b'+' | b'-')) {
             self.take();
         }
-        self.digits();
+        // Short integers are exact. Longer runs may wrap, so parse those
+        // from the original text along with fractions and exponents.
+        let unsigned = self.0;
+        let mut integer = 0u32;
+        while let Some(d @ b'0'..=b'9') = self.peek() {
+            integer = integer.wrapping_mul(10).wrapping_add((d - b'0') as u32);
+            self.take();
+        }
+        if (1..=9).contains(&(unsigned.len() - self.0.len()))
+            && !matches!(self.peek(), Some(b'.' | b'e' | b'E'))
+        {
+            self.separator()?;
+            let value = f64::from(integer);
+            return Ok(if start.starts_with('-') { -value } else { value });
+        }
         if self.peek() == Some(b'.') {
             self.take();
             self.digits();
@@ -420,6 +434,13 @@ mod tests {
             numbers(" -1e-2+.5.4, 2E+1 ", &mut [0.; 4]).unwrap(),
             [-0.01, 0.5, 0.4, 20.0]
         );
+        let mut values = [0.; 4];
+        let parsed = numbers("-0+999999999-4294967297 12.5", &mut values).unwrap();
+        assert_eq!(parsed[0].to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(parsed[1..], [999999999., -4294967297., 12.5]);
+        for invalid in ["+", "-", "1e+", "2,,3", "3,"] {
+            assert!(numbers(invalid, &mut values).is_err());
+        }
         let contours = path("m2 3 4 5h-2V6Zl1 2", 1.0).unwrap();
         assert!(contours[0].closed);
         assert_eq!(contours[0].points, [[2., 3.], [6., 8.], [4., 8.], [4., 6.]]);

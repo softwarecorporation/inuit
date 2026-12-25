@@ -47,13 +47,14 @@ impl Matrix {
             (b * e - a * f) / det,
         ]))
     }
-    fn transform(mut self, mut s: &str) -> Result<Self, ImageError> {
-        while !s.trim().is_empty() {
+    fn transform(mut self, s: &str) -> Result<Self, ImageError> {
+        let mut s = s.trim_start();
+        while !s.is_empty() {
             let (name, args) = s.split_once('(').ok_or(INVALID)?;
             let (args, rest) = args.split_once(')').ok_or(INVALID)?;
             let mut values = [0.; 6];
             let args = path::numbers(args, &mut values)?;
-            let m = match (name.trim(), args) {
+            let m = match (name.trim_end(), args) {
                 ("matrix", [a, b, c, d, e, f]) => Self([*a, *b, *c, *d, *e, *f]),
                 ("translate", [x]) => Self::offset(*x, 0.),
                 ("translate", [x, y]) => Self::offset(*x, *y),
@@ -72,7 +73,10 @@ impl Matrix {
                 _ => return Err(INVALID),
             };
             self = self.times(m);
-            s = rest.trim_start().trim_start_matches(',');
+            s = rest.trim_start();
+            if s.starts_with(',') {
+                s = s.trim_start_matches(',').trim_start();
+            }
         }
         Ok(self)
     }
