@@ -27,11 +27,11 @@ fn spring-power(bits: Int) -> Int {
 // Round nonnegative arguments to the nearest whole number, saturating at u32::MAX.
 fn spring-round(value: Float) -> Int {
   let bits = (value + 0.5).to_bits();
-  if bits < 0 || spring-power(bits) < 1023 || value != value {
-    return 0;
-  }
-  let power = spring-power(bits) - 1023;
+  // Signed bit order puts negatives and fractions below the bits of 1.0.
+  if bits < (1023 << 52) { return 0; }
+  let power = (bits >> 52) - 1023;
   if power > 31 {
+    if value != value { return 0; }
     return 0xffffffff;
   }
   let digits = (bits & 0xfffffffffffff) | (1 << 52);
@@ -162,13 +162,14 @@ fn inuit-spring-sin-cos(bits: Int, out: Int) -> Int {
   sin = 1.0 - square * sin / 6.0;
   cos = 1.0 - square * cos * 0.5;
   let sin = x * sin;
-  if quadrant % 4 == 0 {
+  let phase = quadrant & 3;
+  if phase == 0 {
     out[0] = sin.to_bits();
     out[1] = cos.to_bits();
-  } else if quadrant % 4 == 1 {
+  } else if phase == 1 {
     out[0] = cos.to_bits();
     out[1] = spring-less(sin.to_bits()).to_bits();
-  } else if quadrant % 4 == 2 {
+  } else if phase == 2 {
     out[0] = spring-less(sin.to_bits()).to_bits();
     out[1] = spring-less(cos.to_bits()).to_bits();
   } else {
