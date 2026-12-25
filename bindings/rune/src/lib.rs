@@ -43,6 +43,7 @@ pub fn hex(s: &str) -> Option<Color> {
 }
 
 type Press = Box<dyn Fn(&mut dyn Any)>;
+type FocusKey = Box<dyn Fn(&mut dyn Any, &KeyEvent, &mut Tx) -> bool>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct TextStyle {
@@ -72,6 +73,8 @@ pub struct El {
     node: Value,
     children: Vec<El>,
     press: Option<Press>,
+    focusable: bool,
+    on_key: Option<FocusKey>,
 }
 
 pub fn row() -> El {
@@ -79,6 +82,8 @@ pub fn row() -> El {
         node: json!({"kind":"stack", "axis":"row", "style":{}}),
         children: vec![],
         press: None,
+        focusable: false,
+        on_key: None,
     }
 }
 
@@ -97,6 +102,8 @@ pub fn text(content: impl Into<String>) -> El {
         node: json!({"kind":"text", "content":content.into(), "style":{}}),
         children: vec![],
         press: None,
+        focusable: false,
+        on_key: None,
     }
     .font(tok::type_::BODY)
 }
@@ -185,7 +192,42 @@ impl El {
         self
     }
 
-    fn lower(mut self, handlers: &mut Vec<(Option<String>, Press)>) -> Value {
+    pub fn focusable(mut self, enabled: bool) -> Self {
+        self.focusable = enabled;
+        self
+    }
+
+    pub fn on_key<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+    ) -> Self {
+        self.on_key = Some(Box::new(move |s, event, tx| {
+            f(
+                s.downcast_mut().expect("wrong Rune key state type"),
+                event,
+                tx,
+            )
+        }));
+        self
+    }
+
+    fn lower(
+        mut self,
+        handlers: &mut Vec<(Option<String>, Press)>,
+        targets: &mut Vec<(String, FocusKey)>,
+    ) -> Value {
+        if self.focusable
+            && let Some(handle) = self.on_key
+        {
+            let key = self.node["style"]["id"]
+                .as_str()
+                .expect("Rune focus targets require .key(...)");
+            assert!(
+                !key.is_empty() && !targets.iter().any(|(id, _)| id == key),
+                "expected a unique Rune focus key: {key}"
+            );
+            targets.push((key.to_owned(), handle));
+        }
         if let Some(press) = self.press {
             if self.node["kind"] == "text" {
                 self.node["label"] = self.node["content"].take();
@@ -206,7 +248,7 @@ impl El {
             self.node["children"] = self
                 .children
                 .into_iter()
-                .map(|child| child.lower(handlers))
+                .map(|child| child.lower(handlers, targets))
                 .collect();
         }
         self.node

@@ -46,6 +46,33 @@ scale change cancels the press. The script applies
 channel 2, previews 1, ignores 9, then cancels. The final Enter has no preview
 to apply, so the tree reads `Live: 2   Preview: 0`.
 
+### Focused keyboard input
+
+Give each independent keyboard target a unique, nonempty string key and both
+`.focusable(true)` and `.on_key(...)`. For example:
+
+```rust
+el().key("left").size(120., 80.).focusable(true)
+    .on_key(|count: &mut usize, event, tx| {
+        if event.key != Key::Down { return false; }
+        if !tx.key_repeat() { *count += 1; }
+        true
+    })
+```
+
+Pointer-down inside the target or its children gives it focus. Pressing outside
+clears focus. Each key, including a repeat, goes to the current target first.
+Returning `true` consumes the event. Otherwise Tab and Shift+Tab cycle in view
+order, and other keys fall through to the app with the same repeat flag. With
+no focus, the app gets first refusal before Tab enters the first target or
+Shift+Tab enters the last. Focus follows the key across rebuilds. If the target
+disappears or sets `.focusable(false)`, focus moves to the next surviving
+target in the old order, then tries earlier targets, then clears.
+
+The [two-target tests](tests/focus.rs) also run against the pinned Rune crate.
+This subset excludes ancestor key bubbling, implicit or programmatic focus,
+focus rings, focus groups and keyboard activation of press handlers.
+
 ## Limits
 
 This is source compatibility for the subset above, not binary or pixel parity.
@@ -84,7 +111,7 @@ Rune sends `Text(" ")` natively and `Command(' ')` in scripts. Unknown native
 chords are ignored. This does not implement layout or Caps Lock translation
 for shortcuts, clipboard edits, or native modifiers beyond Shift on other
 platforms. The standalone macOS host reserves Escape for quitting. There is no
-focused key routing, IME composition or `Tx` effect support.
+IME composition or `Tx` effect support.
 
 `--scale` sets headless scale (default 2). `--theme light` and `--theme dark`
 set `Cx::system_dark()` and Inuit's `inuit.appearance` together. As in Rune,

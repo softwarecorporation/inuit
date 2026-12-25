@@ -1,5 +1,6 @@
 use super::{
-    AppSpec, Cx, Env, Key, KeyEvent, Mods, OnKey, PhantomData, Press, Tx, Value, View, json,
+    AppSpec, Cx, Env, FocusKey, Key, KeyEvent, Mods, OnKey, PhantomData, Press, Tx, Value, View,
+    json,
 };
 use inuit::{Frame, Host, Input};
 use inuit_core::edit::Move;
@@ -53,6 +54,7 @@ fn linux_shortcut(mut name: &str) -> Option<KeyEvent> {
 }
 
 enum Pending {
+    Focus(Option<usize>),
     Press(usize),
     Key(KeyEvent, Tx),
 }
@@ -67,6 +69,8 @@ pub struct Runtime<S> {
     ir: Vec<u8>,
     dirty: bool,
     handlers: Vec<(Option<String>, Press)>,
+    targets: Vec<(String, FocusKey)>,
+    focused: Option<usize>,
     centers: Vec<(String, (f32, f32))>,
     down: Option<(usize, f32, f32)>,
     shift: bool,
@@ -89,6 +93,8 @@ impl<S: 'static> Runtime<S> {
             ir: vec![],
             dirty: true,
             handlers: vec![],
+            targets: vec![],
+            focused: None,
             centers: vec![],
             down: None,
             shift: false,
@@ -114,21 +120,28 @@ impl<S: 'static> Runtime<S> {
             .map(|(_, xy)| *xy)
     }
 
+    fn layout<'a>(
+        host: &'a mut Host,
+        ir: &'a [u8],
+        viewport: (f32, f32),
+        env: Env,
+    ) -> Result<Frame<'a>, String> {
+        host.frame(
+            ir,
+            if env.system_dark {
+                br#"{"inuit":{"appearance":"dark"}}"#
+            } else {
+                br#"{"inuit":{"appearance":"light"}}"#
+            },
+            viewport.0,
+            viewport.1,
+            env.scale,
+        )
+        .map_err(|error| error.to_string())
+    }
+
     fn draw(&mut self) -> Result<Frame<'_>, String> {
-        let frame = self
-            .host
-            .frame(
-                &self.ir,
-                if self.cx.env.system_dark {
-                    br#"{"inuit":{"appearance":"dark"}}"#
-                } else {
-                    br#"{"inuit":{"appearance":"light"}}"#
-                },
-                self.viewport.0,
-                self.viewport.1,
-                self.cx.env.scale,
-            )
-            .map_err(|error| error.to_string())?;
+        let frame = Self::layout(&mut self.host, &self.ir, self.viewport, self.cx.env)?;
         if self.centers.is_empty() {
             let scale = frame.screen.scale;
             for (node, layout) in frame.screen.nodes.iter().zip(frame.layout.nodes.iter()) {
@@ -142,25 +155,41 @@ impl<S: 'static> Runtime<S> {
         Ok(frame)
     }
 
-    fn target(&mut self, x: f32, y: f32) -> Option<usize> {
+    fn target(&mut self, x: f32, y: f32, focus: bool) -> Option<usize> {
         if self.ir.is_empty() {
             return None;
         }
-        let frame = self.draw().expect("cannot lay out Rune view");
+        let frame = Self::layout(&mut self.host, &self.ir, self.viewport, self.cx.env)
+            .expect("cannot lay out Rune view");
         let scale = frame.screen.scale;
-        let hit = frame.hit(x * scale, y * scale)?;
-        let index = frame.screen.pressable(hit)?;
-        frame.screen.node(index)?.event.parse().ok()
+        let hit = frame.hit(x * scale, y * scale);
+        let press = hit
+            .and_then(|hit| frame.screen.pressable(hit))
+            .and_then(|index| frame.screen.node(index)?.event.parse().ok());
+        if focus && !self.targets.is_empty() {
+            let mut target = None;
+            let mut at = hit;
+            while let Some(index) = at {
+                let node = &frame.screen.nodes[index as usize];
+                target = self.targets.iter().position(|(id, _)| id == node.key);
+                if target.is_some() || index == inuit_core::tree::ROOT {
+                    break;
+                }
+                at = Some(node.parent);
+            }
+            self.queued.push(Pending::Focus(target));
+        }
+        press
     }
 
     pub fn pointer_down(&mut self, x: f32, y: f32) {
-        self.down = self.target(x, y).map(|index| (index, x, y));
+        self.down = self.target(x, y, true).map(|index| (index, x, y));
     }
 
     pub fn pointer_up(&mut self, x: f32, y: f32) {
         // A stationary release belongs to the captured button, even after a key event.
         if let Some((index, px, py)) = self.down.take()
-            && ((x, y) == (px, py) || self.target(x, y) == Some(index))
+            && ((x, y) == (px, py) || self.target(x, y, false) == Some(index))
         {
             self.queued.push(Pending::Press(index));
         }
@@ -197,14 +226,42 @@ impl<S: 'static> Runtime<S> {
         let mut dirty = std::mem::take(&mut self.dirty);
         for event in self.queued.drain(..) {
             match event {
+                Pending::Focus(target) => self.focused = target,
                 Pending::Press(index) => {
                     self.handlers[index].1(&mut self.state);
                     self.down = None;
                     dirty = true;
                 }
                 Pending::Key(event, mut tx) => {
-                    if let Some(handle) = self.on_key {
-                        dirty |= handle(&mut self.state, &event, &mut tx);
+                    let tab = event.key == Key::Tab
+                        && matches!(event.mods, Mods::NONE | Mods::SHIFT)
+                        && !self.targets.is_empty();
+                    if let Some(i) = self.focused {
+                        if self.targets[i].1(&mut self.state, &event, &mut tx) {
+                            dirty = true;
+                            continue;
+                        }
+                        if tab {
+                            let n = self.targets.len();
+                            self.focused = Some(if event.mods.shift {
+                                (i + n - 1) % n
+                            } else {
+                                (i + 1) % n
+                            });
+                            continue;
+                        }
+                    }
+                    if self
+                        .on_key
+                        .is_some_and(|handle| handle(&mut self.state, &event, &mut tx))
+                    {
+                        dirty = true;
+                    } else if tab {
+                        self.focused = Some(if event.mods.shift {
+                            self.targets.len() - 1
+                        } else {
+                            0
+                        });
                     }
                 }
             }
@@ -220,7 +277,16 @@ impl<S: 'static> Runtime<S> {
         });
         self.centers.clear();
         self.handlers.clear();
-        let root = (self.view)(&self.state, &mut self.cx).lower(&mut self.handlers);
+        let previous = std::mem::take(&mut self.targets);
+        let root =
+            (self.view)(&self.state, &mut self.cx).lower(&mut self.handlers, &mut self.targets);
+        // Keep the same key, then try surviving siblings after it, then before it.
+        self.focused = self.focused.and_then(|i| {
+            previous[i..]
+                .iter()
+                .chain(previous[..i].iter().rev())
+                .find_map(|(key, _)| self.targets.iter().position(|(id, _)| id == key))
+        });
         if let Some((key, x, y)) = held
             && let Some(index) = self.unique_handler(&key)
         {
@@ -278,11 +344,15 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
                 self.queued.push(Pending::Key(KeyEvent { key, mods }, tx()));
             };
             match *event {
-                Input::Text(ref text) if self.on_key.is_some() && !text.is_empty() => {
+                Input::Text(ref text)
+                    if (self.on_key.is_some() || self.focused.is_some()) && !text.is_empty() =>
+                {
                     key(Key::Text(text.clone()), self.shift)
                 }
                 #[cfg(target_os = "linux")]
-                Input::Key(inuit::Key::Command(ref chord)) if self.on_key.is_some() => {
+                Input::Key(inuit::Key::Command(ref chord))
+                    if self.on_key.is_some() || self.focused.is_some() =>
+                {
                     let Some(event) = linux_shortcut(&chord.name) else {
                         continue;
                     };
