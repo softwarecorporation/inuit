@@ -535,6 +535,19 @@ fn removing_a_row_leaves_pixels_outside_damage_untouched() {
 }
 
 #[test]
+fn quoted_equality_rechecks_nonempty_replacements() {
+    let ir = String::from_utf8_lossy(ROWS).replace(
+        r#""condition":"middle""#,
+        r#""condition":"state == \"open\"""#,
+    );
+    let areas = check_rows(ir.as_bytes(), &[
+        br#"{"state":"shut"}"#, br#"{"state":"open"}"#,
+        br#"{"state":"shut"}"#, br#"{"state":"shut"}"#,
+    ], false);
+    assert_eq!(&areas[1..], &[18 * 14, 18 * 14, 0]);
+}
+
+#[test]
 fn numeric_range_endpoints_toggle_the_middle_row_in_both_directions() {
     let ir = String::from_utf8_lossy(ROWS).replace(
         r#""condition":"middle""#,

@@ -45,6 +45,25 @@ fn a_single_if_shows_text_only_for_an_empty_line() {
 }
 
 #[test]
+fn quoted_operators_select_the_same_live_and_snapshot_branch() {
+    let source = r#"div
+  if {ready && state == "a&&b" && state != "=="}
+    span
+      "match"
+  else
+    span
+      "other"
+"#;
+    let live = lower_for_inuit(source).unwrap();
+    for (state, label) in [("a&&b", "match"), ("==", "other")] {
+        let data = serde_json::json!({"ready": true, "state": state});
+        let snapshot = lower_snapshot(source, &data).unwrap();
+        assert_texts(&snapshot, b"{}", &[label]);
+        assert_texts(&live, data.to_string().as_bytes(), &[label]);
+    }
+}
+
+#[test]
 fn boolean_and_null_literals_select_the_same_live_and_snapshot_branch() {
     for source in [
         r#"div

@@ -1124,9 +1124,27 @@ impl<'a> Lower<'a, '_> {
         scratch: &mut Scratch<'a>,
     ) -> Result<bool, ReadError> {
         let mut result = true;
-        for term in condition.split("&&").map(str::trim) {
+        let mut rest = condition;
+        loop {
+            let (left, comparison, next) = condition_term(rest);
+            let equality = comparison.starts_with(['=', '!']);
+            let mut quoted = false;
             let mut operand = |name: &'a str| {
                 let name = name.trim();
+                if equality && name.starts_with('"') && name.ends_with('"') {
+                    quoted = true;
+                    // Crepus preserves unknown escapes, including JSON's Unicode escapes.
+                    let mut bytes = name.bytes();
+                    while let Some(byte) = bytes.next() {
+                        if byte == b'\\' && !matches!(bytes.next(), Some(b'"' | b'\\' | b'n' | b't')) {
+                            return Err(unsupported_expression(at, condition));
+                        }
+                    }
+                    return json::parse(name.as_bytes(), scratch).map_err(|error| match error {
+                        JsonError::Full(full) => ReadError::Scratch(full),
+                        _ => unsupported_expression(at, condition),
+                    });
+                }
                 match name {
                     "true" => return Ok(Json::Bool(true)),
                     "false" => return Ok(Json::Bool(false)),
@@ -1145,14 +1163,22 @@ impl<'a> Lower<'a, '_> {
                         _ => error,
                     })
             };
-            if let Some((left, right)) = term.split_once("==") {
-                result &= operand(left)? == operand(right)?;
+            if equality {
+                let (a, b) = (operand(left)?, operand(&comparison[2..])?);
+                // Compare scalars as text only for quoted comparisons. Bare paths
+                // keep their typed equality and collections never equal a string.
+                let equal = match (a, b) {
+                    (Json::Arr(_) | Json::Obj(_), _) | (_, Json::Arr(_) | Json::Obj(_)) => a == b,
+                    // The live reader loses the original precision of numbers.
+                    (Json::Num(_), _) | (_, Json::Num(_)) if quoted => {
+                        return Err(unsupported_expression(at, condition));
+                    }
+                    _ if quoted => self.value_text(a, scratch)? == self.value_text(b, scratch)?,
+                    _ => a == b,
+                };
+                result &= equal != comparison.starts_with('!');
                 self.direct = false;
-            } else if let Some((left, right)) = term.split_once("!=") {
-                result &= operand(left)? != operand(right)?;
-                self.direct = false;
-            } else if let Some(index) = term.find(['<', '>']) {
-                let (left, comparison) = term.split_at(index);
+            } else if !comparison.is_empty() {
                 let width = if comparison.as_bytes().get(1) == Some(&b'=') { 2 } else { 1 };
                 let (operator, right) = comparison.split_at(width);
                 let (Json::Num(a), Json::Num(b)) = (operand(left)?, operand(right)?) else {
@@ -1166,6 +1192,7 @@ impl<'a> Lower<'a, '_> {
                     _ => return Err(unsupported_expression(at, condition)),
                 };
             } else {
+                let term = left.trim();
                 let name = term.strip_prefix('!').unwrap_or(term);
                 let truth = match operand(name)? {
                     Json::Null => false,
@@ -1177,6 +1204,8 @@ impl<'a> Lower<'a, '_> {
                 };
                 result &= truth != term.starts_with('!');
             }
+            let Some(tail) = next else { break; };
+            rest = tail;
         }
         Ok(result)
     }
@@ -2380,6 +2409,29 @@ pub fn is_path(path: &str) -> bool {
     path.trim().split('.').all(|step| parse_step(step).is_some())
 }
 
+/// Locate the first comparison and conjunction outside double quotes. The
+/// operand reader validates the string, including the closing quote.
+fn condition_term(text: &str) -> (&str, &str, Option<&str>) {
+    let bytes = text.as_bytes();
+    let mut quoted = false;
+    let mut op = None;
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => quoted = !quoted,
+            b'\\' if quoted && at + 1 < bytes.len() => at += 1,
+            _ if quoted => {}
+            b'&' if bytes.get(at + 1) == Some(&b'&') => break,
+            b'<' | b'>' if op.is_none() => op = Some(at),
+            b'!' | b'=' if op.is_none() && bytes.get(at + 1) == Some(&b'=') => op = Some(at),
+            _ => {}
+        }
+        at += 1;
+    }
+    let (left, comparison) = text[..at].split_at(op.unwrap_or(at));
+    (left, comparison, text[at..].strip_prefix("&&"))
+}
+
 /// The position that a step of a binding names on its own, as `0` does in
 /// `items.0`. A step that holds anything but digits names no position.
 fn numeric_step(step: &str) -> Option<usize> {
@@ -3065,6 +3117,24 @@ mod tests {
     }
 
     #[test]
+    fn quoted_comparisons_keep_operators_inside_the_string() {
+        let data = br#"{"name":"a\"&&==!=<>","n":2,"s":"2","items":[]}"#;
+        for (condition, visible) in [
+            (r#"n > 1 && "a\"&&==!=<>" == name && !off"#, true),
+            (r#"name != "a\"&&==!=<>""#, false),
+            (r#""==" != name && "&&".len() == 2"#, true),
+            (r#"missing == "" && items != "" && true == "true""#, true),
+            (r#"s == "2" && n != s"#, true),
+            (r#""9007199254740993" != "9007199254740992""#, true),
+        ] {
+            let ir = format!(r#"{{"version":7,"root":[{{"kind":"if","condition":{condition:?},"thenChildren":[{{"kind":"text","content":"yes"}}]}}]}}"#);
+            let (screen, direct) = read_for_cache(ir.as_bytes(), Some(data), 1.0, &mut Scratch::new(arena(65536))).unwrap();
+            assert_eq!(screen.nodes.len() == 2, visible, "{condition}");
+            assert!(!direct, "{condition}");
+        }
+    }
+
+    #[test]
     fn condition_literals_round_like_model_numbers() {
         let ir = r#"{"version":7,"root":[{"kind":"if",
             "condition":"values.0 == 10000000000000000650 && 002 == 2 && 00 == 0",
@@ -3087,8 +3157,12 @@ mod tests {
     fn refused_calls_keep_the_node_and_whole_condition() {
         for condition in ["!line.unknown()", "line.is_empty(1)", "off && missing.bad()", "count.is_empty()",
                           "count <= missing", "count < 1 < 2", "count >=", "off && count <> 2",
-                          "count == 1.2.3", "count < -1e", "count > 1e400", "off && count == 1."] {
-            let ir = format!(r#"{{"version":7,"root":[{{"kind":"text"}},{{"kind":"if","condition":"{condition}"}}]}}"#);
+                          "count == 1.2.3", "count < -1e", "count > 1e400", "off && count == 1.",
+                          r#"9007199254740993 == "9007199254740992""#, r#""x" != -9007199254740992"#,
+                          r#"1e-7 == "0.0000001""#, r#"count == "0""#,
+                          r#"off && count == "abc"#, r#"count == "x" junk"#, r#"count > "1""#,
+                          r#"count == "\u0030""#, r#"count != "x" == "y""#, r#"count == "x" &&"#] {
+            let ir = format!(r#"{{"version":7,"root":[{{"kind":"text"}},{{"kind":"if","condition":{condition:?}}}]}}"#);
             let result = read_view_ir(ir.as_bytes(), Some(br#"{"count":0}"#), 1.0, &mut Scratch::new(arena(65536)));
             assert_eq!(result, Err(unsupported_expression(2, condition)));
         }

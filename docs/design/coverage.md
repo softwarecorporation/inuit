@@ -603,6 +603,16 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | [F28](#F28) · `for` over arrays with nested item scopes for display | [S](../../crates/inuit-core/src/lower.rs#L1964) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L300) | ? | ? | ? |
 | [F31](#F31) · [Crepus expressions in snapshots](../../crates/inuit-crepus/tests/expressions.rs); equality, numeric ordering, conjunction, negation and selected methods in live frames | [P](../../crates/inuit-core/src/lower.rs#L1080-L1134) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L298) | ? | ? | ? |
 
+Live [F31](#F31) comparisons accept double-quoted strings on either side of
+`==` and `!=`, as in `ready && state == "a&&b"`. Use UTF-8 directly or the
+escapes `\"`, `\\`, `\n` and `\t` shared by Crepus and JSON. Single quotes,
+raw control characters, other escapes and string ordering remain outside the
+live subset. A quoted operand compares against strings and Boolean text;
+missing or null becomes empty. Two bare paths keep typed equality. The live
+number reader can round decimal fractions and large integers differently
+from Crepus, so compare numbers with numeric literals and supply identifiers
+as strings. Mixing a number with a quoted string reports an unsupported expression.
+
 | Capability | Inuit | Crepuscularity | FemtoVG | SWGL | TextKit | Android TextLayout | Fantom | DirectComposition |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | [F23](#F23) · Literal and bound text parts | [S](../../crates/inuit-core/src/lower.rs#L1056) | [S](../research/rune.md?plain=1#L247) | ? | ? | ? | ? | ? | ? |
