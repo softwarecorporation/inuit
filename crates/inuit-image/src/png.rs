@@ -294,7 +294,10 @@ fn rgba(
 }
 
 fn unfilter(filter: u8, line: &mut [u8], above: &[u8], bpp: usize) -> Result<(), ImageError> {
-    if filter == 0 || (filter == 2 && (above.is_empty() || inuit_inaug::png_up(line, above))) {
+    if filter == 0
+        || (filter == 1 && bpp == 8 && inuit_inaug::png_add(line, None))
+        || (filter == 2 && (above.is_empty() || inuit_inaug::png_add(line, Some(above))))
+    {
         return Ok(());
     }
     for x in 0..line.len() {
@@ -346,8 +349,8 @@ mod tests {
     }
 
     #[test]
-    fn up_wraps_each_byte_without_touching_the_next_row() {
-        let linked = inuit_inaug::png_up(&mut [], &[]);
+    fn up_and_sub_wrap_each_byte_without_touching_the_next_row() {
+        let linked = inuit_inaug::png_add(&mut [], Some(&[]));
         match option_env!("INUIT_INAUGURATION") {
             Some("required") => assert!(linked),
             Some("off") => assert!(!linked),
@@ -367,6 +370,13 @@ mod tests {
                 }
                 unfilter(2, &mut actual[1..=len], &above[2..len + 2], bpp).unwrap();
                 assert_eq!(actual, expected, "stride {bpp}, width {width}");
+                let mut actual = raw;
+                let mut expected = raw;
+                for i in bpp + 1..=len {
+                    expected[i] = raw[i].wrapping_add(expected[i - bpp]);
+                }
+                unfilter(1, &mut actual[1..=len], &above[2..len + 2], bpp).unwrap();
+                assert_eq!(actual, expected, "Sub stride {bpp}, width {width}");
             }
         }
     }

@@ -1966,9 +1966,9 @@ safe method of the binding, which lends the function the words it writes. The
 Rust functions stay as they are, as the measure and as the way when nothing is
 linked.
 
-### PNG Up rows
+### PNG Up and Sub rows
 
-[`inuit-png-up`](../../inaug/image/png.in) restores each filtered byte by adding
+[`inuit-png-add`](../../inaug/image/png.in) restores each Up byte by adding
 the byte directly above it in the same pass, modulo 256. It adds the low seven
 bits of eight lanes together, then restores each high bit with XOR. No carry
 reaches a neighbour. The first row has no predecessor. The [decoder tests](../../crates/inuit-image/src/png.rs)
@@ -1987,8 +1987,15 @@ and the new decoder. After two warmups, each of ten pairs decoded the Up
 fixture 40 times and each mixed image 200 times from memory. Every output
 matched libpng. The all-Up ranges were 2,606–2,909 versus 2,135–2,374 µs on
 Linux and 572–576 versus 459–468 µs on Mac. The mixed images do not isolate
-the filter. A separate port of all filters slowed Adam7 on both hosts, so
-Sub, Average and Paeth still use Rust.
+the filter. A separate port of all filters slowed Adam7 on both hosts.
+
+For 16-bit RGBA Sub rows the same loop reads one reconstructed pixel behind
+the current one. The first eight bytes stay unchanged. On arm64 macOS the
+median CPU time for a 513 × 256 all-Sub image fell from 2,152 to 1,833 µs
+against the previous reader.
+Each of 12 alternating pairs decoded and checked 30 images per version after
+two warmup pairs. The Up and mixed-image ranges overlapped. Four-byte Sub
+was slower in a separate trial. Smaller pixels, Average and Paeth stay in Rust.
 
 ### Path masks
 

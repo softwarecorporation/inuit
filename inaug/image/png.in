@@ -1,6 +1,13 @@
-// Up adds the previous pass row modulo 256. Sum only the low seven bits
-// so carries stay inside each byte, then fold in the two high bits.
-fn inuit-png-up(line: Int, above: Int, count: Int) -> Int {
+// Up adds the previous pass row. For 16-bit RGBA Sub, read one restored
+// pixel behind the current one. The first pixel has no predecessor.
+fn inuit-png-add(line: Int, above: Int, count: Int) -> Int {
+  if above == 0 {
+    if count <= 8 { return 1; }
+    above = line;
+    line = line + 8;
+    count = count - 8;
+  }
+  // Sum the low seven bits without carrying into the next byte.
   let low = 0x7f7f7f7f7f7f7f7f;
   while count >= 8 {
     let a = load64(line);

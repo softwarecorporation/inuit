@@ -1,18 +1,18 @@
 //! The binding of `inaug/image/png.in`.
 
-/// Restore an Up row in place. False leaves the row for the Rust decoder.
-pub fn png_up(line: &mut [u8], above: &[u8]) -> bool {
+/// Add the row above (Up), or the previous eight-byte pixel (Sub).
+pub fn png_add(line: &mut [u8], above: Option<&[u8]>) -> bool {
     #[cfg(inauguration_png)]
     {
         unsafe extern "C" {
-            #[link_name = "inuit-png-up"]
-            fn up(line: *mut u8, above: *const u8, count: usize) -> usize;
+            #[link_name = "inuit-png-add"]
+            fn add(line: *mut u8, above: *const u8, count: usize) -> usize;
         }
-        let Some(restore) = crate::given(&up) else { return false };
-        assert_eq!(line.len(), above.len());
-        // SAFETY: Both rows span count bytes. Only line is written, in
-        // complete eight-byte groups followed by individual tail bytes.
-        unsafe { restore(line.as_mut_ptr(), above.as_ptr(), line.len()) };
+        let Some(restore) = crate::given(&add) else { return false };
+        assert!(above.is_none_or(|row| row.len() == line.len()));
+        // SAFETY: the source spans the entire row or is null, in which case
+        // the decoder reads only bytes already restored within line.
+        unsafe { restore(line.as_mut_ptr(), above.map_or(core::ptr::null(), <[u8]>::as_ptr), line.len()) };
         true
     }
     #[cfg(not(inauguration_png))]
