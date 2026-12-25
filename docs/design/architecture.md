@@ -1474,7 +1474,9 @@ the word `tap` into the field. A tap on an input by its key is
 nearest node above it that reports an event gives its event string. A step may
 also type into a field: `{"key":"search","type":"files"}` puts text in the field
 a key names, `"press"` presses a key such as `backspace`, `left`, `shift+left`
-or `cmd+a`, and `"paste"` puts text in as the clipboard would. In a named
+or `cmd+a`, and `"paste"` puts text in as the clipboard would. Without a field
+name, `cmd+a` reports its shortcut and selects all the text in the input with
+keyboard focus. With no input focused it only reports the shortcut. In a named
 field, `alt+left` and `alt+right` skip separators and cross one word in
 logical order. Letters, numbers and underscores form words. Movement keeps
 graphemes whole, and Shift keeps the selection anchor fixed. The step gives

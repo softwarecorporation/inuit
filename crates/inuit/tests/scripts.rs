@@ -68,6 +68,17 @@ fn a_script_keeps_the_edit_of_a_field_when_it_moves_to_another() {
 }
 
 #[test]
+fn select_all_without_a_key_replaces_the_keyboard_focused_text() {
+    let (lines, tree) = script(
+        "select-all",
+        json!([{ "press": "tab" }, { "type": "Seed" }, { "press": "cmd+a" }, { "type": "Z" }]),
+    );
+    assert_eq!(element(&tree.unwrap(), "search")["text"], "Z");
+    assert_eq!(lines[2], json!({ "type": "key", "key": "cmd+a", "physical": "cmd+a" }));
+    assert_eq!(lines[3]["change"], "Z");
+}
+
+#[test]
 fn a_tap_that_names_a_node_by_its_key_reaches_that_node() {
     // A recorded tap may include a timestamp. A script may omit the type.
     let (lines, tree) = script(
