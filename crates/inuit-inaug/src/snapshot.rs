@@ -25,33 +25,42 @@ pub fn png_chunk_end(bytes: &[u8]) -> Option<isize> {
     }
 }
 
-/// Lend the hosted encoder an input image and a caller-owned output buffer.
+// The encoder chooses the size and replaces its output pointer after every call.
+#[cfg(inauguration_snapshot)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn inuit_png_resize(vector: *mut Vec<u8>, size: usize) -> *mut u8 {
+    // SAFETY: encode_png lends this vector exclusively until the encoder returns.
+    let out = unsafe { &mut *vector };
+    if out.try_reserve_exact(size - out.len()).is_err() {
+        return core::ptr::null_mut();
+    }
+    out.resize(size, 0);
+    out.as_mut_ptr()
+}
+
+/// Lend the hosted encoder an input image and a growable output buffer.
 #[cfg(inauguration_snapshot)]
 pub fn encode_png(width: u32, height: u32, pixels: &[u8]) -> Option<Vec<u8>> {
     unsafe extern "C" {
-        #[link_name = "inuit-png-bound"]
-        safe fn bound(width: usize, height: usize) -> usize;
-        #[link_name = "inuit_png"]
+        #[link_name = "inuit-png-vector"]
         fn encode(
             width: usize,
             height: usize,
             pixels: *const u8,
-            out: *mut u8,
-            capacity: usize,
+            out: *mut core::ffi::c_void,
         ) -> usize;
     }
     if crate::asked() == 1 {
         return None;
     }
     let (w, h) = (width as usize, height as usize);
-    let capacity = bound(w, h);
-    if capacity == 0 || pixels.len() != w.checked_mul(h)?.checked_mul(4)? {
+    if pixels.len() != w.checked_mul(h)?.checked_mul(4)? {
         return None;
     }
-    let mut out = alloc::vec![0; capacity];
+    let mut out = Vec::new();
     // SAFETY: exactly w*h pixels, disjoint writable output and no retained pointers.
-    let written = unsafe { encode(w, h, pixels.as_ptr(), out.as_mut_ptr(), capacity) };
-    assert!((1..=capacity).contains(&written), "PNG encoding failed");
+    let written = unsafe { encode(w, h, pixels.as_ptr(), core::ptr::addr_of_mut!(out).cast()) };
+    if written == 0 { return None; }
     out.truncate(written);
     out.shrink_to_fit();
     Some(out)

@@ -111,6 +111,12 @@ It converts BGRX rows to opaque RGBA in bands, reusing the previous
 converted row when the input repeats within a band. It selects filter
 zero and writes the signature, big-endian lengths and IHDR, IDAT and IEND chunks. It calls
 `miniz_oxide_c_api` directly for compression at level six and for each CRC.
+For the CLI and host, Inauguration starts with at most 64 KiB of output.
+When it fills, the writer doubles the buffer up to the compression bound,
+or goes straight to the bound if the stream has compressed less than 4:1.
+Rust resizes the byte vector. Inauguration resumes the same stream at the
+first unwritten byte, even when the last band fills the buffer.
+
 The [native examples](../../examples/companion/frame.in) call the writer's
 `inuit_png` export from `inuit-inaug` after rendering. The output replaces
 layout scratch, leaving the pixel buffer intact. The writer reserves 57 bytes

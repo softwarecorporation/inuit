@@ -168,12 +168,22 @@ fn screens_drawn_through_inauguration_and_through_rust_are_the_same() {
     // The ways through Inauguration: as a guest draws, and with the edge of a
     // rounded rectangle in numbers of 32 bits where that library is linked.
     let numbers = inuit_inaug::edge().is_some();
-    // Cross band boundaries with odd rows, repeated pixels and a changed tail.
-    for (width, height) in [(1, 1), (17, 3), (257, 129)] {
+    // Noisy rows fill the output during FINISH or partway through a band.
+    for (width, height, noisy) in [
+        (1, 1, false), (17, 3, false), (257, 129, false),
+        (30_000, 1, true), (257, 257, true),
+    ] {
         let stride = width * 4;
         let row: Vec<_> = (0..stride).map(|i| i as u8).collect();
         let mut pixels = row.repeat(height as usize);
         pixels[(stride * height - 2) as usize] ^= 0xff;
+        if noisy {
+            let mut value = 42u32;
+            for pixel in pixels.chunks_exact_mut(4) {
+                value = value.wrapping_mul(1664525).wrapping_add(1013904223);
+                pixel.copy_from_slice(&value.to_be_bytes());
+            }
+        }
         inuit_inaug::choose(inuit_inaug::Way::Rust);
         let expected = inuit::png_bytes(width, height, &pixels);
         inuit_inaug::choose(inuit_inaug::Way::Inauguration);

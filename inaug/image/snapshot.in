@@ -9,6 +9,7 @@ extern c fn calloc(count: Int, size: Int) -> Int;
 extern c fn free(data: Int) -> void;
 extern c fn memcmp(a: Int, b: Int, length: Int) -> Int;
 extern c fn memcpy(dst: Int, src: Int, length: Int) -> Int;
+extern c fn inuit_png_resize(vector: Int, size: Int) -> Int;
 
 fn png-word(at: Int) -> Int {
   return (load8(at) << 24) | (load8(at + 1) << 16) | (load8(at + 2) << 8) | load8(at + 3);
@@ -54,11 +55,24 @@ fn inuit-png-bound(width: Int, height: Int) -> Int {
 
 // A native package calls this export through extern c, which uses C spelling.
 fn inuit_png(width: Int, height: Int, pixels: Int, out: Int, capacity: Int) -> Int {
+  return png-encode(width, height, pixels, out, capacity, 0);
+}
+
+// The hosted CLI lends a growable byte vector instead of a fixed arena.
+fn inuit-png-vector(width: Int, height: Int, pixels: Int, vector: Int) -> Int {
+  return png-encode(width, height, pixels, 0, 65536, vector);
+}
+
+fn png-encode(width: Int, height: Int, pixels: Int, out: Int, capacity: Int, vector: Int) -> Int {
   let bound = inuit-png-bound(width, height);
   if bound == 0 || capacity <= 57 { return 0; }
   // A caller may lend less than the worst case. Leave room for the IDAT
   // checksum and IEND even if DEFLATE exhausts that smaller buffer.
-  if capacity < bound { bound = capacity; }
+  if capacity > bound { capacity = bound; }
+  if vector != 0 {
+    out = inuit_png_resize(vector, capacity);
+    if out == 0 { return 0; }
+  }
   let stride = width * 4;
   // LP64 mz_stream followed by a band of complete rows. The filter
   // bytes stay zero. Even a one-pixel image feeds DEFLATE in batches.
@@ -68,7 +82,7 @@ fn inuit_png(width: Int, height: Int, pixels: Int, out: Int, capacity: Int) -> I
   if stream == 0 { return 0; }
   if (mz_deflateInit(stream, 6) & 0xffffffff) != 0 { free(stream); return 0; }
   stream[3] = out + 41;
-  stream[4] = bound - 57;
+  stream[4] = capacity - 57;
   let band = stream + 112;
   let row = band;
   let remaining = height;
@@ -108,11 +122,30 @@ fn inuit_png(width: Int, height: Int, pixels: Int, out: Int, capacity: Int) -> I
       let flush = 0;
       let expected = 0;
       if remaining == 0 { flush = 4; expected = 1; }
-      let status = mz_deflate(stream, flush) & 0xffffffff;
-      if status != expected || load32(stream + 8) != 0 {
-        mz_deflateEnd(stream);
-        free(stream);
-        return 0;
+      while true {
+        let status = mz_deflate(stream, flush) & 0xffffffff;
+        if status == expected && load32(stream + 8) == 0 {
+          if remaining == 0 || load32(stream + 32) != 0 { break; }
+        }
+        // Continue the same stream when output fills, including during FINISH.
+        if status != 0 || load32(stream + 32) != 0 || vector == 0 || capacity == bound {
+          mz_deflateEnd(stream);
+          free(stream);
+          return 0;
+        }
+        let written: Int = stream[5];
+        capacity = capacity * 2;
+        // Poorly compressing pixels would otherwise copy the frame repeatedly.
+        if capacity > bound || stream[2] < written * 4 { capacity = bound; }
+        out = inuit_png_resize(vector, capacity);
+        if out == 0 {
+          mz_deflateEnd(stream);
+          free(stream);
+          return 0;
+        }
+        stream[3] = out + 41 + written;
+        stream[4] = capacity - 57 - written;
+        if remaining != 0 && load32(stream + 8) == 0 { break; }
       }
       row = band;
     }
