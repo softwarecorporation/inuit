@@ -182,7 +182,7 @@ impl El {
         self
     }
 
-    fn lower(mut self, handlers: &mut Vec<Press>) -> Value {
+    fn lower(mut self, handlers: &mut Vec<(Option<String>, Press)>) -> Value {
         if let Some(press) = self.press {
             if self.node["kind"] == "text" {
                 self.node["label"] = self.node["content"].take();
@@ -195,8 +195,9 @@ impl El {
             style
                 .entry("backgroundColor")
                 .or_insert_with(|| json!("#00000000"));
+            let key = style.get("id").and_then(Value::as_str).map(str::to_owned);
             self.node["onClick"] = json!(handlers.len().to_string());
-            handlers.push(press);
+            handlers.push((key, press));
         }
         if !self.children.is_empty() {
             self.node["children"] = self
@@ -237,6 +238,43 @@ impl<S> Cx<S> {
 
 type View<S> = fn(&S, &mut Cx<S>) -> El;
 type Scene<S> = (&'static str, fn(&mut S));
+type OnKey<S> = fn(&mut S, &KeyEvent, &mut Tx) -> bool;
+
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum Key {
+    Text(String),
+    Enter,
+    Escape,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub shift: bool,
+    pub cmd: bool,
+    pub alt: bool,
+    pub ctrl: bool,
+    pub logo: bool,
+}
+
+impl Mods {
+    pub const NONE: Self = Self {
+        shift: false,
+        cmd: false,
+        alt: false,
+        ctrl: false,
+        logo: false,
+    };
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeyEvent {
+    pub key: Key,
+    pub mods: Mods,
+}
+
+/// Callback context only. Transaction effects are not supported.
+pub struct Tx;
 
 pub struct AppSpec<S: 'static> {
     pub title: Cow<'static, str>,
@@ -244,6 +282,7 @@ pub struct AppSpec<S: 'static> {
     pub init: fn() -> S,
     pub view: View<S>,
     pub scenes: &'static [Scene<S>],
+    pub on_key: Option<OnKey<S>>,
 }
 
 impl<S> AppSpec<S> {
@@ -259,6 +298,7 @@ impl<S> AppSpec<S> {
             init,
             view,
             scenes: &[],
+            on_key: None,
         }
     }
 }

@@ -14,7 +14,8 @@ and pointer test with either dependency. Run these commands from `bindings/rune`
 with Rust 1.99.1. This is a separate Cargo workspace.
 
 ```sh
-cargo test --workspace -j 6
+cargo test --workspace --all-targets -j 6
+cargo run --example signals -- --script examples/keys.json --tree signals.json --snap signals.png
 cargo run -p tally -- --scene dawn --script tally/taps.json --snap tally.png --tree tally.json
 cargo run -p tally
 ```
@@ -36,14 +37,28 @@ the press and release. `frame` runs queued handlers and rebuilds the view.
 Desktop windows present Inuit drawing records. `--snap` paints them with Inuit's
 software renderer. Neither path needs the Rune repository at build or run time.
 
+The [signals example](examples/signals.rs) uses the app-level `on_key` pattern
+from Rune's `matched` example. `Runtime::key` queues a `KeyEvent` until the next
+frame. Return `true` to handle the key and rebuild the view. Returning `false`
+keeps state mutations but does not itself refresh the view. A held press follows
+a button with a unique explicit key across a handled key event. A resize or
+scale change cancels the press. The script applies
+channel 2, previews 1, ignores 9, then cancels. The final Enter has no preview
+to apply, so the tree reads `Live: 2   Preview: 0`.
+
 ## Limits
 
 This is source compatibility for the subset above, not binary or pixel parity.
 The binding embeds [Geist](../../examples/fonts/README.md) instead of Rune's
 default font. Distribute its [OFL](../../examples/fonts/OFL.txt) with binaries.
-`--tree` writes Inuit JSON. `--script` runs keyed taps and clicks in file order,
-without timing or animation. `--scale` sets headless scale (default 2).
-`run` uses light appearance. The binding has no keyboard or assistive technology
+`--tree` writes Inuit JSON. `--script` runs keyed taps, clicks and key events in
+file order without timing or animation. A key step takes a `name` of `Enter`,
+`Escape` or one character. Scripts and windows supply `Mods::NONE`. Windows
+forward nonempty text commits, Enter and Escape when delivered by the host.
+The standalone macOS host reserves Escape for quitting. There is no modifier
+tracking, focused key routing, IME composition or `Tx` effect support.
+`--scale` sets headless scale (default 2).
+`run` uses light appearance. The binding has no assistive technology
 bridge, themes, motion, text editing, scrolling, advanced layout, GPU effects,
 additional Rune crates, feature flags or mobile host. Unsupported builders fail
 at compile time. Unknown command options and script actions fail at run time.

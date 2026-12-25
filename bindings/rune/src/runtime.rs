@@ -1,18 +1,26 @@
-use super::{AppSpec, Cx, Env, PhantomData, Press, Value, View, json};
+use super::{
+    AppSpec, Cx, Env, Key, KeyEvent, Mods, OnKey, PhantomData, Press, Tx, Value, View, json,
+};
 use inuit::{Frame, Host, Input};
 use std::fs;
 
+enum Pending {
+    Press(usize),
+    Key(KeyEvent),
+}
+
 pub struct Runtime<S> {
     pub state: S,
+    pub on_key: Option<OnKey<S>>,
     view: View<S>,
     cx: Cx<S>,
     viewport: (f32, f32),
     host: Host,
     ir: Vec<u8>,
-    handlers: Vec<Press>,
+    handlers: Vec<(Option<String>, Press)>,
     centers: Vec<(String, (f32, f32))>,
     down: Option<(usize, f32, f32)>,
-    queued: Vec<usize>,
+    queued: Vec<Pending>,
 }
 
 impl<S: 'static> Runtime<S> {
@@ -20,6 +28,7 @@ impl<S: 'static> Runtime<S> {
         let font = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
         Self {
             state,
+            on_key: None,
             view,
             viewport,
             cx: Cx {
@@ -82,12 +91,23 @@ impl<S: 'static> Runtime<S> {
     }
 
     pub fn pointer_up(&mut self, x: f32, y: f32) {
-        // A rebuild cancels the press, so an identical point still hits the same node.
+        // A stationary release belongs to the captured button, even after a key event.
         if let Some((index, px, py)) = self.down.take()
             && ((x, y) == (px, py) || self.target(x, y) == Some(index))
         {
-            self.queued.push(index);
+            self.queued.push(Pending::Press(index));
         }
+    }
+
+    pub fn key(&mut self, event: KeyEvent) {
+        self.queued.push(Pending::Key(event));
+    }
+
+    fn plain_key(&mut self, key: Key) {
+        self.key(KeyEvent {
+            key,
+            mods: Mods::NONE,
+        });
     }
 
     pub fn frame(&mut self, _dt: f64) -> bool {
@@ -98,18 +118,49 @@ impl<S: 'static> Runtime<S> {
         true
     }
 
+    fn unique_handler(&self, key: &str) -> Option<usize> {
+        let mut hits = self
+            .handlers
+            .iter()
+            .enumerate()
+            .filter(|(_, (id, _))| id.as_deref() == Some(key));
+        let (index, _) = hits.next()?;
+        hits.next().is_none().then_some(index)
+    }
+
     fn update(&mut self) -> bool {
-        if !self.ir.is_empty() && self.queued.is_empty() {
+        let mut dirty = self.ir.is_empty();
+        for event in self.queued.drain(..) {
+            match event {
+                Pending::Press(index) => {
+                    self.handlers[index].1(&mut self.state);
+                    self.down = None;
+                    dirty = true;
+                }
+                Pending::Key(event) => {
+                    if let Some(handle) = self.on_key {
+                        dirty |= handle(&mut self.state, &event, &mut Tx);
+                    }
+                }
+            }
+        }
+        if !dirty {
             return false;
         }
-        for index in self.queued.drain(..) {
-            self.handlers[index](&mut self.state);
-        }
-        // Handler indices are local to one view. Never release an old press onto a new tree.
-        self.down = None;
+        // A handled key can rebuild a held button. Carry its explicit identity, never its index.
+        let held = self.down.take().and_then(|(index, x, y)| {
+            let key = self.handlers[index].0.as_deref()?;
+            self.unique_handler(key)?;
+            Some((self.handlers[index].0.take()?, x, y))
+        });
         self.centers.clear();
         self.handlers.clear();
         let root = (self.view)(&self.state, &mut self.cx).lower(&mut self.handlers);
+        if let Some((key, x, y)) = held
+            && let Some(index) = self.unique_handler(&key)
+        {
+            self.down = Some((index, x, y));
+        }
         self.ir = json!({"version":7, "root":[root]}).to_string().into_bytes();
         true
     }
@@ -137,11 +188,17 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
         if self.viewport != (width, height) || self.cx.env.scale != scale {
             self.viewport = (width, height);
             self.cx.env.scale = scale;
+            self.down = None;
             self.ir.clear();
         }
         self.update();
         for event in input {
             match *event {
+                Input::Text(ref text) if self.on_key.is_some() && !text.is_empty() => {
+                    self.plain_key(Key::Text(text.clone()));
+                }
+                Input::Key(inuit::Key::Enter) => self.plain_key(Key::Enter),
+                Input::Key(inuit::Key::Escape) => self.plain_key(Key::Escape),
                 Input::PressDown(x, y) => self.pointer_down(x / scale, y / scale),
                 Input::PressUp(x, y) => self.pointer_up(x / scale, y / scale),
                 Input::Tap(x, y) => {
@@ -189,6 +246,7 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
         }
     }
     let mut rt = Runtime::new(state, spec.view, spec.size, Env::new(false, scale));
+    rt.on_key = spec.on_key;
     if snap.is_none() && tree.is_none() && script.is_none() {
         let options = inuit_window::Options {
             size: spec.size,
@@ -204,7 +262,24 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
         for step in steps {
             match step["type"].as_str() {
                 Some("tap" | "click") => rt.click(step["key"].as_str().expect("expected a key")),
-                _ => panic!("only keyed taps and clicks are supported"),
+                Some("key") => {
+                    assert!(
+                        step.as_object()
+                            .unwrap()
+                            .keys()
+                            .all(|k| matches!(k.as_str(), "t" | "type" | "name")),
+                        "unsupported key options"
+                    );
+                    let key = match step["name"].as_str().expect("expected a key name") {
+                        "Enter" => Key::Enter,
+                        "Escape" => Key::Escape,
+                        name if name.chars().count() == 1 => Key::Text(name.into()),
+                        name => panic!("unsupported Rune key: {name}"),
+                    };
+                    rt.plain_key(key);
+                    rt.frame(0.);
+                }
+                _ => panic!("only keyed taps, clicks and key events are supported"),
             }
         }
     }
@@ -221,6 +296,45 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
     if let Some(path) = tree {
         fs::write(path, inuit::tree_json(&frame).to_string()).expect("cannot write tree");
     }
+}
+
+#[test]
+fn window_keys_and_presses_keep_input_order() {
+    use inuit_window::Frames;
+    let mut rt = Runtime::new(
+        String::new(),
+        |_, _| {
+            crate::el()
+                .size(80., 40.)
+                .on_press(|s: &mut String| s.push('!'))
+        },
+        (80., 40.),
+        Env::new(false, 1.),
+    );
+    rt.on_key = Some(|s, event, _| {
+        match &event.key {
+            Key::Text(t) => s.push_str(t),
+            Key::Enter => s.push('+'),
+            Key::Escape => s.push('-'),
+        }
+        true
+    });
+    Frames::frame(
+        &mut rt,
+        80.,
+        40.,
+        1.,
+        &[
+            Input::Text("2".into()),
+            Input::Tap(20., 20.),
+            Input::Key(inuit::Key::Enter),
+            Input::Pasted("ignored".into()),
+            Input::Key(inuit::Key::Escape),
+        ],
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(rt.state, "2!+-");
 }
 
 #[test]
