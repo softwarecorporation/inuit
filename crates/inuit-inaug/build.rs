@@ -131,7 +131,6 @@ fn bindings(crate_dir: &Path, out: &Path) {
         .into_iter()
         .filter(|name| name != "lib")
     {
-        if binding == "snapshot" && !cfg!(feature = "miniz_oxide_c_api") { continue; }
         let module = binding.replace('-', "_");
         // The list is included from another folder, so each module names its file.
         let file = crate_dir

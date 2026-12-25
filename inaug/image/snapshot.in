@@ -1,4 +1,4 @@
-// Hosted PNG output. miniz_oxide_c_api supplies DEFLATE and CRC, not the
+// Hosted PNG chunks. miniz_oxide_c_api supplies DEFLATE and CRC, not the
 // image format. Both the CLI and the standalone .in package call this file.
 extern c fn mz_compressBound(bytes: Int) -> Int;
 extern c fn mz_deflateInit(stream: Int, level: Int) -> Int;
@@ -9,6 +9,27 @@ extern c fn calloc(count: Int, size: Int) -> Int;
 extern c fn free(data: Int) -> void;
 extern c fn memcmp(a: Int, b: Int, length: Int) -> Int;
 extern c fn memcpy(dst: Int, src: Int, length: Int) -> Int;
+
+fn png-word(at: Int) -> Int {
+  return (load8(at) << 24) | (load8(at + 1) << 16) | (load8(at + 2) << 8) | load8(at + 3);
+}
+
+// Return the offset of the checksum, or -1 for truncation and -2 for
+// a bad tag or CRC. Never read the tag or payload before checking its extent.
+fn inuit-png-chunk-end(at: Int, available: Int) -> Int {
+  if available < 12 { return -1; }
+  let length = png-word(at);
+  if length > available - 12 { return -1; }
+  let i = 4;
+  while i < 8 {
+    let letter = load8(at + i) | 32;
+    if letter < 97 || letter > 122 { return -2; }
+    i = i + 1;
+  }
+  let end = 8 + length;
+  if mz_crc32(0, at + 4, length + 4) != png-word(at + end) { return -2; }
+  return end;
+}
 
 fn png-be32(at: Int, value: Int) -> void {
   store8(at, value >> 24);

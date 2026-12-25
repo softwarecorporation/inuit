@@ -1,9 +1,9 @@
 //! Reads PNG, JPEG and SVG pictures, without an operating system.
 //!
 //! A picture comes out as red, green, blue and alpha bytes for each pixel, a
-//! row at a time. PNG is read here, with a library only to unpack its
-//! compressed data. JPEG is read with `zune-jpeg`. SVG is rasterized here
-//! using `libm` for portable geometry. All three use `alloc`.
+//! row at a time. PNG uses miniz for inflation and, with the hosted
+//! Inauguration writer, chunk checksums. JPEG is read with `zune-jpeg`.
+//! SVG uses `libm` for portable geometry. All three use `alloc`.
 //!
 //! PNG accepts all standard sample depths in ordinary or Adam7 order. It keeps
 //! the high byte of each 16-bit sample after matching transparency.

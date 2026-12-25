@@ -224,15 +224,26 @@ fn word(bytes: &[u8]) -> usize {
 }
 
 fn chunk<'a>(bytes: &mut &'a [u8]) -> Result<(&'a [u8], &'a [u8]), ImageError> {
-    if bytes.len() < 12 || word(bytes) > bytes.len() - 12 {
-        return Err(Damaged("a PNG chunk that is cut short"));
-    }
-    let end = 8 + word(bytes);
+    const SHORT: ImageError = Damaged("a PNG chunk that is cut short");
+    const INVALID: ImageError = Damaged("an invalid PNG chunk or checksum");
+    let end = match inuit_inaug::png_chunk_end(bytes) {
+        Some(-1) => return Err(SHORT),
+        Some(-2) => return Err(INVALID),
+        Some(end) => end as usize,
+        None => {
+            if bytes.len() < 12 || word(bytes) > bytes.len() - 12 {
+                return Err(SHORT);
+            }
+            let end = 8 + word(bytes);
+            if !bytes[4..8].iter().all(u8::is_ascii_alphabetic)
+                || checksum(&bytes[4..end]) != bytes[end..end + 4]
+            {
+                return Err(INVALID);
+            }
+            end
+        }
+    };
     let kind = &bytes[4..8];
-    if !kind.iter().all(u8::is_ascii_alphabetic) || checksum(&bytes[4..end]) != bytes[end..end + 4]
-    {
-        return Err(Damaged("an invalid PNG chunk or checksum"));
-    }
     let data = &bytes[8..end];
     *bytes = &bytes[end + 4..];
     Ok((kind, data))
@@ -438,6 +449,14 @@ mod tests {
         let mut corrupt = picture(RGB, &[], &[0; 7]);
         corrupt[32] ^= 1;
         assert!(decode(&corrupt).is_err());
+        // A valid checksum cannot make a non-letter into a chunk type.
+        let mut extra = Vec::new();
+        append(&mut extra, b"a[Cd", b"ignored");
+        let mut invalid = picture(RGB, &[], &[0; 7]);
+        invalid.splice(33..33, extra);
+        assert_eq!(decode(&invalid), Err(ImageError::Damaged("an invalid PNG chunk or checksum")));
+        invalid[33..37].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert_eq!(decode(&invalid), Err(ImageError::Damaged("a PNG chunk that is cut short")));
         for rows in [&[0; 6][..], &[0; 8], &[0; 4096], &[5; 7]] {
             assert!(decode(&picture(RGB, &[], rows)).is_err());
         }

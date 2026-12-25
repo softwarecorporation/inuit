@@ -43,9 +43,9 @@ the same row and prints:
 {"event":"choose:1","key":"items[1]","path":"screen/#0/#0/items[1]","type":"event"}
 ```
 
-The [hosted PNG encoder](inaug/image/snapshot.in) runs in Inauguration on
-supported Mac and GNU/Linux builds. It accepts the same pixel rows that
-the freestanding renderer produces.
+On supported Mac and GNU/Linux builds, [Inauguration](inaug/image/snapshot.in)
+validates incoming PNG chunks and encodes the same pixel rows that the
+freestanding renderer produces.
 
 ## Documentation
 
