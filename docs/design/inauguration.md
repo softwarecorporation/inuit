@@ -2033,6 +2033,23 @@ Mac CPU time fell from 776 to 748 µs across 14 alternating pairs of 30
 decodes after two warmups. Mixed None, Sub and Up rows saved the same space
 without a clear speed gain. Smaller pixels, Average and Paeth stay in Rust.
 
+### PNG transparency keys
+
+On 64-bit targets [Inauguration](../../inaug/image/png.in) expands grey
+and RGB rows with a transparency key at depths 8 and 16. The key spans one
+pixel. `inuit-png-keyed` chooses the loop once per row, compares every byte
+before dropping the low bytes and writes only the current pass's columns.
+Packed samples still use the palette. Opaque images keep their Rust loop:
+using the same native comparison for them slowed the RGB controls.
+
+On Apple Silicon, nine alternating pairs against `c83558b1` timed 20 full
+release decodes per sample. Each 513 × 256 unfiltered fixture cycled through
+the key, one-byte differences, white and black. Median CPU time fell from
+970 to 575 µs for keyed grey8, 1,072 to 692 µs for grey16, 1,188 to 852 µs
+for RGB8 and 1,215 to 1,106 µs for RGB16. The RGB16 ranges were 1,204–1,248
+and 1,085–1,121 µs. Allocation requests were unchanged. These fixtures
+exercise key matching, not typical photographic compression.
+
 ### PNG alpha samples
 
 [`inuit-png-alpha`](../../inaug/image/png.in) places grey-alpha and RGBA

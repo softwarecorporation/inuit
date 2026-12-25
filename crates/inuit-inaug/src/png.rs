@@ -62,6 +62,30 @@ pub fn png_add(line: &mut [u8], above: Option<&[u8]>) -> bool {
     }
 }
 
+/// Expand grey or RGB samples with a full-precision transparency key.
+pub fn png_keyed(line: &[u8], key: &[u8], out: &mut [[u8; 4]], step: usize) -> bool {
+    #[cfg(all(inauguration_png, target_pointer_width = "64"))]
+    {
+        unsafe extern "C" {
+            #[link_name = "inuit-png-keyed"]
+            fn keyed(line: *const u8, bytes: usize, key: *const u8, count: usize, out: *mut [u8; 4], step: usize) -> usize;
+        }
+        let Some(expand) = crate::given(&keyed) else { return false };
+        assert!(matches!(key.len(), 1 | 2 | 3 | 6) && matches!(step, 1 | 2 | 4 | 8));
+        let count = out.len().div_ceil(step);
+        assert_eq!(line.len(), count * key.len());
+        // SAFETY: the row supplies count complete pixels of the key's size.
+        // The last strided store stays inside out.
+        unsafe { expand(line.as_ptr(), key.len(), key.as_ptr(), count, out.as_mut_ptr(), step * 4) };
+        true
+    }
+    #[cfg(not(all(inauguration_png, target_pointer_width = "64")))]
+    {
+        let _ = (line, key, out, step);
+        false
+    }
+}
+
 /// Expand a grey-alpha or RGBA pass row to straight RGBA8.
 pub fn png_alpha(line: &[u8], depth: u8, colour: u8, out: &mut [[u8; 4]], step: usize) -> bool {
     #[cfg(inauguration_png)]

@@ -55,6 +55,56 @@ fn inuit-png-add(line: Int, above: Int, count: Int) -> Int {
   return 1;
 }
 
+// Grey and RGB have no alpha channel. Match the whole tRNS sample before
+// discarding the low bytes. The key has one pixel's worth of sample bytes.
+fn inuit-png-keyed(line: Int, bytes: Int, key: Int, count: Int, out: Int, step: Int) -> Int {
+  let transparent = 0;
+  let i = bytes;
+  while i > 0 {
+    i = i - 1;
+    transparent = (transparent << 8) | load8(key + i);
+  }
+  let end = line + bytes * count;
+  if bytes == 1 {
+    while line < end {
+      let grey = load8(line);
+      let rgb = grey * 0x010101;
+      if grey != transparent { rgb = rgb | 0xff000000; }
+      store32(out, rgb);
+      line = line + 1;
+      out = out + step;
+    }
+  } else if bytes == 2 {
+    while line < end {
+      let grey = load8(line);
+      let rgb = grey * 0x010101;
+      if (grey | (load8(line + 1) << 8)) != transparent { rgb = rgb | 0xff000000; }
+      store32(out, rgb);
+      line = line + 2;
+      out = out + step;
+    }
+  } else if bytes == 3 {
+    while line < end {
+      let rgb = load8(line) | (load8(line + 1) << 8) | (load8(line + 2) << 16);
+      if rgb != transparent { rgb = rgb | 0xff000000; }
+      store32(out, rgb);
+      line = line + 3;
+      out = out + step;
+    }
+  } else {
+    while line < end {
+      // Two overlapping words read exactly six bytes, including the last pixel.
+      let pixel = (load32(line) & 0xffff) | ((load32(line + 2) & 0xffffffff) << 16);
+      let rgb = (pixel & 255) | ((pixel >> 8) & 0xff00) | ((pixel >> 16) & 0xff0000);
+      if pixel != transparent { rgb = rgb | 0xff000000; }
+      store32(out, rgb);
+      line = line + 6;
+      out = out + step;
+    }
+  }
+  return 1;
+}
+
 // PNG alpha is straight. Keep the high byte of each big-endian sample and
 // leave the columns belonging to other Adam7 passes untouched.
 fn inuit-png-alpha(line: Int, depth: Int, colour: Int, count: Int, out: Int, step: Int) -> Int {

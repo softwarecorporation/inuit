@@ -189,11 +189,14 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
             let line = &mut line[1..];
             unfilter(filter, line, above, bpp)?;
             let out = &mut pixels.as_chunks_mut::<4>().0[row * width + x..(row + 1) * width];
-            if depth < 8 {
-                packed_row(line, depth, colors, out, dx)?;
-            } else if !matches!(colour, 4 | 6) || !inuit_inaug::png_alpha(line, depth, colour, out, dx) {
-                for (dst, pixel) in out.iter_mut().step_by(dx).zip(line.chunks_exact(bpp)) {
-                    *dst = rgba(pixel, colour, sample, palette, transparency)?;
+            match colour {
+                _ if depth < 8 => packed_row(line, depth, colors, out, dx)?,
+                0 | 2 if !transparency.is_empty() && inuit_inaug::png_keyed(line, transparency, out, dx) => {}
+                4 | 6 if inuit_inaug::png_alpha(line, depth, colour, out, dx) => {}
+                _ => {
+                    for (dst, pixel) in out.iter_mut().step_by(dx).zip(line.chunks_exact(bpp)) {
+                        *dst = rgba(pixel, colour, sample, palette, transparency)?;
+                    }
                 }
             }
             above = line;
@@ -592,6 +595,10 @@ mod tests {
             let image = decode(&picture(header, &key, &[0, byte])).unwrap();
             assert_eq!(image.pixels, [0, 0, 0, 255, grey, grey, grey, 0]);
         }
+        let mut grey = RGB;
+        grey[9] = 0;
+        let image = decode(&picture(grey, &[255, 193], &[1, 192, 1])).unwrap();
+        assert_eq!(image.pixels, [192, 192, 192, 255, 193, 193, 193, 0]);
         let key = [255, 7, 128, 8, 1, 9];
         let image = decode(&picture(RGB, &key, &[0, 7, 8, 9, 7, 8, 10])).unwrap();
         assert_eq!(image.pixels, [7, 8, 9, 0, 7, 8, 10, 255]);
