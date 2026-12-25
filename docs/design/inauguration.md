@@ -2424,6 +2424,9 @@ and builds without the binding keep the point sampler and skip the buffer.
 
 `inuit-scene-rounded` tests a pointer against the selected corner. The box
 excludes its right and bottom edges, but a point on the circular arc counts.
+Equal radii skip the quadrant search. A square corner needs only the box
+test, so an unrounded scroll parent never computes an arc distance.
+
 For untransformed translucent rectangles at least 32 device columns wide,
 the [software painter](../../crates/inuit-soft/src/lib.rs) calls
 `inuit-scene-clip-row` once per rounded parent per row. Each call narrows

@@ -1,8 +1,5 @@
 import "./edge.in";
 
-struct ClipPoint { f32 x; f32 y }
-struct ClipBox { f32 x; f32 y; f32 width; f32 height }
-
 // The slice search supplies the run boundaries. Copy the chosen pen exactly.
 fn inuit-scene-mixed-pen(cell: Int, first: Int, last: Int, ltr: Int, level: Int, left: Int) -> Int {
   if cell == 0 {
@@ -106,30 +103,29 @@ fn inuit-scene-scroll-interior(rect: Int, radii: Int, dx: Int, dy: Int, edges: I
   return 1;
 }
 
-// Radii run clockwise from the top left. A midpoint belongs to the right
-// or bottom half. Select before limiting so only the sampled corner matters.
-fn clip-radius(box: ClipBox, point: ClipPoint, radii: Int) -> f32 {
-  let corner = 2;
-  if point.x < box.x + box.width * 0.5 {
-    corner = 3;
-    if point.y < box.y + box.height * 0.5 { corner = 0; }
-  } else if point.y < box.y + box.height * 0.5 { corner = 1; }
-  return edge-number(radii[corner]).min(box.width.min(box.height) * 0.5);
-}
-
-// The nearest point on the inset box is the centre of the corner arc when
-// the sample falls in a corner. Unlike the outer bounds, the arc is inclusive.
-fn clip-offset(sample: f32, origin: f32, length: f32, radius: f32) -> f32 {
-  return sample - sample.max(origin + radius).min(origin + length - radius);
-}
-
 fn inuit-scene-rounded(rect: Int, radii: Int, px: Int, py: Int) -> Int {
-  let box = ClipBox { x: edge-number(rect[0]), y: edge-number(rect[1]), width: edge-number(rect[2]), height: edge-number(rect[3]) };
-  let point = ClipPoint { x: edge-number(px), y: edge-number(py) };
-  if inuit-math-contains(box.x, box.y, box.width, box.height, point.x, point.y) == 0 { return 0; }
-  let radius = clip-radius(box, point, radii);
-  let dx = clip-offset(point.x, box.x, box.width, radius);
-  let dy = clip-offset(point.y, box.y, box.height, radius);
+  let left = f32_from_bits(rect[0]);
+  let top = f32_from_bits(rect[1]);
+  let width = f32_from_bits(rect[2]);
+  let height = f32_from_bits(rect[3]);
+  let x = f32_from_bits(px);
+  let y = f32_from_bits(py);
+  let right = left + width;
+  let bottom = top + height;
+  if !(x >= left && x < right && y >= top && y < bottom) { return 0; }
+
+  // Uniform corners need no quadrant search. Otherwise count clockwise
+  // from the top left, assigning midpoints to the right and bottom.
+  let corner = 0;
+  if radii[0] != radii[1] || radii[0] != radii[2] || radii[0] != radii[3] {
+    if x >= left + width * 0.5 { corner = 1; }
+    if y >= top + height * 0.5 { corner = 3 - corner; }
+  }
+  if radii[corner] == 0 { return 1; }
+  let radius = f32_from_bits(radii[corner]).min(width.min(height) * 0.5);
+  // Distance from the nearest point on the inset box. The arc is inclusive.
+  let dx = x - x.max(left + radius).min(right - radius);
+  let dy = y - y.max(top + radius).min(bottom - radius);
   if dx * dx + dy * dy <= radius * radius { return 1; }
   return 0;
 }
