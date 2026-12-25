@@ -1,5 +1,5 @@
 // Hosted replay using the Rust package's existing inuit_host.h interface.
-import "../io.in";
+import "../../../bindings/inauguration/guest/io.in";
 extern c fn inuit_host_replay(request: Int, report: Int) -> Int;
 extern c fn calloc(count: Int, size: Int) -> Int;
 extern c fn free(data: Int) -> void;

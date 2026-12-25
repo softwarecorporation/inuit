@@ -12,9 +12,11 @@ cargo run -p inuit -- render examples/settings/general.inui --context examples/s
 
 ## Run General from Inauguration
 
-[The program](native/main.in) starts with its own settings, resolves each tap
-against the current model and writes the final PNG. It imports `inuit-abi`
-and `inuit-inaug` through its [package](native/inauguration.package).
+[The program](native/main.in) binds its settings to the flags and choices in
+`general.inui` and handles named actions. The [guest library](../../bindings/inauguration/guest/guest.in)
+packs the bindings into a 512-byte JSON buffer, resolves taps against the
+current model and writes the final PNG. The [package](native/inauguration.package)
+imports `inuit-abi` and `inuit-inaug`.
 It never reads the fixtures or runs the CLI. Changes affect only the demo
 model, not your desktop settings.
 

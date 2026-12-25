@@ -1,4 +1,4 @@
-import "../frame.in";
+import "../../../bindings/inauguration/guest/frame.in";
 
 const INPUT = 65536 + 65536 + 1048576
 

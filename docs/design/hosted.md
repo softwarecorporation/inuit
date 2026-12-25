@@ -120,7 +120,7 @@ or goes straight to the bound if the stream has compressed less than 4:1.
 Rust resizes the byte vector. Inauguration resumes the same stream at the
 first unwritten byte, even when the last band fills the buffer.
 
-The [native examples](../../examples/companion/frame.in) call the writer's
+The [shared frame helper](../../bindings/inauguration/guest/frame.in) calls the writer's
 `inuit_png` export from `inuit-inaug` after rendering. The output replaces
 layout scratch, leaving the pixel buffer intact. The writer reserves 57 bytes
 for the PNG framing and limits DEFLATE to the remaining capacity. A zero

@@ -54,7 +54,7 @@ The older Mac compiler leaves Rust package symbols unresolved and the Linux
 pin cannot link `calloc` in the executable. The check compares both the
 original and 100-row PNGs and rejects empty, malformed and oversized input.
 The package enables the `miniz_oxide_c_api` feature of
-`inuit-inaug`, so [frame.in](frame.in) calls the same compiled Inauguration
+`inuit-inaug`, so [frame.in](../../bindings/inauguration/guest/frame.in) calls the same compiled Inauguration
 writer as the CLI without naming a crate with underscores in the manifest.
 
 ## What `inuit-companion` does
