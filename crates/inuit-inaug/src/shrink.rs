@@ -22,6 +22,19 @@ pub struct Shrink {
 }
 
 impl Shrink {
+    /// Replace each floor by the weighted share between it and the ceiling.
+    /// The third word is the factor. All three words hold f32 bits.
+    pub fn share(&self, children: &mut [[usize; 3]], room: f32) -> bool {
+        #[cfg(inauguration_shrink)]
+        // SAFETY: the slice lends three writable words per child.
+        return unsafe { sharing(children.as_mut_ptr().cast(), children.len(), room.to_bits()) == 1 };
+        #[cfg(not(inauguration_shrink))]
+        {
+            let _ = (children, room);
+            false
+        }
+    }
+
     /// Freezes children at their minima and divides the shortage among the
     /// others again. Each child holds size, minimum and factor as f32 bits.
     /// The size and factor change in place.
@@ -52,6 +65,8 @@ fn distribute(call: Shrinking, children: &mut [[usize; 3]], room: f32) -> Option
 // library declares.
 #[cfg(inauguration_shrink)]
 unsafe extern "C" {
+    #[link_name = "inuit-layout-share"]
+    fn sharing(children: *mut usize, count: usize, room: u32) -> usize;
     #[link_name = "inuit-layout-shrink"]
     fn shrinking(children: *mut usize, count: usize, deficit: u32, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-grow"]

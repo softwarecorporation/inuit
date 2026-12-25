@@ -1,5 +1,66 @@
 // Widen weights and totals, but round each change in size to f32.
 
+// Each triple lends a floor, a ceiling and a weight. The floor becomes the
+// final share. Ordinary growers lend only the room above their existing size.
+fn inuit-layout-share(children: Int, count: Int, room-bits: Int) -> Int {
+  let room: Float = f32_from_bits(room-bits);
+  let zero = f64_from_bits(0);
+  let end = count * 3;
+  while room > zero {
+    let total = zero;
+    let at = 0;
+    while at < end {
+      let bits = children[at + 2];
+      let weight: Float = f32_from_bits(bits);
+      total = total + weight;
+      at = at + 3;
+    }
+    if total == zero { return 1; }
+    let unit = room / total;
+    // Clamping can push in both directions. If the result is too large,
+    // only floors are certain to bind; if too small, only ceilings are.
+    let change = zero;
+    at = 0;
+    while at < end {
+      let bits = children[at + 2];
+      let weight: Float = f32_from_bits(bits);
+      if weight > zero {
+        let floor = children[at];
+        let cap = children[at + 1];
+        let low: Float = f32_from_bits(floor);
+        let high: Float = f32_from_bits(cap);
+        let share = unit * weight;
+        if share < low { change = change + (low - share); }
+        if share > high { change = change + (high - share); }
+      }
+      at = at + 3;
+    }
+    at = 0;
+    while at < end {
+      let bits = children[at + 2];
+      let weight: Float = f32_from_bits(bits);
+      if weight > zero {
+        let floor = children[at];
+        let cap = children[at + 1];
+        let low: Float = f32_from_bits(floor);
+        let high: Float = f32_from_bits(cap);
+        let share = unit * weight;
+        if change == zero || (change > zero && share < low) || (change < zero && share > high) {
+          if share < low { share = low; }
+          if share > high { share = high; }
+          let size: f32 = share;
+          children[at] = size.to_bits();
+          children[at + 2] = 0;
+          room = room - share;
+        }
+      }
+      at = at + 3;
+    }
+    if change == zero { return 1; }
+  }
+  return 1;
+}
+
 // Growth uses the factor alone. Freeze capped children before giving the
 // others their final shares, so a small weight survives a large sibling.
 fn inuit-layout-grow(children: Int, count: Int, spare-bits: Int, out: Int) -> Int {

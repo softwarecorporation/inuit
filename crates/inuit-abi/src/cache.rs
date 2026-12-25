@@ -241,7 +241,7 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     let mut overflow = |full: Full| snapshot_full(store.stats, report, full, capacity);
     let mut bytes = Scratch::new(payload);
     let mut direct = direct;
-    for (i, (&node, &layout)) in screen.nodes.iter().zip(laid.nodes).enumerate() {
+    for (i, (node, layout)) in screen.nodes.iter().zip(laid.nodes).enumerate() {
         let glyphs = layout.text.map_or(&[][..], |t| t.glyphs);
         bytes.put_str(node.text).map_err(&mut overflow)?;
         bytes.put_slice(glyphs).map_err(&mut overflow)?;
@@ -266,7 +266,7 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
             NonZeroU32::new((node.text.as_ptr() as usize - context.as_ptr() as usize) as u32)
         } else { None };
         let end = starts.get(i + 1).copied().unwrap_or(n) as u32;
-        let layout_classes = inuit_layout::uses_layout_classes(&node, screen.scale);
+        let layout_classes = inuit_layout::uses_layout_classes(node, screen.scale);
         direct &= !layout_classes && node.inline.is_empty();
         if reuse && memo[i].reused() {
             // SAFETY: layout restored this node from the committed snapshot.
@@ -280,12 +280,12 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
                 has_weights,
                 has_axes,
                 layout_classes,
-                input: inputs(node), len: node.text.len() as u32, glyphs: glyphs.len() as u32, binding, end,
+                input: inputs(*node), len: node.text.len() as u32, glyphs: glyphs.len() as u32, binding, end,
                 layout: LayoutNode { plain_cells: &[], text: layout.text.map(|t| TextLayout {
                     #[cfg(not(target_os = "none"))]
                     cells: &[],
                     glyphs: &[], ..t
-                }), ..layout },
+                }), ..*layout },
             });
         }
     }

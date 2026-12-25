@@ -1278,6 +1278,35 @@ fn shrink_children(plan: &mut [Child], limits: &mut [(f32, f32)], mut deficit: f
     }
 }
 
+/// Reference for inuit-layout-share. A floor can force another child below
+/// its ceiling, so freeze only the side that the net adjustment favors.
+fn share_children(words: &mut [[usize; 3]], room: f32) {
+    if inuit_inaug::shrink().is_some_and(|inaug| inaug.share(words, room)) { return; }
+    let number = |bits: usize| f64::from(f32::from_bits(bits as u32));
+    let mut room = f64::from(room);
+    while room > 0.0 {
+        let total: f64 = words.iter().map(|w| number(w[2])).sum();
+        if total == 0.0 { break; }
+        let unit = room / total;
+        let share = |w: &[usize; 3]| {
+            let [low, high, weight] = w.map(number);
+            let raw = unit * weight;
+            let size = raw.max(low).min(high);
+            (size, size - raw)
+        };
+        let change: f64 = words.iter().filter(|w| number(w[2]) > 0.0).map(|w| share(w).1).sum();
+        for w in words.iter_mut().filter(|w| number(w[2]) > 0.0) {
+            let (size, adjustment) = share(w);
+            if change == 0.0 || (change > 0.0 && adjustment > 0.0) || (change < 0.0 && adjustment < 0.0) {
+                w[0] = (size as f32).to_bits() as usize;
+                w[2] = 0;
+                room -= size;
+            }
+        }
+        if change == 0.0 { break; }
+    }
+}
+
 /// Positive room grows a capped stack; negative room shrinks it. Keep the
 /// order of flexible children when skipping fixed siblings in long stacks.
 fn distribute<'a>(scratch: &mut Scratch<'a>, flex: &mut &'a mut [[usize; 3]], plan: &mut [Child], limits: &[(f32, f32)], room: f32) -> Option<f32> {
@@ -1537,6 +1566,62 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let at = index as usize;
         self.memo.get(at).and_then(|m| m.min_width)
             .or_else(|| self.nodes.get(at)?.text.map(|t| t.min_width)).unwrap_or(0.0)
+    }
+
+    // Keep the eight triples off the recursive guest frame. Distribution
+    // finishes before the next child is measured or placed.
+    #[cfg_attr(target_os = "none", inline(never))]
+    fn share_room(&mut self, plan: &mut [Child], row: bool, room: f32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
+        let count = plan.len();
+        let mut local = [[0usize; 3]; 8];
+        let words = if let Some(words) = local.get_mut(..count) {
+            words
+        } else {
+            if self.flex.len() < count { self.flex = scratch.filled(count, [0usize; 3])?; }
+            &mut self.flex[..count]
+        };
+        // Ordinary growers keep their bases and compete only for extra room.
+        let mut floors = 0.0;
+        for (item, word) in plan.iter_mut().zip(words.iter_mut()) {
+            let child = self.screen.node(item.index).ok_or(Full { needed: 0 })?;
+            let s = &child.style;
+            let max = if row { s.max_width } else { s.max_height };
+            let floor = if s.flex_basis_zero && s.flex_grow > 0.0 {
+                floors += item.main;
+                core::mem::replace(&mut item.main, 0.0)
+            } else { 0.0 };
+            *word = [floor, (max - item.main).max(floor), s.flex_grow.max(0.0)].map(|v| v.to_bits() as usize);
+        }
+        share_children(words, room + floors);
+        for (item, word) in plan.iter_mut().zip(words) {
+            item.main += f32::from_bits(word[0] as u32);
+        }
+        Ok(())
+    }
+
+    /// After natural measurement, a wrapping label contributes its longest
+    /// word even inside a stack. Keep the measured width for other layouts.
+    fn min_content_width(&self, index: u32) -> Option<f32> {
+        let node = self.node(index)?;
+        let s = &node.style;
+        let width = if node.kind == Kind::Text {
+            self.longest_word(index) + inset(s).horizontal()
+        } else if node.kind == Kind::Spacer {
+            inset(s).horizontal()
+        } else if node.kind == Kind::Stack && !s.overlay && grid::template(node).is_none() {
+            let row = node.axis == Axis::Row && !s.wrap;
+            let mut width = if row { stack_gaps_through(node, self.screen.scale).0 * gaps_through(node.children().len()) } else { 0.0 };
+            for i in node.children() {
+                let child = &self.node(i)?.style;
+                let w = fixed(child.width).or_else(|| self.min_content_width(i))?;
+                let child = clamp(w, child.min_width, child.max_width) + child.margin.horizontal();
+                width = if row { width + child } else { width.max(child) };
+            }
+            width + inset(s).horizontal()
+        } else {
+            return None;
+        };
+        Some(clamp(width, s.min_width, s.max_width))
     }
 
     fn probes(&mut self, at: usize) -> Option<&mut [Option<Cached>; PROBES]> {
@@ -2300,26 +2385,34 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // fills the room the others leave, as `flex-1` does beside a button
         // that names no size, instead of taking the room that button needs.
         let screen = self.screen;
-        let ordered = [false, true].into_iter().flat_map(|grows| {
+        let pass = |grows| {
             children.clone().filter_map(move |i| {
                 let child = screen.node(i)?;
                 ((child.style.flex_grow > 0.0) == grows).then_some((i, child))
             })
-        });
+        };
         let mut used = 0.0f32;
         // Even finite factors can overflow an f32 sum or underflow when
         // multiplied by fractional spare room. Round only the final share.
         let mut growing = 0.0f64;
         let mut capped = false;
+        let definite = stack_main.is_some() && !scrollable && !(row && style.wrap);
+        let mut zero_basis = false;
         // True when a child could not fit in the room that was left for it
         // without breaking a word, so the row continues on a new line for it.
         let mut continues = false;
-        for (child_index, child) in ordered {
+        for (child_index, child) in pass(false).chain(pass(true)) {
             let position = (child_index - children.start) as usize;
             let cross = self.cross(child, node, child_cross, inner_cross);
             let margins = child.style.margin;
             let around = if row { margins.horizontal() } else { margins.vertical() };
-            let fixed_main = fixed_main_of(child, axis).map(|size| match axis {
+            let zero = definite && child.style.flex_basis_zero && child.style.flex_grow > 0.0;
+            let fixed_main = if zero {
+                // An explicit minimum replaces the automatic floor, even at zero.
+                let s = &child.style;
+                if row { s.explicit_min_width.then_some(s.min_width.max(inset(s).horizontal())) }
+                else { s.explicit_min_height.then_some(s.min_height.max(inset(s).vertical())) }
+            } else { fixed_main_of(child, axis) }.map(|size| match axis {
                 Axis::Row => clamp(size, child.style.min_width, child.style.max_width),
                 Axis::Column => clamp(size, child.style.min_height, child.style.max_height),
             });
@@ -2333,7 +2426,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     // and keeps its own width and height there.
                     // A row that centers overflow measures auto text at its natural width.
                     let intrinsic = center_overflow && child.kind == Kind::Text && child.style.width == Size::Auto;
-                    let left = inner_main.filter(|_| !scrollable && !intrinsic).map(|room| {
+                    let left = inner_main.filter(|_| !scrollable && !intrinsic && !zero).map(|room| {
                         // Measure siblings against the same width before dividing
                         // a shortage. Otherwise the last text pays for it all.
                         let fills = child.style.width == Size::Fill || (child.style.flex_grow > 0.0 && child.kind != Kind::Text);
@@ -2374,6 +2467,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     }
                 }
             };
+            zero_basis |= zero;
+            // A specified size caps the automatic minimum, not the final share.
+            let main = if zero && fixed_main.is_none() {
+                let content = if row { self.min_content_width(child_index).unwrap_or(main) } else { main };
+                fixed_main_of(child, axis).map_or(content, |size| size.min(content))
+            } else { main };
             let grow = if child.style.flex_grow > 0.0 { child.style.flex_grow } else { 0.0 };
             if grow > 0.0 {
                 let max = if row { child.style.max_width } else { child.style.max_height };
@@ -2387,7 +2486,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         }
         // A screen with one view in it gives the view the whole screen, unless
         // the view names its own size.
-        if node.role == Role::Screen && count == 1 {
+        if node.role == Role::Screen && count == 1 && !zero_basis {
             if let Some(only) = plan.first_mut() {
                 if self.node(only.index).is_some_and(|child| fixed_main_of(child, axis).is_none()) {
                     if let Some(room) = inner_main {
@@ -2402,7 +2501,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // A child that grows shares out the room that is left.
         if let Some(room) = inner_main {
             let left = room - used - main_gap * gaps_through(count);
-            if left > 0.0 && capped {
+            if left > 0.0 && zero_basis {
+                self.share_room(plan, row, left, scratch)?;
+            } else if left > 0.0 && capped {
                 // Borrow the second pass's storage. Neither margins nor gaps
                 // participate in the distribution.
                 for (child, slot) in plan.iter().zip(sizes.iter_mut()) {
@@ -2427,7 +2528,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     let Some(child) = self.node(item.index) else { continue };
                     let s = &child.style;
                     let basis = if row { s.width } else { s.height };
-                    if s.flex_shrink == 0.0 || item.main == 0.0 || basis == Size::Fit {
+                    if (zero_basis && s.flex_basis_zero && s.flex_grow > 0.0) || s.flex_shrink == 0.0 || item.main == 0.0 || basis == Size::Fit {
                         continue;
                     }
                     let mut min = if row {
@@ -2451,7 +2552,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 }
                 let deficit = distribute(scratch, &mut self.flex, plan, sizes, left)
                     .unwrap_or_else(|| shrink_children(plan, sizes, -left));
-                continues = row && deficit > 0.01 && plan.iter().any(|item| self.node(item.index).is_some_and(|n| n.kind == Kind::Text));
+                continues = !zero_basis && row && deficit > 0.01 && plan.iter().any(|item| self.node(item.index).is_some_and(|n| n.kind == Kind::Text));
             }
         }
 

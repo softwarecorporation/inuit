@@ -7,6 +7,10 @@ fn sizes(axis: &str, children: &str, room: f32) -> Vec<Rect> {
 }
 
 fn measured(axis: &str, children: &str, room: f32) -> (Vec<Rect>, usize) {
+    measured_with_warnings(axis, children, room, &[])
+}
+
+fn measured_with_warnings(axis: &str, children: &str, room: f32, warnings: &[inuit_layout::Warning]) -> (Vec<Rect>, usize) {
     let ir = format!(r#"{{"version":7,"root":[{{"kind":"stack","axis":"{axis}","spacing":8,"children":[{children}]}}]}}"#);
     let mut memory = vec![0; 256 * 1024];
     let mut scratch = Scratch::new(&mut memory);
@@ -16,9 +20,71 @@ fn measured(axis: &str, children: &str, room: f32) -> (Vec<Rect>, usize) {
     let face = Face::new(font, 0, 400).unwrap();
     let start = scratch.used();
     let laid = layout(&screen, room, room, &mut SingleFace(&face), &mut scratch).unwrap();
-    assert!(laid.warnings.is_empty(), "{:?}", laid.warnings);
+    assert_eq!(laid.warnings, warnings);
     let used = scratch.used() - start;
     (laid.nodes[2..].iter().map(|n| n.rect).collect(), used)
+}
+
+#[test]
+fn zero_basis_freezes_intrinsic_sizes_in_either_order() {
+    for (axis, size) in [("row", "width"), ("column", "height")] {
+        let cell = |n| format!(r#"{{"kind":"stack","axis":"row","style":{{"flexBasis":"0%","flexGrow":1,"flexShrink":1}},"children":[{{"kind":"spacer","style":{{"{size}":{n}}}}}]}}"#);
+        for (room, a, b) in [(320., 160., 160.), (180., 70., 110.), (120., 30., 110.)] {
+            for (first, second, expected) in [(30, 110, [a, b]), (110, 30, [b, a])] {
+                let children = format!("{},{}", cell(first), cell(second));
+                let overflow = [inuit_layout::Warning { node: 1, kind: inuit_layout::WarningKind::Overflows }];
+                let (rects, _) = measured_with_warnings(axis, &children, room + 8., if room < a + b { &overflow } else { &[] });
+                let actual = [0, 1].map(|i| if axis == "row" { rects[i].w } else { rects[i].h });
+                assert_eq!(actual, expected, "{axis} {room} {first}");
+                assert_eq!(if axis == "row" { rects[1].x } else { rects[1].y }, expected[0] + 8.);
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_minimum_replaces_content_and_preferred_width_only_caps_it() {
+    for (extra, content, expected) in [
+        (r#""width":110"#, 0, [90., 90.]),
+        (r#""minWidth":0"#, 110, [90., 90.]),
+        (r#""minWidth":40"#, 110, [90., 90.]),
+        (r#""minWidth":100"#, 110, [80., 100.]),
+        (r#""width":100"#, 110, [80., 100.]),
+        (r#""width":150"#, 110, [70., 110.]),
+    ] {
+        let children = format!(r#"{{"kind":"stack","axis":"row","style":{{"flexGrow":1,"flexBasis":"0%","width":30}}}},
+            {{"kind":"stack","axis":"row","style":{{"flexGrow":1,"flexBasis":"0%",{extra}}},
+             "children":[{{"kind":"spacer","style":{{"width":{content}}}}}]}}"#);
+        let overflow = [inuit_layout::Warning { node: 3, kind: inuit_layout::WarningKind::Overflows }];
+        let (r, _) = measured_with_warnings("row", &children, 188., if expected[1] < content as f32 { &overflow } else { &[] });
+        assert_eq!([r[0].w, r[1].w], expected, "{extra}");
+    }
+}
+
+#[test]
+fn nested_text_can_wrap_in_its_zero_basis_share() {
+    let children = r#"{"kind":"stack","axis":"column","style":{"flexGrow":1,"flexBasis":"0%"},
+        "children":[{"kind":"text","content":"one two three four five six"}]},
+        {"kind":"spacer","style":{"flexGrow":1,"flexBasis":"0%"}}"#;
+    let r = sizes("row", children, 168.);
+    assert_eq!([r[0].w, r[1].w], [80., 80.]);
+    assert!(r[2].h > 30.);
+}
+
+#[test]
+fn zero_basis_respects_caps_and_keeps_ordinary_bases() {
+    for (cap, expected) in [(80, [70., 110.]), (50, [50., 130.])] {
+        let children = format!(r#"{{"kind":"spacer","style":{{"flexBasis":"0%","flexGrow":1,"minWidth":30,"maxWidth":{cap}}}}},
+            {{"kind":"spacer","style":{{"flexBasis":"0%","flexGrow":1,"minWidth":110}}}}"#);
+        let rects = sizes("row", &children, 188.);
+        assert_eq!([rects[0].w, rects[1].w], expected);
+    }
+    let children = r#"{"kind":"spacer","style":{"width":30,"flexGrow":1}},
+        {"kind":"spacer","style":{"width":110,"flexGrow":1}}"#;
+    let ordinary = sizes("row", children, 328.);
+    assert_eq!([ordinary[0].w, ordinary[1].w], [120., 200.]);
+    let mixed = sizes("row", &children.replace("\"width\":110", "\"flexBasis\":\"0%\",\"minWidth\":110"), 328.);
+    assert_eq!([mixed[0].w, mixed[1].w], [175., 145.]);
 }
 
 #[test]

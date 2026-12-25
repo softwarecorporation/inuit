@@ -319,6 +319,11 @@ pub struct Style {
     pub border_color: Color,
     pub flex_grow: f32,
     pub flex_shrink: f32,
+    /// A 0% basis resolves to zero only on a definite main axis.
+    pub flex_basis_zero: bool,
+    /// Explicit minima, including zero, replace automatic flex floors.
+    pub explicit_min_width: bool,
+    pub explicit_min_height: bool,
     pub align_self: Option<Align>,
     /// True when the node's children are cut off at its edge.
     pub clip: bool,
@@ -373,6 +378,9 @@ impl Style {
             border_color: 0,
             flex_grow: 0.0,
             flex_shrink: 0.0,
+            flex_basis_zero: false,
+            explicit_min_width: false,
+            explicit_min_height: false,
             align_self: None,
             clip: false,
             hidden: false,

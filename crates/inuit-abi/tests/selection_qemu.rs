@@ -107,6 +107,22 @@ fn mixed_field_ligatures_fit_the_64_kib_guest_stack() {
 
 #[test]
 #[ignore = "requires the freestanding release library and QEMU"]
+fn deep_flex_stacks_fit_the_64_kib_guest_stack() {
+    use serde_json::json;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    for axis in ["row", "column"] {
+        let mut node = json!({"kind":"text","content":"x"});
+        for _ in 0..22 {
+            node = json!({"kind":"stack","axis":axis,"style":{
+                "flexGrow":1,"flexShrink":1,"flexBasis":"0%"
+            },"children":[node]});
+        }
+        assert!(stack_guest(font, node, json!({}), 160, 96));
+    }
+}
+
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
 fn clamped_hebrew_without_ellipsis_fits_the_64_kib_guest_stack() {
     use serde_json::json;
     let font = subset::ascii(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"));

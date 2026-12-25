@@ -16,7 +16,9 @@ Text and listener changes retain the screen and keyboard focus. Changing styles,
 
 The window starts at 16 px per rem. `window.set_rem_size(px(20.))` changes the base font, `rems()` lengths and presets for spacing, size, text and corner radius. Explicit `px()` values and border widths stay fixed. As in GPUI 0.2.2, the default line height is 1.618034 times the effective font size. Inuit retains fractional positions, so edges can cover an extra pixel compared with GPUI's rounded layout.
 
-This is a source subset, not GPUI binary compatibility. `open_window` blocks until close or PNG completion and returns `Result<(), String>`. A second window fails. `Bounds::centered` passes the size only; the desktop controls placement and activation (`activate` has no effect). `ClickEvent` carries no payload. There are no async tasks, actions, custom painting or GPUI macros. Unsupported methods fail to compile. Layout and fonts follow Inuit; `flex_1` sets growth only, `border_dashed()` uses Inuit's dash spacing and `shadow_lg` uses a single shadow.
+This is a source subset, not GPUI binary compatibility. `open_window` blocks until close or PNG completion and returns `Result<(), String>`. A second window fails. `Bounds::centered` passes the size only; the desktop controls placement and activation (`activate` has no effect). `ClickEvent` carries no payload. There are no async tasks, actions, custom painting or GPUI macros. Unsupported methods fail to compile. Layout and fonts follow Inuit; `flex_1` sets grow and shrink to 1 with a 0% basis in definite, nonwrapping, nonscrolling stacks. `border_dashed()` uses Inuit's dash spacing and `shadow_lg` uses a single shadow.
+
+`min_w` replaces the automatic minimum, including when set to zero. A preferred `w` caps the automatic minimum without fixing the final share. Ordinary siblings keep Inuit's default shrink factor of zero, whereas GPUI defaults to one. A crowded row can therefore overflow sooner in Inuit.
 
 ## Check the adapter
 

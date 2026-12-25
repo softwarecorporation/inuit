@@ -2977,6 +2977,18 @@ all three words and the unused room against Rust for the same 2,653 cases.
 These include subnormal factors, several rounds of freezing and a negative
 rounding remainder.
 
+`inuit-layout-share` takes floor, ceiling and grow factor for each child.
+In a definite nonwrapping, nonscrolling stack, growers with `flexBasis: "0%"`
+lend their intrinsic floors. Ordinary growers keep their bases and lend only
+the space they can add. If clamping increases the total, freeze the floors;
+if it decreases the total, freeze the ceilings. Redistribute until the shares
+fit or all children freeze. A shortage cannot shrink a zero basis below its
+floor. Row floors use the longest word through nested stacks of text and
+fixed-width children. Other content, including grids, keeps its natural size.
+The item's own preferred size caps this automatic floor. An explicit minimum,
+even zero, replaces it. The eight local triples live outside recursive guest
+placement, so ordinary stacks do not reserve them at every level.
+
 When shrinking stacks longer than eight children, the renderer packs only
 positive factors in child order. Up to eight shrinking children still fit
 in the local array. The [17-child test](../../crates/inuit-layout/tests/shrink.rs)

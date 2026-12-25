@@ -9,6 +9,22 @@ struct Palette;
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         assert_eq!(window.viewport_size(), size(px(128.), px(96.)));
+        if std::env::var("PALETTE_CHILD").as_deref() == Ok("basis") {
+            return div().size_full().flex().flex_col().items_start().children(
+                [None, Some(0.), Some(40.)].map(|minimum| {
+                    let cell = |width, color| {
+                        let item = div().flex().flex_1().h(px(24.)).bg(color);
+                        match minimum {
+                            None => item.w(px(width)),
+                            Some(min) => item.min_w(px(min)).child(div().w(px(width)).h(px(8.))),
+                        }
+                    };
+                    div().flex().w(px(180.)).h(px(24.))
+                        .child(cell(30., gpui::red()))
+                        .child(cell(110., gpui::blue()))
+                }),
+            );
+        }
         if std::env::var("PALETTE_CHILD").as_deref() == Ok("dashed") {
             return div()
                 .w(px(22.))
@@ -86,6 +102,11 @@ fn palette() {
                 image.pixels[start..start + 3].try_into().unwrap()
             }
         };
+        let basis = render("basis");
+        for y in [12, 36, 60] {
+            assert_eq!(basis(89, y), [255, 0, 0]);
+            assert_eq!(basis(90, y), [0, 0, 255]);
+        }
         let dashed = render("dashed");
         assert_eq!(dashed(3, 0), [255, 0, 0]);
         assert_eq!(dashed(4, 0), [0, 0, 255]);

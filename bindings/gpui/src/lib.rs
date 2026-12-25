@@ -394,7 +394,7 @@ impl Div {
         self.field("axis", "column")
     }
     pub fn flex_1(self) -> Self {
-        self.style("flexGrow", 1)
+        self.style("flexGrow", 1).style("flexShrink", 1).style("flexBasis", "0%")
     }
     pub fn items_center(self) -> Self {
         self.field("alignItems", "center")
@@ -428,6 +428,9 @@ impl Div {
     }
     pub fn w(self, n: impl Into<AbsoluteLength>) -> Self {
         self.style("width", length(n))
+    }
+    pub fn min_w(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("minWidth", length(n))
     }
     pub fn h(self, n: impl Into<AbsoluteLength>) -> Self {
         self.style("height", length(n))

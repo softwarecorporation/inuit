@@ -1932,10 +1932,32 @@ static int same_double(Word first, Word second) {
     return first == second || (is_not_number(first) && is_not_number(second));
 }
 
+static Word share_bits(float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+
 // Runs the shrink/grow triples and returns 1 when any of them differs.
 static int shrink_cases(Span object, Span cases, uint32_t count, uint32_t kind) {
     Word (*resize)(Word *, Word, Word, Word *) = load(object, functions[kind]);
     uint32_t differed = 0;
+    if (kind == GROW) {
+        Word (*share)(Word *, Word, Word) = load(object, "inuit-layout-share");
+        // Room, first floor and ceiling, second floor, expected shares.
+        const float pairs[][6] = {
+            {320, 30, 400, 110, 160, 160}, {180, 30, 400, 110, 70, 110},
+            {180, 110, 400, 30, 110, 70}, {120, 30, 400, 110, 30, 110},
+            {180, 30, 80, 110, 70, 110}, {180, 30, 50, 110, 50, 130}
+        };
+        for (size_t i = 0; i < sizeof pairs / sizeof pairs[0]; ++i) {
+            const float *p = pairs[i];
+            Word w[] = {UINT64_MAX, share_bits(p[1]), share_bits(p[2]), share_bits(1),
+                        share_bits(p[3]), share_bits(400), share_bits(1), UINT64_MAX};
+            if (share(w + 1, 2, share_bits(p[0])) != 1 || w[0] != UINT64_MAX || w[7] != UINT64_MAX ||
+                w[1] != share_bits(p[4]) || w[4] != share_bits(p[5])) fail("wrong zero-basis shares");
+        }
+    }
     for (uint32_t i = 0; i < count; ++i) {
         Word children, deficit;
         memcpy(&children, take(&cases, sizeof children), sizeof children);

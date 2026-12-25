@@ -1816,8 +1816,14 @@ impl<'a> Lower<'a, '_> {
                         }
                     }
                 }
-                b"minWidth" => style.min_width = length(self, value)?,
-                b"minHeight" => style.min_height = length(self, value)?,
+                b"minWidth" => {
+                    style.min_width = length(self, value)?;
+                    style.explicit_min_width = true;
+                }
+                b"minHeight" => {
+                    style.min_height = length(self, value)?;
+                    style.explicit_min_height = true;
+                }
                 b"maxWidth" => style.max_width = self.limit(value, at)?,
                 b"maxHeight" => style.max_height = self.limit(value, at)?,
                 b"fontSize" => {
@@ -1922,6 +1928,7 @@ impl<'a> Lower<'a, '_> {
                 b"borderColor" => style.border_color = color(value)?,
                 b"flexGrow" => style.flex_grow = factor(self, value)?,
                 b"flexShrink" => style.flex_shrink = factor(self, value)?,
+                b"flexBasis" if value.str() == Some("0%") => style.flex_basis_zero = true,
                 b"alignSelf" => style.align_self = Some(self.align_of(source, "alignSelf", at, Align::Start)?),
                 b"overflowHidden" => style.clip = truth(value),
                 b"hidden" => style.hidden = truth(value),
