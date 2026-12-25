@@ -16,7 +16,20 @@ snapshot() {
 }
 snapshot "$app/context.json"
 cmp "$out/cli.png" "$out/direct.png"
-# A hundred rows exceed the spare font space. Retry with the same inputs.
+# The largest accepted slices leave no aligned layout space. Retry without
+# overwriting the last bytes of the view, context or font.
+python3 - "$out" "$app/context.json" "$font" <<'PY'
+from pathlib import Path
+import sys
+out = Path(sys.argv[1])
+for name, source, size, pad in [('view', out/'view.json', 65535, b' '),
+                                ('context', Path(sys.argv[2]), 65535, b' '),
+                                ('font', Path(sys.argv[3]), 1048575, b'\0')]:
+    (out/name).write_bytes(source.read_bytes().ljust(size, pad))
+PY
+"$out/snapshot" 3< "$out/view" 4< "$out/context" 5< "$out/font" > "$out/direct.png"
+cmp "$out/cli.png" "$out/direct.png"
+# A hundred rows exceed the spare input space. Retry with the same inputs.
 python3 -c 'import json, sys
 data = json.load(sys.stdin)
 data["items"] *= 20

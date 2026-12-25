@@ -1,11 +1,15 @@
 import "../frame.in";
 
+const INPUT = 65536 + 65536 + 1048576
+
 // RenderRequest from inuit_controls.h. The font length and face index
 // share a word, as do the context length and the logical width.
 fn snapshot(request: Int, report: Int, input: Int) -> Int {
-  if receive(3, request, input, 65536) == 0 { return 11; }
-  if receive(4, request + 16, input + 65536, 65536) == 0 { return 12; }
-  let font = input + 131072;
+  let view = receive(3, request, input, 65536);
+  if view == 0 { return 11; }
+  let context = receive(4, request + 16, input + view, 65536);
+  if context == 0 { return 12; }
+  let font = input + view + context;
   let length = receive(5, request + 40, font, 1048576);
   if length == 0 { return 13; }
   let width: f32 = 390.0;
@@ -14,11 +18,11 @@ fn snapshot(request: Int, report: Int, input: Int) -> Int {
   store32(request + 28, width.to_bits());
   store32(request + 32, height.to_bits());
   store32(request + 36, scale.to_bits());
-  // The font borrows only its actual length. Align the remaining tail for layout.
-  let used = (length + 15) & -16;
-  request[7] = font + used;
-  request[8] = 1048576 - used;
-  request[9] = font + 1048576;
+  // Only the layout arena needs alignment. Keep the packed byte slices live for retries.
+  let used = (view + context + length + 15) & -16;
+  request[7] = input + used;
+  request[8] = INPUT - used;
+  request[9] = input + INPUT;
   request[10] = 780 * 4;
   let code = write-frame(request, report, 780, 1688);
   // Retry only a full layout arena (NO_ROOM) or an unfinished PNG. Neither
@@ -36,7 +40,7 @@ fn snapshot(request: Int, report: Int, input: Int) -> Int {
 }
 
 fn main() -> Int {
-  let storage = calloc(1, 112 + 1179648 + 780 * 1688 * 4);
+  let storage = calloc(1, 112 + INPUT + 780 * 1688 * 4);
   if storage == 0 { return 10; }
   let code = snapshot(storage, storage + 88, storage + 112);
   free(storage);
