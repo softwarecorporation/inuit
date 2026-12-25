@@ -154,6 +154,23 @@ pub fn svg_stop(stops: &[SvgStop], t: f64, uniform_row: bool) -> [u8; 4] {
     })
 }
 
+/// For eight single-interval passes, update the opaque span in words 0..2
+/// and write its overlap with the preceding row in words 2..4.
+pub fn svg_columns(coverage: &[f64], left: usize, right: usize, spans: &mut [usize; 4]) -> bool {
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    if right <= coverage.len() && left <= right && crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-svg-columns"]
+            fn columns(coverage: *const f64, left: usize, right: usize, spans: *mut usize);
+        }
+        // SAFETY: the range is within coverage and spans has four exclusive words.
+        unsafe { columns(coverage.as_ptr(), left, right, spans.as_mut_ptr()) };
+        return spans[2] < spans[3];
+    }
+    let _ = (coverage, left, right, spans);
+    false
+}
+
 /// Paint an opaque row and consume its eight-sample coverage, or leave both
 /// slices untouched when the caller should use the ordinary pixel loop.
 pub fn svg_row(pixels: &mut [u8], coverage: &mut [f64], rgba: [u8; 4]) -> bool {

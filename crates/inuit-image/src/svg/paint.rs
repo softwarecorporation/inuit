@@ -270,6 +270,11 @@ impl Paint {
         matches!(self, Self::Gradient { inverse, radial: false, .. } if inverse.0[0] == 0.)
     }
 
+    pub(super) fn opaque_columns(&self) -> bool {
+        matches!(self, Self::Gradient { inverse, radial: false, stops, .. }
+            if inverse.0[2] == 0. && stops.iter().all(|stop| stop.rgba[3] == 255))
+    }
+
     pub(super) fn sample(&self, p: Point, uniform_row: bool) -> Rgba {
         match self {
             Self::Solid(c) => *c,

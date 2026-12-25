@@ -204,5 +204,24 @@ fn picture_and_glyph_viewports_match_across_targets() {
         assert_eq!(inuit_inaug::svg_color(values), expected, "{values:?}");
         colors.push(values.iter().position(|&s| s == expected).unwrap_or(4) as u8);
     }
-    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples, rows, colors].into_iter());
+    let mut columns = b"INUITCG1".to_vec();
+    columns.extend(48u32.to_le_bytes());
+    columns.extend(153u32.to_le_bytes());
+    for (start, end) in (1..=17usize).flat_map(|start| (start..=17).map(move |end| (start, end))) {
+        let mut coverage = [8.0f64; 18];
+        coverage[1..start].fill(8f64.next_down());
+        coverage[end..17].fill(0.25);
+        let first = if start == end || start > 8 { 17 } else { start };
+        let last = if end <= 9 { first } else { end.max(first) };
+        let expected = [first, last, first.max(3), last.min(14)];
+        let mut spans = [3, 14, 0, 0];
+        let copied = inuit_inaug::svg_columns(&coverage, 1, 17, &mut spans);
+        if spans != [3, 14, 0, 0] || option_env!("INUIT_INAUGURATION") == Some("required") {
+            assert_eq!(spans, expected);
+            assert_eq!(copied, expected[2] < expected[3]);
+        }
+        columns.extend(coverage.into_iter().flat_map(f64::to_le_bytes));
+        columns.extend(expected.into_iter().flat_map(|x| (x as u64).to_le_bytes()));
+    }
+    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples, rows, colors, columns].into_iter());
 }

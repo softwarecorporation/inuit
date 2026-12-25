@@ -66,9 +66,12 @@ pub(super) fn fill(
     coverage.try_reserve_exact(width).map_err(|_| FULL)?;
     coverage.resize(width, 0.);
     let uniform = paint.uniform_row();
+    let columns = alpha == 1. && bottom.min(height) > top + 1 && paint.opaque_columns();
+    let mut spans = [0; 4];
     for row in top..bottom.min(height) {
         let mut left = width;
         let mut right = 0;
+        let mut single = columns;
         for sample in 0..8 {
             let at = row as f64 + (sample as f64 + 0.5) / 8.;
             hits.clear();
@@ -79,6 +82,7 @@ pub(super) fn fill(
                 }
             }
             hits.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            single &= hits.len() == 2;
             let mut winding = 0;
             let mut start = 0.;
             for &(end, wind) in &hits {
@@ -99,6 +103,18 @@ pub(super) fn fill(
                 }
                 winding += wind;
                 start = end;
+            }
+        }
+        if !single || right <= left + 1 {
+            spans[1] = 0;
+        } else if inuit_inaug::svg_columns(&coverage, left, right, &mut spans) {
+            let [_, _, start, end] = spans;
+            let at = (row * width + start) * 4;
+            let from = at - width * 4;
+            out.copy_within(from..from + (end - start) * 4, at);
+            coverage[start..end].fill(0.);
+            if start == left && end == right {
+                continue;
             }
         }
         let row_colour = match paint {

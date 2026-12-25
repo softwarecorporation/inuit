@@ -135,6 +135,30 @@ fn svg-round(value: Float) -> Int {
   return ((biased & 0xfffffffffffff) | (1 << 52)) >> (1075 - (biased >> 52));
 }
 
+// The eight intervals intersect in at most one opaque span. Probe at most
+// one cache line's worth of samples per edge: a thin diagonal can cross
+// the entire row without leaving a single fully covered pixel.
+fn inuit-svg-columns(coverage: Int, left: Int, right: Int, spans: Int) -> void {
+  let start = left;
+  let end = right;
+  while start < end && coverage[start] != 0x4020000000000000 {
+    start = start + 1;
+    if start - left == 8 { start = end; }
+  }
+  while start < end && coverage[end - 1] != 0x4020000000000000 {
+    end = end - 1;
+    if right - end == 8 { end = start; }
+  }
+  let reuse = spans[0];
+  let limit = spans[1];
+  if start > reuse { reuse = start; }
+  if end < limit { limit = end; }
+  spans[0] = start;
+  spans[1] = end;
+  spans[2] = reuse;
+  spans[3] = limit;
+}
+
 // Consume eight-sample coverage for a constant paint, clearing the row for
 // the next scanline. Only translucent samples over existing ink need blending.
 fn inuit-svg-row(pixels: Int, coverage: Int, count: Int, rgba: Int) -> void {

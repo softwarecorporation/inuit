@@ -2226,9 +2226,23 @@ When the inverse linear gradient has zero horizontal slope, every pixel
 in a scanline has the same colour. For spans wider than one pixel,
 `inuit-svg-stop` searches the borrowed stop list once and interpolates all
 four channels. The last stop at a repeated offset wins. Coverage and alpha
-still apply per pixel. Radial gradients, nonzero slopes and single pixels
-keep the inline Rust sampler. The guest checks 804 combinations of stop
+still apply per pixel. Pixels that need individual colours keep the inline
+Rust sampler. The guest checks 804 combinations of stop
 counts and positions, including both neighbours of each hard edge.
+
+An opaque horizontal gradient gives the same colour at a column on every
+row. When each of eight sample lines crosses exactly two edges, the fully
+covered columns form one interval, possibly empty. `inuit-svg-columns` probes
+up to eight columns from either edge. If either search fails, the ordinary
+pixel loop paints the row. This bounds the work for a narrow diagonal that
+crosses a wide row. Otherwise the function intersects the fully covered
+interval with the preceding row's.
+The scan converter copies the overlap from the output itself and blends
+the edges against the current background. A gap, a fragmented sample line
+or a span no wider than one pixel clears the previous interval. The four
+indices live on the stack.
+The [guest test](../../crates/inuit-abi/tests/inauguration-svg-guest.rs) covers
+all 153 start and end pairs in sixteen columns, including empty intervals.
 
 For an opaque solid or an opaque row of a vertical gradient, `inuit-svg-row`
 consumes the scan converter's eight-sample coverage in place. It skips holes,

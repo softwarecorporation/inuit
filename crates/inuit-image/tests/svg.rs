@@ -203,6 +203,26 @@ fn gradient_spread_on_both_sides_of_the_axis() {
 }
 
 #[test]
+fn horizontal_gradient_preserves_holes_edges_and_the_background_of_each_row() {
+    for opacity in ["1", "0.5"] {
+        let render = |shape: &str| {
+            let svg = format!("<svg width='12' height='6'><defs>
+                <linearGradient id='a' gradientUnits='userSpaceOnUse' x2='12'>
+                <stop stop-color='red'/><stop offset='1' stop-color='blue' stop-opacity='{opacity}'/>
+                </linearGradient></defs><rect width='12' height='6' fill='lime'/>
+                <rect y='1' width='12' height='5' fill='black'/>
+                <g fill='url(#a)'>{shape}</g></svg>");
+            decode(svg.as_bytes()).unwrap().pixels
+        };
+        let joined = render("<path fill-rule='evenodd' d='M.5 0H12V4H.5Z M4 2H7V3H4Z M0 5H12V6H0Z'/>");
+        let separate = render("<rect x='.5' width='11.5' height='1'/>
+            <rect x='.5' y='1' width='11.5' height='1'/><path d='M.5 2H4V3H.5Z M7 2H12V3H7Z'/>
+            <rect x='.5' y='3' width='11.5' height='1'/><rect y='5' width='12' height='1'/>");
+        assert_eq!(joined, separate, "stop opacity {opacity}");
+    }
+}
+
+#[test]
 fn borrowed_stops_use_the_colour_where_they_were_declared() {
     for (root, defs, gradient, stop, expected) in [
         ("", "", "", "", [0, 0, 0, 255]),
