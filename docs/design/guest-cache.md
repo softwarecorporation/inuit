@@ -177,6 +177,10 @@ letter and an accent that the font combines share one caret interval. The
 interval covers both UTF-8 sequences. The snapshot omits caret cells, so
 replay rebuilds them for a non-ASCII selection or marked range even when its
 endpoints haven't moved. One selection can cover several visual runs.
+The guest reserves no separate caret cell for joiners attached to a letter.
+It keeps room for a joiner after a directional control, where the joiner can
+have its own stop. A [mixed field with 1,024 attached joiners](../../crates/inuit-layout/tests/audit_space_wrap.rs#L104-L115)
+fits in 160 KiB of layout scratch and retains all 1,025 stops.
 
 In a [multiline field](../../crates/inuit-layout/tests/audit_space_wrap.rs),
 a missing accent on a Latin letter or space can add the font's missing-glyph

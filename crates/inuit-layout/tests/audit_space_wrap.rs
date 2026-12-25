@@ -101,6 +101,20 @@ fn single_line_fields_fit_a_shared_layout_budget() {
 }
 
 #[test]
+fn attached_joiners_fit_one_cell_per_stop() {
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"padding":0,"fontSize":20}}]}"#;
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let data = format!(r#"{{"s":"א{}"}}"#, "f\u{200d}\u{200d}i".repeat(512));
+    let mut input = vec![0; 64 * 1024];
+    let screen = read_view_ir(ir, Some(data.as_bytes()), 1., &mut Scratch::new(&mut input)).unwrap();
+    let mut bytes = vec![0; 160 * 1024];
+    let placed = layout(&screen, 320., 32., &mut SingleFace(&face), &mut Scratch::new(&mut bytes)).unwrap();
+    let cells = placed.nodes[1].cells();
+    assert_eq!(cells.len(), 1025);
+    assert_eq!((cells[0].start, cells[1].start, cells[1024].start), (2, 9, 0));
+}
+
+#[test]
 fn repeated_rtl_probes_fit_one_visual_line() {
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s",
         "style":{"padding":0,"fontSize":16}}]}"#;

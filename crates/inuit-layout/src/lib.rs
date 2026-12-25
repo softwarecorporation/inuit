@@ -660,7 +660,16 @@ fn field_replay<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut Tex
     let composition = rtl::terminal_composition(face, node.text);
     let composed = |at| composition.filter(|&(start, _)| start == at).map(|(_, id)| id);
     let mut chars = node.text.char_indices().filter(|&(_, c)| !rtl::field_mark(c)).peekable();
-    let count = if mixed { chars.clone().count() } else { node.text.len() };
+    // A letter absorbs its trailing joiners. After a directional control
+    // the joiner can instead own a stop, so keep space for it there.
+    let count = if mixed {
+        let mut base = None;
+        chars.clone().filter(|&(_, ch)| {
+            if matches!(ch, '\u{200c}' | '\u{200d}') { return base.is_none_or(rtl::invisible); }
+            base = Some(ch);
+            true
+        }).count()
+    } else { node.text.len() };
     let mut cells = ScratchVec::with_capacity(scratch, count)?;
     let mut glyphs = laid.glyphs.iter().peekable();
     let mut triple = inuit_text::triple_at(face, node.text);
