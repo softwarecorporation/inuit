@@ -200,6 +200,18 @@ fn joined_pairs_need_a_matching_second_letter() {
 }
 
 #[test]
+fn a_terminal_non_joiner_does_not_add_a_stop_inside_the_letter() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let style = Style { font_size: 20., ..Style::plain_text(1.) };
+    let mut bytes = [0; 8192];
+    for text in ["a\u{200c}", "a\u{200c}\u{301}b"] {
+        let cells = plain_cells(&face, text, &style, 120., &mut Scratch::new(&mut bytes)).unwrap();
+        assert_eq!((cells[0].start, cells[0].end), (0, 4));
+        assert_eq!(cells.last().unwrap().end, text.len());
+    }
+}
+
+#[test]
 fn a_partial_ligature_leaves_the_terminal_joiner_on_the_last_letter() {
     let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
     let style = Style { font_size: 20., letter_spacing: -3., ..Style::plain_text(1.) };

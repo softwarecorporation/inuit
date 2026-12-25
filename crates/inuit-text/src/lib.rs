@@ -1860,8 +1860,14 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
         joined = ch == '\u{200d}' && !inuit_core::edit::is_grapheme_boundary(text, end);
         let blank_joiner = ch == '\u{200d}' && !joined && spans.is_empty()
             && *joiner_slots.get_or_insert_with(|| plain_blanks(face, text, ch));
+        // A final non-joiner or one carrying mapped marks has no separate
+        // insertion point. A missing accent may still need its own advance.
+        let non_joiner = ch == '\u{200c}' && spans.is_empty() && (end == text.len() || {
+            let mut marks = text[end..].chars().take_while(|c| matches!(c, '\u{300}'..='\u{36f}')).peekable();
+            marks.peek().is_some() && marks.all(|c| face.is_mark(face.glyph(c)))
+        });
         if let Some(base) = cells.as_mut_slice().last_mut()
-            && (continuation || ((joined || blank_joiner
+            && (continuation || ((joined || blank_joiner || non_joiner
                 || matches!(ch, '\u{fe0f}' | '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}'))
                 && !inuit_core::edit::is_grapheme_boundary(text, start))
                 || (matches!(ch, '\u{300}'..='\u{36f}') && (base.start == start

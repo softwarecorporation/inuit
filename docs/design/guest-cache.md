@@ -334,6 +334,8 @@ rules in order, even if the cache already joined two adjacent letters.
 Geist chooses `ff` followed by `i`; Instrument Sans joins all three.
 Each source grapheme keeps a selectable share of the resulting glyph.
 A non-joiner, tab or change of direction prevents a substitution across it.
+In plain text a non-joiner at the end of a letter shares that letter's
+caret stop at the end of the field or before font-supported combining marks.
 
 When a mixed word falls back to source order, the host replay uses the
 same [plain glyph positions](../../crates/inuit-text/src/lib.rs) as the guest.
