@@ -1,6 +1,58 @@
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
 
 #[test]
+fn tab_skips_peers_and_plain_arrows_wrap_after_bubbling() {
+    let view = |_: &String, _: &mut Cx<String>| {
+        let item = |id: &'static str| {
+            el().key(id)
+                .size(120., 40.)
+                .focusable(true)
+                .on_key(move |log: &mut String, _, _| {
+                    log.push_str(id);
+                    false
+                })
+        };
+        let group = col()
+            .size(150., 120.)
+            .focus_group()
+            .on_key(|log: &mut String, e, _| {
+                log.push('p');
+                e.key == Key::Up
+            })
+            .children([item("a"), item("b"), item("c")]);
+        col()
+            .size(300., 300.)
+            .children([item("x"), group, item("y")])
+    };
+    let mut rt = Runtime::new(String::new(), view, (300., 300.), Env::default());
+    rt.on_key = Some(|log, _, _| {
+        log.push('g');
+        false
+    });
+    rt.frame(0.);
+    for (key, mods, expected) in [
+        (Key::Tab, Mods::NONE, "g"),
+        (Key::Tab, Mods::NONE, "x"),
+        (Key::Left, Mods::NONE, "ap"),
+        (Key::Down, Mods::NONE, "cp"),
+        (Key::End, Mods::NONE, "ap"),
+        (Key::Home, Mods::NONE, "cp"),
+        (Key::Right, Mods::NONE, "ap"),
+        (Key::Up, Mods::NONE, "bp"),
+        (Key::Right, Mods::SHIFT, "bpg"),
+        (Key::Tab, Mods::NONE, "bp"),
+        (Key::Tab, Mods::SHIFT, "y"),
+        (Key::Tab, Mods::SHIFT, "ap"),
+        (Key::Right, Mods::NONE, "xg"),
+    ] {
+        rt.state.clear();
+        rt.key(KeyEvent { key, mods });
+        rt.frame(0.);
+        assert_eq!(rt.state, expected);
+    }
+}
+
+#[test]
 fn nested_handlers_run_before_navigation_and_app_fallback() {
     let view = |_: &String, _: &mut Cx<String>| {
         let target = |id: &'static str| {

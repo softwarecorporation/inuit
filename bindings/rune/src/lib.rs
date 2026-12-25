@@ -79,6 +79,7 @@ pub struct El {
     children: Vec<El>,
     press: Option<Press>,
     focusable: bool,
+    focus_group: bool,
     on_key: Option<FocusKey>,
 }
 
@@ -88,6 +89,7 @@ pub fn row() -> El {
         children: vec![],
         press: None,
         focusable: false,
+        focus_group: false,
         on_key: None,
     }
 }
@@ -108,6 +110,7 @@ pub fn text(content: impl Into<String>) -> El {
         children: vec![],
         press: None,
         focusable: false,
+        focus_group: false,
         on_key: None,
     }
     .font(tok::type_::BODY)
@@ -202,6 +205,11 @@ impl El {
         self
     }
 
+    pub fn focus_group(mut self) -> Self {
+        self.focus_group = true;
+        self
+    }
+
     pub fn on_key<S: 'static>(
         mut self,
         f: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
@@ -221,6 +229,7 @@ impl El {
         handlers: &mut Vec<(Option<String>, Press)>,
         targets: &mut Vec<(String, usize)>,
         keys: &mut Vec<KeyHandler>,
+        groups: &mut Vec<std::ops::Range<usize>>,
         mut parent: Option<usize>,
     ) -> Value {
         if let Some(handle) = self.on_key {
@@ -255,11 +264,15 @@ impl El {
             handlers.push((key, press));
         }
         if !self.children.is_empty() {
+            let start = targets.len();
             self.node["children"] = self
                 .children
                 .into_iter()
-                .map(|child| child.lower(handlers, targets, keys, parent))
+                .map(|child| child.lower(handlers, targets, keys, groups, parent))
                 .collect();
+            if self.focus_group && start < targets.len() {
+                groups.push(start..targets.len());
+            }
         }
         self.node
     }

@@ -67,15 +67,20 @@ nearest first. Ancestors need no key or focus flag to listen. Siblings never
 receive the event. `tx.key_on_focused()` is true only at the target, while
 `tx.key_repeat()` stays the same along the route. Returning `true` stops
 dispatch, including Tab navigation. Otherwise Tab and Shift+Tab cycle in view
-order, and other keys fall through to the app. With
+order, and other unhandled keys fall through to the app. With
 no focus, the app gets first refusal before Tab enters the first target or
 Shift+Tab enters the last. Focus follows the key across rebuilds. If the target
 disappears or sets `.focusable(false)`, focus moves to the next surviving
 target in the old order, then tries earlier targets, then clears.
 
-The [two-target tests](tests/focus.rs) also run against the pinned Rune crate.
+Use `.focus_group()` on a container to make its targets one Tab stop. Entering
+from either direction selects the first target. If the group is the only stop,
+Tab keeps the current target. After bubbling, unmodified Left/Up and Right/Down
+wrap within the group in view order. Home and End select its first and last targets.
+
+The [focus tests](tests/focus.rs) also run against the pinned Rune crate.
 This subset excludes preview handlers, portals, implicit or programmatic focus,
-focus rings, focus groups and keyboard activation of press handlers.
+focus rings, nested or role-specific groups and keyboard activation of press handlers.
 
 ## Limits
 

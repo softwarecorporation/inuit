@@ -71,6 +71,7 @@ pub struct Runtime<S> {
     handlers: Vec<(Option<String>, Press)>,
     targets: Vec<(String, usize)>,
     keys: Vec<KeyHandler>,
+    groups: Vec<std::ops::Range<usize>>,
     focused: Option<usize>,
     centers: Vec<(String, (f32, f32))>,
     down: Option<(usize, f32, f32)>,
@@ -96,6 +97,7 @@ impl<S: 'static> Runtime<S> {
             handlers: vec![],
             targets: vec![],
             keys: vec![],
+            groups: vec![],
             focused: None,
             centers: vec![],
             down: None,
@@ -231,6 +233,7 @@ impl<S: 'static> Runtime<S> {
 
     fn update(&mut self) -> bool {
         let mut dirty = std::mem::take(&mut self.dirty);
+        let group = |i| self.groups.iter().find(|range| range.contains(&i));
         'events: for event in self.queued.drain(..) {
             match event {
                 Pending::Focus(target) => self.focused = target,
@@ -257,12 +260,36 @@ impl<S: 'static> Runtime<S> {
                         }
                         if tab {
                             let n = self.targets.len();
+                            let stop = group(i).cloned().unwrap_or(i..i + 1);
+                            if stop.len() == n {
+                                continue;
+                            }
                             self.focused = Some(if event.mods.shift {
-                                (i + n - 1) % n
+                                let prev = (stop.start + n - 1) % n;
+                                group(prev).map_or(prev, |range| range.start)
                             } else {
-                                (i + 1) % n
+                                stop.end % n
                             });
                             continue;
+                        }
+                        if event.mods == Mods::NONE
+                            && let Some(range) = group(i)
+                        {
+                            let first = range.start;
+                            let last = range.end - 1;
+                            let dest = match event.key {
+                                Key::Left | Key::Up => Some(if i == first { last } else { i - 1 }),
+                                Key::Right | Key::Down => {
+                                    Some(if i == last { first } else { i + 1 })
+                                }
+                                Key::Home => Some(first),
+                                Key::End => Some(last),
+                                _ => None,
+                            };
+                            if dest.is_some() {
+                                self.focused = dest;
+                                continue;
+                            }
                         }
                     }
                     if self
@@ -272,7 +299,8 @@ impl<S: 'static> Runtime<S> {
                         dirty = true;
                     } else if tab {
                         self.focused = Some(if event.mods.shift {
-                            self.targets.len() - 1
+                            let last = self.targets.len() - 1;
+                            group(last).map_or(last, |range| range.start)
                         } else {
                             0
                         });
@@ -293,10 +321,12 @@ impl<S: 'static> Runtime<S> {
         self.handlers.clear();
         let previous = std::mem::take(&mut self.targets);
         self.keys.clear();
+        self.groups.clear();
         let root = (self.view)(&self.state, &mut self.cx).lower(
             &mut self.handlers,
             &mut self.targets,
             &mut self.keys,
+            &mut self.groups,
             None,
         );
         // Keep the same key, then try surviving siblings after it, then before it.
