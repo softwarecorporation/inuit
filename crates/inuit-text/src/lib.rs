@@ -1260,11 +1260,15 @@ pub fn joined_accent(text: &str, face: &Face<'_>) -> bool {
     if word.len() == text.len() { return false; }
     let Some((before, after)) = word.split_once('\u{200d}') else { return false };
     let tail = after.trim_start_matches(|c| matches!(c, '\u{300}'..='\u{36f}'));
-    !before.is_empty() && tail.len() < after.len() && before.bytes().all(|b| b.is_ascii_alphabetic())
+    let marks = &after[..after.len() - tail.len()];
+    if before.is_empty() || marks.is_empty() { return false; }
+    let mapped = |c| face.is_mark(face.glyph(c));
+    if let Some(valid) = inuit_inaug::joined_accent_of(before, marks, tail, mapped) { return valid; }
+    before.bytes().all(|b| b.is_ascii_alphabetic())
         && tail.bytes().all(|b| b.is_ascii_alphabetic()) && !has_latin_pair(word)
         && !(before.ends_with('f') && tail.starts_with(['f', 'i', 'j', 'l']))
         && !(before.ends_with('t') && tail.starts_with('t'))
-        && after[..after.len() - tail.len()].chars().all(|c| face.is_mark(face.glyph(c)))
+        && marks.chars().all(mapped)
 }
 
 // Cached ink lacks source lengths. Reuse the plain shaper's substitution

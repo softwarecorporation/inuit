@@ -1749,9 +1749,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             && self.text.plain_face().is_some();
         let hebrew_rows = rtl_field && node.text.chars().all(|ch| matches!(ch, 'א'..='ת'));
         // With a one-line clamp the visible row can hide a suffix.
-        let joined_row = rtl_field && style.line_clamp != 1 && node.text.contains('\u{200d}')
-            && rtl::field_run(node.text, self.text.plain_face()) == rtl::FieldRun::Controls;
-        let accent_rows = rtl_field && style.line_clamp != 1 && self.text.plain_face().is_some_and(|face| inuit_text::joined_accent(node.text, face));
+        let joined = rtl_field && !hebrew_rows && style.line_clamp != 1 && node.text.contains('\u{200d}');
+        let joined_row = joined && rtl::field_run(node.text, self.text.plain_face()) == rtl::FieldRun::Controls;
+        let accent_rows = joined && self.text.plain_face().is_some_and(|face| inuit_text::joined_accent(node.text, face));
         let plain_rtl = (single && (rtl || mixed)) || hebrew_rows || joined_row || accent_rows;
         let probes = &mut self.texts[index as usize];
         let accent = if (single && !plain_rtl && style.line_clamp == 0)

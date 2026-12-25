@@ -214,7 +214,9 @@ fits after substitution. If a missing joiner made the plain text wrap,
 the guest retries with the complete run before checking its width. If only
 the final Latin letter needs another row after a joiner, it can wrap to the
 right edge of the first row. The guest never splits a shared ligature.
-For a Hebrew prefix followed by a Latin word with a joiner and mapped
+For a Hebrew prefix, [Inauguration](../../inaug/layout/layout.in) checks
+the Latin word through Rust letter runs and font lookups. Both kerning
+and visual replay use that decision. With a joiner and mapped
 combining marks, the guest keeps the measured breaks and moves the Latin
 cells and their ink together to the left of the Hebrew on each row. The
 marks share their base's stop. Short rows align to the widest row. This

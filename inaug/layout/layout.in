@@ -243,6 +243,26 @@ fn inuit-layout-gap-rows(pens: Int, stride: Int, length: Int, count: Int, remain
 
 extern c fn inuit_scalar_or_ascii_tail(chars: Int) -> Int;
 extern c fn inuit_font_maps(font: Int, scalar: Int) -> Int;
+extern c fn inuit_latin_edge(chars: Int, right: Int) -> Int;
+
+// A Hebrew prefix can share a row with a joined Latin word if the font
+// supplies every mark and no ligature consumes either side of the join.
+fn inuit-layout-joined-accent(before: Int, chars: Int, tail: Int, font: Int) -> Int {
+  let left = inuit_latin_edge(before, 0);
+  if left <= 0 { return 0; }
+  let right = inuit_latin_edge(tail, 1);
+  if right < 0 { return 0; }
+  // f followed by f, i, j or l, and t followed by t.
+  if left == 102 && (right == 102 || right == 105 || right == 106 || right == 108) { return 0; }
+  if left == 116 && right == 116 { return 0; }
+  // Reject both letter runs before paying for any font lookup.
+  let mark = inuit_scalar_or_ascii_tail(chars);
+  while mark >= 0 {
+    if inuit_font_maps(font, mark) == 0 { return 0; }
+    mark = inuit_scalar_or_ascii_tail(chars);
+  }
+  return 1;
+}
 
 // Give a missing accent its font advance without splitting the field stop.
 // A run of joiners must lead to a missing accent, even when an earlier

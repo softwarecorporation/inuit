@@ -14,6 +14,20 @@ unsafe extern "C" fn inuit_scalar_or_ascii_tail(cursor: *mut &str) -> isize {
     ch as isize
 }
 
+// Return the letter beside the join, zero for an empty run, or -1 if a
+// nonletter or a substitution prevents replaying one cell per letter.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn inuit_latin_edge(run: *const &str, right: usize) -> isize {
+    let text = unsafe { *run };
+    let Some(&first) = text.as_bytes().first() else { return 0 };
+    let mut previous = 0;
+    for b in text.bytes() {
+        if !b.is_ascii_alphabetic() || matches!((previous, b), (b'f', b'f' | b'i' | b'l') | (b't', b't')) { return -1; }
+        previous = b;
+    }
+    if right == 0 { previous as isize } else { first as isize }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn inuit_font_maps(font: *const &dyn Fn(char) -> bool, scalar: usize) -> usize {
     usize::from(char::from_u32(scalar as u32).is_some_and(unsafe { *font }))

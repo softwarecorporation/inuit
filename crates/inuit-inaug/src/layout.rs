@@ -466,6 +466,26 @@ pub fn justify_of(_: f32, _: f32, _: f32, _: usize, _: u8) -> Option<(f32, f32)>
     None
 }
 
+/// Whether the Latin suffix of a mixed field has a replayable joined accent.
+#[doc(hidden)]
+pub fn joined_accent_of(before: &str, marks: &str, tail: &str, maps: impl Fn(char) -> bool) -> Option<bool> {
+    #[cfg(inauguration_layout)]
+    {
+        layout()?;
+        unsafe extern "C" {
+            #[link_name = "inuit-layout-joined-accent"]
+            fn scan(before: *const (), chars: *mut (), tail: *const (), font: *const ()) -> usize;
+        }
+        let mut chars = marks;
+        let font: &dyn Fn(char) -> bool = &maps;
+        // SAFETY: the synchronous scan lends each handle only to its Rust accessor.
+        Some(unsafe { scan((&raw const before).cast(), (&raw mut chars).cast(),
+            (&raw const tail).cast(), (&raw const font).cast()) != 0 })
+    }
+    #[cfg(not(inauguration_layout))]
+    { let _ = (before, marks, tail, maps); None }
+}
+
 /// Whether an input needs a synthetic span for missing accents.
 #[doc(hidden)]
 pub fn missing_accent_of(text: &str, multiline: bool, maps: impl Fn(char) -> bool) -> bool {

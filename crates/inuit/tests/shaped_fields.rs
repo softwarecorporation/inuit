@@ -78,10 +78,14 @@ fn a_joined_accent_keeps_its_latin_stop_after_a_hebrew_prefix() {
     let face = inuit_text::Face::new(font, 0, 400).unwrap();
     let mut host = Host::new(font.to_vec(), 0).unwrap();
     let word = "אa\u{200d}\u{301}b";
-    for (text, width, gap) in [(word, 15, 0), (word, 20, -3), (word, 64, 2), ("אa\u{200d}\u{301}\u{302}b", 64, 2)] {
+    for (text, width, gap, clamp) in [
+        (word, 15, 0, 0), (word, 20, -3, 0), (word, 64, 2, 0),
+        ("אa\u{200d}\u{301}\u{302}b", 64, 2, 0),
+        ("אa\u{200d}\u{301}\u{302}b", 20, -3, 2),
+    ] {
         let data = json!({"s":text,"inuit":{"fields":{"#0":{"caret":text.len(),"anchor":0}}}}).to_string();
         let ir = json!({"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
-            "style":{"width":width,"height":72,"fontSize":20,"padding":0,"lineHeight":24,"letterSpacing":gap}}]}).to_string();
+            "style":{"width":width,"height":72,"fontSize":20,"padding":0,"lineHeight":24,"letterSpacing":gap,"lineClamp":clamp}}]}).to_string();
         let frame = host.frame(ir.as_bytes(), data.as_bytes(), width as f32, 72., 1.).unwrap();
         let mut bytes = [0; 32768];
         let plain = inuit_layout::layout(&frame.screen, width as f32, 72., &mut inuit_text::SingleFace(&face),
