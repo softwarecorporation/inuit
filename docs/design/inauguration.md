@@ -87,8 +87,11 @@ The Rust stays where it is, as the measure of the code in Inauguration. Inuit
 calls `insert` through `inaug/input/edit.in` when the build has linked the library,
 and every other function that writes the text of a field goes the same way, as
 [the core reads through Inauguration](#the-core-reads-through-inauguration)
-says. The functions that only move the caret are called by a test alone, which
-is how a part is checked before Inuit calls it.
+says. `move_grapheme` also calls `inuit-edit-grapheme-step` for forward and
+backward movement. The scalar editor rounds each distinct selection endpoint
+down to a UTF-8 boundary once. Deleting a selection inserts an empty span;
+deleting at a collapsed caret finds the adjacent boundary instead. The shared
+replacement checks capacity before writing text or moving the caret.
 
 Each function takes the text as a pointer and a length, the caret and the
 anchor as byte offsets and the text to insert as a pointer and a length. It

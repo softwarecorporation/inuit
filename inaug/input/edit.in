@@ -32,24 +32,15 @@ fn inuit-edit-boundary(text: Int, len: Int, at: Int) -> Int {
   return inuit_utf8_floor(text, len, at);
 }
 
-// Both steps start on a character boundary.
+// The step starts on a character boundary.
 fn start-before(text: Int, len: Int, at: Int) -> Int {
   if at == 0 { return 0; }
   return inuit_utf8_floor(text, len, at - 1);
 }
 
-fn start-after(text: Int, len: Int, at: Int) -> Int {
-  return inuit_utf8_ceil(text, len, at + 1);
-}
-
-// Writes `inserted` in place of `from..to` of the text and puts the caret
-// after what was written.
-//
-// The ends of the range are taken as the positions nearest to them that start
-// a character, so a caller holding an old position cannot split one.
-fn replace(text: Int, len: Int, from: Int, to: Int, inserted: Int, inserted-len: Int, out: Int, room: Int, new-caret: Int, new-anchor: Int) -> Int {
-  let start = inuit-edit-boundary(text, len, from);
-  let stop = inuit-edit-boundary(text, len, to);
+// Callers already found both character boundaries. Check the room before
+// writing either the text or the selection.
+fn replace(text: Int, len: Int, start: Int, stop: Int, inserted: Int, inserted-len: Int, out: Int, room: Int, new-caret: Int, new-anchor: Int) -> Int {
   let length = len - stop + start + inserted-len;
   if room < length {
     return length;
@@ -64,11 +55,15 @@ fn replace(text: Int, len: Int, from: Int, to: Int, inserted: Int, inserted-len:
 // Puts `inserted` in place of the selection, or at the caret when nothing is
 // selected, and puts the caret after it.
 fn inuit-edit-insert(text: Int, len: Int, caret: Int, anchor: Int, inserted: Int, inserted-len: Int, out: Int, room: Int, new-caret: Int, new-anchor: Int) -> Int {
-  let from = caret;
-  let to = anchor;
-  if anchor < caret {
-    from = anchor;
-    to = caret;
+  let from = inuit_utf8_floor(text, len, caret);
+  let to = from;
+  if anchor != caret {
+    to = inuit_utf8_floor(text, len, anchor);
+    if to < from {
+      let swap = from;
+      from = to;
+      to = swap;
+    }
   }
   return replace(text, len, from, to, inserted, inserted-len, out, room, new-caret, new-anchor);
 }
@@ -76,39 +71,23 @@ fn inuit-edit-insert(text: Int, len: Int, caret: Int, anchor: Int, inserted: Int
 // Removes the selection, or when nothing is selected the character before the
 // caret. Nothing changes at the start of the text.
 fn inuit-edit-delete-backward(text: Int, len: Int, caret: Int, anchor: Int, out: Int, room: Int, new-caret: Int, new-anchor: Int) -> Int {
-  let at = inuit-edit-boundary(text, len, caret);
-  let from = 0;
-  let to = 0;
-  if caret == anchor {
-    from = start-before(text, len, at);
-    to = at;
-  } else if anchor < caret {
-    from = anchor;
-    to = caret;
-  } else {
-    from = caret;
-    to = anchor;
+  if caret != anchor {
+    return inuit-edit-insert(text, len, caret, anchor, text, 0, out, room, new-caret, new-anchor);
   }
-  return replace(text, len, from, to, text, 0, out, room, new-caret, new-anchor);
+  let at = inuit_utf8_floor(text, len, caret);
+  let from = start-before(text, len, at);
+  return replace(text, len, from, at, text, 0, out, room, new-caret, new-anchor);
 }
 
 // Removes the selection, or when nothing is selected the character at the
 // caret. Nothing changes at the end of the text.
 fn inuit-edit-delete-forward(text: Int, len: Int, caret: Int, anchor: Int, out: Int, room: Int, new-caret: Int, new-anchor: Int) -> Int {
-  let at = inuit-edit-boundary(text, len, caret);
-  let from = 0;
-  let to = 0;
-  if caret == anchor {
-    from = at;
-    to = start-after(text, len, at);
-  } else if anchor < caret {
-    from = anchor;
-    to = caret;
-  } else {
-    from = caret;
-    to = anchor;
+  if caret != anchor {
+    return inuit-edit-insert(text, len, caret, anchor, text, 0, out, room, new-caret, new-anchor);
   }
-  return replace(text, len, from, to, text, 0, out, room, new-caret, new-anchor);
+  let at = inuit_utf8_floor(text, len, caret);
+  let to = inuit_utf8_ceil(text, len, at + 1);
+  return replace(text, len, at, to, text, 0, out, room, new-caret, new-anchor);
 }
 
 // Every scalar in a cluster has the same next boundary. Only a backward
@@ -149,11 +128,11 @@ fn word-edge(text: Int, len: Int, caret: Int, direction: Int) -> Int {
 // shrinks as the caret moves. Without it the anchor follows the caret and
 // nothing is selected.
 fn inuit-edit-move-caret(text: Int, len: Int, caret: Int, anchor: Int, direction: Int, extend: Int, new-caret: Int, new-anchor: Int) -> Int {
-  let at = inuit-edit-boundary(text, len, caret);
+  let at = inuit_utf8_floor(text, len, caret);
   if direction == 0 {
     at = start-before(text, len, at);
   } else if direction == 1 {
-    at = start-after(text, len, at);
+    at = inuit_utf8_ceil(text, len, at + 1);
   } else if direction == 2 {
     at = 0;
   } else if direction == 4 || direction == 5 {
@@ -163,7 +142,7 @@ fn inuit-edit-move-caret(text: Int, len: Int, caret: Int, anchor: Int, direction
   }
   let stays = at;
   if extend != 0 {
-    stays = inuit-edit-boundary(text, len, anchor);
+    stays = inuit_utf8_floor(text, len, anchor);
   }
   new-caret[0] = at;
   new-anchor[0] = stays;
