@@ -109,31 +109,38 @@ impl Fields {
     }
 
     // Siblings are contiguous in storage, but Tab visits their subtrees in order.
-    fn controls<'a>(frame: &Frame<'a>, index: u32, order: &mut Vec<(u32, &'a str)>) {
+    fn controls<'a>(frame: &Frame<'a>, index: u32, backward: bool, visit: &mut impl FnMut((u32, &'a str)) -> bool) -> bool {
         let node = &frame.screen.nodes[index as usize];
-        if node.disabled { return; }
-        if matches!(node.kind, Kind::Button | Kind::Input) {
-            order.push((index, node.path));
-        }
-        for group in node.inline.chunk_by(|a, b| a.link == b.link) {
-            if let Some(link) = group[0].link { order.push((index, link.path)); }
-        }
-        for child in node.children() {
-            Self::controls(frame, child, order);
+        if node.disabled { return false; }
+        let control = matches!(node.kind, Kind::Button | Kind::Input);
+        let mut links = node.inline.chunk_by(|a, b| a.link == b.link)
+            .filter_map(|group| group[0].link.map(|link| (index, link.path)));
+        if backward {
+            node.children().rev().any(|child| Self::controls(frame, child, true, visit))
+                || links.rev().any(&mut *visit)
+                || (control && visit((index, node.path)))
+        } else {
+            (control && visit((index, node.path)))
+                || links.any(&mut *visit)
+                || node.children().any(|child| Self::controls(frame, child, false, visit))
         }
     }
 
     pub(crate) fn advance(&mut self, frame: &Frame<'_>, backward: bool) -> Result<Option<(u32, Value)>, String> {
-        let mut controls = Vec::new();
-        Self::controls(frame, 0, &mut controls);
-        if backward {
-            controls.reverse();
-        }
-        let path = self.keyboard.as_ref().map(|(path, _)| path.as_str())
-            .or_else(|| self.focused.as_ref().map(|field| field.path.as_str()));
-        let current = controls.iter().position(|&(_, target)| Some(target) == path);
-        let next = current.and_then(|at| controls.get(at + 1)).or_else(|| controls.first());
-        let Some(&(i, target)) = next else { return Ok(None) };
+        let path = self.keyboard_focus().or_else(|| self.focused_path());
+        let mut take_next = path.is_none();
+        let mut next = None;
+        Self::controls(frame, 0, backward, &mut |control @ (_, target)| {
+            if take_next {
+                next = Some(control);
+                return true;
+            }
+            // Keep the first stop for wraparound or a path that disappeared.
+            next.get_or_insert(control);
+            take_next = Some(target) == path;
+            false
+        });
+        let Some((i, target)) = next else { return Ok(None) };
         let node = &frame.screen.nodes[i as usize];
         if target != node.path {
             self.focus_node(frame, None);

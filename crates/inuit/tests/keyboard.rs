@@ -201,6 +201,28 @@ fn a_modifier_alone_is_its_own_event_and_changes_no_text() {
 }
 
 #[test]
+fn tab_uses_the_first_matching_path_in_the_direction_of_travel() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut host = Host::from_font(font, 0).unwrap();
+    let ir = br#"{"version":7,"root":[
+        {"kind":"button","style":{"id":"same"}},
+        {"kind":"stack","axis":"row","disabled":true,"children":[{"kind":"button"}]},
+        {"kind":"stack","axis":"row","style":{"id":"group"},"children":[
+            {"kind":"button","style":{"id":"left"}},
+            {"kind":"button","style":{"id":"right"}}]},
+        {"kind":"button","style":{"id":"same"}}]}"#;
+    let frame = host.frame(ir, b"{}", 320., 80., 1.).unwrap();
+    for (backward, first, second) in [(false, "left", "right"), (true, "right", "left")] {
+        let mut fields = inuit::Fields::new();
+        let mut context = json!({});
+        for key in ["same", first, second, "same", first] {
+            let event = fields.focus_step(&frame, &mut context, backward).unwrap().unwrap();
+            assert_eq!(event["focus"], format!("#{key}"));
+        }
+    }
+}
+
+#[test]
 fn scripts_walk_controls_in_both_directions() {
     let steps = json!([{"press":"tab"}, {"focus":"next"}, {"focus":"back"}]);
     let focus = |name: &str| json!({"focus":name,"type":"focus"});

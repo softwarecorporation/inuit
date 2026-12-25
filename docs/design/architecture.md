@@ -641,8 +641,11 @@ graphics processor from 307 to 140 microseconds.
 
 ### Keyboard focus
 
-Tab and Shift+Tab walk the enabled buttons and inputs, wrapping at either
-end. `ScreenHandle::focus_next` queues the same steps against the last drawn
+Tab and Shift+Tab walk enabled buttons, inputs and inline link groups in
+opposite directions. The walk skips disabled subtrees and stops one control
+past the first matching path. It remembers the first stop for wraparound or
+a missing path, so memory depends on tree depth, not the number of controls.
+`ScreenHandle::focus_next` queues the same steps against the last drawn
 screen. The field keeps its text when focus leaves it, but loses its caret.
 Keyboard focus follows the full node path because rows can reuse local keys.
 The editor of a field is matched by the path of its input in the same way, so
