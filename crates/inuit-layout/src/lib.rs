@@ -598,6 +598,36 @@ fn inline_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayou
     Ok(cells.into_slice())
 }
 
+// A trailing Latin letter may wrap independently after a joiner. Replay
+// the prefix without its final tracking or any kerning across the break.
+#[inline(never)]
+fn wrap_joined<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, mut first: TextLayout<'a>, cells: &[Cell],
+    room: f32, laid: &mut TextLayout<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    let mut chars = node.text.chars();
+    let Some(ch) = chars.next_back() else { return Ok(&[]) };
+    let Some((last, prefix)) = first.glyphs.split_last() else { return Ok(&[]) };
+    let head = chars.as_str();
+    if !ch.is_ascii_alphabetic() || !head.ends_with('\u{200d}') || last.glyph != face.glyph(ch)
+        || !chars.all(|c| matches!(c, 'א'..='ת' | '\u{200d}') || c.is_ascii_alphabetic()) { return Ok(&[]); }
+    // Adjacent stops in one ligature share an ink range and cannot split.
+    let Some((_, &tail)) = cells.iter().zip(cells.iter().skip(1)).find(|(a, b)|
+        b.start == head.len() && a.end == b.start && a.glyph_end < b.glyph_end) else { return Ok(&[]) };
+    let width = tail.right - tail.left;
+    if width > room { return Ok(&[]); }
+    first.glyphs = prefix;
+    let stops = field_ink(face, &Node { text: head, ..*node }, &mut first, scratch)?;
+    if first.width > room || first.width < width { return Ok(&[]); }
+    let mut ink = ScratchVec::with_capacity(scratch, first.glyphs.len() + 1)?;
+    for &glyph in first.glyphs { ink.push(scratch, glyph)?; }
+    let left = first.width - width;
+    ink.push(scratch, inuit_text::Placed { x: left, baseline: last.baseline + first.height, ..*last })?;
+    let mut rows = ScratchVec::with_capacity(scratch, stops.len() + 1)?;
+    for &stop in stops { rows.push(scratch, stop)?; }
+    rows.push(scratch, Cell { left, right: first.width, top: first.height, bottom: first.height * 2., glyph_end: ink.len(), ..tail })?;
+    *laid = TextLayout { glyphs: ink.into_slice(), lines: 2, height: first.height * 2., ..first };
+    Ok(rows.into_slice())
+}
+
 // A single line already has every ink pen, including kerning and tracking.
 // Recover only the blanks missing from the glyph cache and the final advance.
 fn field_ink<'a>(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
@@ -1772,9 +1802,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 }
             },
         };
+        // A missing joiner can advance the plain pen onto another row. Replay
+        // the complete run, never the wrapped or ellipsized glyph sequence.
+        let unwrapped = if joined_row && laid.lines > 1 && laid.cells().is_empty() && old.is_none() {
+            Some(self.text.measure_styled(node.text, &style, f32::INFINITY, scratch)?)
+        } else { None };
         let visual = if let Some((_, cells)) = placed {
             cells
-        } else if plain_rtl && (laid.lines == 1 || hebrew_rows) && laid.cells().is_empty() && let Some(face) = self.text.plain_face() {
+        } else if plain_rtl && (laid.lines == 1 || hebrew_rows || joined_row) && laid.cells().is_empty() && let Some(face) = self.text.plain_face() {
             // Previous frames already have visual glyphs. Measurements from
             // the guest's font cache are still in logical order.
             if old.is_some() {
@@ -1790,12 +1825,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             } else if joined_row {
                 // Joining can widen the run. Only use single-row visual order
                 // when the substituted glyphs still fit the measured row.
-                let mut row = laid;
-                if row.glyphs.iter().all(|g| g.fallback == 0)
-                    && let cells = field_ink(face, node, &mut row, scratch)?
-                    && row.width <= room {
-                    laid = row;
-                    cells
+                let mut row = unwrapped.unwrap_or(laid);
+                if row.glyphs.iter().all(|g| g.fallback == 0) {
+                    let logical = row;
+                    let cells = field_ink(face, node, &mut row, scratch)?;
+                    if row.width <= room {
+                        laid = row;
+                        cells
+                    } else { wrap_joined(face, node, logical, cells, room, &mut laid, scratch)? }
                 } else { &[] }
             } else if mixed {
                 // field_run already rejects unsupported controls and marks.

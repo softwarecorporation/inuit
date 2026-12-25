@@ -193,8 +193,12 @@ row, the guest skips a second pass over the hidden letters. A [1,024-letter
 field](../../crates/inuit-layout/tests/audit_space_wrap.rs) fits in 32 KiB of
 layout scratch. In a right-to-left input with Latin letters and a zero-width
 joiner, the guest can reuse single-line visual order when the whole run
-fits one row before and after substitution. A one-line clamp can hide a
-suffix, so it skips this shortcut. Other mixed rows and fonts missing both
+fits after substitution. If a missing joiner made the plain text wrap,
+the guest retries with the complete run before checking its width. If only
+the final Latin letter needs another row after a joiner, it can wrap to the
+right edge of the first row. The guest never splits a shared ligature.
+A one-line clamp can hide a suffix, so it skips these shortcuts.
+Other mixed rows and fonts missing both
 the ellipsis and the period use the ordinary multiline path.
 
 When a [one-line clamp leaves only an ellipsis](../../crates/inuit/tests/shaped_fields.rs),

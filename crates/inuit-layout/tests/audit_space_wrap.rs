@@ -323,19 +323,38 @@ fn joined_latin_letters_keep_visual_stops_in_a_multiline_hebrew_field() {
     let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
     let text = "אf\u{200d}\u{200d}i";
     let data = format!(r#"{{"s":"{text}"}}"#);
-    for clamp in [0, 2] {
+    for (width, clamp) in [(120, 0), (120, 2), (36, 0), (34, 2)] {
         let ir = format!(r#"{{"version":7,"root":[{{"kind":"input","bind":"s","multiline":true,
-            "style":{{"width":120,"height":96,"fontSize":20,"lineHeight":24,"padding":0,"lineClamp":{clamp}}}}}]}}"#);
+            "style":{{"width":{width},"height":96,"fontSize":20,"lineHeight":24,"padding":0,"lineClamp":{clamp}}}}}]}}"#);
         let mut bytes = [0; 32768];
         let scratch = &mut Scratch::new(&mut bytes);
         let screen = read_view_ir(ir.as_bytes(), Some(data.as_bytes()), 1., scratch).unwrap();
         let field = layout(&screen, 120., 96., &mut SingleFace(&face), scratch).unwrap().nodes[1];
         let cells = field.cells();
+        assert_eq!(field.text.unwrap().lines, 1);
         assert_eq!(cells.iter().map(|c| c.start).collect::<Vec<_>>(), [2, 9, 0]);
         assert_eq!(field.text.unwrap().width, 34.);
         assert_eq!(inuit_layout::field_hit(text, cells, 24., 12., 0.), 9);
         assert_eq!(inuit_layout::field_hit(text, cells, 24., 34., 0.), 0);
     }
+}
+
+#[test]
+fn a_wrapped_latin_letter_aligns_to_the_hebrew_row_after_a_joiner() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let text = "אf\u{200d}\u{200d}i";
+    let data = format!(r#"{{"s":"{text}"}}"#);
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+        "style":{"width":24,"height":96,"fontSize":20,"lineHeight":24,"letterSpacing":-3,"padding":0,"lineClamp":2}}]}"#;
+    let mut bytes = [0; 32768];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
+    let field = layout(&screen, 120., 96., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+    let cells = field.cells();
+    assert_eq!(cells.iter().map(|c| (c.start, c.left, c.top)).collect::<Vec<_>>(),
+        [(2, 0., 0.), (0, 12., 0.), (9, 7., 24.)]);
+    assert_eq!(inuit_layout::field_hit(text, cells, 24., 13., 24.), 9);
+    assert_eq!(inuit_layout::field_hit(text, cells, 24., 14., 24.), 10);
 }
 
 #[test]
