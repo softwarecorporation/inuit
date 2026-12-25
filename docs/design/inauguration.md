@@ -2638,7 +2638,10 @@ The same two functions are written again in
 it: `inuit-edge-distance` and `inuit-edge-coverage`, bound by
 [`edge.rs`](../../crates/inuit-inaug/src/edge.rs). They take and give numbers
 of 32 bits through C. `inuit-math-sqrt` in `inaug/scene/math.in` widens the
-input to `Float`, takes five Newton steps and rounds once to `f32`.
+input to `Float`, takes four Newton steps and rounds once to `f32`.
+On Apple Silicon, calling `inuit-math-sqrt-bits` for every bit pattern from
+`0x00000000` through `0x7f800000` matched `sqrtf` on all 2,139,095,041
+inputs, including subnormals and positive infinity.
 
 Inside the inset rectangle the larger signed offset gives the distance
 before subtracting the radius. Beside a straight edge only one positive

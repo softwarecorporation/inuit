@@ -89,7 +89,7 @@ fn inuit-math-sqrt(value: f32) -> f32 {
     let wide: Float = value;
     let root = f64_from_bits((wide.to_bits() >> 1) + (1023 << 51));
     let i = 0;
-    while i < 5 {
+    while i < 4 {
       root = (root + wide / root) * 0.5;
       i = i + 1;
     }
