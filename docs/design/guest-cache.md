@@ -123,19 +123,28 @@ the emoji presentation selector keep blank glyph slots without adding width.
 A following accent [cannot attach across a blank slot](../../crates/inuit-text/src/tests.rs).
 Joined emoji, skin tones and pairs of regional indicators share
 [one caret interval per grapheme](../../crates/inuit-layout/tests/audit_space_wrap.rs).
-In otherwise ASCII text, letters kern across one or more joiners. When the
-pair wraps, the joiners stay with the first letter at its restored pen.
+In otherwise ASCII text, a letter, space or hyphen can kern with a following
+letter across one or more joiners. When the pair wraps, the joiners stay
+with the first character at its restored pen.
 A joiner at the end of a plain single-face grapheme keeps its blank glyph
 slot even after an accented letter or a missing picture. HarfRust groups
 a joiner with a following pictograph for shaping. If the editor sees two
 graphemes, they [split the cluster's advance](../../crates/inuit-text/src/tests.rs)
 without adding tracking or allowing a line break between them. The guest
 uses the editor's Unicode boundary tables to recognise this case.
-When the font joins the whole plain run into one Latin ligature, it wraps
-as one glyph. Each letter keeps a share of its advance. Joiners belong to
-the preceding letter's byte range, even after the last letter of the
-ligature, without adding a blank glyph. A partial substitution still
-uses the ordinary path because a break can change the neighbouring kern.
+In a plain word of ASCII letters and zero-width joiners, the font can
+join two or three letters inside the word. For example, in `of‍fice` a
+font that chooses `ff` leaves the `i` for the next glyph. Each letter
+keeps a share of the advance, with its joiners in its source byte range.
+The host fits the cluster with its kerning, then restores the row's last
+advance after wrapping. The guest [replays those edges](../../crates/inuit-text/src/tests.rs)
+without storing invisible glyphs. Shaping records joined ligatures and
+joiners on spaces or hyphens, so wrapping need not scan the hidden tail
+again. A final joiner stays blank even when an earlier pair in the word
+formed a ligature. The field still rebuilds the last cell so the
+marked range ends at the letter's edge. Repeated joiners after an ordinary pair
+before more text keep their blank slots. Marks and styled spans stay on
+their existing paths.
 
 In otherwise ASCII text, each [zero-width space](../../crates/inuit-text/src/tests.rs)
 keeps a blank glyph slot and a separate caret stop. Letters kern across it
@@ -157,9 +166,10 @@ than UTF-8 bytes. Without a line limit it borrows the output buffer for
 shaping, saves two pen positions and a line number per scalar, then writes
 the cells over the temporary shapes. With a line limit it allocates cells
 only for visible text. The last field stop includes the spacing before an
-ellipsis, but the ellipsis has no stop of its own. When the final row has no
-visible letters, the last cell on the preceding row keeps its own advance,
-without kerning against the hidden text. The [scratch test](../../crates/inuit-text/src/tests.rs)
+ellipsis, but the ellipsis has no stop of its own. If even the ellipsis cannot
+fit on a one-line field, leading spaces keep their stops and tracking.
+Each wrapped row ends at the last letter's own advance, without kerning
+against the next row. The [scratch test](../../crates/inuit-text/src/tests.rs)
 compares both paths when the limit hides nothing and checks a one-line budget.
 
 In a [single-line field](../../crates/inuit-abi/tests/field.rs#L47), a Latin

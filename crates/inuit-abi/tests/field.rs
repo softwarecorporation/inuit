@@ -179,6 +179,14 @@ fn missing_accent_advances_ink_without_splitting_the_field_grapheme() {
     }
 }
 
+#[test]
+fn terminal_joiners_keep_the_marked_field_edge_without_a_pair() {
+    for text in ["f\u{200d}", "x\u{200d}", "fx\u{200d}", "f\u{200d}x"] {
+        let end = text.len();
+        compare_font(FONT.to_vec(), &[(text, 0, end), (text, end, 0)], -2., Some([0, end]));
+    }
+}
+
 fn compare_fields(cases: &[(&str, usize, usize)], spacing: f32, marked: Option<[usize; 2]>) {
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
     compare_font(std::fs::read(path).unwrap(), cases, spacing, marked);

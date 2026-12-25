@@ -945,7 +945,7 @@ impl<'a> TextLayout<'a> {
 const FITS: f32 = 0.01;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum BreakAfter { #[default] Normal, Soft, InsideCluster, KernedMark, KernedZeroWidthSpace }
+enum BreakAfter { #[default] Normal, Soft, InsideCluster, KernedMark, KernedZeroWidthSpace, JoinedLigature }
 
 /// One character after shaping.
 #[derive(Clone, Copy, Debug, Default)]
@@ -1265,6 +1265,18 @@ fn contextual_glyph(face: &Face<'_>, cluster: &[Shaped], mark: GlyphId, next: Op
 /// Whether the plain shaper may join letters and need their source stops rebuilt.
 pub fn has_latin_pair(text: &str) -> bool {
     text.contains("ff") || text.contains("fi") || text.contains("fl") || text.contains("tt")
+        || (text.match_indices('\u{200d}').any(|(at, _)| {
+            let next = || text[at..].trim_start_matches('\u{200d}').as_bytes().first();
+            match text.as_bytes()[..at].last() {
+                Some(b'f') => matches!(next(), Some(b'f' | b'i' | b'j' | b'l')),
+                Some(b't') => next() == Some(&b't'),
+                _ => false,
+            }
+        }) && joined_word(text))
+}
+
+fn joined_word(text: &str) -> bool {
+    text.chars().all(|c| c.is_ascii_alphabetic() || c == '\u{200d}')
 }
 
 // Cached ink lacks source lengths. Reuse the plain shaper's substitution
@@ -1339,6 +1351,7 @@ fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bo
     let mut expanded = None;
     let mut last_pair = None;
     let mut ligature = latin_ligatures(face);
+    let mut latin_word = None;
     core::iter::from_fn(move || {
         if let Some((start, mark)) = expanded.take() { return Some((start, chars.offset(), mark, None)); }
         let (start, mut ch) = chars.next()?;
@@ -1356,18 +1369,27 @@ fn plain_chars(face: &Face<'_>, text: &str, spans: &[Inline<'_>], join_pairs: bo
             deferred = Some(ch);
             return Some((start, chars.offset(), below, None));
         }
-        // A whole-run ligature cannot break at a joiner. With neighbouring
-        // glyphs, wrapping can change the substitution or its kerning.
-        if start == 0 && join_pairs && spans.is_empty() && matches!(ch, 'f' | 't')
-            && (chars.as_str().starts_with('\u{200d}') || chars.as_str().starts_with("f\u{200d}")
-                || text.ends_with('\u{200d}')) {
-            let mut letters = chars.as_str().chars().filter(|&c| c != '\u{200d}');
-            if let Some(next) = letters.next() && let third = letters.next()
-                && third.is_none_or(|c| matches!(c, 'i' | 'j' | 'l')) && letters.next().is_none()
-                && let Some((glyph, len)) = ligature(ch, next, third)
-                && len == 2 + u8::from(third.is_some()) {
-                chars = "".char_indices();
-                return Some((start, text.len(), ch, Some((glyph, len))));
+        // Look through joiners without consuming the next glyph. A font
+        // can choose ff even when a third letter is available.
+        if join_pairs && spans.is_empty() && matches!(ch, 'f' | 't')
+            && *latin_word.get_or_insert_with(|| !text.is_ascii() && joined_word(text))
+        {
+            let mut look = chars.clone();
+            if let Some((_, next)) = look.find(|&(_, c)| c != '\u{200d}') {
+                let mut pair = look.clone();
+                let third = look.find(|&(_, c)| c != '\u{200d}').map(|(_, c)| c);
+                if let Some((glyph, len)) = ligature(ch, next, third) {
+                    if len == 3 { pair = look; }
+                    let end = pair.offset();
+                    while pair.as_str().starts_with('\u{200d}') { pair.next(); }
+                    // Repeated blanks after an ordinary pair can still affect
+                    // its line break. Keep those slots on the ordinary path.
+                    if end > start + usize::from(len) || pair.offset() - end == '\u{200d}'.len_utf8()
+                        || (pair.offset() > end && pair.as_str().is_empty()) {
+                        chars = pair;
+                        return Some((start, chars.offset(), ch, Some((glyph, len))));
+                    }
+                }
             }
         }
         if join_pairs && matches!(ch, 'f' | 't') && let Some(next) = chars.as_str().chars().next()
@@ -1472,6 +1494,11 @@ fn joined_picture(rest: &str) -> bool {
 // Runs of zero-width spaces or joiners can replay letter kerning.
 // A ligature needs the host's cluster boundaries instead.
 fn plain_blanks(face: &Face<'_>, mut text: &str, control: char) -> bool {
+    // plain_chars has already consumed the joiners inside Latin ligatures.
+    // An earlier substitution must not turn the final joiner into missing ink.
+    if control == '\u{200d}' && text.ends_with(control) && joined_word(text) {
+        return true;
+    }
     // Mixed-direction replay resolves joiners together with its visual runs.
     if control == '\u{200d}' && text.chars().any(|c| matches!(c, 'א'..='ת') || directional_control(c)) {
         return false;
@@ -1481,6 +1508,10 @@ fn plain_blanks(face: &Face<'_>, mut text: &str, control: char) -> bool {
         let repeated = rest.starts_with(control);
         if control == '\u{200b}' && !before.is_ascii() { return false; }
         text = rest.trim_start_matches(control);
+        // The separator and its joiners share a grapheme, even at a wrap.
+        if control == '\u{200d}' && before.ends_with([' ', '-']) && text.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
+            continue;
+        }
         if control == '\u{200d}' && !repeated {
             // Punctuation can introduce a soft break. A preceding ligature
             // already divides its tracking among several source letters.
@@ -1506,14 +1537,15 @@ fn plain_blanks(face: &Face<'_>, mut text: &str, control: char) -> bool {
 #[inline(never)]
 fn varied_run<'a>(
     face: &Face<'_>, text: &str, px: f32, spacing: f32, spans: &[Inline<'_>], sizes: &mut [f32], advances: &mut [f32], join_pairs: bool, scratch: &mut Scratch<'a>,
-) -> Result<ScratchVec<'a, Shaped>, Full> {
+) -> Result<(ScratchVec<'a, Shaped>, bool), Full> {
     plain_run(face, &[], text, px, spacing, spans, sizes, advances, join_pairs, scratch, Some(&mut face.face.clone()))
 }
 
 fn plain_run<'a>(
     face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, spacing: f32, spans: &[Inline<'_>], sizes: &mut [f32], advances: &mut [f32], join_pairs: bool, scratch: &mut Scratch<'a>,
     mut reader: Option<&mut ttf_parser::Face<'_>>,
-) -> Result<ScratchVec<'a, Shaped>, Full> {
+) -> Result<(ScratchVec<'a, Shaped>, bool), Full> {
+    let mut joined_edges = false;
     // A space moves the pen by the width of the space glyph, as every other
     // character does.
     let space_glyph = face.glyph(' ');
@@ -1656,7 +1688,10 @@ fn plain_run<'a>(
             }
         }
         if gap || ch == '\u{200d}' && joiner {
-            if text.as_bytes()[..start].last().is_some_and(u8::is_ascii_alphabetic) {
+            let previous = text.as_bytes()[..start].last();
+            let separator = joiner && matches!(previous, Some(b' ' | b'-'));
+            joined_edges |= separator;
+            if separator || previous.is_some_and(u8::is_ascii_alphabetic) {
                 gap_base = Some(shaped.len() - 1);
             }
         } else if let Some(at) = gap_base.take() && ch.is_ascii_alphabetic() && fallback == 0
@@ -1678,12 +1713,16 @@ fn plain_run<'a>(
         // A quote, a comma, a colon, a hyphen or a slash ends a piece of a long
         // word, so a line may break there.
         let after = if !boundary { BreakAfter::InsideCluster }
+            else if pair.is_some_and(|(_, len)| end - start > usize::from(len)) {
+                joined_edges = true;
+                BreakAfter::JoinedLigature
+            }
             else if matches!(ch, '"' | ',' | ':' | '-' | '/') { BreakAfter::Soft }
             else { BreakAfter::Normal };
         let spacing = if boundary { runs.peek().map_or(spacing, |s| s.letter_spacing) } else { 0. };
         shaped.push(scratch, Shaped { glyph, fallback, advance, spacing, space, control: control || joiner, after, newline, ..Shaped::default() })?;
     }
-    Ok(shaped)
+    Ok((shaped, joined_edges))
 }
 
 /// The guest caches only ink. Replay the same breaks for fields and focused links,
@@ -1886,7 +1925,7 @@ fn plain_pens<'a, 'f>(face: &'f Face<'f>, text: &str, style: &Style, spans: &[In
     let sizes = if spans.iter().any(|s| s.font_size != px) { scratch.filled(plain_slots(face, text), px)? } else { &mut [][..] };
     let varied = spans.iter().any(|s| face.overrides(s));
     let advances = if varied { scratch.filled(plain_slots(face, text), 0.)? } else { &mut [][..] };
-    let mut shaped = if varied {
+    let (mut shaped, joined_edges) = if varied {
         varied_run(face, text, px, style.letter_spacing, spans, sizes, advances, true, scratch)?
     } else {
         plain_run(face, &[], text, px, style.letter_spacing, spans, sizes, &mut [], true, scratch, None)?
@@ -1894,8 +1933,21 @@ fn plain_pens<'a, 'f>(face: &'f Face<'f>, text: &str, style: &Style, spans: &[In
     let clamp = Marker::for_clamp(style.line_clamp, face, px, style.letter_spacing);
     let broken = break_lines(room, clamp, &mut shaped,
         &mut |i, item| unkerned(face, px, item, i, sizes, advances));
-    let inline = !spans.is_empty();
-    let visible = &shaped.into_slice()[..broken.visible];
+    let restore_edges = !spans.is_empty() || (broken.line > 0 && joined_edges);
+    // When even the marker cannot fit, the host replays leading spaces
+    // from the empty field's origin, including their tracking.
+    let mut count = broken.visible;
+    if spans.is_empty() && style.line_clamp == 1 && count == 0 && broken.suffix.is_none() && text.starts_with(' ') {
+        count = text.bytes().take_while(|&b| b == b' ').count();
+        let step = face.advance(face.glyph(' ')) * px + style.letter_spacing;
+        let mut x = 0.;
+        for item in &mut shaped.as_mut_slice()[..count] {
+            item.x = x;
+            item.advance = step;
+            x += step;
+        }
+    }
+    let visible = &shaped.into_slice()[..count];
     let pens = visible.iter().enumerate().map(move |(i, item)| {
         let right = visible.get(i + 1).filter(|next| next.line == item.line)
             .map_or_else(|| match broken.suffix {
@@ -1904,7 +1956,7 @@ fn plain_pens<'a, 'f>(face: &'f Face<'f>, text: &str, style: &Style, spans: &[In
                 // After a wrap the gap ends at the restored pen, even if the
                 // next row contains only the ellipsis.
                 _ if item.after == BreakAfter::KernedZeroWidthSpace => item.x,
-                _ if (inline || i + 1 == visible.len()) && item.line < broken.line && !item.space && !item.newline =>
+                _ if (restore_edges || i + 1 == visible.len()) && item.line < broken.line && !item.space && !item.newline =>
                     item.x + unkerned(face, px, item, i, sizes, advances),
                 _ => item.x + item.advance,
             }, |next| next.x);
@@ -1912,7 +1964,7 @@ fn plain_pens<'a, 'f>(face: &'f Face<'f>, text: &str, style: &Style, spans: &[In
     });
     // The field stops at the marker's edge, but only inline replay needs
     // a cell for the marker itself.
-    Ok((pens, broken.suffix.filter(|_| inline)))
+    Ok((pens, broken.suffix.filter(|_| !spans.is_empty())))
 }
 
 fn unkerned(face: &Face<'_>, px: f32, last: &Shaped, i: usize, sizes: &[f32], advances: &[f32]) -> f32 {
@@ -1951,7 +2003,7 @@ fn plain_spans<'a>(
         scratch.filled(plain_slots(face, text), 0.)?
     } else { &mut [][..] };
     let join_pairs = !rtl_inline || rtl_pairs;
-    let mut shaped = if advances.is_empty() {
+    let (mut shaped, _) = if advances.is_empty() {
         plain_run(face, fallbacks, text, px, spacing, spans, sizes, advances, join_pairs, scratch, None)?
     } else {
         varied_run(face, text, px, spacing, spans, sizes, advances, join_pairs, scratch)?
@@ -2222,7 +2274,9 @@ fn break_lines(max_width: f32, clamp: Option<(u32, Marker)>, shaped: &mut Scratc
                     let (edge, fits) = inuit_inaug::line_end_of(last.x, advance, 0., 0., max_width + FITS);
                     let mut base = index - 1;
                     while base > line_start && shaped.as_slice()[base - 1].after == BreakAfter::InsideCluster { base -= 1; }
-                    if fits || base == line_start { ink = edge; break; }
+                    // The host fits a multi-glyph cluster with its kern intact,
+                    // then restores the nominal edge when reshaping the row.
+                    if fits || base == line_start || last.after == BreakAfter::JoinedLigature { ink = edge; break; }
                     index = base;
                 }
             }

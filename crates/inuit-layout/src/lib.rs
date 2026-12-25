@@ -1874,6 +1874,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         && laid.glyphs.iter().all(|g| g.fallback == 0)))
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)
                     => mixed_ink(face, node, &mut laid, room, None, scratch)?,
+                // A final joiner has no following glyph to delimit the last IME cell.
+                Some(face) if single && visual.is_empty() && node.text.ends_with('\u{200d}')
+                    && node.text.chars().all(|c| c.is_ascii_alphabetic() || c == '\u{200d}')
+                    => inuit_text::plain_cells(face, node.text, &style, room, scratch)?,
                 _ if !pairs && !node.multiline && !linked && !split_accent && !accents() => visual,
                 // A ligature can cancel an expansion in the total glyph count.
                 Some(face) if linked || accents() || (pairs && non_ascii && node.text.chars().any(|ch| face.expanded_accent(ch).is_some()))

@@ -135,6 +135,21 @@ fn joiners_keep_one_stop_without_advancing_the_pen() {
 }
 
 #[test]
+fn a_joiner_after_a_space_or_hyphen_stays_on_its_row() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let style = Style { font_size: 20., line_height: Some(24.), ..Style::plain_text(1.) };
+    for text in ["x-\u{200d}T", "x \u{200d}W"] {
+        for (width, left, top) in [(36., 24., 0.), (24., 0., 24.)] {
+            let mut bytes = [0; 8192];
+            let cells = plain_cells(&face, text, &style, width, &mut Scratch::new(&mut bytes)).unwrap();
+            assert_eq!(cells.len(), 3);
+            assert_eq!((cells[1].start, cells[1].end, cells[1].right), (1, 5, 24.));
+            assert_eq!((cells[2].start, cells[2].left, cells[2].top), (5, left, top));
+        }
+    }
+}
+
+#[test]
 fn a_joined_picture_can_have_two_stops_but_no_break_or_tracking_between_them() {
     let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
     let style = Style { font_size: 20., letter_spacing: 2., ..Style::plain_text(1.) };
@@ -171,6 +186,60 @@ fn a_ligature_across_joiners_wraps_as_one_glyph_with_a_stop_per_letter() {
             assert_eq!((cell.start, cell.end, cell.glyph_end), (range[0], range[1], 1));
         }
         assert_eq!(cells[0].right, expected.width / plain.len() as f32);
+    }
+}
+
+#[test]
+fn joined_pairs_need_a_matching_second_letter() {
+    for word in ["f\u{200d}", "f\u{200d}x", "t\u{200d}i", "af\u{200d}\u{200d}x"] {
+        assert!(!has_latin_pair(word));
+    }
+    for word in ["f\u{200d}j", "at\u{200d}t", "af\u{200d}\u{200d}ib"] {
+        assert!(has_latin_pair(word));
+    }
+}
+
+#[test]
+fn a_partial_ligature_leaves_the_terminal_joiner_on_the_last_letter() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let style = Style { font_size: 20., letter_spacing: -3., ..Style::plain_text(1.) };
+    let mut bytes = [0; 8192];
+    for text in ["f\u{200d}f\u{200d}l\u{200d}", "f\u{200d}f\u{200d}l\u{200d}\u{200d}"] {
+        let cells = plain_cells(&face, text, &style, 24., &mut Scratch::new(&mut bytes)).unwrap();
+        assert_eq!(cells.len(), 3);
+        assert_eq!((cells[2].start, cells[2].end, cells[2].top), (8, text.len(), 0.));
+    }
+}
+
+#[cfg(feature = "shaping")]
+#[test]
+fn embedded_joined_letters_keep_the_next_glyph_and_wrapped_stops() {
+    let geist = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let mut bytes = [0; 16384];
+    for face in [&geist, &font()] {
+        for text in ["of\u{200d}fice", "ff\u{200d}i", "fi\u{200d}tt", "af\u{200d}ib"] {
+            assert!(has_latin_pair(text));
+            for (room, spacing, clamp) in [(96., 0., 0), (1., 0., 0), (22., -2., 0), (26., 2., 2)] {
+                let mut scratch = Scratch::new(&mut bytes);
+                let screen = inuit_core::read_view_ir(br#"{"version":7,"root":[]}"#, None, 1., &mut scratch).unwrap();
+                let mut node = screen.nodes[0];
+                node.text = text;
+                node.style = Style { font_size: 20., letter_spacing: spacing, line_clamp: clamp, ..Style::plain_text(1.) };
+                let host = shaping::inline(&mut (face, &[][..]), &node, room, &mut scratch).unwrap();
+                let guest = SingleFace(face).measure_styled(text, &node.style, room, &mut scratch).unwrap();
+                assert_eq!(host.lines, guest.lines);
+                assert!((host.width - guest.width).abs() < 0.001);
+                // HarfRust leaves an invisible space in the cluster.
+                let ink = host.glyphs.iter().filter(|g| g.glyph != face.glyph(' '));
+                assert!(ink.eq(guest.glyphs));
+                let cells = plain_cells(face, text, &node.style, room, &mut scratch).unwrap();
+                assert_eq!(cells.len(), host.cells().len());
+                for (a, b) in cells.iter().zip(host.cells()) {
+                    assert_eq!((a.start, a.end, a.top), (b.start, b.end, b.top));
+                    assert!((a.left - b.left).abs() < 0.001 && (a.right - b.right).abs() < 0.001);
+                }
+            }
+        }
     }
 }
 
@@ -513,6 +582,27 @@ fn a_hidden_row_cannot_kern_the_last_visible_field_cell() {
     let cells = plain_cells(&face, "x-\u{301}W", &style, 10., &mut Scratch::new(&mut bytes)).unwrap();
     assert_eq!(cells.len(), 1);
     assert_eq!(cells[0].right, face.advance(face.glyph('x')) * style.font_size);
+}
+
+#[test]
+fn wrapping_before_a_joined_hyphen_restores_the_selection_edge() {
+    let face = font();
+    let style = Style { font_size: 20., ..Style::plain_text(1.) };
+    let mut bytes = [0; 4096];
+    let cells = plain_cells(&face, "x-\u{200d}T", &style, 12., &mut Scratch::new(&mut bytes)).unwrap();
+    assert!(cells[1].top > cells[0].top);
+    assert_eq!(cells[0].right, face.advance(face.glyph('x')) * style.font_size);
+}
+
+#[test]
+fn leading_spaces_keep_tracking_when_even_the_marker_is_hidden() {
+    let face = font();
+    let style = Style { font_size: 20., line_clamp: 1, letter_spacing: 2., ..Style::plain_text(1.) };
+    let mut bytes = [0; 4096];
+    let cells = plain_cells(&face, " \u{200d}W", &style, 9., &mut Scratch::new(&mut bytes)).unwrap();
+    assert_eq!(cells.len(), 1);
+    assert_eq!(cells[0].right, face.advance(face.glyph(' ')) * style.font_size + style.letter_spacing);
+    assert!(plain_cells(&face, " \u{200d}W", &style, 17., &mut Scratch::new(&mut bytes)).unwrap().is_empty());
 }
 
 #[test]
