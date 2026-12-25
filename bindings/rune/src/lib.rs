@@ -213,7 +213,7 @@ impl El {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Env {
     pub system_dark: bool,
     pub scale: f32,
@@ -222,6 +222,12 @@ pub struct Env {
 impl Env {
     pub const fn new(system_dark: bool, scale: f32) -> Self {
         Self { system_dark, scale }
+    }
+}
+
+impl Default for Env {
+    fn default() -> Self {
+        Self::new(true, 1.)
     }
 }
 

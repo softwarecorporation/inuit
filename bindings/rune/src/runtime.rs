@@ -18,6 +18,7 @@ pub struct Runtime<S> {
     viewport: (f32, f32),
     host: Host,
     ir: Vec<u8>,
+    dirty: bool,
     handlers: Vec<(Option<String>, Press)>,
     centers: Vec<(String, (f32, f32))>,
     down: Option<(usize, f32, f32)>,
@@ -39,11 +40,23 @@ impl<S: 'static> Runtime<S> {
             },
             host: Host::from_font(font, 0).expect("cannot load Geist"),
             ir: vec![],
+            dirty: true,
             handlers: vec![],
             centers: vec![],
             down: None,
             shift: false,
             queued: vec![],
+        }
+    }
+
+    pub fn env(&self) -> Env {
+        self.cx.env
+    }
+
+    pub fn set_system_dark(&mut self, dark: bool) {
+        if self.cx.env.system_dark != dark {
+            self.cx.env.system_dark = dark;
+            self.dirty = true;
         }
     }
 
@@ -59,7 +72,11 @@ impl<S: 'static> Runtime<S> {
             .host
             .frame(
                 &self.ir,
-                b"{}",
+                if self.cx.env.system_dark {
+                    br#"{"inuit":{"appearance":"dark"}}"#
+                } else {
+                    br#"{"inuit":{"appearance":"light"}}"#
+                },
                 self.viewport.0,
                 self.viewport.1,
                 self.cx.env.scale,
@@ -132,7 +149,7 @@ impl<S: 'static> Runtime<S> {
     }
 
     fn update(&mut self) -> bool {
-        let mut dirty = self.ir.is_empty();
+        let mut dirty = std::mem::take(&mut self.dirty);
         for event in self.queued.drain(..) {
             match event {
                 Pending::Press(index) => {
@@ -150,7 +167,7 @@ impl<S: 'static> Runtime<S> {
         if !dirty {
             return false;
         }
-        // A handled key can rebuild a held button. Carry its explicit identity, never its index.
+        // A key or appearance change can rebuild a held button. Carry its key, never its index.
         let held = self.down.take().and_then(|(index, x, y)| {
             let key = self.handlers[index].0.as_deref()?;
             self.unique_handler(key)?;
@@ -192,7 +209,7 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
             self.viewport = (width, height);
             self.cx.env.scale = scale;
             self.down = None;
-            self.ir.clear();
+            self.dirty = true;
         }
         self.update();
         for event in input {
@@ -246,6 +263,7 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
 pub fn run<S: 'static>(spec: AppSpec<S>) {
     let mut args = std::env::args().skip(1);
     let mut scale = 2.0;
+    let mut theme = None;
     let (mut snap, mut tree, mut script) = (None, None, None);
     let mut state = (spec.init)();
     while let Some(flag) = args.next() {
@@ -257,6 +275,7 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
             "--tree" => tree = Some(value),
             "--script" => script = Some(value),
             "--scale" => scale = value.parse().expect("invalid scale"),
+            "--theme" => theme = Some(value),
             "--scene" => {
                 let (_, set) = spec
                     .scenes
@@ -268,9 +287,15 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
             _ => panic!("unsupported Rune option: {flag}"),
         }
     }
-    let mut rt = Runtime::new(state, spec.view, spec.size, Env::new(false, scale));
+    let headless = snap.is_some() || tree.is_some() || script.is_some();
+    let dark = match theme.as_deref() {
+        Some("light") => false,
+        Some("dark") => true,
+        _ => headless,
+    };
+    let mut rt = Runtime::new(state, spec.view, spec.size, Env::new(dark, scale));
     rt.on_key = spec.on_key;
-    if snap.is_none() && tree.is_none() && script.is_none() {
+    if !headless {
         let options = inuit_window::Options {
             size: spec.size,
             title: spec.title.into_owned(),
@@ -329,6 +354,56 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
     if let Some(path) = tree {
         fs::write(path, inuit::tree_json(&frame).to_string()).expect("cannot write tree");
     }
+}
+
+#[test]
+fn appearance_rebuilds_the_view_and_inuit_context_without_losing_a_press() {
+    let mut rt = Runtime::new(
+        0,
+        |_, cx| {
+            let mode = if cx.system_dark() { "dark" } else { "light" };
+            let mut button = crate::el()
+                .key("add")
+                .size(80., 40.)
+                .fill(crate::Color::srgb_u8(240, 224, 192))
+                .on_press(|n: &mut i32| *n += 1)
+                .child(crate::el().key(mode).size(4., 4.));
+            // Only Inuit selects this fill, independently of the view's key.
+            button.node["adaptive"] = json!([{"tier":0, "dark":true, "style":{
+                "width":80, "height":40, "backgroundColor":"#112233"
+            }}]);
+            button
+        },
+        (80., 40.),
+        Env::new(false, 2.),
+    );
+    rt.click("add");
+    assert_eq!(rt.state, 1);
+    assert!(rt.find("light").is_some());
+    rt.pointer_down(40., 20.);
+    rt.set_system_dark(true);
+    assert!(rt.env().system_dark);
+    assert_eq!(rt.env().scale, 2.);
+    assert!(rt.frame(0.));
+    assert!(rt.find("dark").is_some());
+    let center = (40 * 160 + 80) * 4; // Device pixels, BGR plus an unused byte.
+    assert_eq!(
+        &inuit::software(&rt.draw().unwrap())[center..center + 3],
+        &[51, 34, 17]
+    );
+    rt.set_system_dark(true);
+    assert!(!rt.frame(0.));
+    rt.pointer_up(40., 20.);
+    rt.frame(0.);
+    assert_eq!(rt.state, 2);
+    rt.set_system_dark(false);
+    assert!(rt.frame(0.));
+    assert!(rt.find("light").is_some());
+    assert_eq!(
+        &inuit::software(&rt.draw().unwrap())[center..center + 3],
+        &[192, 224, 240]
+    );
+    assert_eq!(rt.state, 2);
 }
 
 #[test]

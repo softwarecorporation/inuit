@@ -62,8 +62,15 @@ these keys and nonempty text commits as delivered by the host. Only Shift is
 supported (`Mods::SHIFT` or `Mods::NONE`). The standalone macOS host reserves
 Escape for quitting. There is no focused key routing, IME composition or `Tx`
 effect support.
-`--scale` sets headless scale (default 2).
-`run` uses light appearance. The binding has no assistive technology
-bridge, themes, motion, text editing, scrolling, advanced layout, GPU effects,
-additional Rune crates, feature flags or mobile host. Unsupported builders fail
-at compile time. Unknown command options and script actions fail at run time.
+`--scale` sets headless scale (default 2). `--theme light` and `--theme dark`
+set `Cx::system_dark()` and Inuit's `inuit.appearance` together. As in Rune,
+headless runs use dark unless the value is `light`. Windows default to light
+because the Inuit window host sends no system appearance events. An embedding
+host can call `Runtime::set_system_dark` to update `Runtime::env()` immediately
+and rebuild the view on the next frame without resetting state. The view
+chooses its own colors; switching appearance does not recolor fixed fills.
+
+The binding has no assistive technology bridge, motion, text editing, scrolling,
+advanced layout, GPU effects, additional Rune crates, feature flags or mobile
+host. Unsupported builders fail at compile time. Unknown command options and
+script actions fail at run time.
