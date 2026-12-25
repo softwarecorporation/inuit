@@ -2139,12 +2139,19 @@ fn plain_spans<'a>(
                         gap_span = (after.map_or(visible, |(n, _)| i + 1 + n), before, after.map(|(_, c)| c));
                     }
                     let (next, before, after) = gap_span;
-                    if before.is_some_and(|b| !b.is_ascii_control() && !b.is_ascii_alphabetic())
-                        || after.is_some_and(|c| !c.is_ascii_control() && !c.is_ascii_alphabetic()) { return None; }
-                    let leading = before.is_none_or(u8::is_ascii_control);
-                    let latin = after.is_some_and(|c| c.is_ascii_alphabetic())
-                        && (leading || kept.get(next).is_some_and(|g| g.line == item.line));
-                    Some(if latin { PositioningScript::Latin } else { PositioningScript::Common })
+                    use inuit_inaug::GapScript;
+                    let same_row = kept.get(next).is_some_and(|g| g.line == item.line);
+                    match inuit_inaug::gap_script_of(before, after, same_row) {
+                        GapScript::Latin => Some(PositioningScript::Latin),
+                        GapScript::Common => Some(PositioningScript::Common),
+                        GapScript::CheckFeatures if item.fallback == 0 => {
+                            let gpos = face.kerning.gpos.as_ref()?;
+                            let common = positioning_language(gpos, PositioningScript::Common)?;
+                            let latin = positioning_language(gpos, PositioningScript::Latin)?;
+                            common.feature_indices.into_iter().eq(latin.feature_indices).then_some(PositioningScript::Common)
+                        }
+                        GapScript::CheckFeatures | GapScript::Blocked => None,
+                    }
                 });
                 if script.is_none() { mark = None; }
             }

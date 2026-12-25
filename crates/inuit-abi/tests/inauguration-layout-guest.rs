@@ -285,6 +285,22 @@ fn cases() -> Vec<u8> {
             }
         }
     }
+    // A tab starts a run but not a paragraph. A wrapped letter supplies
+    // Latin only if the stack was leading or the letter stayed on its row.
+    for before in [b'\n', b'\t', b'a', b'!', 0x80] {
+        for after in (0..=127).map(char::from).chain(['א', 'é']) {
+            for same in [false, true] {
+                use inuit_inaug::GapScript::*;
+                let expected = match inuit_inaug::gap_script_of(Some(&before), Some(after), same) {
+                    Blocked => 0, Common => 1, Latin => 2, CheckFeatures => 3,
+                };
+                for word in [29_u64, 3, before.into(), after.into(), same.into(), 1, expected] {
+                    bytes.extend(word.to_le_bytes());
+                }
+                count += 1;
+            }
+        }
+    }
     // Odd negative halves truncate towards zero. Below marks never move up.
     for (advance, left, right, x) in [(501, -120, 80, 270), (10, -3, 12, 1), (0, -32768, 32767, 1)] {
         for (edge, near, em, above, y) in [

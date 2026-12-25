@@ -393,11 +393,14 @@ fn accents_across_gaps_use_the_script_of_the_wrapped_row() {
         let style = Style { font_size: 20., ..Style::plain_text(1.) };
         let leading = "\u{200b}\u{301}\u{200b}\u{301}b";
         let wrapped = "a\u{200b}\u{301}\u{200b}\u{301}b";
+        let digit = "a\n\u{200b}\u{301}\u{200b}\u{301}1\u{200b}\u{301}\u{200b}\u{301}b";
         for (text, width, lines, first, attach) in [
             (wrapped, 8., 3, 2, stacked), (leading, 8., 2, 1, true), (leading, 96., 1, 1, true),
             ("b\t\u{200b}\u{301}\u{200b}\u{301}", 96., 1, 2, stacked),
             ("a\n\u{200b}\u{301}\u{200b}\u{301}ffi", 13., 3, 2, true),
-            ("a\n\u{200b}\u{301}\u{200b}\u{301}1\u{200b}\u{301}\u{200b}\u{301}b", 13., 3, 7, true),
+            ("\u{200b}\u{301}\u{200b}\u{301}1", 96., 1, 1, stacked),
+            ("\u{200b}\u{301}\u{200b}\u{301}!", 8., 1, 1, stacked),
+            (digit, 13., 3, 2, stacked), (digit, 13., 3, 7, true),
         ] {
             let row = SingleFace(&face).measure_styled(text, &style, width, &mut Scratch::new(&mut bytes)).unwrap();
             assert_eq!(row.lines, lines);

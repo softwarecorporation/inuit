@@ -158,8 +158,12 @@ When the font classifies a following Latin accent as a mark, the space
 and accent share one tracking interval but keep separate caret stops.
 If wrapping separates stacked marks from their base, an isolated row uses
 the font's default (`DFLT`) mark anchors. A following Latin letter supplies
-the script on the same row, or across a break for leading marks. The guest
-does not infer an attachment across a gap beside a digit or punctuation.
+the script on the same row, or across a break for leading marks. Before
+ASCII digits or punctuation, marks at the start of a paragraph can stack
+when the primary font lists the same positioning features for Latin and `DFLT`.
+`inuit-layout-gap-script` chooses the script from the
+neighbours and the wrapped row. Rust reads the font tables only when the
+decision needs a feature comparison.
 New bases and controls end the stack. After a line break moves a run of
 zero-advance glyphs with nonnegative tracking, the next row can stop at
 the first cluster beyond its width. Negative tracking, separators and

@@ -466,6 +466,33 @@ pub fn justify_of(_: f32, _: f32, _: f32, _: usize, _: u8) -> Option<(f32, f32)>
     None
 }
 
+/// Anchor lookup for a stack separated from its base by wrapping.
+#[doc(hidden)]
+pub enum GapScript { Blocked, Common, Latin, CheckFeatures }
+
+#[doc(hidden)]
+pub fn gap_script_of(before: Option<&u8>, after: Option<char>, same_row: bool) -> GapScript {
+    use GapScript::*;
+    #[cfg(inauguration_layout)]
+    if layout().is_some() {
+        unsafe extern "C" {
+            #[link_name = "inuit-layout-gap-script"]
+            safe fn select(before: usize, after: usize, same_row: usize) -> usize;
+        }
+        return match select(*before.unwrap_or(&b'\n') as usize, after.unwrap_or('\n') as usize, same_row.into()) {
+            1 => Common, 2 => Latin, 3 => CheckFeatures, _ => Blocked,
+        };
+    }
+    if matches!(before, None | Some(b'\n')) && after.is_some_and(|c| c.is_ascii_digit() || c.is_ascii_punctuation()) {
+        return CheckFeatures;
+    }
+    if before.is_some_and(|b| !b.is_ascii_control() && !b.is_ascii_alphabetic())
+        || after.is_some_and(|c| !c.is_ascii_control() && !c.is_ascii_alphabetic()) { return Blocked; }
+    if after.is_some_and(|c| c.is_ascii_alphabetic()) && (before.is_none_or(u8::is_ascii_control) || same_row) {
+        Latin
+    } else { Common }
+}
+
 /// Whether the Latin suffix of a mixed field has a replayable joined accent.
 #[doc(hidden)]
 pub fn joined_accent_of(before: &str, marks: &str, tail: &str, maps: impl Fn(char) -> bool) -> Option<bool> {

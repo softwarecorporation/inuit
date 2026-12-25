@@ -245,6 +245,24 @@ extern c fn inuit_scalar_or_ascii_tail(chars: Int) -> Int;
 extern c fn inuit_font_maps(font: Int, scalar: Int) -> Int;
 extern c fn inuit_latin_edge(chars: Int, right: Int) -> Int;
 
+fn gap-letter(c: Int) -> Bool {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+// Paragraph edges arrive as newlines. A control ends the previous run,
+// but only a paragraph start allows digits or punctuation to use either script.
+fn inuit-layout-gap-script(before: Int, after: Int, same-row: Int) -> Int {
+  let leading = before < 32 || before == 127;
+  if !leading && !gap-letter(before) { return 0; }
+  if gap-letter(after) {
+    if leading || same-row != 0 { return 2; }
+  } else if after >= 32 && after != 127 {
+    if before == 10 && after > 32 && after < 127 { return 3; }
+    return 0;
+  }
+  return 1;
+}
+
 // A Hebrew prefix can share a row with a joined Latin word if the font
 // supplies every mark and no ligature consumes either side of the join.
 fn inuit-layout-joined-accent(before: Int, chars: Int, tail: Int, font: Int) -> Int {
