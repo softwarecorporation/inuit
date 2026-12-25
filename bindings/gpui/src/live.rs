@@ -32,6 +32,7 @@ impl<T: Render> Entity<T> {
         };
         let AnyElement(mut root, handlers, keys) =
             self.0.borrow_mut().render(window, &mut cx).into_element();
+        window.update_tabs(&keys);
         resolve_rems(&mut root, window.rem_size());
         let style = &mut root["style"];
         if style.get("fontSize").is_none() {
@@ -297,6 +298,91 @@ mod tests {
     use Input::{PressDown, PressUp};
 
     #[test]
+    fn explicit_tab_order_matches_gpui_x11() {
+        use inuit_window::Key::{BackTab, Tab, Up};
+        struct Row {
+            a: FocusHandle,
+            skipped: FocusHandle,
+            log: String,
+        }
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let item = |id: &'static str| {
+                    div()
+                        .size(px(20.))
+                        .id(id)
+                        .on_key_down(cx.listener(move |row, _, _, _| {
+                            row.log.push_str(id);
+                        }))
+                };
+                div()
+                    .flex()
+                    .size_full()
+                    .child(item("A").track_focus(&self.a))
+                    .child(item("B").tab_index(-1))
+                    .child(item("C").tab_index(2))
+                    .child(item("D").track_focus(&self.skipped).tab_index(1))
+                    .child(item("E").tab_index(0))
+                    .child(item("F").tab_index(1).tab_stop(false))
+                    .child(div().tab_index(-2).on_key_down(|_, _, _| panic!()))
+                    .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "tab" {
+                            if event.keystroke.modifiers.shift {
+                                window.focus_prev();
+                            } else {
+                                window.focus_next();
+                            }
+                            cx.notify();
+                        }
+                    }))
+            }
+        }
+        let mut app = App {
+            opened: true,
+            notified: false,
+            stopped: false,
+        };
+        let view = app.new(|cx| Row {
+            a: cx.focus_handle().tab_index(2).tab_stop(true),
+            skipped: cx.focus_handle().tab_index(1),
+            log: String::new(),
+        });
+        let mut window = Window::new(size(px(140.), px(20.)));
+        let scene = view.scene(&mut window).unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut live = Live::new(
+            inuit::Host::new(font.to_vec(), 0).unwrap(),
+            view,
+            window,
+            scene,
+        )
+        .unwrap();
+        let mut send = |inputs: &[Input]| {
+            live.frame(140., 20., 1., inputs, &mut |_| {}).unwrap();
+            std::mem::take(&mut live.view.0.borrow_mut().log)
+        };
+        assert_eq!(send(&[Input::Key(Tab), Input::Key(BackTab)]), "");
+        // A and C tie. Re-render after each step, wrapping in both directions.
+        assert_eq!(send(&[Input::Tap(10., 10.)]), "");
+        assert_eq!(
+            send(&[Tab, Tab, Tab, Tab, BackTab, BackTab, BackTab, BackTab, Up].map(Input::Key)),
+            "ACBEAEBCA"
+        );
+        // D is pointer-focusable but its handle overrides the div's tab stop.
+        assert_eq!(
+            send(&[
+                Input::Tap(70., 10.),
+                Input::Key(Tab),
+                Input::Key(Up),
+                Input::Tap(70., 10.),
+                Input::Key(BackTab),
+                Input::Key(Up)
+            ]),
+            "DADE"
+        );
+    }
+
+    #[test]
     fn keys_follow_focus_and_refresh_listeners_in_input_order() {
         use inuit_window::Key;
         struct Board {
@@ -358,11 +444,7 @@ mod tests {
                     )
             }
         }
-        let mut window = Window {
-            size: size(px(100.), px(100.)),
-            rem_size: px(16.),
-            focus: None,
-        };
+        let mut window = Window::new(size(px(100.), px(100.)));
         let mut app = App {
             opened: true,
             notified: false,
@@ -474,11 +556,7 @@ mod tests {
                 }
             }
         }
-        let mut window = Window {
-            size: size(px(80.), px(40.)),
-            rem_size: px(16.),
-            focus: None,
-        };
+        let mut window = Window::new(size(px(80.), px(40.)));
         let mut app = App {
             opened: true,
             notified: false,
@@ -549,11 +627,7 @@ mod tests {
     fn release_updates_the_current_button_in_one_frame() {
         use inuit_window::Key;
         let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
-        let mut window = Window {
-            size: size(px(100.), px(60.)),
-            rem_size: px(16.),
-            focus: None,
-        };
+        let mut window = Window::new(size(px(100.), px(60.)));
         let view = Entity(Rc::new(RefCell::new(Count(0))));
         let scene = view.scene(&mut window).unwrap();
         let host = inuit::Host::new(font.to_vec(), 0)
@@ -620,11 +694,7 @@ mod tests {
             }
         }
         let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
-        let mut window = Window {
-            size: size(px(160.), px(60.)),
-            rem_size: px(16.),
-            focus: None,
-        };
+        let mut window = Window::new(size(px(160.), px(60.)));
         let view = Entity(Rc::new(RefCell::new(Panel(false))));
         let scene = view.scene(&mut window).unwrap();
         let host = inuit::Host::new(font.to_vec(), 0).unwrap();

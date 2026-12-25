@@ -104,8 +104,18 @@ pub struct Window {
     size: Size<Pixels>,
     rem_size: Pixels,
     focus: Option<FocusHandle>,
+    tabs: Vec<FocusHandle>,
 }
 impl Window {
+    fn new(size: Size<Pixels>) -> Self {
+        Self {
+            size,
+            rem_size: px(16.),
+            focus: None,
+            tabs: Vec::new(),
+        }
+    }
+
     pub fn rem_size(&self) -> Pixels {
         self.rem_size
     }
@@ -208,11 +218,7 @@ impl App {
             return Err("invalid window size".into());
         }
         self.opened = true;
-        let mut window = Window {
-            size: viewport,
-            rem_size: px(16.),
-            focus: None,
-        };
+        let mut window = Window::new(viewport);
         let view = build(&mut window, self);
         let scene = view.scene(&mut window)?;
         let (font, index) = match std::env::var_os("INUIT_GPUI_FONT") {
@@ -328,6 +334,7 @@ pub struct Div {
     clicks: Vec<(String, Click)>,
     click: Option<Click>,
     keys: Keys,
+    tab: Option<(isize, bool)>,
 }
 pub fn div() -> Div {
     Div {
@@ -336,10 +343,16 @@ pub fn div() -> Div {
         clicks: vec![],
         click: None,
         keys: Keys::default(),
+        tab: None,
     }
 }
 impl IntoElement for Div {
     fn into_element(mut self) -> AnyElement {
+        if let Some((index, stop)) = self.tab
+            && let Some(id) = self.node["style"]["id"].as_str()
+        {
+            self.keys.index_div(id, index, stop);
+        }
         if self.node.get("axis").is_none() {
             self.node["axis"] = "column".into();
         }

@@ -16,7 +16,9 @@ Run `cargo run --manifest-path bindings/gpui/counter/Cargo.toml` from the Inuit 
 
 For keyboard input, store a `cx.focus_handle()` in the view and attach `.track_focus(&handle)` to one div. Call `window.focus(&handle)` for initial focus. Otherwise the view starts unfocused. A left mouse press or tap focuses the nearest tracked div under the pointer, even without an ID or click listener. Releasing elsewhere cancels the click but keeps focus. Pressing an untracked sibling leaves focus unchanged.
 
-As in GPUI 0.2.2 on X11, `track_focus` alone does not enable Tab traversal. With two targets, handle `event.keystroke.key == "tab"` in each target's `on_key_down` listener and call `window.focus(&other)` to switch. Shift+Tab also reports `"tab"`, with `event.keystroke.modifiers.shift` set. Without a focused target neither key reaches a listener.
+As in GPUI 0.2.2 on X11, Tab does not move focus automatically. In an `on_key_down` listener on a target or its ancestor, handle `event.keystroke.key == "tab"`. Call `window.focus_prev()` if `event.keystroke.modifiers.shift` is set, otherwise `window.focus_next()`. Call `cx.notify()` to redraw. Without a focused target neither key reaches a listener. Calling the methods directly starts at the last or first stop, respectively.
+
+Use `cx.focus_handle().tab_index(2).tab_stop(true)` with `track_focus`, or `div().id("name").tab_index(2)` without a handle. An explicit handle takes precedence over div settings. A handle's index alone does not enable a stop. On an indexed div with a unique string ID, `.tab_stop(false)` skips the div during traversal but keeps its position when focused by pointer. An indexed div without a handle or ID is ignored. Stops follow signed index order, break ties in tree order and wrap in both directions. The binding supports one flat order per window, without `tab_group` or scoped IDs.
 
 Click-only views without tracked handles or key listeners keep Inuit's native button navigation. In those views Tab and Shift+Tab select buttons for Enter or Space to activate. This differs from GPUI 0.2.2 on X11. A pointer click alone does not select a button for keyboard activation.
 

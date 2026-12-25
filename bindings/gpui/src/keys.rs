@@ -1,11 +1,29 @@
 use super::{App, Context, Div, Rc, Window};
 use inuit_core::edit::Move;
 use inuit_window::{Input, Key};
+use std::cell::Cell;
+
+#[derive(Default)]
+struct Focus {
+    index: Cell<isize>,
+    stop: Cell<bool>,
+    div_id: Option<Box<str>>,
+}
 
 #[derive(Clone)]
-pub struct FocusHandle(Rc<()>);
+pub struct FocusHandle(Rc<Focus>);
 
 impl FocusHandle {
+    pub fn tab_index(self, index: isize) -> Self {
+        self.0.index.set(index);
+        self
+    }
+
+    pub fn tab_stop(self, stop: bool) -> Self {
+        self.0.stop.set(stop);
+        self
+    }
+
     pub fn focus(&self, window: &mut Window) {
         window.focus(self);
     }
@@ -22,11 +40,53 @@ impl Window {
     pub fn focus(&mut self, handle: &FocusHandle) {
         self.focus = Some(handle.clone());
     }
+
+    pub fn focus_next(&mut self) {
+        self.advance(false);
+    }
+
+    pub fn focus_prev(&mut self) {
+        self.advance(true);
+    }
+
+    fn advance(&mut self, reverse: bool) {
+        let len = self.tabs.len();
+        let current = self.tabs.iter().position(|h| h.is_focused(self));
+        let start = if reverse {
+            current.unwrap_or(len)
+        } else {
+            current.map_or(0, |i| i + 1)
+        };
+        let (before, after) = self.tabs.split_at(start);
+        let mut order = after.iter().chain(before);
+        let next = if reverse {
+            order.rfind(|h| h.0.stop.get())
+        } else {
+            order.find(|h| h.0.stop.get())
+        };
+        if let Some(handle) = next {
+            self.focus = Some(handle.clone());
+        }
+    }
+
+    pub(super) fn update_tabs(&mut self, keys: &Keys) {
+        self.tabs.clear();
+        keys.collect_tabs(&mut self.tabs);
+        self.tabs.sort_by_key(|h| h.0.index.get());
+        // A div without an explicit handle keeps focus by ID across renders.
+        if let Some(id) = self.focus.as_ref().and_then(|h| h.0.div_id.as_ref()) {
+            self.focus = self
+                .tabs
+                .iter()
+                .find(|h| h.0.div_id.as_ref() == Some(id))
+                .cloned();
+        }
+    }
 }
 
 impl<T> Context<T> {
     pub fn focus_handle(&self) -> FocusHandle {
-        FocusHandle(Rc::new(()))
+        FocusHandle(Rc::default())
     }
 
     pub fn stop_propagation(&mut self) {
@@ -36,7 +96,7 @@ impl<T> Context<T> {
 
 impl App {
     pub fn focus_handle(&self) -> FocusHandle {
-        FocusHandle(Rc::new(()))
+        FocusHandle(Rc::default())
     }
 
     pub fn stop_propagation(&mut self) {
@@ -156,6 +216,18 @@ pub(super) struct Keys {
 }
 
 impl Div {
+    pub fn tab_index(mut self, index: isize) -> Self {
+        self.tab = Some((index, true));
+        self
+    }
+
+    pub fn tab_stop(mut self, stop: bool) -> Self {
+        if let Some((_, enabled)) = &mut self.tab {
+            *enabled = stop;
+        }
+        self
+    }
+
     pub fn track_focus(mut self, handle: &FocusHandle) -> Self {
         self.keys.focus = Some(handle.clone());
         self
@@ -200,6 +272,25 @@ impl Capture<'_> {
 }
 
 impl Keys {
+    pub(super) fn index_div(&mut self, id: &str, index: isize, stop: bool) {
+        self.focus.get_or_insert_with(|| {
+            FocusHandle(Rc::new(Focus {
+                index: Cell::new(index),
+                stop: Cell::new(stop),
+                div_id: Some(id.into()),
+            }))
+        });
+    }
+
+    fn collect_tabs(&self, tabs: &mut Vec<FocusHandle>) {
+        if let Some(handle) = &self.focus {
+            tabs.push(handle.clone());
+        }
+        for (_, child) in &self.children {
+            child.collect_tabs(tabs);
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.focus.is_none()
             && self.capture.is_empty()
