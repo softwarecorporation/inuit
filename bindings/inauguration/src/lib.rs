@@ -130,6 +130,21 @@ fn model(view: View, state: i64) -> Result<Vec<u8>, String> {
 }
 
 fn dispatch(update: Update, state: i64, action: &str) -> i64 {
+    // Each synchronous callback borrows its own aligned InString, even on reentry.
+    const INLINE: usize = 32;
+    #[repr(C)]
+    struct Literal {
+        len: u64,
+        bytes: [u8; INLINE],
+    }
+    if action.len() <= INLINE {
+        let mut text = Literal {
+            len: action.len() as u64,
+            bytes: [0; INLINE],
+        };
+        text.bytes[..action.len()].copy_from_slice(action.as_bytes());
+        return update(state, (&raw const text).cast());
+    }
     let mut words = Vec::with_capacity(1 + action.len().div_ceil(8));
     words.push(action.len() as u64);
     for bytes in action.as_bytes().chunks(8) {
@@ -407,4 +422,27 @@ pub unsafe extern "C" fn inuit_render_file(
         serde_json::from_str::<Map<String, Value>>(json).map_err(|e| e.to_string())?;
         Ok(json.as_bytes().to_vec())
     })
+}
+
+#[test]
+fn text_survives_nested_dispatch_across_the_inline_limit() {
+    const CASES: [&str; 6] = [
+        "",
+        "Café 🌲",
+        "12345678123456781234567812345é",
+        "1234567812345678123456781234🌲",
+        "12345678123456781234567812345🌲",
+        "1234567812345678123456781234567812345678",
+    ];
+    extern "C" fn check(state: i64, words: *const u64) -> i64 {
+        if state > 0 && dispatch(check, state - 1, CASES[state as usize - 1]) != state - 1 {
+            return -1;
+        }
+        if InString(words.cast()).text() == Ok(CASES[state as usize]) {
+            state
+        } else {
+            -1
+        }
+    }
+    assert_eq!(dispatch(check, 5, CASES[5]), 5);
 }
