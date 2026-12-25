@@ -73,6 +73,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                     if ime::handle(text, hwnd, message, wp, lp) {
                         return 0;
                     }
+                    // DefWindowProc can copy the IME flags into WM_CHAR.
+                    // A committed clause is not evidence of a held key.
+                    if message == WM_IME_CHAR {
+                        return DefWindowProcW(hwnd, message, wp, lp & !input::PREVIOUS_DOWN);
+                    }
                 }
             }
             WM_CLOSE => {
@@ -207,7 +212,7 @@ impl Window<'_> {
                     let queued = PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE);
                     // PeekMessage also dispatches sent messages, even when it
                     // returns zero. Drain them before the next key or frame.
-                    events.input.append(&mut self.1.borrow_mut().input);
+                    self.1.borrow_mut().drain_into(&mut events);
                     if queued == 0 {
                         break;
                     }
@@ -240,11 +245,12 @@ impl Window<'_> {
                         dimensions(width, height)?;
                         let scale = GetDpiForWindow(hwnd) as f32 / 96.;
                         let mut result = Err("screen gave no drawing records".into());
-                        frames.frame(
+                        frames.frame_with_repeats(
                             width as f32 / scale,
                             height as f32 / scale,
                             scale,
                             &events.input,
+                            &events.repeats,
                             &mut |source| {
                                 if let Some(target) = &mut direct {
                                     match target.present(&source, width, height) {
@@ -266,6 +272,7 @@ impl Window<'_> {
                             },
                         )?;
                         events.input.clear();
+                        events.repeats.clear();
                         result?;
                     }
                 }

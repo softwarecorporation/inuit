@@ -71,7 +71,9 @@ only for that event. `Runtime::key` and script steps without a boolean `true`
 send ordinary presses, even for consecutive identical keys. Linux windows
 report repeats from the Wayland host timer or X11 detectable auto-repeat.
 macOS uses AppKit’s `isARepeat` for keys and text committed during key down.
-Windows and X11 servers without detectable auto-repeat report false.
+Windows checks the previous key state (bit 30) on key-down and character
+messages. For a UTF-16 surrogate pair both halves must indicate a repeat.
+IME commits and X11 presses without detectable auto-repeat report false.
 The binding does not generate timed repeats. Physical chords, `code`, `base`,
 separate modifier steps, key-up and other key options remain unsupported.
 

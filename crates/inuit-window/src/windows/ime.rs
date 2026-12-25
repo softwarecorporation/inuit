@@ -1,3 +1,4 @@
+use super::input::{Events, PREVIOUS_DOWN};
 use crate::Input;
 use std::{cell::RefCell, ptr::null_mut};
 use windows_sys::Win32::{
@@ -7,14 +8,23 @@ use windows_sys::Win32::{
 
 #[derive(Default)]
 pub(super) struct Text {
-    pub input: Vec<Input>,
-    high: Option<u16>,
+    input: Vec<Input>,
+    repeats: Vec<usize>,
+    high: Option<(u16, bool)>,
     marked: bool,
     handled_result: bool,
     blurred: bool,
 }
 
 impl Text {
+    pub fn drain_into(&mut self, events: &mut Events) {
+        let offset = events.input.len();
+        events
+            .repeats
+            .extend(self.repeats.drain(..).map(|i| offset + i));
+        events.input.append(&mut self.input);
+    }
+
     fn cancel(&mut self) {
         // Unmarked keeps the preedit. Replace only a live mark with nothing.
         if self.marked {
@@ -143,15 +153,25 @@ pub(super) fn handle(
         }
         WM_CHAR => {
             let unit = wp as u16;
+            let repeated = lp & PREVIOUS_DOWN != 0;
             if (0xd800..=0xdbff).contains(&unit) {
-                state.high = Some(unit);
+                state.high = Some((unit, repeated));
             } else {
-                let text: String = char::decode_utf16(state.high.take().into_iter().chain([unit]))
-                    .flatten()
-                    .filter(|c| !c.is_control())
-                    .collect();
+                let high = state
+                    .high
+                    .take()
+                    .filter(|_| (0xdc00..=0xdfff).contains(&unit));
+                let text: String =
+                    char::decode_utf16(high.map(|(u, _)| u).into_iter().chain([unit]))
+                        .flatten()
+                        .filter(|c| !c.is_control())
+                        .collect();
                 if !text.is_empty() {
                     state.marked = false;
+                    if repeated && high.is_none_or(|(_, repeat)| repeat) {
+                        let index = state.input.len();
+                        state.repeats.push(index);
+                    }
                     state.input.push(Input::Text(text));
                 }
             }
@@ -167,6 +187,32 @@ mod tests {
 
     fn send(cell: &RefCell<Text>, message: u32, unit: u16) -> bool {
         handle(cell, null_mut(), message, unit.into(), 0)
+    }
+
+    #[test]
+    fn repeats_follow_emitted_scalars_across_drains() {
+        let cell = RefCell::new(Text::default());
+        let mut events = Events::default();
+        events.input.push(Input::Hover(None));
+        cell.borrow_mut().update(Some("a".into()), None, 0);
+        for (unit, flags) in [
+            (13, PREVIOUS_DOWN),
+            (97, 3),
+            (97, PREVIOUS_DOWN | 3),
+            (0xd83d, 0),
+        ] {
+            handle(&cell, null_mut(), WM_CHAR, unit, flags);
+        }
+        cell.borrow_mut().drain_into(&mut events);
+        for unit in [0xde00, 0xd83d, 0xde00] {
+            handle(&cell, null_mut(), WM_CHAR, unit, PREVIOUS_DOWN);
+        }
+        cell.borrow_mut().drain_into(&mut events);
+        assert_eq!(
+            events.input[1..],
+            ["a", "a", "a", "😀", "😀"].map(|s| Input::Text(s.into()))
+        );
+        assert_eq!(events.repeats, [3, 5]);
     }
 
     #[test]

@@ -9,9 +9,20 @@ use windows_sys::Win32::{
 #[derive(Default)]
 pub(super) struct Events {
     pub input: Vec<Input>,
+    pub repeats: Vec<usize>,
 }
 
+// Previous key state, independent of the coalesced count in the low word.
+pub(super) const PREVIOUS_DOWN: isize = 1 << 30;
+
 impl Events {
+    fn key(&mut self, msg: &MSG, key: Key) {
+        if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) && msg.lParam & PREVIOUS_DOWN != 0 {
+            self.repeats.push(self.input.len());
+        }
+        self.input.push(Input::Key(key));
+    }
+
     // Returning true suppresses TranslateMessage, so a captured key or a
     // shortcut cannot also insert text. Alt+F4 stays with DefWindowProc.
     pub fn consume(&mut self, msg: &MSG, capture: Option<&Cell<bool>>) -> bool {
@@ -81,8 +92,7 @@ impl Events {
                         } else {
                             down
                         };
-                        self.input
-                            .push(Input::Key(Key::Modifier { modifier, pressed }));
+                        self.key(msg, Key::Modifier { modifier, pressed });
                         return false;
                     }
                     if !down {
@@ -124,7 +134,7 @@ impl Events {
                             VK_A if ctrl => Key::SelectAll,
                             _ => return false,
                         };
-                        Input::Key(key)
+                        self.key(msg, key);
                     } else {
                         let name = match vk {
                             VK_A..=VK_Z | VK_0..=VK_9 => (vk as u8 as char).to_string(),
@@ -143,11 +153,15 @@ impl Events {
                             VK_DELETE => "delete".into(),
                             _ => format!("vk-{vk}"),
                         };
-                        Input::Key(Key::Command(Chord {
-                            name: Key::chord(&name, ctrl, alt, shift, false),
-                            physical: None,
-                        }))
+                        self.key(
+                            msg,
+                            Key::Command(Chord {
+                                name: Key::chord(&name, ctrl, alt, shift, false),
+                                physical: None,
+                            }),
+                        );
                     }
+                    return true;
                 }
                 _ => return false,
             };
@@ -155,6 +169,36 @@ impl Events {
         }
         true
     }
+}
+
+#[test]
+fn releases_and_untranslated_keys_do_not_mark_the_next_input() {
+    let mut events = Events::default();
+    let capture = Cell::new(false);
+    let mut msg = MSG {
+        message: WM_SYSKEYDOWN,
+        wParam: VK_Q.into(),
+        lParam: PREVIOUS_DOWN | 3,
+        ..Default::default()
+    };
+    assert!(!events.consume(&msg, Some(&capture)));
+    msg.wParam = VK_MENU.into();
+    assert!(!events.consume(&msg, None));
+    msg.message = WM_SYSKEYUP;
+    assert!(!events.consume(&msg, None));
+    msg.message = WM_SYSKEYDOWN;
+    msg.wParam = VK_Q.into();
+    capture.set(true);
+    assert!(events.consume(&msg, Some(&capture)));
+    assert!(matches!(
+        &events.input[..],
+        [
+            Input::Key(Key::Modifier { pressed: true, .. }),
+            Input::Key(Key::Modifier { pressed: false, .. }),
+            Input::Key(Key::Command(_))
+        ]
+    ));
+    assert_eq!(events.repeats, [0, 2]);
 }
 
 #[test]
