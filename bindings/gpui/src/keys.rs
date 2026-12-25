@@ -71,8 +71,21 @@ impl Window {
 
     pub(super) fn update_tabs(&mut self, keys: &Keys) {
         self.tabs.clear();
-        keys.collect_tabs(&mut self.tabs);
-        self.tabs.sort_by_key(|h| h.0.index.get());
+        if keys.collect_flat(&mut self.tabs) {
+            self.tabs.sort_by_key(|h| h.0.index.get());
+        } else {
+            // Equal-index groups share a prefix, so their children can interleave.
+            self.tabs.clear();
+            let mut indices = Vec::new();
+            let mut paths = Vec::new();
+            keys.visit_paths(&mut Vec::new(), &mut |path, handle| {
+                let start = indices.len();
+                indices.extend_from_slice(path);
+                paths.push((start..indices.len(), handle.clone()));
+            });
+            paths.sort_by(|a, b| indices[a.0.clone()].cmp(&indices[b.0.clone()]));
+            self.tabs.extend(paths.into_iter().map(|(_, h)| h));
+        }
         // A div without an explicit handle keeps focus by ID across renders.
         if let Some(id) = self.focus.as_ref().and_then(|h| h.0.div_id.as_ref()) {
             self.focus = self
@@ -210,14 +223,23 @@ type Handler = Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 #[derive(Default)]
 pub(super) struct Keys {
     focus: Option<FocusHandle>,
+    group: Option<isize>,
     capture: Vec<Handler>,
     handlers: Vec<Handler>,
     pub children: Vec<(usize, Keys)>,
 }
 
 impl Div {
+    pub fn tab_group(mut self) -> Self {
+        self.keys.group = Some(self.tab.map_or(0, |(index, _)| index));
+        self
+    }
+
     pub fn tab_index(mut self, index: isize) -> Self {
         self.tab = Some((index, true));
+        if self.keys.group.is_some() {
+            self.keys.group = Some(index);
+        }
         self
     }
 
@@ -282,12 +304,35 @@ impl Keys {
         });
     }
 
-    fn collect_tabs(&self, tabs: &mut Vec<FocusHandle>) {
+    // Keep the common ungrouped case on the window's reusable handle buffer.
+    fn collect_flat(&self, tabs: &mut Vec<FocusHandle>) -> bool {
+        if self.group.is_some() {
+            return false;
+        }
         if let Some(handle) = &self.focus {
             tabs.push(handle.clone());
         }
+        self.children
+            .iter()
+            .all(|(_, child)| child.collect_flat(tabs))
+    }
+
+    fn visit_paths(&self, prefix: &mut Vec<isize>, visit: &mut impl FnMut(&[isize], &FocusHandle)) {
+        // The group's own handle belongs to its parent order. Only descendants
+        // inherit the group index, even when the group has no focusable ID.
+        if let Some(handle) = &self.focus {
+            prefix.push(handle.0.index.get());
+            visit(prefix, handle);
+            prefix.pop();
+        }
+        if let Some(index) = self.group {
+            prefix.push(index);
+        }
         for (_, child) in &self.children {
-            child.collect_tabs(tabs);
+            child.visit_paths(prefix, visit);
+        }
+        if self.group.is_some() {
+            prefix.pop();
         }
     }
 

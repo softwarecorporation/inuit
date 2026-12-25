@@ -383,6 +383,91 @@ mod tests {
     }
 
     #[test]
+    fn tab_groups_order_descendants_by_path_and_keep_pointer_focus() {
+        use inuit_window::Key::{BackTab, Tab};
+        struct Groups(Vec<FocusHandle>);
+        impl Render for Groups {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let item = |i: usize| div().size(px(20.)).track_focus(&self.0[i]);
+                div()
+                    .flex()
+                    .size_full()
+                    .child(
+                        div()
+                            .flex()
+                            .tab_group()
+                            .tab_index(2)
+                            .track_focus(&self.0[7])
+                            .child(item(0))
+                            .child(item(1))
+                            .child(item(2)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .tab_index(2)
+                            .tab_group()
+                            .child(item(3))
+                            .child(item(4))
+                            .child(div().tab_group().tab_index(3).child(item(5))),
+                    )
+                    .child(item(6))
+                    .on_key_down(|event, window, _| {
+                        if event.keystroke.modifiers.shift {
+                            window.focus_prev();
+                        } else {
+                            window.focus_next();
+                        }
+                    })
+            }
+        }
+        let mut app = App {
+            opened: true,
+            notified: false,
+            stopped: false,
+        };
+        let view = app.new(|cx| {
+            Groups(
+                [3, -2, 1, 3, -4, -5, 2, -5]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, index)| cx.focus_handle().tab_index(index).tab_stop(i != 2))
+                    .collect(),
+            )
+        });
+        let mut window = Window::new(size(px(140.), px(20.)));
+        // The group's own handle is at [-5], not at the group's prefix [2].
+        window.focus(&view.0.borrow().0[7]);
+        let scene = view.scene(&mut window).unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut live = Live::new(
+            inuit::Host::new(font.to_vec(), 0).unwrap(),
+            view,
+            window,
+            scene,
+        )
+        .unwrap();
+        let mut send = |input| {
+            live.frame(140., 20., 1., &[input], &mut |_| {}).unwrap();
+            live.view
+                .0
+                .borrow()
+                .0
+                .iter()
+                .position(|h| h.is_focused(&live.window))
+                .unwrap()
+        };
+        // [2] precedes [2,-4]. Both [2,3] stops precede [2,3,-5].
+        for expected in [6, 4, 1, 0, 3, 5, 7] {
+            assert_eq!(send(Input::Key(Tab)), expected);
+        }
+        assert_eq!(send(Input::Tap(50., 10.)), 2);
+        assert_eq!(send(Input::Key(BackTab)), 1);
+        assert_eq!(send(Input::Tap(50., 10.)), 2);
+        assert_eq!(send(Input::Key(Tab)), 0);
+    }
+
+    #[test]
     fn keys_follow_focus_and_refresh_listeners_in_input_order() {
         use inuit_window::Key;
         struct Board {
