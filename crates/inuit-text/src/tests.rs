@@ -289,6 +289,13 @@ fn kerned_gap_rows_keep_each_stop_and_restart_tracking() {
     let cells = plain_cells(&face, &text, &style, 23., &mut Scratch::new(&mut bytes)).unwrap();
     let advance = face.advance(face.glyph('A')) * 20.;
     assert_eq!((cells[1].left, cells[2].left, cells[3].left), (advance + 2., advance + 4., advance + 6.));
+
+    let mut bytes = vec![0; 65536];
+    for (count, width, lines) in [(6, 7., 4), (253, 15., 44), (254, 15., 34)] {
+        let text = format!("A{}\u{301}V", "\u{200b}".repeat(count));
+        let laid = SingleFace(&face).measure_styled(&text, &style, width, &mut Scratch::new(&mut bytes)).unwrap();
+        assert_eq!(laid.lines, lines);
+    }
 }
 
 #[test]
@@ -337,7 +344,22 @@ fn zero_width_space_keeps_a_stop_and_tracking_without_missing_ink() {
         let wrapped = plain_cells(&face, text, &style, 15., scratch).unwrap();
         assert_eq!(wrapped[1].top, if spacing < 0. { 0. } else { wrapped[0].bottom });
         assert_eq!(wrapped[0].right, face.advance(a) * 20. + spacing.min(0.));
+
+        let marked = "a\u{200b}\u{301}b";
+        let cells = plain_cells(&face, marked, &style, 120., scratch).unwrap();
+        assert_eq!((cells[1].start, cells[2].start, cells[3].start), (1, 4, 6));
+        assert_eq!((cells[1].left, cells[2].left, cells[3].left), (left, left + spacing * 0.5, left + spacing));
+        let narrow = SingleFace(&face).measure_styled(marked, &style, 15., scratch).unwrap();
+        assert_eq!(narrow.glyphs[1].glyph, face.glyph(' '));
+        assert_eq!(narrow.lines, 2);
+        let wide = SingleFace(&face).measure_styled(marked, &style, 96., scratch).unwrap();
+        assert!((wide.glyphs[2].x - (3.94 + spacing)).abs() < 0.001);
     }
+    let style = Style { font_size: 20., letter_spacing: 2., line_clamp: 2, ..Style::plain_text(1.) };
+    let mut bytes = [0; 8192];
+    let clamped = SingleFace(&face).measure_styled("a\u{200b}\u{301}\u{302}b", &style, 12., &mut Scratch::new(&mut bytes)).unwrap();
+    assert_eq!(clamped.glyphs.len(), 2);
+    assert_eq!(clamped.glyphs[1].glyph, face.glyph('…'));
 }
 
 #[test]

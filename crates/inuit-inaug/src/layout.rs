@@ -635,7 +635,15 @@ pub fn line_end_of(x: f32, advance: f32, gap: f32, marker: f32, limit: f32) -> (
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum BreakAfter { #[default] Normal, Soft, InsideCluster, KernedMark, KernedZeroWidthSpace, JoinedLigature }
+pub enum BreakAfter {
+    #[default] Normal, Soft, InsideCluster, KernedMark, KernedZeroWidthSpace, InsideKernedGap,
+    StablePair, StableGap, JoinedLigature,
+}
+
+impl BreakAfter {
+    pub fn kerned_gap(self) -> bool { matches!(self, Self::KernedZeroWidthSpace | Self::InsideKernedGap | Self::StableGap) }
+    pub fn inside(self) -> bool { matches!(self, Self::InsideCluster | Self::InsideKernedGap) }
+}
 
 /// One character after shaping. The gap search borrows only its pen.
 #[derive(Clone, Copy, Debug, Default)]

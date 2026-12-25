@@ -154,6 +154,12 @@ In otherwise ASCII text, each [zero-width space](../../crates/inuit-text/src/tes
 keeps a blank glyph slot and a separate caret stop. Letters kern across it
 and recover their own advances when the pair wraps. The gap adds only
 tracking, and no width at the end of a row before an ellipsis-only row.
+When the font classifies a following Latin accent as a mark, the space
+and accent share one tracking interval but keep separate caret stops.
+Only kerning lookups that ignore marks can adjust the surrounding letters.
+For more than 253 intervening blanks, the pair keeps its adjustment
+across a wrap: HarfRust 0.12's `set_glyph_flags` skips ranges longer
+than 255 glyphs, including both letters.
 Adjacent gaps keep individual stops even between kerned letters. If a row
 holds only gaps, one Inauguration call searches the stored pens and counts
 the rows to replay without rounding tracking again. It tests whether the
