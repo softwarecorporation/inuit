@@ -8,7 +8,9 @@ struct Affine { Float a; Float b; Float c; Float d; Float x; Float y }
 fn svg-keyword(text: Int, word: Int, size: Int) -> Bool {
   let i = 0;
   while i < size {
-    if (load8(text + i) | 32) != load8(word + i) { return false; }
+    let c = load8(text + i);
+    let expected = load8(word + i);
+    if c != expected && (c < 65 || c > 90 || c + 32 != expected) { return false; }
     i = i + 1;
   }
   return true;

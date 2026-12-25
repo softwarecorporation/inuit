@@ -3,6 +3,14 @@ use inuit_image::{ImageError, decode, decode_at_scale, decode_svg};
 const NOON: &[u8] = include_bytes!("../../../examples/pictures/noon.svg");
 
 #[test]
+fn inline_property_names_fold_letters_but_not_carriage_returns() {
+    for (separator, expected) in [("&#13;", [255, 0, 0, 255]), ("&#xD;", [255, 0, 0, 255]), ("-", [0; 4])] {
+        let svg = format!("<svg width='1' height='1'><rect width='1' height='1' style='fill:red;fill{separator}opacity:0'/></svg>");
+        assert_eq!(decode(svg.as_bytes()).unwrap().pixels, expected, "{separator}");
+    }
+}
+
+#[test]
 fn landscape_matches_librsvg_at_two_scales() {
     // rsvg-convert 2.62.3 -z {1,2} noon.svg. Compare on transparent black:
     // unassociated RGB alone is meaningless along barely covered edges.

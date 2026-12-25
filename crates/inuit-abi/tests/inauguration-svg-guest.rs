@@ -275,7 +275,7 @@ fn picture_and_glyph_viewports_match_across_targets() {
     }
     let mut properties = b"INUITCG1".to_vec();
     properties.extend(51u32.to_le_bytes());
-    let declarations = ["", "bad", "fill:", "fill: red", "FILL : blue ! Important", "fill:green!important", "fill:!important", "fill-opacity: .2", "stroke: url(#墨)"];
+    let declarations = ["", "bad", "fill:", "fill: red", "FILL : blue ! Important", "fill:green!important", "fill:!important", "fill-opacity: .2", "stroke: url(#墨)", "fill\ropacity:0", "FILL-OPACITY:1"];
     let keys = ["fill", "fill-opacity", "stroke"];
     properties.extend((declarations.len() as u32).pow(2).to_le_bytes());
     for first in declarations {
