@@ -5,9 +5,9 @@ extern c fn memcpy(dst: Int, src: Int, length: Int) -> Int;
 extern c fn inuit_action_at(request: Int, report: Int, point: Int) -> Int;
 
 // RenderRequest, ActionReport and a status word, then packed inputs, model and tap.
-const REPORT = RENDER_REQUEST
-const STATUS = REPORT + 44
-const INPUT = REPORT + 48
+// Use the request size directly: the stock Mach-O emitter rejects a const alias here.
+const STATUS = RENDER_REQUEST + 44
+const INPUT = RENDER_REQUEST + 48
 const STORAGE = TEXT_LIMIT + FONT_LIMIT + 131072
 const MODEL = 512
 const ARENA = 1048576
@@ -117,7 +117,7 @@ fn grow-arena(screen: Int) -> Bool {
 
 fn next-action(screen: Int) -> Bool {
   append-model(screen, "}");
-  let report = screen + REPORT;
+  let report = screen + RENDER_REQUEST;
   let point = screen[2] + MODEL;
   while load32(screen + STATUS) == 0 {
     let used = 0;
@@ -141,7 +141,7 @@ fn next-action(screen: Int) -> Bool {
 
 // The action is borrowed from scratch until the next layout.
 fn action-is(screen: Int, name: String) -> Bool {
-  let report = screen + REPORT;
+  let report = screen + RENDER_REQUEST;
   let length = load32(report + 36);
   if length != str-len(name) { return false; }
   return memcmp(screen[7] + load32(report + 32), inuit_inaug_utf8(name), length) == 0;
@@ -153,7 +153,7 @@ fn finish-screen(screen: Int) -> Int {
   if screen < 0 { return 0 - screen; }
   let code = load32(screen + STATUS);
   if screen[7] != 0 {
-    let report = screen + REPORT;
+    let report = screen + RENDER_REQUEST;
     let width = screen[10] / 4;
     let height = f32_from_bits(load32(screen + 32)).to_i32();
     if code == 0 {
