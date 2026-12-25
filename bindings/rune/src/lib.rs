@@ -1,0 +1,262 @@
+//! A source-compatible subset of Anomaly Rune, drawn by Inuit.
+#![forbid(unsafe_code)]
+
+use serde_json::{Value, json};
+use std::{any::Any, borrow::Cow, marker::PhantomData};
+
+mod runtime;
+pub use runtime::{Runtime, run};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Color([u8; 4]);
+
+impl Color {
+    pub fn srgb_u8(r: u8, g: u8, b: u8) -> Self {
+        Self::srgba_u8(r, g, b, 255)
+    }
+
+    pub fn srgba_u8(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self([r, g, b, a])
+    }
+
+    pub fn hex(self) -> String {
+        format!("#{:08x}", u32::from_be_bytes(self.0))
+    }
+}
+
+pub fn hex(s: &str) -> Option<Color> {
+    let s = s.strip_prefix('#')?;
+    if !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(s, 16).ok()?;
+    Some(match s.len() {
+        3 => Color::srgb_u8(
+            (n >> 8) as u8 * 17,
+            ((n >> 4) & 15) as u8 * 17,
+            (n & 15) as u8 * 17,
+        ),
+        6 => Color(((n << 8) | 255).to_be_bytes()),
+        8 => Color(n.to_be_bytes()),
+        _ => return None,
+    })
+}
+
+type Press = Box<dyn Fn(&mut dyn Any)>;
+
+#[derive(Clone, Copy, Debug)]
+pub struct TextStyle {
+    pub size: f32,
+    pub weight: f32,
+}
+
+impl TextStyle {
+    pub const fn new(size: f32, weight: f32) -> Self {
+        Self { size, weight }
+    }
+}
+
+pub mod tok {
+    pub use super::TextStyle;
+
+    pub mod type_ {
+        use super::TextStyle;
+        pub const BODY: TextStyle = TextStyle::new(13.0, 400.0);
+        pub const LABEL: TextStyle = TextStyle::new(12.0, 500.0);
+        pub const SECTION: TextStyle = TextStyle::new(11.5, 600.0);
+        pub const TITLE: TextStyle = TextStyle::new(13.0, 600.0);
+    }
+}
+
+pub struct El {
+    node: Value,
+    children: Vec<El>,
+    press: Option<Press>,
+}
+
+pub fn row() -> El {
+    El {
+        node: json!({"kind":"stack", "axis":"row", "style":{}}),
+        children: vec![],
+        press: None,
+    }
+}
+
+pub fn el() -> El {
+    row()
+}
+
+pub fn col() -> El {
+    let mut element = row();
+    element.node["axis"] = json!("column");
+    element
+}
+
+pub fn text(content: impl Into<String>) -> El {
+    El {
+        node: json!({"kind":"text", "content":content.into(), "style":{}}),
+        children: vec![],
+        press: None,
+    }
+    .font(tok::type_::BODY)
+}
+
+impl El {
+    pub fn font(mut self, style: TextStyle) -> Self {
+        self.node["style"]["fontSize"] = json!(style.size);
+        self.node["style"]["fontWeight"] = json!(style.weight.round() as u16);
+        self.node["style"]["lineHeight"] = json!(1.25);
+        self
+    }
+
+    pub fn child(mut self, child: El) -> Self {
+        self.children.push(child);
+        self
+    }
+
+    pub fn children(mut self, children: impl IntoIterator<Item = El>) -> Self {
+        self.children.extend(children);
+        self
+    }
+
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.node["style"]["id"] = json!(key.into());
+        self
+    }
+
+    pub fn center(mut self) -> Self {
+        self.node["alignItems"] = json!("center");
+        self.node["justifyContent"] = json!("center");
+        self
+    }
+
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.node["spacing"] = json!(gap);
+        self
+    }
+
+    pub fn padding(mut self, padding: f32) -> Self {
+        self.node["style"]["padding"] = json!(padding);
+        self
+    }
+
+    pub fn w(mut self, width: f32) -> Self {
+        self.node["style"]["width"] = json!(width);
+        self
+    }
+
+    pub fn h(mut self, height: f32) -> Self {
+        self.node["style"]["height"] = json!(height);
+        self
+    }
+
+    pub fn size(self, width: f32, height: f32) -> Self {
+        self.w(width).h(height)
+    }
+    pub fn w_full(self) -> Self {
+        self.w(-1.0)
+    }
+    pub fn h_full(self) -> Self {
+        self.h(-1.0)
+    }
+
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.node["style"]["cornerRadius"] = json!(radius);
+        self
+    }
+
+    pub fn fill(mut self, color: Color) -> Self {
+        self.node["style"]["backgroundColor"] = json!(color.hex());
+        self
+    }
+
+    pub fn color(mut self, color: Color) -> Self {
+        self.node["style"]["foregroundColor"] = json!(color.hex());
+        self
+    }
+
+    pub fn on_press<S: 'static>(mut self, f: impl Fn(&mut S) + 'static) -> Self {
+        self.press = Some(Box::new(move |s| {
+            f(s.downcast_mut().expect("wrong Rune press state type"))
+        }));
+        self
+    }
+
+    fn lower(mut self, handlers: &mut Vec<Press>) -> Value {
+        if let Some(press) = self.press {
+            if self.node["kind"] == "text" {
+                self.node["label"] = self.node["content"].take();
+            }
+            self.node["kind"] = json!("button");
+            self.node["style"]
+                .as_object_mut()
+                .unwrap()
+                .entry("padding")
+                .or_insert(json!(0));
+            self.node["onClick"] = json!(handlers.len().to_string());
+            handlers.push(press);
+        }
+        if !self.children.is_empty() {
+            self.node["children"] = self
+                .children
+                .into_iter()
+                .map(|child| child.lower(handlers))
+                .collect();
+        }
+        self.node
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Env {
+    pub system_dark: bool,
+    pub scale: f32,
+}
+
+impl Env {
+    pub const fn new(system_dark: bool, scale: f32) -> Self {
+        Self { system_dark, scale }
+    }
+}
+
+pub struct Cx<S> {
+    env: Env,
+    state: PhantomData<S>,
+}
+
+impl<S> Cx<S> {
+    pub fn env(&self) -> Env {
+        self.env
+    }
+    pub fn system_dark(&self) -> bool {
+        self.env.system_dark
+    }
+}
+
+type View<S> = fn(&S, &mut Cx<S>) -> El;
+type Scene<S> = (&'static str, fn(&mut S));
+
+pub struct AppSpec<S: 'static> {
+    pub title: Cow<'static, str>,
+    pub size: (f32, f32),
+    pub init: fn() -> S,
+    pub view: View<S>,
+    pub scenes: &'static [Scene<S>],
+}
+
+impl<S> AppSpec<S> {
+    pub fn new(
+        title: impl Into<Cow<'static, str>>,
+        size: (f32, f32),
+        init: fn() -> S,
+        view: View<S>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            size,
+            init,
+            view,
+            scenes: &[],
+        }
+    }
+}

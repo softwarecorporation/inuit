@@ -1,0 +1,49 @@
+# Rune views on Inuit
+
+This Rust crate replaces the `rune` dependency for a subset of
+[Anomaly Rune](https://github.com/anomalyco/rune/tree/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac).
+Point the application's dependency at this directory instead of the git revision:
+
+```toml
+[dependencies]
+rune = { path = "../inuit/bindings/rune" }
+```
+
+The [swift tally](tally/src/main.rs) uses the same view, application entry point
+and pointer test with either dependency. Run these commands from `bindings/rune`
+with Rust 1.99.1. This is a separate Cargo workspace.
+
+```sh
+cargo test --workspace -j 6
+cargo run -p tally -- --scene dawn --script tally/taps.json --snap tally.png --tree tally.json
+cargo run -p tally
+```
+
+The scene starts at 12. The script adds two birds and then one. The tree should
+say `Swifts counted: 15`. The last command opens a desktop window. To compare
+with Rune, copy `tally/src/main.rs` and `tally/taps.json` to a fresh binary
+package with `rune` pinned to the revision above and run its binary test and
+the same script. The test in `tally/tests` checks Inuit's own output format.
+
+## What carries over
+
+`AppSpec::new`, named scenes and `run` build a view from state and `Cx`.
+`row`, `col`, `el` and `text` lower to Inuit View IR. The binding covers string
+keys, children, sizes, centering, gap, padding, radius, sRGB and hex colors,
+text size and weight, and `on_press` closures taking `&mut S`.
+`Runtime::find` returns the center in points for a unique key. Inuit hit-tests
+the press and release. `frame` runs queued handlers and rebuilds the view.
+Desktop windows present Inuit drawing records. `--snap` paints them with Inuit's
+software renderer. Neither path needs the Rune repository at build or run time.
+
+## Limits
+
+This is source compatibility for the subset above, not binary or pixel parity.
+The binding embeds [Geist](../../examples/fonts/README.md) instead of Rune's
+default font. Distribute its [OFL](../../examples/fonts/OFL.txt) with binaries.
+`--tree` writes Inuit JSON. `--script` runs keyed taps and clicks in file order,
+without timing or animation. `--scale` sets headless scale (default 2).
+`run` uses light appearance. The binding has no keyboard or assistive technology
+bridge, themes, motion, text editing, scrolling, advanced layout, GPU effects,
+additional Rune crates, feature flags or mobile host. Unsupported builders fail
+at compile time. Unknown command options and script actions fail at run time.
