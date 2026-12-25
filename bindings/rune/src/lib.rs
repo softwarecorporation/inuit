@@ -336,7 +336,16 @@ impl From<Key> for KeyEvent {
 }
 
 /// Callback context only. Transaction effects are not supported.
-pub struct Tx;
+#[derive(Clone, Debug, Default)]
+pub struct Tx {
+    key_repeat: bool,
+}
+
+impl Tx {
+    pub fn key_repeat(&self) -> bool {
+        self.key_repeat
+    }
+}
 
 pub struct AppSpec<S: 'static> {
     pub title: Cow<'static, str>,

@@ -54,7 +54,7 @@ fn linux_shortcut(mut name: &str) -> Option<KeyEvent> {
 
 enum Pending {
     Press(usize),
-    Key(KeyEvent),
+    Key(KeyEvent, Tx),
 }
 
 pub struct Runtime<S> {
@@ -167,7 +167,12 @@ impl<S: 'static> Runtime<S> {
     }
 
     pub fn key(&mut self, event: KeyEvent) {
-        self.queued.push(Pending::Key(event));
+        self.queued.push(Pending::Key(event, Tx::default()));
+    }
+
+    pub fn repeat_key(&mut self, event: KeyEvent) {
+        self.queued
+            .push(Pending::Key(event, Tx { key_repeat: true }));
     }
 
     fn send_key(&mut self, key: Key, shift: bool) {
@@ -204,9 +209,9 @@ impl<S: 'static> Runtime<S> {
                     self.down = None;
                     dirty = true;
                 }
-                Pending::Key(event) => {
+                Pending::Key(event, mut tx) => {
                     if let Some(handle) = self.on_key {
-                        dirty |= handle(&mut self.state, &event, &mut Tx);
+                        dirty |= handle(&mut self.state, &event, &mut tx);
                     }
                 }
             }
@@ -320,7 +325,7 @@ fn script_mods(step: &Value) -> Mods {
     let mut mods = Mods::NONE;
     for (option, value) in step.as_object().unwrap() {
         let flag = match option.as_str() {
-            "t" | "type" | "name" => continue,
+            "t" | "type" | "name" | "repeat" => continue,
             "cmd" => &mut mods.cmd,
             "ctrl" => &mut mods.ctrl,
             "alt" => &mut mods.alt,
@@ -411,7 +416,12 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
                         name if name.chars().count() == 1 => Key::Text(name.into()),
                         name => panic!("unsupported Rune key: {name}"),
                     };
-                    rt.key(KeyEvent { key, mods });
+                    let event = KeyEvent { key, mods };
+                    if step["repeat"].as_bool().unwrap_or(false) {
+                        rt.repeat_key(event);
+                    } else {
+                        rt.key(event);
+                    }
                     rt.frame(0.);
                 }
                 _ => panic!("only keyed taps, clicks and key events are supported"),
@@ -481,6 +491,36 @@ fn appearance_rebuilds_the_view_and_inuit_context_without_losing_a_press() {
         &[192, 224, 240]
     );
     assert_eq!(rt.state, 2);
+}
+
+#[test]
+fn repeat_belongs_to_one_queued_key() {
+    let mut rt = Runtime::new(Vec::new(), |_, _| crate::el(), (80., 40.), Env::default());
+    rt.on_key = Some(|events, event, tx| {
+        events.push((event.clone(), tx.key_repeat()));
+        !tx.key_repeat()
+    });
+    rt.frame(0.);
+    let down = KeyEvent {
+        key: Key::Down,
+        mods: Mods::ALT,
+    };
+    rt.key(down.clone());
+    rt.repeat_key(down.clone());
+    rt.key(down.clone());
+    assert!(rt.state.is_empty());
+    assert!(rt.frame(0.));
+    rt.repeat_key(Key::Enter.into());
+    assert!(!rt.frame(0.));
+    assert_eq!(
+        rt.state,
+        [
+            (down.clone(), false),
+            (down.clone(), true),
+            (down, false),
+            (Key::Enter.into(), true),
+        ]
+    );
 }
 
 #[test]

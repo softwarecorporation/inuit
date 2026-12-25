@@ -63,8 +63,15 @@ Key steps accept boolean `shift`, `alt`, `ctrl`, `logo` and `cmd`. For example,
 `{"type":"key","name":"k","cmd":true}` sends `Key::Command('k')` with the
 primary modifier and its physical key (Control off Apple, Command on Apple).
 Script `ctrl` alone sets only physical Control. Supply the character as typed:
-Shift does not change a script's `name`. Other options, including `code` and
-`repeat`, and separate modifier and key-up steps are unsupported.
+Shift does not change a script's `name`.
+
+`{"type":"key","name":"Down","repeat":true}` queues one held-key repeat,
+just like `Runtime::repeat_key`. The callback sees `tx.key_repeat()` as true
+only for that event. `Runtime::key` and script steps without a boolean `true`
+send ordinary presses, even for consecutive identical keys. Inuit's native
+window input has no repeat flag, so native presses also report false. The
+binding does not generate timed repeats. Physical chords, `code`, `base`,
+separate modifier steps, key-up and other key options remain unsupported.
 
 Windows forward these keys and nonempty text commits as delivered by the host.
 Linux also forwards shortcuts for the host's US key positions. Control sets
