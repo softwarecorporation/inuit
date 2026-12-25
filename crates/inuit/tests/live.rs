@@ -1,4 +1,4 @@
-use inuit::{Host, ScreenFrames};
+use inuit::{Handler, HandlerBinding, Handlers, Host, ScreenFrames};
 use inuit_window::{Frames, Input, Key};
 use serde_json::{Value, json};
 use std::{cell::RefCell, rc::Rc};
@@ -80,6 +80,175 @@ fn repeated_rows_do_not_recycle_reader_keys_between_documents() {
         app.frame(150., 56., 1., &[], &mut |_| {}).unwrap();
         stale();
         assert!(!app.needs_frame());
+    }
+}
+
+#[test]
+fn replacement_commits_handlers_and_document_together() {
+    if inuit_inaug::handler().is_none() { return; }
+    let source = "button #save w-full h-14 @click=\"{action}\"\n  \"{label}\"";
+    let ir = inuit_crepus::lower_for_inuit(source).unwrap().into_bytes();
+    let data = br#"{"action":"save","label":"Ready"}"#;
+    let queue = Rc::new(RefCell::new(Vec::new()));
+    let out = queue.clone();
+    let program = Handlers::new(&[
+        HandlerBinding { event: "save", export: "write", argument: None },
+    ], vec![("write", Handler::Action(Box::new(|handle| {
+        handle.set_data(br#"{"action":"save","label":"Saved"}"#).unwrap();
+    })))]).unwrap().defer(move |ticket| out.borrow_mut().push(ticket));
+    let mut view = screen(source, data).on_event(|line| panic!("unexpected {line}")).with_handlers(program);
+    let draw = |view: &mut ScreenFrames, input: &[Input]| view.frame(150., 56., 1., input, &mut |_| {}).unwrap();
+    draw(&mut view, &[Input::Tap(10., 10.)]);
+    let old = view.handle();
+    let reader = view.accessibility()[0].activate.clone();
+    old.activate("save");
+    assert!(view.replace_ir(ir.clone(), b"[]").is_err());
+    assert!(view.replace_ir(b"bad".to_vec(), data).is_err());
+    let error = view.replace_ir(ir.clone(), br#"{"action":"unknown","label":"New"}"#).unwrap_err();
+    assert!(error.contains("unknown"));
+    view.dispatch(queue.borrow()[0]).unwrap();
+    draw(&mut view, &[]);
+    assert_eq!(view.accessibility()[0].name, "Saved");
+    assert_eq!(queue.borrow().len(), 2, "failed replacement lost queued input");
+
+    // Even identical keys and actions must not carry a ticket across documents.
+    old.activate("save");
+    view.replace_ir(ir, data).unwrap();
+    assert!(view.dispatch(queue.borrow()[1]).is_err());
+    old.activate("save");
+    reader();
+    draw(&mut view, &[]);
+    assert_eq!(view.accessibility()[0].name, "Ready");
+    assert_eq!(queue.borrow().len(), 2, "stale activation escaped the old document");
+    (view.accessibility()[0].activate)();
+    draw(&mut view, &[]);
+    view.dispatch(queue.borrow()[2]).unwrap();
+    draw(&mut view, &[]);
+    assert_eq!(view.accessibility()[0].name, "Saved", "handler used stale handle");
+}
+
+#[test]
+fn two_actions_in_one_frame_have_independent_tickets() {
+    if inuit_inaug::handler().is_none() { return; }
+    let queue = Rc::new(RefCell::new(Vec::new()));
+    let out = queue.clone();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let log = calls.clone();
+    let program = Handlers::new(&[
+        HandlerBinding { event: "left", export: "select", argument: Some("a") },
+        HandlerBinding { event: "right", export: "select", argument: Some("b") },
+    ], vec![("select", Handler::Text(Box::new(move |_, arg| log.borrow_mut().push(arg.to_owned()))))])
+        .unwrap().defer(move |ticket| out.borrow_mut().push(ticket));
+    let mut view = screen("div\n  button #one w-full h-14 @click=\"left\"\n  button #two w-full h-14 @click=\"right\"", b"{}")
+        .with_handlers(program);
+    view.handle().activate("one");
+    view.handle().activate("two");
+    view.frame(150., 112., 1., &[], &mut |_| {}).unwrap();
+    let tickets = queue.borrow();
+    assert_eq!(tickets.len(), 2);
+    view.dispatch(tickets[0]).unwrap();
+    assert!(view.dispatch(tickets[0]).is_err());
+    view.dispatch(tickets[1]).unwrap();
+    assert_eq!(*calls.borrow(), ["a", "b"]);
+}
+
+#[test]
+fn declared_presses_update_the_same_screen_without_event_lines() {
+    if inuit_inaug::handler().is_none() {
+        assert!(Handlers::new(&[], vec![]).is_err());
+        return;
+    }
+    for source in [
+        "button #save w-full h-14 @click=\"save:7\"\n  \"{label}\"",
+        r#"<button id="save" class="w-full h-14" @click="save:7">{label}</button>"#,
+    ] {
+        let screen = screen(source, br#"{"label":"Ready"}"#).on_event(|line| panic!("unexpected {line}"));
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let log = calls.clone();
+        let program = Handlers::new(&[
+            HandlerBinding { event: "save:7", export: "save", argument: Some("é:8") },
+        ], vec![
+            ("other", Handler::Action(Box::new(|_| panic!("wrong export")))),
+            ("save", Handler::Text(Box::new(move |handle, arg| {
+                log.borrow_mut().push(arg.to_owned());
+                handle.set_data(br#"{"label":"Saved"}"#).unwrap();
+            }))),
+        ]).unwrap();
+        let mut view = screen.with_handlers(program);
+        let mut draw = |input: &[Input]| {
+            let mut pixels = None;
+            view.show(input, 150., 56., 1., &mut |frame| pixels = Some(inuit::software(frame))).unwrap();
+            pixels.unwrap()
+        };
+        let before = draw(&[]);
+        draw(&[Input::PressDown(30., 20.)]);
+        draw(&[Input::PressUp(30., 20.)]);
+        assert_eq!(*calls.borrow(), ["é:8"]);
+        assert!(before != draw(&[]));
+        draw(&[Input::Tap(30., 20.), Input::Tap(30., 20.)]);
+        assert_eq!(*calls.borrow(), ["é:8", "é:8", "é:8"]);
+        view.handle().activate("save");
+        view.show(&[], 150., 56., 1., &mut |frame| {
+            assert!(frame.screen.nodes.iter().any(|node| node.text == "Saved"));
+        }).unwrap();
+        assert_eq!(calls.borrow().len(), 4);
+    }
+}
+
+#[test]
+fn deferred_calls_are_local_single_use_and_retired_even_on_failure() {
+    if inuit_inaug::handler().is_none() { return; }
+    let make = || {
+        let queue = Rc::new(RefCell::new(Vec::new()));
+        let out = queue.clone();
+        let calls = Rc::new(std::cell::Cell::new(0));
+        let count = calls.clone();
+        let program = Handlers::new(&[
+            HandlerBinding { event: "run", export: "start", argument: None },
+        ], vec![("start", Handler::Action(Box::new(move |_| count.set(count.get() + 1))))])
+            .unwrap().defer(move |ticket| out.borrow_mut().push(ticket));
+        let view = screen("button #run w-full h-14 @click=\"{action}\"", br#"{"action":"run"}"#);
+        (view.with_handlers(program), queue, calls)
+    };
+    let (mut a, qa, calls) = make();
+    let (mut b, qb, other) = make();
+    let tap = |view: &mut ScreenFrames| view.show(&[Input::Tap(10., 10.)], 150., 56., 1., &mut |_| {}).unwrap();
+    tap(&mut a);
+    tap(&mut b);
+    let ticket = qa.borrow()[0];
+    let foreign = qb.borrow()[0];
+    assert!(a.dispatch(foreign).is_err());
+    a.dispatch(ticket).unwrap();
+    assert!(a.dispatch(ticket).is_err());
+    tap(&mut a);
+    tap(&mut a);
+    assert!(a.dispatch(qa.borrow()[1]).is_err());
+    a.dispatch(qa.borrow()[2]).unwrap();
+    assert_eq!(calls.get(), 2);
+    tap(&mut a);
+    a.frame(150., 56., 1., &[], &mut |_| {}).unwrap();
+    assert!(a.dispatch(qa.borrow()[3]).is_err());
+    assert_eq!(calls.get(), 2);
+    b.handle().set_data(br#"{"action":"run:extra"}"#).unwrap();
+    let error = b.show(&[], 150., 56., 1., &mut |_| panic!("invalid frame presented")).unwrap_err();
+    assert!(error.contains("missing handler") && error.contains("run:extra"));
+    assert!(b.dispatch(foreign).is_err());
+    assert_eq!(other.get(), 0);
+}
+
+#[test]
+fn all_declarations_are_checked_before_any_action() {
+    if inuit_inaug::handler().is_none() { return; }
+    for (name, argument, reason) in [("absent", None, "missing"), ("go", Some(""), "signature"), ("twice", None, "duplicate")] {
+        let action = || Handler::Action(Box::new(|_| panic!("invalid frame dispatched")));
+        let program = Handlers::new(&[
+            HandlerBinding { event: "ok", export: "go", argument: None },
+            HandlerBinding { event: "bad", export: name, argument },
+        ], vec![("go", action()), ("twice", action()), ("twice", action())]).unwrap();
+        let mut view = screen("div\n  button w-full h-14 @click=\"ok\"\n  button w-full h-14 @click=\"bad\"", b"{}")
+            .with_handlers(program);
+        let error = view.show(&[Input::Tap(10., 10.)], 150., 112., 1., &mut |_| panic!("paint")).unwrap_err();
+        assert!(error.contains(reason) && error.contains("`bad`"), "{error}");
     }
 }
 

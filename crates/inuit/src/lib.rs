@@ -11,6 +11,8 @@
 
 mod bindings;
 mod fields;
+mod handlers;
+pub use handlers::{Handler, HandlerBinding, HandlerTicket, Handlers};
 mod links;
 mod masks;
 mod parallel;
@@ -799,11 +801,29 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
 /// pressed: a disabled one is pressed nowhere. The line is the event of that
 /// button alone, whoever lies over its middle.
 pub fn focused_press(frame: &Frame<'_>, fields: &Fields) -> Option<Value> {
+    focused_target(frame, fields).map(Press::line)
+}
+
+enum Press<'a> {
+    Node(&'a inuit_core::Node<'a>),
+    Link(&'a inuit_core::tree::Link<'a>),
+}
+
+impl Press<'_> {
+    fn line(self) -> Value {
+        match self {
+            Self::Node(node) => event_line(node),
+            Self::Link(link) => links::event(link),
+        }
+    }
+}
+
+fn focused_target<'a>(frame: &'a Frame<'_>, fields: &Fields) -> Option<Press<'a>> {
     let path = fields.keyboard_focus()?;
-    if let Some(link) = frame.link_by_path(path, None) { return Some(links::event(link)); }
+    if let Some(link) = frame.link_by_path(path, None) { return Some(Press::Link(link)); }
     let node = frame.screen.nodes.iter().find(|node| node.path == path)?;
     (node.role == Role::Button && !node.disabled && !boxed(&frame.screen, node.parent) && node.is_pressable())
-        .then(|| event_line(node))
+        .then_some(Press::Node(node))
 }
 
 /// A node of the screen as the last layout placed it.
@@ -823,17 +843,13 @@ pub struct Placed {
 /// gives that event with the key and the path of the node. Any other tap says
 /// that it hit nothing, and names the key the tap was given.
 pub fn tap_line(frame: &Frame<'_>, x: f32, y: f32, key: Value) -> Value {
-    let hit = frame.hit(x, y);
-    if let Some(link) = hit.and_then(|i| frame.link_at(i, x, y)) { return links::event(link); }
-    match hit.and_then(|hit| frame.screen.pressable(hit)) {
-        Some(index) => {
-            let Some(node) = frame.screen.node(index) else {
-                return json!({ "type": "tap", "key": key, "hit": false });
-            };
-            event_line(node)
-        }
-        None => json!({ "type": "tap", "key": key, "hit": false }),
-    }
+    tap_target(frame, x, y).map(Press::line).unwrap_or_else(|| json!({ "type": "tap", "key": key, "hit": false }))
+}
+
+fn tap_target<'a>(frame: &'a Frame<'_>, x: f32, y: f32) -> Option<Press<'a>> {
+    let hit = frame.hit(x, y)?;
+    if let Some(link) = frame.link_at(hit, x, y) { return Some(Press::Link(link)); }
+    frame.screen.node(frame.screen.pressable(hit)?).map(Press::Node)
 }
 
 /// The name of what a node is.
@@ -1751,6 +1767,7 @@ mod live {
         pointer: pointer::Pointer,
         handle: ScreenHandle,
         event: Box<dyn FnMut(&str)>,
+        handlers: Option<Box<Handlers>>,
         autofocus: bool,
         native_keyboard: bool,
         host: Host,
@@ -1783,6 +1800,19 @@ mod live {
         pub fn on_event(mut self, event: impl FnMut(&str) + 'static) -> Self {
             self.event = Box::new(event);
             self
+        }
+
+        /// Route button and link activations to declared handlers instead of
+        /// JSON. Other events, including edits, still reach `on_event`.
+        pub fn with_handlers(mut self, handlers: Handlers) -> Self {
+            self.redraw.clear();
+            self.handlers = Some(Box::new(handlers));
+            self
+        }
+
+        /// Consume a deferred ticket once. Foreign tickets leave the current one intact.
+        pub fn dispatch(&mut self, ticket: HandlerTicket) -> Result<(), String> {
+            self.handlers.as_mut().ok_or("no handler program")?.dispatch(ticket, &self.handle)
         }
 
         /// Gives the host every node of the screen with the place the layout
@@ -1823,6 +1853,7 @@ mod live {
                 layout: None,
                 handle,
                 event: Box::new(|line| println!("{line}")),
+                handlers: None,
                 autofocus: false,
                 native_keyboard: false,
                 pointer: pointer::Pointer::default(),
@@ -1839,8 +1870,9 @@ mod live {
             let view = inuit_core::lower::Viewport { width, scale: if scale > 0. { scale } else { 1. } };
             let mut scratch = Scratch::new(&mut self.host.arena);
             let mut rows = &[][..];
-            inuit_core::lower::read_with_rows(&ir, Some(data), view, &mut scratch, &mut rows, &mut |_, _| {})
+            let (screen, _) = inuit_core::lower::read_with_rows(&ir, Some(data), view, &mut scratch, &mut rows, &mut |_, _| {})
                 .map_err(|e| e.to_string())?;
+            if let Some(program) = &mut self.handlers { program.replace(&screen)?; }
 
             // The native keyboard holds the cell for the lifetime of the window.
             // Move it to a fresh queue so stale handles cannot capture a key.
@@ -2035,6 +2067,7 @@ mod live {
             let mut events = focus.iter().chain(input).enumerate().peekable();
             let mut hovered = false;
             'frame: loop {
+                if let Some(program) = &mut self.handlers { program.begin()?; }
                 let context = self.frame_context(refocus.is_none())?;
                 let frame = match self.host.make_frame(&self.ir, &context, width, height, scale, false, self.retained.as_mut()) {
                     Ok(frame) => frame,
@@ -2043,6 +2076,16 @@ mod live {
                         self.retained = Some(Retained::default());
                         return Err(error.to_string());
                     }
+                };
+                if let Some(program) = &mut self.handlers { program.bind(&frame.screen)?; }
+                let mut deliver = |target: Option<Press<'_>>, event: &mut dyn FnMut(&str)| -> Result<(), String> {
+                    if let (Some(program), Some(target)) = (&mut self.handlers, &target) {
+                        let name = match target { Press::Node(n) => n.event, Press::Link(l) => l.event };
+                        return program.activate(&frame.screen, name, &self.handle);
+                    }
+                    let line = target.map(Press::line).unwrap_or_else(|| json!({"type":"tap", "key":null, "hit":false}));
+                    event(&line.to_string());
+                    Ok(())
                 };
                 self.pointer.clamp(&frame, scale);
                 self.handle.0.borrow_mut().has_controls = frame.screen.nodes.iter()
@@ -2090,19 +2133,19 @@ mod live {
                 }
                 for activation in activations.by_ref() {
                     if let Activation::Keyboard = activation {
-                        if let Some(line) = focused_press(&frame, &self.fields) {
-                            (self.event)(&line.to_string());
+                        if let Some(target) = focused_target(&frame, &self.fields) {
+                            deliver(Some(target), &mut self.event)?;
                         }
                         continue;
                     }
                     if let Activation::Link { path, name, event } = activation {
                         if let Some(link) = frame.link_by_path(path, Some(name)) && link.event == event {
-                            (self.event)(&links::event(link).to_string());
+                            deliver(Some(Press::Link(link)), &mut self.event)?;
                         }
                         continue;
                     }
                     if let Activation::Key(path) = activation && let Some(link) = frame.link_by_path(path, None) {
-                        (self.event)(&links::event(link).to_string());
+                        deliver(Some(Press::Link(link)), &mut self.event)?;
                         continue;
                     }
                     let node = if let Activation::Row(id) = activation {
@@ -2112,7 +2155,7 @@ mod live {
                             if !node.disabled && !boxed(&frame.screen, node.parent)
                                 && let Some((_, group, _)) = groups.nth(part)
                                 && let Some(link) = group[0].link {
-                                (self.event)(&links::event(link).to_string());
+                                deliver(Some(Press::Link(link)), &mut self.event)?;
                             }
                             continue;
                         }
@@ -2125,7 +2168,7 @@ mod live {
                         continue;
                     }
                     if node.is_pressable() {
-                        (self.event)(&event_line(node).to_string());
+                        deliver(Some(Press::Node(node)), &mut self.event)?;
                     }
                     self.fields.bind_confirmed(&mut self.context);
                     // A queued activation must not read the previous editor's preview.
@@ -2154,8 +2197,8 @@ mod live {
                             changed |= self.pointer.finger_scroll(&frame, scale, *x, *y, *dx, *dy);
                         }
                         Input::PressUp(x, y) => {
-                            if let Some(line) = self.pointer.up(&frame, *x, *y, scale) {
-                                (self.event)(&line.to_string());
+                            if self.pointer.up(&frame, *x, *y, scale) {
+                                deliver(tap_target(&frame, *x, *y), &mut self.event)?;
                             }
                         }
                         Input::Tap(x, y) | Input::PressDown(x, y) => {
@@ -2166,7 +2209,7 @@ mod live {
                                 continue;
                             }
                             if matches!(input, Input::Tap(..)) {
-                                (self.event)(&tap_line(&frame, *x, *y, Value::Null).to_string());
+                                deliver(tap_target(&frame, *x, *y), &mut self.event)?;
                             }
                             self.fields.bind_confirmed(&mut self.context);
                             let mut change = None;
@@ -2196,10 +2239,10 @@ mod live {
                             // there and is not text.
                             let press = matches!(input, Input::Key(Key::Enter))
                                 || matches!(&input, Input::Text(text) if text == " ");
-                            if press && let Some(line) = focused_press(&frame, &self.fields) {
+                            if press && let Some(target) = focused_target(&frame, &self.fields) {
                                 // The button is pressed now, on the screen that was
                                 // drawn, and the ring of the keyboard stays on it.
-                                (self.event)(&line.to_string());
+                                deliver(Some(target), &mut self.event)?;
                                 changed = true;
                                 continue;
                             }
@@ -2397,6 +2440,7 @@ mod live {
         ) -> Result<(), String> {
             if input.is_empty() && !self.needs_frame() && !self.autofocus && self.layout.is_none()
                 && !self.redraw.is_empty() && self.retained.as_ref().is_some_and(|r| r.viewport == (width, height, scale)) {
+                if let Some(program) = &mut self.handlers { program.begin()?; }
                 let pages: Vec<_> = self.host.atlas.pages().iter().map(|p| MaskPage {
                     width: p.width, height: p.height, pixels: &p.data,
                 }).collect();

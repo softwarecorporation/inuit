@@ -92,17 +92,44 @@ result with all six reference frames and a sequence that returns to default.
 This is synchronous, handwritten dispatch. It needs no pending ticket and
 does not generate bindings or register login items.
 
-The [General experiment](../../crates/inuit-inaug/tests/handler.rs) lends
-native node events and the result of `Frame::hit` and `Screen::pressable`
-to [handler.in](../../inaug/input/handler.in). It never decodes the CLI event line.
-The private test adapter encodes a Rust model for `ScreenFrames::show`.
-Neither the public Rust API nor the hosted and guest C interfaces change.
+The public Rust host accepts [declarations](../../crates/inuit/src/handlers.rs)
+on the same `ScreenFrames` used for native windows and headless replay.
+For a button with `@click="save:7"`, publish the next snapshot with the
+current `ScreenHandle` supplied to the callback:
+
+```rust
+use inuit::{Handler, HandlerBinding, Handlers};
+let program = Handlers::new(&[
+    HandlerBinding { event: "save:7", export: "save", argument: None },
+], vec![("save", Handler::Action(Box::new(|handle| {
+    handle.set_data(br#"{"label":"Saved"}"#).unwrap();
+})))])?;
+let screen = screen.with_handlers(program);
+```
+
+`Handler::Text` takes one declared string, including an empty string.
+Button and link activations use native targets instead of JSON. Other input
+still goes to `on_event`. Without a program every event follows the original
+path. Neither the hosted nor the guest C interface changes.
+
+For deferred work, call `program.defer` with a function that queues the
+opaque ticket. Each action in one batch has its own single-use ticket.
+Call `screen.dispatch(ticket)` before the next layout, including an
+internal relayout. A failed layout or cached redraw
+also retires the previous ticket. Use immediate dispatch in a native window.
+
+`replace_ir` validates the new document's events before committing a change.
+On success it keeps the registered handlers, retires pending tickets and
+detaches the old handle and reader actions. On failure the current document,
+ticket and queued input stay usable.
 
 Inauguration checks every nonempty event against an immutable declaration
 table before publishing a call. It maps the whole `toggle:launch_at_login`
 to `toggle` with a declared string `launch_at_login`. It never splits IDs or
-executes data. Only trusted exports supply native addresses. Each callback
-must match its declared signature and return an integer without unwinding.
+executes data. [The native adapter](../../crates/inuit-inaug/tests/handler.rs)
+supplies code addresses and callbacks returning integers without unwinding.
+The Rust host uses `inuit-handler-take` to consume the same checked ticket
+before calling a typed closure. It never sends closure addresses to `.in`.
 
 Before hit testing, `inuit-handler-bind` replaces each borrowed event span
 with a numeric binding and export offset. The caller can release the event
@@ -113,9 +140,13 @@ words into its binding row, so the offset follows the caller's pointer width.
 A wrong ID leaves the correct ticket usable. Dispatch consumes that ticket
 before `invoke-native1` or `invoke-native2`, even if the callback fails.
 
-Only the `rust-way` test feature includes the handler library. Workspace
-tests enable it through their dev-dependencies. To run just this experiment:
-`INUIT_INAUGURATION=required cargo test -p inuit-inaug --features rust-way --test handler`.
+Hosted builds include [handler.in](../../inaug/input/handler.in) when the
+compiler supports it. On unsupported targets or with the compiler off,
+`Handlers::new` fails closed: no callback runs and no declared action is
+silently rerouted to JSON. Legacy clients can still omit the program.
+The freestanding payload omits it. Run the [public host cases](../../crates/inuit/tests/live.rs)
+with `INUIT_INAUGURATION=required cargo test -p inuit --test live` and the native
+adapter with `INUIT_INAUGURATION=required cargo test -p inuit-inaug --features rust-way --test handler`.
 
 Other languages, generated bindings and field arguments remain proposals.
 

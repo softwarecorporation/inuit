@@ -1,7 +1,9 @@
 // The caller lends immutable declarations for a program's lifetime. A table
 // is [bindings, count, exports, count]. A binding holds three UTF-8 spans:
 // event, export name, optional literal (null means no argument). An export
-// holds [name, len, arity, native address]. Only exports contain code.
+// holds [name, len, arity, target]. Rust supplies opaque, nonzero callback
+// slots to bind and consumes tickets with take. Never pass those slots to
+// dispatch: invoke-native requires actual callable native addresses.
 fn handler-find(rows: Int, count: Int, stride: Int, name: Int, len: Int) -> Int {
   if len == 0 { return -1; }
   let found = -1;
@@ -42,7 +44,7 @@ fn inuit-handler-begin(state: Int) -> Int {
 
 // Replace borrowed event spans with [binding ID, export offset] in node
 // order. Only a fully validated frame can accept input. No text survives.
-// -1 unknown, -2 duplicate, -3 signature, -4 stale.
+// -1 unknown, -2 duplicate, -3 signature (state[3] names the bad row), -4 stale.
 fn inuit-handler-bind(state: Int, table: Int, events: Int, count: Int) -> Int {
   if state[1] <= 0 || state[2] != 0 { return -4; }
   state[2] = -1;
@@ -54,6 +56,7 @@ fn inuit-handler-bind(state: Int, table: Int, events: Int, count: Int) -> Int {
     if len == 0 {
       events[i * 2] = 0;
     } else {
+      state[3] = i;
       let row = handler-find(bindings, table[1], 6, events[i * 2], len);
       if row < 0 { return row; }
       let slot = handler-find(exports, table[3], 4, bindings[row + 2], bindings[row + 3]);
@@ -88,13 +91,31 @@ fn inuit-handler-resolve(state: Int, rows: Int, hit: Int, ticket: Int) -> Int {
   return 1;
 }
 
+// A host can receive several distinct activations in one input batch. For
+// each subsequent activation begin a fresh generation over the same fully
+// validated rows. Never call this with unbound rows or after a layout change.
+fn inuit-handler-activate(state: Int, rows: Int, count: Int, hit: Int, ticket: Int) -> Int {
+  if state[2] != -2 {
+    if inuit-handler-begin(state) != 0 { return -4; }
+    state[2] = -2;
+    state[3] = count;
+  }
+  return inuit-handler-resolve(state, rows, hit, ticket);
+}
+
 // Retire before calling out, even if application code reports failure.
-// A consumed frame cannot mint a second ticket until the next begin.
-fn inuit-handler-dispatch(state: Int, table: Int, ticket: Int, model: Int) -> Int {
+// Return the export word offset. A host can call a typed closure without
+// putting a language-specific function pointer in the table.
+fn inuit-handler-take(state: Int, ticket: Int) -> Int {
   if state[2] <= 0 || state[0] != ticket[0] || state[1] != ticket[1] || state[2] != ticket[2] { return -4; }
-  let row = state[2] - 1;
-  let slot = state[3];
   state[2] = -1;
+  return state[3];
+}
+
+fn inuit-handler-dispatch(state: Int, table: Int, ticket: Int, model: Int) -> Int {
+  let slot = inuit-handler-take(state, ticket);
+  if slot < 0 { return slot; }
+  let row = ticket[2] - 1;
   let exports = table[2];
   let target = exports[slot + 3];
   if exports[slot + 2] == 0 { return invoke-native1(target, model); }

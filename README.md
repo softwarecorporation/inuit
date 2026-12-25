@@ -21,6 +21,8 @@ cargo run -p inuit --bin inuit -- window examples/companion/CompanionScreen.inui
 ```
 
 Click **Ridge map** to print a `choose:1` event in the terminal.
+Rust hosts can [bind clicks to declared functions](docs/design/logic.md#a-tap-calls-a-declared-function)
+on the same `ScreenFrames` instead of reading event lines.
 
 On Linux, Wayland and X11 use [software drawing](docs/design/linux-display.md)
 when the only Vulkan compute device is a CPU driver such as Lavapipe.

@@ -116,14 +116,11 @@ impl Pointer {
         self.down = target(frame, Some((x, y))).map(|(path, event)| (path.to_owned(), event.to_owned()));
     }
 
-    pub fn up(&mut self, frame: &Frame<'_>, x: f32, y: f32, scale: f32) -> Option<Value> {
+    pub fn up(&mut self, frame: &Frame<'_>, x: f32, y: f32, scale: f32) -> bool {
         // A finger that scrolled lifts over no row. A mouse that releases
         // hovers where it is.
         self.track(frame, (!self.finger).then_some((x, y)), scale);
-        if self.down.take()?.1.is_empty() {
-            return None;
-        }
-        Some(tap_line(frame, x, y, Value::Null))
+        self.down.take().is_some_and(|(_, event)| !event.is_empty())
     }
 
     pub fn track(&mut self, frame: &Frame<'_>, point: Option<(f32, f32)>, scale: f32) {
@@ -329,8 +326,8 @@ impl PressScript {
         let scale = frame.screen.scale;
         if down.is_some() {
             self.0.down(frame, x, y, scale);
-        } else if let Some(line) = self.0.up(frame, x, y, scale) {
-            emit(line);
+        } else if self.0.up(frame, x, y, scale) {
+            emit(tap_line(frame, x, y, Value::Null));
         }
         self.0.hover(frame, scale)?;
         if let Some(state) = context["inuit"].as_object_mut() {

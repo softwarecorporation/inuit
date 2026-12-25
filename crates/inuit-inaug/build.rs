@@ -73,12 +73,10 @@ fn main() {
     bindings(&crate_dir, &out);
 
     let mut sources = sources::discover(&root);
-    // Only the General test lends a program to the handler library.
-    if !cfg!(feature = "rust-way") {
-        sources.remove("handler");
-    }
-    // A freestanding guest receives pixels, never picture addresses.
+    // A freestanding guest receives pixels, never picture addresses or host callbacks.
     if target.ends_with("-none") {
+        sources.remove("handler");
+        println!("cargo::rustc-check-cfg=cfg(inauguration_handler)");
         sources.remove("base64");
         println!("cargo::rustc-check-cfg=cfg(inauguration_base64)");
         if !cfg!(feature = "image-decode") {
