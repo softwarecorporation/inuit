@@ -6,6 +6,9 @@ license = "ISC"
 publish = false
 description = "Render a single-window subset of GPUI source with Inuit"
 
+[features]
+quarter-pixel-text = []
+
 [dependencies]
 inuit = { path = "../../crates/inuit" }
 inuit-window = { path = "../../crates/inuit-window" }

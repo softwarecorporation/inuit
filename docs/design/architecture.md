@@ -77,6 +77,13 @@ masks, in draw order. The guest uses its own serial mask source and keeps
 complete runs. See `parallel.rs`, `masks.rs` and `replay.rs` in `crates/inuit/src`,
 the fractional scroll test in `inuit-layout` and `inuit-scene/tests/viewport.rs`.
 
+`Host::with_quarter_pixel_text()` rounds the line's horizontal origin to a device
+pixel and rounds each relative pen down to the nearest quarter pixel. The atlas
+translates the outline before computing bounds and coverage. Both cold workers
+and serial misses key the mask by that phase, bypassing the scene's whole-pixel
+shortcut. Colour strikes, default hosts and the freestanding guest keep whole
+pixel placement. Shaping and line breaks do not change.
+
 ## Turning and scaling a group
 
 Layout stays in device pixels before transformation. A turn moves the box,

@@ -8,6 +8,8 @@ gpui = { package = "inuit-gpui", path = "../inuit/bindings/gpui" }
 
 Run the application normally for an Inuit desktop window. To draw one software frame instead, run `INUIT_GPUI_PNG=frame.png cargo run`. Set `INUIT_GPUI_FONT` to a TTF or OTF path to override font discovery (macOS system font, common DejaVu Sans or Segoe UI paths).
 
+Add `features = ["quarter-pixel-text"]` to the dependency to opt into quarter-pixel horizontal text placement in both modes. Inuit can then cache up to four masks per outline instead of one. The default stays at whole pixels. Font hinting, vertical placement and blending still follow Inuit.
+
 `Application::run` calls the launch closure once. `open_window` builds one entity with `cx.new`, calls `Render::render`, and converts nested `div()` and string children to Inuit View IR. Inuit lays out and paints that scene. The binding supports window size and title, pixel dimensions, row and column stacks, gaps, alignment, padding, colors, text sizes, borders, rounded corners and selected spacing presets. See `src/lib.rs` for the exact methods.
 
 Run `cargo run --manifest-path bindings/gpui/counter/Cargo.toml` from the Inuit root for a two-button example. Give each clickable div a unique nonempty string `id` and one `on_click(cx.listener(...))`. Inuit handles hit testing and release cancellation. Call `cx.notify()` in the listener after changing the view. The binding renders again after each notified click or a resize. It dispatches queued clicks by ID against the latest listeners and skips removed IDs.

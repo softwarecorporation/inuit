@@ -2609,6 +2609,9 @@ pub struct GlyphMask {
 }
 
 impl GlyphMask {
+    /// Colour strikes use picture pages and keep a whole-pixel pen.
+    pub const PICTURE: u32 = 1 << 31;
+
     /// The page of a glyph with no ink.
     pub const NO_PAGE: u32 = u32::MAX;
 
@@ -2631,6 +2634,9 @@ impl GlyphMask {
 
 /// Supplies coverage pages for glyphs and paths.
 pub trait MaskSource<'a> {
+    /// True if `variable_mask` includes the horizontal phase of the pen.
+    fn quarter_pixels(&self) -> bool { false }
+
     /// Keep a path mask for this frame and return its coverage page number.
     /// Glyph-only sources report that they cannot store the page.
     fn install_path(&mut self, page: MaskPage<'a>, _scratch: &mut Scratch<'a>) -> Result<u32, Full> {

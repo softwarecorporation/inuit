@@ -1222,6 +1222,13 @@ impl<'f> BorrowedHost<'f> {
         self
     }
 
+    /// Align line starts to device pixels and rasterize glyphs at quarter-pixel x offsets.
+    pub fn with_quarter_pixel_text(mut self) -> Self {
+        self.atlas.enable_quarter_pixels();
+        self.replay = None;
+        self
+    }
+
     /// Reads View IR with its context, lays it out and writes its records.
     ///
     /// `width` and `height` are in points, and `scale` is device pixels per

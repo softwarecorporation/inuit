@@ -818,6 +818,7 @@ fn emit<'a, const VIEWPORT: bool>(
     // actual bearings and dimensions, not a guessed multiple of the em. A
     // repeated line then needs no atlas probes, even far outside the view.
     let mut font = None;
+    let quarter_pixels = masks.quarter_pixels();
     let mut recent = [None; 32];
     let mut recent_paths = [None; 2];
     for (index, leaving) in inuit_layout::paint_order(screen.nodes, grouped) {
@@ -1057,7 +1058,7 @@ fn emit<'a, const VIEWPORT: bool>(
                 } else {
                     (style.font_size, style.font_weight, style.family, style.axes)
                 };
-                let mask = if VIEWPORT {
+                let mask = if VIEWPORT && !quarter_pixels {
                     let instance = (size, weight, family, axes);
                     if font != Some(instance) {
                         recent.fill(None);
@@ -1081,7 +1082,12 @@ fn emit<'a, const VIEWPORT: bool>(
                 }
                 let y = (round(laid.text_origin.1 + glyph.baseline) as i32).saturating_sub(mask.top) as f32;
                 if VIEWPORT && outside(y, mask.height as f32, 0., ink_view.y, ink_view.h) { continue; }
-                let x = (round(laid.text_origin.0 + glyph.x) as i32).saturating_add(mask.left) as f32;
+                let pen = if quarter_pixels && mask.page & inuit_text::GlyphMask::PICTURE == 0 {
+                    round(laid.text_origin.0) + inuit_core::math::floor(glyph.x)
+                } else {
+                    round(laid.text_origin.0 + glyph.x)
+                };
+                let x = (pen as i32).saturating_add(mask.left) as f32;
                 if VIEWPORT && outside(x, mask.width as f32, 0., ink_view.x, ink_view.w) { continue; }
                 push(DrawRecord {
                     op: op::BLIT,

@@ -13,15 +13,26 @@ mod colour;
 
 // Cached glyphs keep their atlas page number until the host assembles a
 // frame. Picture pages count from the high bit, apart from coverage pages.
-const PICTURE: u32 = 1 << 31;
+const PICTURE: u32 = GlyphMask::PICTURE;
 
 // BTreeMap needs an ordered key. Preserve absent coordinates separately from zero.
 type AxisKey = [Option<i32>; 4];
-type Key = (Family, u16, u16, u16, u16, AxisKey);
+type Key = (Family, u16, u16, u16, u16, AxisKey, u8);
 
-fn key(family: Family, fallback: u16, glyph: u16, px: f32, weight: u16, axes: FontAxes) -> Key {
+fn key(family: Family, fallback: u16, glyph: u16, px: f32, weight: u16, axes: FontAxes, phase: u8) -> Key {
     // Sizes share a cache entry to a sixteenth of a pixel.
-    (family, fallback, glyph, (px * 16.0 + 0.5) as u16, weight, axis_key(axes))
+    (family, fallback, glyph, (px * 16.0 + 0.5) as u16, weight, axis_key(axes), phase)
+}
+
+// The line starts on a whole device pixel, so workers need only the relative pen.
+fn phase(x: f32) -> u8 {
+    (((x - inuit_core::math::floor(x)) * 4.) as u8).min(3)
+}
+
+fn outline<'a>(face: &Face<'_>, glyph: u16, px: f32, phase: u8, scratch: &mut Scratch<'a>) -> Result<raster::Outline<'a>, Full> {
+    if phase == 0 || px <= 0. { return raster::outline(face, glyph, px, scratch); }
+    let shift = ttf_parser::Transform::new_translate(f32::from(phase) * 0.25 / face.scale(px), 0.);
+    raster::transformed_outline(face, glyph, px, shift, scratch)
 }
 
 /// One independent coverage mask. Workers never touch the atlas pages.
@@ -33,13 +44,14 @@ pub struct RasterJob<'a, 'f> {
 
 struct Pending {
     px: f32,
+    phase: u8,
     mask: Option<(Mask<'static>, Vec<u8>)>,
 }
 
 impl RasterJob<'_, '_> {
     /// A glyph that exhausts worker storage is retried by the normal scene pass.
     pub fn rasterize(&mut self, scratch: &mut Scratch<'_>) -> Result<(), Full> {
-        let outline = raster::outline(self.face, self.glyph, self.result.px, scratch)?;
+        let outline = outline(self.face, self.glyph, self.result.px, self.result.phase, scratch)?;
         let Mask { width, height, left, top, pixels } = raster::rasterize(&outline, scratch)?;
         self.result.mask = Some((Mask { width, height, left, top, pixels: &[] }, pixels.to_vec()));
         Ok(())
@@ -59,9 +71,10 @@ impl Prepared<'_, '_> {
         // Bound speculative storage even for large documents. Later misses
         // are still drawn through the ordinary path.
         if placed.fallback != 0 || self.pending.len() >= 256 { return; }
-        let key = key(family, 0, placed.glyph, px, weight, axes);
+        let phase = if self.atlas.quarter_pixels { phase(placed.x) } else { 0 };
+        let key = key(family, 0, placed.glyph, px, weight, axes, phase);
         if !self.atlas.cache.contains_key(&key) {
-            self.pending.entry(key).or_insert(Pending { px, mask: None });
+            self.pending.entry(key).or_insert(Pending { px, phase, mask: None });
         }
     }
 
@@ -72,7 +85,7 @@ impl Prepared<'_, '_> {
             self.pending.clear();
             return;
         }
-        let indices: Vec<_> = self.pending.keys().map(|&(family, _, _, _, weight, axes)| {
+        let indices: Vec<_> = self.pending.keys().map(|&(family, _, _, _, weight, axes, _)| {
             let [width, slant, optical_size, italic] = axes;
             self.atlas.face_index(family, weight, FontAxes { width, slant, optical_size, italic }).ok()
         }).collect();
@@ -99,11 +112,15 @@ impl<'a> MaskSource<'a> for Prepared<'_, '_> {
         self.variable_mask(placed, px, weight, family, FontAxes::default(), scratch)
     }
 
+    fn quarter_pixels(&self) -> bool { self.atlas.quarter_pixels }
+
     fn variable_mask(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, axes: FontAxes, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
+        let phase = if self.quarter_pixels() { phase(placed.x) } else { 0 };
+        let id = (placed.fallback, placed.glyph, phase);
         if self.pending.is_empty() {
-            return self.atlas.variable_mask(placed, px, weight, family, axes, scratch);
+            return self.atlas.mask_in(id, px, weight, family, axes, scratch);
         }
-        let key = key(family, placed.fallback, placed.glyph, px, weight, axes);
+        let key = key(family, placed.fallback, placed.glyph, px, weight, axes, phase);
         if let Some(pending) = self.pending.remove(&key)
             && pending.px == px && let Some((mask, pixels)) = pending.mask
             && !self.atlas.cache.contains_key(&key)
@@ -114,7 +131,7 @@ impl<'a> MaskSource<'a> for Prepared<'_, '_> {
             self.atlas.cache.insert(key, packed);
             return Ok(packed);
         }
-        self.atlas.variable_mask(placed, px, weight, family, axes, scratch)
+        self.atlas.mask_in(id, px, weight, family, axes, scratch)
     }
 }
 
@@ -136,11 +153,12 @@ pub struct AtlasPage {
 
 /// Glyph masks packed into square pages and one dedicated page per path.
 ///
-/// Each mask is kept once per font, glyph, size, weight, family and axes. Masks
+/// Each mask is kept once per font, glyph, size, weight, family, axes and phase. Masks
 /// go into pages from left to right in rows, in the order they are first
 /// drawn. The sans font draws text unless a font was registered for its
 /// serif or monospace family.
 pub struct Atlas<'f> {
+    quarter_pixels: bool,
     pages: Vec<AtlasPage>,
     // Path and glyph pages can be interleaved. Never renumber cached glyphs.
     glyph_page: Option<usize>,
@@ -175,6 +193,9 @@ pub struct Atlas<'f> {
 }
 
 impl<'f> Atlas<'f> {
+    /// Cache up to four horizontal variants per outline in prepared scenes.
+    pub fn enable_quarter_pixels(&mut self) { self.quarter_pixels = true; }
+
     /// Begin a frame. Reuse path pages in installation order, keeping as
     /// many slots as the largest frame so far. Glyph pages stay in place.
     pub fn prepare(&mut self) -> Prepared<'_, 'f> {
@@ -206,6 +227,7 @@ impl<'f> Atlas<'f> {
         size: u32,
     ) -> Self {
         Self {
+            quarter_pixels: false,
             pages: Vec::new(),
             glyph_page: None,
             path_pages: Vec::new(),
@@ -234,6 +256,7 @@ impl<'f> Atlas<'f> {
     /// serif font or fallback order. Previously packed masks are invalidated.
     pub fn set_family_fonts(&mut self, bold: Option<(&'f [u8], u32)>, mono: Option<(&'f [u8], u32)>) {
         let mut next = Self::with_fonts(self.sans.0, self.sans.1, bold, mono, self.size);
+        next.quarter_pixels = self.quarter_pixels;
         next.revision = self.revision;
         next.serif = self.serif;
         next.serif_variable = self.serif_variable;
@@ -387,11 +410,16 @@ impl<'f> Atlas<'f> {
         })
     }
 
-    fn mask_in(&mut self, (fallback, glyph): (u16, u16), px: f32, weight: u16, family: Family, axes: FontAxes, scratch: &mut Scratch<'_>) -> Result<GlyphMask, Full> {
-        let key = key(family, fallback, glyph, px, weight, axes);
+    fn mask_in(&mut self, (fallback, glyph, phase): (u16, u16, u8), px: f32, weight: u16, family: Family, axes: FontAxes, scratch: &mut Scratch<'_>) -> Result<GlyphMask, Full> {
+        let key = key(family, fallback, glyph, px, weight, axes, phase);
         if let Some(found) = self.cache.get(&key) {
             return Ok(*found);
         }
+        // Colour strikes share one picture across all phases.
+        let mut picture_key = key;
+        picture_key.6 = 0;
+        if phase != 0 && !self.pictures.is_empty() && let Some(&packed) = self.cache.get(&picture_key)
+            && packed.page & PICTURE != 0 { return Ok(packed); }
         let face = if fallback == 0 {
             let index = self.face_index(family, weight, axes).map_err(|_| Full { needed: 0 })?;
             &self.faces.get(index).ok_or(Full { needed: 0 })?.1
@@ -403,10 +431,10 @@ impl<'f> Atlas<'f> {
         {
             packed.page = PICTURE + self.pictures.len() as u32;
             self.pictures.push(image);
-            self.cache.insert(key, packed);
+            self.cache.insert(picture_key, packed);
             return Ok(packed);
         }
-        let outline = raster::outline(face, glyph, px, scratch)?;
+        let outline = outline(face, glyph, px, phase, scratch)?;
         if outline.width == 0 || outline.height == 0 {
             self.cache.insert(key, GlyphMask::EMPTY);
             return Ok(GlyphMask::EMPTY);
@@ -447,7 +475,7 @@ impl<'a> MaskSource<'a> for Atlas<'_> {
     }
 
     fn mask(&mut self, glyph: u16, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
-        self.mask_in((0, glyph), px, weight, family, FontAxes::default(), scratch)
+        self.mask_in((0, glyph, 0), px, weight, family, FontAxes::default(), scratch)
     }
 
     fn placed_mask(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
@@ -455,13 +483,44 @@ impl<'a> MaskSource<'a> for Atlas<'_> {
     }
 
     fn variable_mask(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, axes: FontAxes, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
-        self.mask_in((placed.fallback, placed.glyph), px, weight, family, axes, scratch)
+        self.mask_in((placed.fallback, placed.glyph, 0), px, weight, family, axes, scratch)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quarter_pixel_masks_reuse_only_the_same_phase() {
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let glyph = Face::new(font, 0, 400).unwrap().glyph('H');
+        let at = |x| Placed { glyph, fallback: 0, x, baseline: 0. };
+        let instance = (20., 400, Family::Sans, FontAxes::default());
+        let mut atlas = Atlas::new(font, 0, 128);
+        let mut storage = vec![0; 64 * 1024];
+        let mut empty = Scratch::new(&mut []);
+        assert!(!atlas.prepare().quarter_pixels());
+        atlas.enable_quarter_pixels();
+        let mut batch = atlas.prepare();
+        for x in [0., 0.25, 0.5, -0.25, 1.99] { batch.add(&at(x), 20., 400, Family::Sans, instance.3); }
+        batch.run(4, |jobs| {
+            assert_eq!(jobs.len(), 4);
+            for job in jobs { job.rasterize(&mut Scratch::new(&mut storage)).unwrap(); }
+        });
+        let mut get = |x| batch.variable_mask(&at(x), 20., 400, Family::Sans, instance.3, &mut empty).unwrap();
+        let masks = [0., 0.25, 0.5, -0.25, 1.99].map(&mut get);
+        assert_eq!(masks[3], masks[4]);
+        drop(batch);
+        let ink = |m: GlyphMask| {
+            let page = &atlas.pages()[m.page as usize];
+            (m.y..m.y + m.height).flat_map(|row| {
+                let start = (row * page.width + m.x) as usize;
+                &page.data[start..start + m.width as usize]
+            }).collect::<Vec<_>>()
+        };
+        for pair in masks[..4].windows(2) { assert_ne!(ink(pair[0]), ink(pair[1])); }
+    }
 
     #[test]
     fn paths_do_not_take_over_the_glyph_packing_cursor() {
