@@ -27,6 +27,47 @@ fn inuit-png-add(line: Int, above: Int, count: Int) -> Int {
   return 1;
 }
 
+// PNG alpha is straight. Keep the high byte of each big-endian sample and
+// leave the columns belonging to other Adam7 passes untouched.
+fn inuit-png-alpha(line: Int, depth: Int, colour: Int, count: Int, out: Int, step: Int) -> Int {
+  if colour == 4 {
+    let sample = depth / 8;
+    while count > 0 {
+      let grey = load8(line);
+      store32(out, grey * 0x010101 | (load8(line + sample) << 24));
+      line = line + 2 * sample;
+      out = out + step;
+      count = count - 1;
+    }
+  } else if depth == 16 {
+    while count > 0 {
+      let rgba = load64(line);
+      let rg = (rgba & 255) | ((rgba >> 8) & 0xff00);
+      let ba = ((rgba >> 16) & 0xff0000) | ((rgba >> 24) & 0xff000000);
+      store32(out, rg | ba);
+      line = line + 8;
+      out = out + step;
+      count = count - 1;
+    }
+  } else {
+    if step == 4 {
+      while count >= 2 {
+        store64(out, load64(line));
+        line = line + 8;
+        out = out + 8;
+        count = count - 2;
+      }
+    }
+    while count > 0 {
+      store32(out, load32(line));
+      line = line + 4;
+      out = out + step;
+      count = count - 1;
+    }
+  }
+  return 1;
+}
+
 // Unpack one unfiltered pass row. Samples start at the high bit of each
 // byte; count excludes padding. Step is the Adam7 spacing in output bytes.
 fn inuit-png-row(line: Int, depth: Int, count: Int, colors: Int, entries: Int, out: Int, step: Int) -> Int {

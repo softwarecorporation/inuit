@@ -1997,6 +1997,23 @@ Each of 12 alternating pairs decoded and checked 30 images per version after
 two warmup pairs. The Up and mixed-image ranges overlapped. Four-byte Sub
 was slower in a separate trial. Smaller pixels, Average and Paeth stay in Rust.
 
+### PNG alpha samples
+
+[`inuit-png-alpha`](../../inaug/image/png.in) places grey-alpha and RGBA
+pixels directly in the output row, skipping the columns of other Adam7
+passes. It keeps straight alpha and the high byte of 16-bit samples, as
+in [the libpng comparisons](../../crates/inuit-image/tests/png.rs). It needs
+no new scratch. The Linux guest payload grew by 1,152 bytes. The same
+17,664 rows passed at each of two relocation addresses.
+
+Against the previous decoder,
+12 alternating pairs on arm64 macOS reduced median CPU time for 513 × 256
+RGBA8 Sub rows from 1,392 to 1,095 µs per image and Up rows from 1,186 to
+834 µs. RGBA16 Sub **increased** from 1,859 to 1,939 µs. Each side decoded
+and checked 30 images after two warmup pairs. On Linux x86-64, 100 pairs
+at 780 × 1,688 reduced RGBA16 Sub, Up and unfiltered decode times by
+13.5%, 17.3% and 25.0% respectively. These are full decodes, not row timings.
+
 ### Path masks
 
 [`inuit_scene::path::rasterize`](../../crates/inuit-scene/src/path.rs) returns

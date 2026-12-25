@@ -177,7 +177,7 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
             let out = &mut pixels.as_chunks_mut::<4>().0[row * width + x..(row + 1) * width];
             if depth < 8 {
                 packed_row(line, depth, colors, out, dx)?;
-            } else {
+            } else if !matches!(colour, 4 | 6) || !inuit_inaug::png_alpha(line, depth, colour, out, dx) {
                 for (dst, pixel) in out.iter_mut().step_by(dx).zip(line.chunks_exact(bpp)) {
                     *dst = rgba(pixel, colour, sample, palette, transparency)?;
                 }
@@ -418,6 +418,24 @@ mod tests {
         let image = decode(&bytes).unwrap();
         assert_eq!((image.width, image.height), (2, 1));
         assert_eq!(image.pixels, [255, 0, 0, 255, 0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn empty_data_chunks_are_allowed_only_in_the_contiguous_stream() {
+        let bytes = picture(RGB, &[], &[0, 1, 2, 3, 4, 5, 6]);
+        let mut stream = bytes[..33].to_vec();
+        for part in bytes[33..bytes.len() - 12].chunks_exact(13) {
+            append(&mut stream, b"IDAT", &[]);
+            stream.extend_from_slice(part);
+        }
+        append(&mut stream, b"IDAT", &[]);
+        append(&mut stream, b"tEXt", b"key\0value");
+        let mut valid = stream.clone();
+        append(&mut valid, b"IEND", &[]);
+        assert_eq!(decode(&valid).unwrap().pixels, [1, 2, 3, 255, 4, 5, 6, 255]);
+        append(&mut stream, b"IDAT", &[]);
+        append(&mut stream, b"IEND", &[]);
+        assert_eq!(decode(&stream), Err(ImageError::Damaged("misplaced PNG data")));
     }
 
     #[test]

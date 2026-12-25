@@ -22,6 +22,31 @@ pub fn png_add(line: &mut [u8], above: Option<&[u8]>) -> bool {
     }
 }
 
+/// Expand a grey-alpha or RGBA pass row to straight RGBA8.
+pub fn png_alpha(line: &[u8], depth: u8, colour: u8, out: &mut [[u8; 4]], step: usize) -> bool {
+    #[cfg(inauguration_png)]
+    {
+        unsafe extern "C" {
+            #[link_name = "inuit-png-alpha"]
+            fn alpha(line: *const u8, depth: usize, colour: usize, count: usize, out: *mut [u8; 4], step: usize) -> usize;
+        }
+        let Some(expand) = crate::given(&alpha) else { return false };
+        assert!(matches!(depth, 8 | 16) && matches!(colour, 4 | 6) && matches!(step, 1 | 2 | 4 | 8));
+        let count = out.len().div_ceil(step);
+        let bytes = usize::from(depth / 8) * if colour == 4 { 2 } else { 4 };
+        assert_eq!(line.len(), count * bytes);
+        // SAFETY: each input pixel supplies all channels, and every strided
+        // four-byte store is within the exclusively borrowed output.
+        unsafe { expand(line.as_ptr(), depth.into(), colour.into(), count, out.as_mut_ptr(), step * 4) };
+        true
+    }
+    #[cfg(not(inauguration_png))]
+    {
+        let _ = (line, depth, colour, out, step);
+        false
+    }
+}
+
 /// Expand a packed pass row into every `step`th pixel. Returns false for
 /// an out-of-range palette index, or None when using the Rust decoder.
 pub fn png_row(
