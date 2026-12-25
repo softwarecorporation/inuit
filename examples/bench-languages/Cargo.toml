@@ -16,6 +16,7 @@ path = "extract.rs"
 required-features = ["inuit-crepus"]
 
 [dependencies]
+unicode-segmentation = { version = "1.14", default-features = false }
 inuit-core = { path = "../../crates/inuit-core" }
 inuit-anim = { path = "../../crates/inuit-anim" }
 inuit-layout = { path = "../../crates/inuit-layout" }

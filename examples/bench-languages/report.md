@@ -36,7 +36,9 @@ shortest time. A ratio below 1 means less time. A dash means no measurement.
 - **Editing.** Replace the selection `文` in `A文Z` with `é界`, move left
   twice and right once, then delete backward and forward. The check compares
   all three UTF-8 text snapshots and six caret byte offsets per trace against
-  `inuit-core::edit`. The ports assume valid input and these field lengths.
+  `inuit-core::edit`. Inauguration calls the scalar editor in `inaug/input/edit.in`
+  with the engine’s UTF-8 bindings. Zig steps over UTF-8 continuation bytes
+  directly. Both adapters assume valid input and these field lengths.
 - **Springs.** `inuit-anim` samples 1,000 retargeted springs with critical,
   under- and overdamping at up to 100,000 increasing times up to one second.
   A separate pass compares both 64-bit words of every position and velocity

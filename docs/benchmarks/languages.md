@@ -1,19 +1,19 @@
 # Benchmarks of languages on Inuit’s work
 
-**Short run, provisional timings: 3 rounds at 1% of the full workload.** Machine load: ` 2:35  up 16 days,  3:03, 1 user, load averages: 20.01 20.80 21.44`.
+**Short run, provisional timings: 3 rounds at 1% of the full workload.** Machine load: ` 2:57  up 16 days,  3:25, 1 user, load averages: 44.14 31.37 27.75`.
 Every comparison with Rust gave **zero differences**. Each cell gives the
 shortest elapsed time and that time divided by Rust’s
 shortest time. A ratio below 1 means less time. A dash means no measurement.
 
 | Work | Rust | Zig | Inauguration |
 | --- | ---: | ---: | ---: |
-| Companion data × 100 | 0.13 ms (1.00×) | 0.05 ms (0.37×) | 0.15 ms (1.11×) |
-| Field edit × 1000 | 0.06 ms (1.00×) | 0.01 ms (0.27×) | 0.09 ms (1.62×) |
-| 1,000 springs × 1000 moments | 48.03 ms (1.00×) | 43.73 ms (0.91×) | 501.18 ms (10.44×) |
-| 100000 points | 3.71 ms (1.00×) | 2.42 ms (0.65×) | 33.98 ms (9.15×) |
-| Six rectangles × 1 | 0.95 ms (1.00×) | 0.34 ms (0.36×) | 5.79 ms (6.13×) |
-| Whole companion × 1 | 1.26 ms (1.00×) | 0.55 ms (0.43×) | 6.65 ms (5.28×) |
-| 37-node layout × 1 | 0.04 ms (1.00×) | — No layout port | 0.03 ms (0.82×) |
+| Companion data × 100 | 0.24 ms (1.00×) | 0.05 ms (0.22×) | 0.18 ms (0.73×) |
+| Field edit × 1000 | 0.06 ms (1.00×) | 0.02 ms (0.27×) | 0.18 ms (3.17×) |
+| 1,000 springs × 1000 moments | 55.10 ms (1.00×) | 49.14 ms (0.89×) | 622.26 ms (11.29×) |
+| 100000 points | 2.98 ms (1.00×) | 2.06 ms (0.69×) | 33.14 ms (11.14×) |
+| Six rectangles × 1 | 0.95 ms (1.00×) | 0.35 ms (0.36×) | 6.18 ms (6.49×) |
+| Whole companion × 1 | 1.25 ms (1.00×) | 0.55 ms (0.44×) | 6.00 ms (4.80×) |
+| 37-node layout × 1 | 0.04 ms (1.00×) | — No layout port | 0.04 ms (0.83×) |
 
 ## What ran and what matched
 
@@ -42,7 +42,9 @@ shortest time. A ratio below 1 means less time. A dash means no measurement.
 - **Editing.** Replace the selection `文` in `A文Z` with `é界`, move left
   twice and right once, then delete backward and forward. The check compares
   all three UTF-8 text snapshots and six caret byte offsets per trace against
-  `inuit-core::edit`. The ports assume valid input and these field lengths.
+  `inuit-core::edit`. Inauguration calls the scalar editor in `inaug/input/edit.in`
+  with the engine’s UTF-8 bindings. Zig steps over UTF-8 continuation bytes
+  directly. Both adapters assume valid input and these field lengths.
 - **Springs.** `inuit-anim` samples 1,000 retargeted springs with critical,
   under- and overdamping at up to 100,000 increasing times up to one second.
   A separate pass compares both 64-bit words of every position and velocity
