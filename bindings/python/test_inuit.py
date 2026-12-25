@@ -41,6 +41,16 @@ class HostTest(unittest.TestCase):
         self.assertNotEqual(before.png, after.png)
         self.assertEqual(self.host.render(SCREEN, steps=[], **options), before)
 
+    def test_large_replay_then_small_replay(self):
+        options = dict(width=180, height=96, context={"harbour": ""})
+        tap = {"x": 90, "y": 60}
+        large = self.host.render(SCREEN, steps=[tap] * 160, **options)
+        small = self.host.render(SCREEN, steps=[tap], **options)
+        self.assertEqual([e["event"] for e in large.events], ["depart"] * 160)
+        self.assertEqual(small.events, large.events[:1])
+        self.assertEqual(small.tree, large.tree)
+        self.assertEqual(small.png, large.png)
+
     def test_invalid_inputs(self):
         for values, message in [
             ({"scale": 0}, "invalid screen dimensions or scale"),

@@ -88,8 +88,13 @@ class Host:
         frame.fonts[0] = self._font
         frame.width, frame.height, frame.scale = width, height, scale
         frame.message = _Buffer(1024)
+        # A sizing probe draws the whole screen. Give ordinary frames room
+        # on the first call without reserving a raw image's worth of memory.
+        frame.png = _Buffer(128 * 1024)
+        frame.tree = _Buffer(64 * 1024)
         if steps is not None:
             request.steps = _json(steps)
+            request.events = _Buffer(8 * 1024)
 
         # The host reports exact sizes on NO_ROOM and retains no state.
         for attempt in range(2):
