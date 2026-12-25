@@ -28,6 +28,29 @@ fn inuit-color-field(color: Int, selection: Int) -> Int {
   return (color & 0xffffff00) | opacity;
 }
 
+// Straight SVG over clear black. Each mask replaces alpha and retains RGB
+// unless a positive source alpha disappears. The caller lends 256 words of
+// four bytes and the bits of an opacity between zero and one.
+fn inuit-color-svg-masks(table: Int, bits: Int) -> Int {
+  // Adjacent doubles at 2^52 differ by one. Subtract it to get the byte.
+  let base = 0x4330000000000000;
+  store32(table, 0xffffff);
+  let a = 1;
+  while a < 256 {
+    let scaled = (f64_from_bits(base + a) - f64_from_bits(base)) * f64_from_bits(bits);
+    let mask = 0;
+    if scaled >= 0.5 {
+      // Truncate scaled + 0.5 in [1, 256) by shifting its significand.
+      let biased = (scaled + 0.5).to_bits();
+      let alpha = ((biased & 0xfffffffffffff) | (1 << 52)) >> (1075 - (biased >> 52));
+      mask = (alpha << 24) | 0xffffff;
+    }
+    store32(table + a * 4, mask);
+    a = a + 1;
+  }
+  return a;
+}
+
 // Apply text opacity to straight RGBA without tinting a colour glyph.
 fn inuit-color-fade(pixels: Int, count: Int, opacity: Int) -> Int {
   let i = 0;

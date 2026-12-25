@@ -46,6 +46,30 @@ fn glyph_opacity_rounds_each_alpha_and_preserves_rgb() {
     }
 }
 
+#[test]
+fn svg_opacity_clears_only_positive_alphas_that_round_away() {
+    for n in [255, 16_383, 16_384, 16_399] {
+        let mut source = vec![0xa5; 1 + n * 4 + 3];
+        for (i, p) in source[1..].chunks_exact_mut(4).enumerate() {
+            p[3] = i as u8;
+        }
+        for opacity in [0., 0.5 / 255., 0.5f64.next_down(), 0.5, 0.5f64.next_up(), 1.] {
+            let mut expected = source.clone();
+            for p in expected[1..].chunks_exact_mut(4) {
+                let scaled = f64::from(p[3]) * opacity;
+                if p[3] != 0 && scaled < 0.5 {
+                    p.fill(0);
+                } else {
+                    p[3] = (scaled + 0.5) as u8;
+                }
+            }
+            let mut actual = source.clone();
+            inuit_inaug::svg_opacity(&mut actual[1..], opacity);
+            assert!(actual == expected, "{n} pixels, opacity {opacity}");
+        }
+    }
+}
+
 fn compare_alpha(inaug: &Color, color: u32) {
     let found = unsafe { (inaug.alpha)(color.into()) };
     assert_eq!(found, i64::from(alpha(color)), "alpha of {color:#010x}");

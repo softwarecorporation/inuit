@@ -544,18 +544,7 @@ impl<'a> Scene<'a> {
                 scan::over(dst, src, alpha)
             }
         } else if alpha < 1. {
-            // Straight RGBA over transparent black keeps its colour until alpha rounds to zero.
-            for pixel in out.as_chunks_mut::<4>().0 {
-                if pixel[3] == 0 {
-                    continue;
-                }
-                let scaled = f64::from(pixel[3]) * alpha;
-                if scaled < 0.5 {
-                    *pixel = [0; 4];
-                } else {
-                    pixel[3] = (scaled + 0.5) as u8;
-                }
-            }
+            inuit_inaug::svg_opacity(out, alpha);
         }
         Ok(())
     }

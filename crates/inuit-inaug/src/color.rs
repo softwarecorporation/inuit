@@ -46,6 +46,44 @@ pub fn field_ink(ink: u32, selection: bool) -> u32 {
     (ink & 0xffff_ff00) | ((ink & 255) / divisor).max(1)
 }
 
+/// Apply group opacity to straight SVG pixels drawn over clear black.
+pub fn svg_opacity(pixels: &mut [u8], opacity: f64) {
+    #[cfg(all(inauguration_color, target_endian = "little"))]
+    if pixels.len() >= 64 * 1024 && color().is_some() && (0.0..=1.0).contains(&opacity) {
+        unsafe extern "C" {
+            #[link_name = "inuit-color-svg-masks"]
+            fn map(table: *mut u32, bits: u64) -> usize;
+        }
+        let mut table = [0u32; 256];
+        // SAFETY: the function writes exactly 256 four-byte masks into the table.
+        unsafe { map(table.as_mut_ptr(), opacity.to_bits()) };
+        let apply = |p: &mut [u8; 4]| {
+            let mask = table[usize::from(p[3])];
+            *p = ((u32::from_le_bytes(*p) | 0xff00_0000) & mask).to_le_bytes();
+        };
+        // Many SVG groups touch only a small part of the surface.
+        let (blocks, tail) = pixels.as_chunks_mut::<64>();
+        for block in blocks {
+            if *block != [0; 64] {
+                block.as_chunks_mut::<4>().0.iter_mut().for_each(apply);
+            }
+        }
+        tail.as_chunks_mut::<4>().0.iter_mut().for_each(apply);
+        return;
+    }
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        if pixel[3] == 0 {
+            continue;
+        }
+        let scaled = f64::from(pixel[3]) * opacity;
+        if scaled < 0.5 {
+            *pixel = [0; 4];
+        } else {
+            pixel[3] = (scaled + 0.5) as u8;
+        }
+    }
+}
+
 /// Apply opacity in place to the complete straight RGBA pixels of a glyph.
 pub fn fade_rgba(pixels: &mut [u8], opacity: u8) {
     #[cfg(all(inauguration_color, target_endian = "little"))]
