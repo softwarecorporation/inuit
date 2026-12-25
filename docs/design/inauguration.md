@@ -1981,9 +1981,11 @@ bytes in interlaced order without allocating the image.
 ### Reuse the inflated RGBA8 image
 
 For non-interlaced RGBA8, [`inuit-png-compact`](../../inaug/image/png.in)
-checks every filter before changing a byte. If all rows use None or Up,
-it restores each row against the preceding output and slides the pixels
-left over the filter bytes. A [late Sub filter](../../crates/inuit-image/src/png.rs#L685)
+checks every filter before changing a byte. If all rows use None, Sub or Up,
+it writes the restored pixels over the filter bytes. Up reads the preceding
+output row. Sub starts each row at zero and adds the four channel deltas in
+separate 16-bit lanes, discarding carries after each pixel. A
+[late Average filter](../../crates/inuit-image/src/png.rs#L685)
 leaves the whole input intact for the ordinary decoder. The 128 MiB limit
 still applies before inflation, regardless of the filters.
 
@@ -2023,8 +2025,13 @@ the current one. The first eight bytes stay unchanged. On arm64 macOS the
 median CPU time for a 513 × 256 all-Sub image fell from 2,152 to 1,833 µs
 against the previous reader.
 Each of 12 alternating pairs decoded and checked 30 images per version after
-two warmup pairs. The Up and mixed-image ranges overlapped. Four-byte Sub
-was slower in a separate trial. Smaller pixels, Average and Paeth stay in Rust.
+two warmup pairs. The Up and mixed-image ranges overlapped. Restoring
+four-byte Sub before copying the row was slower in a separate trial.
+Combining restoration and compaction reduced buffer requests on a 513 × 256
+RGBA8 Sub image from 1,050,881 to 525,569 bytes. Against `0f938295`, median
+Mac CPU time fell from 776 to 748 µs across 14 alternating pairs of 30
+decodes after two warmups. Mixed None, Sub and Up rows saved the same space
+without a clear speed gain. Smaller pixels, Average and Paeth stay in Rust.
 
 ### PNG alpha samples
 

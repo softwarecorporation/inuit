@@ -112,19 +112,33 @@ fn inuit-png-compact(raw: Int, width: Int, height: Int) -> Int {
   let end = raw + height * (stride + 1);
   let row = raw;
   while row < end {
-    let filter = load8(row);
-    if filter != 0 && filter != 2 { return 0; }
+    if load8(row) > 2 { return 0; }
     row = row + stride + 1;
   }
   row = raw;
   let out = raw;
   while row < end {
-    if load8(row) == 2 && row != raw {
-      inuit-png-add(row + 1, out - stride, stride);
+    let filter = load8(row);
+    if filter == 1 {
+      // Sub accumulates four channels independently. Spread R,B,G,A
+      // into 16-bit lanes so a carry cannot enter the next channel.
+      let pixel = 0;
+      let x = 0;
+      while x < stride {
+        let delta = load32(row + 1 + x);
+        let lanes = (delta | (delta << 24)) & 0x00ff00ff00ff00ff;
+        pixel = (pixel + lanes) & 0x00ff00ff00ff00ff;
+        store32(out + x, pixel | (pixel >> 24));
+        x = x + 4;
+      }
+    } else {
+      if filter == 2 && row != raw {
+        inuit-png-add(row + 1, out - stride, stride);
+      }
+      // Forward loads precede the overlapping stores. The preceding row
+      // is already compacted when the next Up filter reads it.
+      inuit-png-alpha(row + 1, 8, 6, width, out, 4);
     }
-    // Forward loads precede the overlapping stores. The preceding row
-    // is already compacted when the next Up filter reads it.
-    inuit-png-alpha(row + 1, 8, 6, width, out, 4);
     out = out + stride;
     row = row + stride + 1;
   }

@@ -682,16 +682,26 @@ mod tests {
     }
 
     #[test]
-    fn rgba_up_reads_the_previous_row_even_before_a_late_sub_filter() {
+    fn rgba_up_reads_wrapped_sub_channels_even_before_a_late_average_filter() {
         let mut header = RGB;
-        header[3] = 1;
         header[7] = 3;
         header[9] = 6;
-        for last in [0, 1, 2] {
-            let rows = [2, 255, 2, 3, 4, 2, 1, 10, 20, 30, last, 5, 6, 7, 8];
+        for last in [0, 1, 2, 3] {
+            let rows = [
+                1, 255, 2, 3, 240, 1, 255, 4, 30,
+                2, 1, 10, 20, 30, 5, 6, 7, 8,
+                last, 5, 6, 7, 8, 1, 2, 3, 4,
+            ];
             let image = decode(&picture(header, &[], &rows)).unwrap();
-            assert_eq!(&image.pixels[..8], &[255, 2, 3, 4, 0, 12, 23, 34]);
-            assert_eq!(&image.pixels[8..], if last == 2 { &[5, 18, 30, 42] } else { &[5, 6, 7, 8] });
+            assert_eq!(&image.pixels[..8], &[255, 2, 3, 240, 0, 1, 7, 14]);
+            assert_eq!(&image.pixels[8..16], &[0, 12, 23, 14, 5, 7, 14, 22]);
+            let expected = [
+                [5, 6, 7, 8, 1, 2, 3, 4],
+                [5, 6, 7, 8, 6, 8, 10, 12],
+                [5, 18, 30, 22, 6, 9, 17, 26],
+                [5, 12, 18, 15, 6, 11, 19, 22],
+            ];
+            assert_eq!(&image.pixels[16..], &expected[last as usize]);
         }
     }
 }
