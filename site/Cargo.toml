@@ -1,0 +1,20 @@
+[package]
+name = "inuit-site"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+inuit-scene = { path = "../crates/inuit-scene" }
+inuit-soft = { path = "../crates/inuit-soft" }
+
+[profile.release]
+lto = true
+strip = true
+panic = "abort"
