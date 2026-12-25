@@ -15,7 +15,6 @@ extern c fn glCreateShader(kind: Int) -> Int;
 extern c fn glShaderSource(shader: Int, count: Int, source: Int, lengths: Int) -> void;
 extern c fn glCompileShader(shader: Int) -> void;
 extern c fn glGetShaderiv(shader: Int, name: Int, value: Int) -> void;
-extern c fn glGetShaderInfoLog(shader: Int, size: Int, length: Int, log: Int) -> void;
 extern c fn glCreateProgram() -> Int;
 extern c fn glAttachShader(program: Int, shader: Int) -> void;
 extern c fn glLinkProgram(program: Int) -> void;
@@ -41,13 +40,7 @@ fn prepare(request: Int, slot: Int) -> Int {
   glShaderSource(shader, 1, request, 0);
   glCompileShader(shader);
   glGetShaderiv(shader, 0x8b81, slot);
-  if slot[0] != 1 {
-    // The output is still unused. Ensure termination even on a GL error.
-    let log = request[2] + request[6];
-    store8(log, 0);
-    glGetShaderInfoLog(shader, request[7], 0, log);
-    return 6;
-  }
+  if slot[0] != 1 { return 6; }
   let program = glCreateProgram() & 0xffffffff;
   glAttachShader(program, shader);
   glLinkProgram(program);
@@ -99,14 +92,17 @@ fn compute-frame(request: Int, state: Int) -> Int {
 }
 
 fn paint(request: Int, state: Int) -> Int {
-  let error = compute-frame(request, state);
-  if error != 0 { return error; }
+  // Only an exact repeat on the same live buffer can reuse its output.
+  if request[13] == 0 || state[2] == 0 {
+    let error = compute-frame(request, state);
+    if error != 0 { return error; }
+  }
   let ssbo = 0x90d2;
   let bytes = request[7];
   glMemoryBarrier(0x200);
   let mapped = glMapBufferRange(ssbo, request[6], bytes, 1);
   if mapped == 0 { return 9; }
-  memcpy(request[2] + request[6], mapped, bytes);
+  memcpy(request[12], mapped, bytes);
   if (glUnmapBuffer(ssbo) & 255) != 1 { return 10; }
   if (glGetError() & 0xffffffff) != 0 { return 11; }
   return 0;

@@ -54,24 +54,25 @@ fn scenes(bits: i32, expected_status: usize) {
     let mut render = |source: &Source<'_>, width: u32, height: u32, retry: bool| {
         let bytes = (width * height * 4) as usize;
         let output = Output { width, height, transform: vk::SurfaceTransformFlagsKHR::IDENTITY };
-        let mut frame = pack(source, output, 32 << 20).unwrap();
+        let frame = pack(source, output, 32 << 20).unwrap();
         let draws = inuit_scene::split_effects(source.records).0;
         assert_eq!(!frame.passes.is_empty(), draws.iter().any(|r| r.operation() == op::BEGIN && r.extra != 0));
-        let start = frame.words.len();
-        frame.words.resize(start + bytes / 4, 0xa5a5a5a5);
+        let mut pixels = vec![0xa5u8; bytes];
         let mut request = [
             shader.as_ptr() as usize,
             attrs.as_ptr() as usize,
-            frame.words.as_mut_ptr() as usize,
+            frame.words.as_ptr() as usize,
             frame.bytes as usize,
             width.div_ceil(8) as usize,
             height.div_ceil(8) as usize,
-            start * 4,
+            frame.words.len() * 4,
             bytes,
             frame.passes.as_ptr() as usize,
             frame.passes.len(),
             0,
             format.as_ptr() as usize,
+            pixels.as_mut_ptr() as usize,
+            0,
         ];
         // SAFETY: shader, attributes, input/output and passes stay live and unmoved
         // through both synchronous calls. The same thread owns the four state words.
@@ -80,15 +81,16 @@ fn scenes(bits: i32, expected_status: usize) {
             request[10] = usize::MAX; // negative glBufferSubData offset
             assert_eq!(unsafe { dispatch(request.as_ptr(), state.as_mut_ptr()) }, 0x501);
             assert_eq!(state, [0, 0, 0, dispatched]);
-            assert!(frame.words[start..].iter().all(|&word| word == 0xa5a5a5a5));
+            assert!(pixels.iter().all(|&byte| byte == 0xa5));
             request[10] = 0;
+            request[13] = 1; // A lost context must still repaint.
         }
         let before = state;
         let status = unsafe { dispatch(request.as_ptr(), state.as_mut_ptr()) };
         assert_eq!(status, expected_status, "{width}x{height}");
         if expect_refusal {
             assert_eq!(state, [0; 4]);
-            assert!(frame.words[start..].iter().all(|&word| word == 0xa5a5a5a5));
+            assert!(pixels.iter().all(|&byte| byte == 0xa5));
             return None;
         }
         assert_eq!(state[3] - before[3], frame.passes.len().max(1));
@@ -98,7 +100,15 @@ fn scenes(bits: i32, expected_status: usize) {
         }
         assert_eq!(state[2], before[2].max(frame.bytes as usize));
         eprintln!("{width}x{height}: {} dispatches, {} bytes retained", state[3] - before[3], state[2]);
-        let pixels = frame.words[start..].iter().flat_map(|word| word.to_le_bytes()).collect();
+        // A repeat reads the existing result even if a fresh upload would fail.
+        let mut replay = vec![0xa5u8; bytes];
+        request[10] = usize::MAX;
+        request[12] = replay.as_mut_ptr() as usize;
+        request[13] = 1;
+        let retained = state;
+        assert_eq!(unsafe { dispatch(request.as_ptr(), state.as_mut_ptr()) }, 0);
+        assert_eq!(state, retained);
+        assert!(replay == pixels);
         Some(crate::Picture { width, height, pixels })
     };
     // Change pages at the same size, grow for a blur, shrink, fail and retry.

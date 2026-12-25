@@ -122,7 +122,7 @@ fn check_frames(prefix: &str, sizes: &[(usize, usize)], replace: Replacement) {
         };
         let mut packed = pack(&source, output, 32 << 20).unwrap();
         let offset = packed.words.len();
-        // prepare() can borrow this space for a shader diagnostic on failure.
+        // Guard the input tail: presentation must not perform a CPU readback.
         packed.words.resize(offset + width * height, 0xa5a5a5a5);
         let request = [
             shader.as_ptr() as usize,

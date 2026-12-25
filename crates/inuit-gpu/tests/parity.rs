@@ -164,6 +164,21 @@ fn desktop_gles() {
     }
     let expected = [0x60, 0x40, 0x28, 255].repeat(17 * 13);
     assert_eq!(first.unwrap().pixels, expected);
+    // The packed prefix, not a page's address or mark, decides reuse.
+    let blit = DrawRecord {
+        op: inuit_scene::op::BLIT, color: 0xffffffff, rect: [0., 0., 1., 1.],
+        detail: [0., 0., 1., 1.], ..records[0]
+    };
+    let mut mask = [0u8];
+    for coverage in [0, 0, 255, 255, 0] {
+        mask[0] = coverage;
+        let masks = [inuit_text::MaskPage { width: 1, height: 1, pixels: &mask }];
+        let changed = Source { records: &[records[0], blit], masks: &masks, marks: &[1], pictures: &[] };
+        let mut got = renderer.render(&changed, 17, 13).unwrap().pixels;
+        assert_eq!(&got[..4], if coverage == 0 { &expected[..4] } else { &[255; 4] });
+        assert_eq!(got[4..], expected[4..]);
+        got.fill(0);
+    }
     let mut second = Renderer::for_desktop().unwrap();
     assert!(second.render(&source, 17, 13).is_err());
     drop(second);

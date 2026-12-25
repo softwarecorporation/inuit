@@ -28,7 +28,14 @@ Use this mode only when no other library shares that display: `eglTerminate`
 affects all its contexts. A second concurrent Inuit window uses software.
 The [desktop renderer](../../crates/inuit-gpu/src/gles.rs) packs the same
 scene as Vulkan, dispatches GLES 3.1 compute and reads back BGRX for the
-ordinary Wayland or X11 buffers. A refused context, a packed frame above
+ordinary Wayland or X11 buffers. The worker keeps the last successful input
+if its allocation fits in 2 MiB. When every packed word matches, including
+dimensions, drawing records and referenced page bytes, the worker reads the
+existing result into a fresh picture without uploading or dispatching again.
+Larger inputs and failed dispatches drop the saved input. The worker keeps
+no CPU copy of the returned pixels.
+
+A refused context, a packed frame above
 32 MiB or a dispatch failure selects software for that frame and the rest
 of the window session. Headless PNG output stays on the processor.
 

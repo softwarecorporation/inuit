@@ -68,8 +68,16 @@ impl Worker {
                 .replacen("#version 450", "#version 310 es\nprecision highp float;\nprecision highp int;", 1)
                 .replacen("set = 0, ", "", 1)).unwrap();
             let mut state = [0usize; 4];
+            let mut previous = Vec::new();
             while let Ok(Some((frame, output, reply))) = receive.recv() {
-                let _ = reply.send(paint(frame, output, &shader, &mut state));
+                // The prefix includes extent, addressing, records and all used page bytes.
+                // The packer derives filter passes from those same records and extent.
+                let repeat = std::mem::take(&mut previous) == frame.words;
+                let result = paint(&frame, output, &shader, &mut state, repeat);
+                if result.is_ok() && frame.words.capacity() * 4 <= 2 << 20 {
+                    previous = frame.words;
+                }
+                let _ = reply.send(result);
             }
             // SAFETY: a null request releases this thread's session.
             unsafe { dispatch(std::ptr::null(), state.as_mut_ptr()) };
@@ -85,23 +93,21 @@ impl Drop for Worker {
     }
 }
 
-fn paint(mut frame: Frame, output: Output, shader: &CString, state: &mut [usize; 4]) -> Result<Picture, String> {
+fn paint(frame: &Frame, output: Output, shader: &CString, state: &mut [usize; 4], repeat: bool) -> Result<Picture, String> {
     let Output { width, height, .. } = output;
     let attrs = [0x3098i32, 3, 0x30fb, 1, 0x3038];
     let format = [0x3033i32, 1, 0x3040, 0x40, 0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8, 0x3038];
-    let start = frame.words.len();
-    let count = (width * height) as usize;
-    frame.words.resize(start + count, 0);
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
     let request = [
-        shader.as_ptr() as usize, attrs.as_ptr() as usize, frame.words.as_mut_ptr() as usize,
+        shader.as_ptr() as usize, attrs.as_ptr() as usize, frame.words.as_ptr() as usize,
         frame.bytes as usize, width.div_ceil(8) as usize, height.div_ceil(8) as usize,
-        start * 4, count * 4, frame.passes.as_ptr() as usize, frame.passes.len(), 0, format.as_ptr() as usize,
+        frame.words.len() * 4, pixels.len(), frame.passes.as_ptr() as usize, frame.passes.len(), 0, format.as_ptr() as usize,
+        pixels.as_mut_ptr() as usize, repeat as usize,
     ];
-    // SAFETY: all input slices and the output tail stay live for the synchronous call.
+    // SAFETY: the input slices and separate writable pixel buffer outlive dispatch.
     let status = unsafe { dispatch(request.as_ptr(), state.as_mut_ptr()) };
     if status != 0 {
         return Err(format!("GLES dispatch failed: {status:#x}"));
     }
-    let pixels = frame.words[start..].iter().flat_map(|word| word.to_le_bytes()).collect();
     Ok(Picture { width, height, pixels })
 }
