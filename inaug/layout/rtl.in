@@ -1,6 +1,6 @@
 // Resolved levels come from the shaper. Keep whole cells together, including
 // their glyph ranges, when changing from logical to visual order.
-extern c fn inuit-reverse-cells(cells: Int, first: Int, end: Int) -> void;
+extern c fn inuit_reverse_cells(cells: Int, first: Int, end: Int) -> void;
 
 fn inuit-layout-field-order(cells: Int, count: Int, levels: Int, stride: Int) -> void {
   let at = 0;
@@ -20,10 +20,10 @@ fn inuit-layout-field-order(cells: Int, count: Int, levels: Int, stride: Int) ->
             if load8(levels + at * stride) != 2 { break; }
             at = at + 1;
           }
-          if at - run > 1 { inuit-reverse-cells(cells, run, at); }
+          if at - run > 1 { inuit_reverse_cells(cells, run, at); }
         }
       }
-      if at - group > 1 { inuit-reverse-cells(cells, group, at); }
+      if at - group > 1 { inuit_reverse_cells(cells, group, at); }
     }
   }
 }

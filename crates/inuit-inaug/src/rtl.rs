@@ -11,7 +11,7 @@ unsafe extern "C" {
 
 // Bind slice reversal so the language never has to copy a Cell's padding.
 #[cfg(inauguration_rtl)]
-#[unsafe(export_name = "inuit-reverse-cells")]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn inuit_reverse_cells(cells: *mut Cell, first: usize, end: usize) {
     // SAFETY: field_order supplies a nonempty range within its exclusive slice.
     unsafe { core::slice::from_raw_parts_mut(cells.add(first), end - first) }.reverse();
