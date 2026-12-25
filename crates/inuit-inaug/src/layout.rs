@@ -139,8 +139,9 @@ unsafe extern "C" {
     fn inline_row(top: usize, size: usize, height: usize, ascent: usize, minimum: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-line-end"]
     fn line_end(x: usize, advance: usize, gap: usize, marker: usize, limit: usize, out: *mut usize) -> usize;
-    #[link_name = "inuit-layout-gap-fits"]
-    safe fn gap_fits(pen: usize, advance: usize, alone: usize, tracking: usize, next: usize, limit: usize) -> usize;
+    #[cfg(target_pointer_width = "64")]
+    #[link_name = "inuit-layout-gap-rows"]
+    fn repeat_rows(pens: *const u8, stride: usize, len: usize, count: usize, remaining: usize, metrics: *const usize) -> usize;
     #[link_name = "inuit-layout-hebrew-class"]
     safe fn hebrew_class(ch: usize) -> usize;
     #[link_name = "inuit-layout-number-run"]
@@ -633,15 +634,50 @@ pub fn line_end_of(x: f32, advance: f32, gap: f32, marker: f32, limit: f32) -> (
     (edge, edge + marker <= limit)
 }
 
-/// Whether shortening a gap-only row can now admit the following letter.
-pub fn gap_row_fits(pen: f32, advance: f32, alone: f32, tracking: f32, next: f32, limit: f32) -> bool {
-    #[cfg(inauguration_layout)]
-    if layout().is_some() {
-        let [x, a, end, gap, after, room] = [pen, advance, alone, tracking, next, limit].map(|v| v.to_bits() as usize);
-        return gap_fits(x, a, end, gap, after, room) != 0;
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum BreakAfter { #[default] Normal, Soft, InsideCluster, KernedMark, KernedZeroWidthSpace, JoinedLigature }
+
+/// One character after shaping. The gap search borrows only its pen.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shaped {
+    pub glyph: u16,
+    pub fallback: u16,
+    pub advance: f32,
+    pub spacing: f32,
+    pub x: f32,
+    pub line: u32,
+    pub space: bool,
+    /// A control keeps a source position but never paints the font's .notdef.
+    pub control: bool,
+    pub after: BreakAfter,
+    /// A line always ends after this character.
+    pub newline: bool,
+}
+
+impl Shaped {
+    // A space carrying a mark still has no ink of its own, but the
+    // grapheme cannot be left behind as trailing whitespace.
+    pub fn separator(&self) -> bool {
+        self.space && self.after != BreakAfter::InsideCluster
     }
-    let edge = pen + advance;
-    tracking > 0. && edge <= limit && (pen + alone <= limit || edge + tracking + next <= limit)
+}
+
+/// Count complete retries before the letter can fit or the clamp is reached.
+pub fn gap_rows(pens: &[Shaped], count: usize, remaining: u32, metrics: [f32; 5]) -> usize {
+    if count == 0 || remaining == 0 || pens.is_empty() { return 0; }
+    #[cfg(all(inauguration_layout, target_pointer_width = "64"))]
+    if layout().is_some() {
+        let start = pens.as_ptr().cast::<u8>().wrapping_add(core::mem::offset_of!(Shaped, x));
+        let words = metrics.map(|v| v.to_bits() as usize);
+        // SAFETY: the search reads only the x of each in-bounds record and five metric words.
+        return unsafe { repeat_rows(start, size_of::<Shaped>(), pens.len(), count, remaining as usize, words.as_ptr()) };
+    }
+    let [advance, alone, tracking, next, limit] = metrics;
+    let fits = pens.partition_point(|g| {
+        let edge = g.x + advance;
+        tracking > 0. && edge <= limit && (g.x + alone <= limit || edge + tracking + next <= limit)
+    });
+    (pens.len() - fits).div_ceil(count).min(remaining as usize)
 }
 
 /// Baseline and bottom of a mixed-size row, in device pixels.

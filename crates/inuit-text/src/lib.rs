@@ -62,6 +62,7 @@ fn plain_starts_right(text: &str) -> bool {
 use core::sync::atomic::{AtomicU64, Ordering};
 use inuit_core::scratch::{Full, Scratch, ScratchVec};
 use inuit_core::tree::{Family, FontAxes, Inline, Style};
+use inuit_inaug::{BreakAfter, Shaped};
 use ttf_parser::gpos::{PairAdjustment, PositioningSubtable, ValueRecord};
 use ttf_parser::opentype_layout::{LanguageSystem, LayoutTable};
 use ttf_parser::GlyphId;
@@ -943,34 +944,6 @@ impl<'a> TextLayout<'a> {
 /// moment before, and that width comes back a rounding step smaller than the
 /// text: the last letter must not move to a new line for that.
 const FITS: f32 = 0.01;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum BreakAfter { #[default] Normal, Soft, InsideCluster, KernedMark, KernedZeroWidthSpace, JoinedLigature }
-
-/// One character after shaping.
-#[derive(Clone, Copy, Debug, Default)]
-struct Shaped {
-    glyph: u16,
-    fallback: u16,
-    advance: f32,
-    spacing: f32,
-    x: f32,
-    line: u32,
-    space: bool,
-    /// A control keeps a source position but never paints the font's .notdef.
-    control: bool,
-    after: BreakAfter,
-    /// A line always ends after this character.
-    newline: bool,
-}
-
-impl Shaped {
-    // A space carrying a mark still has no ink of its own, but the
-    // grapheme cannot be left behind as trailing whitespace.
-    fn separator(&self) -> bool {
-        self.space && self.after != BreakAfter::InsideCluster
-    }
-}
 
 /// Lays out `text` in a font of `px` device pixels per em.
 ///
@@ -2183,8 +2156,7 @@ fn repeat_gap_rows(row: &mut [Shaped], count: usize, room: f32, line: &mut u32, 
     // Positive tracking gives a prefix of fitting pens. Otherwise none
     // fit. Leave the final partial or complete row to the ordinary breaker.
     let pens = &row[count + 1..=left];
-    let fits = pens.partition_point(|g| inuit_inaug::gap_row_fits(g.x, letter.advance, alone, letter.spacing, next, room));
-    let copies = (pens.len() - fits).div_ceil(count).min((last - *line) as usize);
+    let copies = inuit_inaug::gap_rows(pens, count, last - *line, [letter.advance, alone, letter.spacing, next, room]);
     *line += copies as u32;
     let (first, rest) = row[..count * (1 + copies)].split_at_mut(count);
     for (i, copy) in rest.chunks_exact_mut(count).enumerate() {

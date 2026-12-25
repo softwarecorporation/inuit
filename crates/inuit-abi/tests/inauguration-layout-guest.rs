@@ -260,18 +260,27 @@ fn cases() -> Vec<u8> {
     for (advance, alone, next) in [(4.68_f32, 4.88_f32, 5_f32), (9., 15., 2.), (12., 11., 7.), (0., 0., 0.)] {
         for tracking in [-2_f32, -0., 0., 0.000001, 0.1, 2.] {
             let mut x = 0_f32;
+            let mut pens = Vec::new();
             for _ in 0..17 {
                 x += tracking;
+                pens.push(inuit_inaug::Shaped { x, ..Default::default() });
                 let edge = x + advance;
                 let needed = edge.max((x + alone).min(edge + tracking + next));
                 for limit in [needed.next_down(), needed, needed.next_up(), f32::INFINITY] {
-                    let fits = tracking > 0. && needed <= limit;
-                    assert_eq!(inuit_inaug::gap_row_fits(x, advance, alone, tracking, next, limit), fits);
-                    let args = [x, advance, alone, tracking, next, limit].map(f32::to_bits);
-                    for word in [28, 6].into_iter().chain(args).chain([1, fits.into()]) {
-                        bytes.extend(u64::from(word).to_le_bytes());
+                    let metrics = [advance, alone, tracking, next, limit];
+                    for (width, remaining) in [(1, 17), (3, 2), (4, 17)] {
+                        let copies = pens.iter().rev().step_by(width).take(remaining).take_while(|p| {
+                            let edge = p.x + advance;
+                            tracking <= 0. || edge.max((p.x + alone).min(edge + tracking + next)) > limit
+                        }).count();
+                        assert_eq!(inuit_inaug::gap_rows(&pens, width, remaining as u32, metrics), copies);
+                        for word in [28, 8].into_iter().chain(metrics.map(f32::to_bits))
+                            .chain([width as u32, remaining as u32, pens.len() as u32])
+                            .chain(pens.iter().map(|p| p.x.to_bits())).chain([1, copies as u32]) {
+                            bytes.extend(u64::from(word).to_le_bytes());
+                        }
+                        count += 1;
                     }
-                    count += 1;
                 }
             }
         }

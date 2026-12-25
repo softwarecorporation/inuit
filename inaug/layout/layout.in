@@ -209,17 +209,36 @@ fn inuit-layout-line-end(x: Int, advance: Int, gap: Int, marker: Int, limit: Int
   return 0;
 }
 
-// A shorter gap run can bring the letter closer only with positive
-// tracking. A kerned letter must fit alone or with its next neighbour.
-fn inuit-layout-gap-fits(pen: Int, advance: Int, alone: Int, tracking: Int, next: Int, limit: Int) -> Int {
-  let x = f32_from_bits(pen);
-  let gap = f32_from_bits(tracking);
-  let room = f32_from_bits(limit);
-  let edge = x + f32_from_bits(advance);
-  if gap > 0.0 && edge <= room {
-    if x + f32_from_bits(alone) <= room || edge + gap + f32_from_bits(next) <= room { return 1; }
+// Stored pens retain the rounding of each tracking addition. Search the
+// fitting prefix before replay overwrites the original positions.
+fn inuit-layout-gap-rows(pens: Int, stride: Int, length: Int, count: Int, remaining: Int, metrics: Int) -> Int {
+  let advance-bits: Int = metrics[0];
+  let alone-bits: Int = metrics[1];
+  let gap-bits: Int = metrics[2];
+  let next-bits: Int = metrics[3];
+  let room-bits: Int = metrics[4];
+  let advance = f32_from_bits(advance-bits);
+  let alone = f32_from_bits(alone-bits);
+  let gap = f32_from_bits(gap-bits);
+  let next = f32_from_bits(next-bits);
+  let room = f32_from_bits(room-bits);
+  let lo = 0;
+  let hi = length;
+  // A gap-only row often leaves too little room even at the first pen.
+  let mid = 0;
+  while lo < hi {
+    let x = f32_from_bits(load32(pens + mid * stride));
+    let edge = x + advance;
+    // A kerned letter must fit alone or with its next neighbour.
+    if gap > 0.0 && edge <= room && (x + alone <= room || edge + gap + next <= room) {
+      lo = mid + 1;
+    } else { hi = mid; }
+    mid = (lo + hi) >> 1;
   }
-  return 0;
+  if lo == length { return 0; }
+  let copies = 1 + (length - lo - 1) / count;
+  if copies > remaining { return remaining; }
+  return copies;
 }
 
 extern c fn inuit_scalar_or_ascii_tail(chars: Int) -> Int;
