@@ -2212,6 +2212,14 @@ still apply per pixel. Radial gradients, nonzero slopes and single pixels
 keep the inline Rust sampler. The guest checks 804 combinations of stop
 counts and positions, including both neighbours of each hard edge.
 
+For an opaque solid or an opaque row of a vertical gradient, `inuit-svg-row`
+consumes the scan converter's eight-sample coverage in place. It skips holes,
+stores fully covered pixels directly and blends fractional edges over prior
+ink. The guest checks all 256 background alpha values, guards both buffers
+and checks that no coverage survives into the next row. Translucent paint
+keeps the Rust loop: sending every pixel through the edge calculation slowed
+a 512 × 256 translucent rectangle over another layer on Mac.
+
 SVG fills, strokes and gradient stops use the same [hex colour reader](../../inaug/scene/color.in)
 as View IR. The [image tests](../../crates/inuit-image/tests/svg.rs) check all four
 hex lengths, mixed case, channel order and malformed digits.

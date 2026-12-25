@@ -101,8 +101,22 @@ pub(super) fn fill(
                 start = end;
             }
         }
-        let row_colour = (uniform && right > left + 1)
-            .then(|| paint.sample([0.5, row as f64 + 0.5], true));
+        let row_colour = match paint {
+            Paint::Solid(c) => Some(*c),
+            _ if uniform && right > left + 1 => Some(paint.sample([0.5, row as f64 + 0.5], true)),
+            _ => None,
+        };
+        if let Some(colour) = row_colour
+            && alpha == 1.
+            && right > left + 1
+            && inuit_inaug::svg_row(
+                &mut out[(row * width + left) * 4..(row * width + right) * 4],
+                &mut coverage[left..right],
+                colour,
+            )
+        {
+            continue;
+        }
         for (col, value) in coverage.iter_mut().enumerate().take(right).skip(left) {
             let at = (row * width + col) * 4;
             let amount = core::mem::take(value);

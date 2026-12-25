@@ -152,5 +152,39 @@ fn picture_and_glyph_viewports_match_across_targets() {
         }
     }
     samples[12..16].copy_from_slice(&count.to_le_bytes());
-    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples].into_iter());
+    let mut rows = b"INUITCG1".to_vec();
+    rows.extend(45u32.to_le_bytes());
+    rows.extend(256u32.to_le_bytes());
+    for a in 0..=255u8 {
+        let ink = [a, 255 - a, 41, 255];
+        let paper = [217, 18, 129, a];
+        let mut coverage = [0., 8., 4., 8. / 510., 0.01, 7.999, a as f64 / 32., 2.75];
+        let mut pixels = paper.repeat(8);
+        rows.extend(u64::from(u32::from_le_bytes(ink)).to_le_bytes());
+        rows.extend(coverage.into_iter().flat_map(f64::to_le_bytes));
+        rows.extend(&pixels);
+        let mut expected = pixels.clone();
+        for (dst, amount) in expected.chunks_exact_mut(4).zip(coverage) {
+            let alpha = amount / 8. * 255.;
+            let back = a as f64 * (1. - alpha / 255.);
+            let total = alpha + back;
+            if total >= 0.5 {
+                for k in 0..3 {
+                    dst[k] = ((ink[k] as f64 * alpha + paper[k] as f64 * back) / total + 0.5) as u8;
+                }
+                dst[3] = (total + 0.5) as u8;
+            }
+        }
+        let original = coverage;
+        if inuit_inaug::svg_row(&mut pixels, &mut coverage, ink) {
+            assert_eq!(pixels, expected, "background alpha {a}");
+            assert_eq!(coverage, [0.; 8]);
+        } else {
+            assert_ne!(option_env!("INUIT_INAUGURATION"), Some("required"));
+            assert_eq!(pixels, paper.repeat(8));
+            assert_eq!(coverage, original);
+        }
+        rows.extend(expected);
+    }
+    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples, rows].into_iter());
 }

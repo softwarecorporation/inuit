@@ -95,6 +95,50 @@ fn inuit-svg-spread(bits: Int, reflect: Int) -> Int {
   return part.to_bits();
 }
 
+// Adjacent doubles at 2^52 are one unit apart. The reverse conversion
+// truncates the biased channel in [0.5, 255.5] to round ties upward.
+fn svg-channel(byte: Int) -> Float {
+  let base = 0x4330000000000000;
+  return f64_from_bits(base + byte) - f64_from_bits(base);
+}
+
+fn svg-round(value: Float) -> Int {
+  let biased = (value + 0.5).to_bits();
+  return ((biased & 0xfffffffffffff) | (1 << 52)) >> (1075 - (biased >> 52));
+}
+
+// Consume eight-sample coverage for a constant paint, clearing the row for
+// the next scanline. Only translucent samples over existing ink need blending.
+fn inuit-svg-row(pixels: Int, coverage: Int, count: Int, rgba: Int) -> void {
+  let i = 0;
+  while i < count {
+    let amount = load64(coverage + i * 8);
+    store64(coverage + i * 8, 0);
+    if amount == 0x4020000000000000 {
+      store32(pixels, rgba);
+    } else if amount != 0 {
+      let alpha = f64_from_bits(amount) / 8.0 * 255.0;
+      let old = load8(pixels + 3);
+      if old == 0 {
+        if alpha >= 0.5 { store32(pixels, (rgba & 0xffffff) | (svg-round(alpha) << 24)); }
+      } else {
+        let back = svg-channel(old) * (1.0 - alpha / 255.0);
+        let total = alpha + back;
+        let channel = 0;
+        while channel < 3 {
+          let ink = svg-channel((rgba >> (8 * channel)) & 255);
+          let paper = svg-channel(load8(pixels + channel));
+          store8(pixels + channel, svg-round((ink * alpha + paper * back) / total));
+          channel = channel + 1;
+        }
+        store8(pixels + 3, svg-round(total));
+      }
+    }
+    pixels = pixels + 4;
+    i = i + 1;
+  }
+}
+
 // A vertical gradient has one colour per scanline. Find the first stop
 // strictly past the sample so coincident stops produce a hard edge.
 fn inuit-svg-stop(stops: Int, count: Int, position: Int) -> Int {
@@ -116,13 +160,10 @@ fn inuit-svg-stop(stops: Int, count: Int, position: Int) -> Int {
   let u = (t - a) / (b - a);
   let rgba = 0;
   let channel = 0;
-  // Adjacent doubles at 2^52 are one unit apart.
-  let base = 0x4330000000000000;
   while channel < 4 {
-    let low = f64_from_bits(base + load8(left + 8 + channel)) - f64_from_bits(base);
-    let high = f64_from_bits(base + load8(right + 8 + channel)) - f64_from_bits(base);
-    let biased = (low + (high - low) * u + 0.5).to_bits();
-    let byte = ((biased & 0xfffffffffffff) | (1 << 52)) >> (1075 - (biased >> 52));
+    let low = svg-channel(load8(left + 8 + channel));
+    let high = svg-channel(load8(right + 8 + channel));
+    let byte = svg-round(low + (high - low) * u);
     rgba = rgba | (byte << (channel * 8));
     channel = channel + 1;
   }

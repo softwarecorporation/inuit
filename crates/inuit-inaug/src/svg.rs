@@ -131,6 +131,28 @@ pub fn svg_stop(stops: &[SvgStop], t: f64, uniform_row: bool) -> [u8; 4] {
     })
 }
 
+/// Paint an opaque row and consume its eight-sample coverage, or leave both
+/// slices untouched when the caller should use the ordinary pixel loop.
+pub fn svg_row(pixels: &mut [u8], coverage: &mut [f64], rgba: [u8; 4]) -> bool {
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    if rgba[3] == 255 && pixels.len() / 4 >= coverage.len() && crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-svg-row"]
+            fn row(pixels: *mut u8, coverage: *mut f64, count: usize, rgba: u64);
+        }
+        // SAFETY: the two exclusive slices hold four bytes and one double per pixel.
+        unsafe {
+            row(
+                pixels.as_mut_ptr(), coverage.as_mut_ptr(), coverage.len(),
+                u32::from_le_bytes(rgba).into(),
+            );
+        }
+        return true;
+    }
+    let _ = (pixels, coverage, rgba);
+    false
+}
+
 /// Return the two scales and translations from a viewBox to a viewport.
 /// Alignment is a fraction of the spare (or cropped) space on each axis.
 pub fn svg_view(

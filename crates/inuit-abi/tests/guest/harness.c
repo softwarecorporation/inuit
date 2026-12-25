@@ -170,7 +170,7 @@ static const char *functions[] = {
     "inuit-scroll-delta", "inuit-scroll-axis", "inuit-scroll-band", "inuit-layout-grow",
     "inuit-scene-scroll-interior", "inuit-scroll-clip", "inuit-number-read", "inuit-svg-view",
     "inuit-svg-compose", "inuit-svg-gradient", "inuit-svg-spread", "inuit-svg-inherit",
-    "inuit-svg-stop"
+    "inuit-svg-stop", "inuit-svg-row"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -2158,7 +2158,30 @@ static int path_scale_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
-enum { SVG_VIEW = 39, SVG_COMPOSE = 40, SVG_GRADIENT = 41, SVG_SPREAD = 42, SVG_INHERIT = 43, SVG_STOP = 44 };
+enum { SVG_VIEW = 39, SVG_COMPOSE = 40, SVG_GRADIENT = 41, SVG_SPREAD = 42,
+       SVG_INHERIT = 43, SVG_STOP = 44, SVG_ROW = 45 };
+static int svg_rows(Span object, Span cases, uint32_t count) {
+    void (*paint)(void *, Word *, Word, Word) = load(object, functions[SVG_ROW]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word colour, coverage[10] = {UINT64_MAX};
+        uint32_t pixels[10] = {UINT32_MAX};
+        coverage[9] = UINT64_MAX;
+        pixels[9] = UINT32_MAX;
+        memcpy(&colour, take(&cases, 8), 8);
+        memcpy(coverage + 1, take(&cases, 64), 64);
+        memcpy(pixels + 1, take(&cases, 32), 32);
+        paint(pixels + 1, coverage + 1, 8, colour);
+        if (coverage[0] != UINT64_MAX || coverage[9] != UINT64_MAX ||
+            pixels[0] != UINT32_MAX || pixels[9] != UINT32_MAX) fail("SVG row overrun");
+        for (int j = 1; j <= 8; ++j) if (coverage[j]) fail("uncleared SVG coverage");
+        if (memcmp(pixels + 1, take(&cases, 32), 32)) ++differed;
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, SVG_ROW, differed);
+    return differed ? 1 : 0;
+}
+
 static int stop_cases(Span object, Span cases, uint32_t count) {
     Word (*sample)(const void *, Word, Word) = load(object, functions[SVG_STOP]);
     uint32_t differed = 0;
@@ -2322,6 +2345,7 @@ int main(int argc, char **argv) {
     if (kind == SVG_SPREAD) return spread_cases(read_file(argv[1]), cases, count);
     if (kind == SVG_INHERIT) return inherit_cases(read_file(argv[1]), cases, count);
     if (kind == SVG_STOP) return stop_cases(read_file(argv[1]), cases, count);
+    if (kind == SVG_ROW) return svg_rows(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {
         Case c;
