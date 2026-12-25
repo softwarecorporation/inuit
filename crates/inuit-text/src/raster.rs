@@ -107,7 +107,11 @@ fn flatten<'a>(face: &ttf_parser::Face<'_>, glyph: u16, scale: f32, transform: t
         max_y: f32::NEG_INFINITY,
         error: None,
     };
-    let _ = face.outline_glyph(ttf_parser::GlyphId(glyph), &mut builder);
+    let bounds = face.outline_glyph(ttf_parser::GlyphId(glyph), &mut builder);
+    // CFF2 ends the last contour implicitly, without a close callback.
+    if bounds.is_some() && builder.at != builder.start {
+        ttf_parser::OutlineBuilder::close(&mut builder);
+    }
     if let Some(error) = builder.error {
         return Err(error);
     }

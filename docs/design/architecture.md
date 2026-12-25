@@ -4,6 +4,8 @@ Inuit draws screens that are described in `.inui` files. This document names
 its parts, says how one scene reaches three different drawing backends, and
 lists the milestones in order.
 
+The companion measurements below used a previous fixture, not the current example data.
+
 ## What the host keeps
 
 `Host::frame` can replay one owned screen when the IR and context bytes,
@@ -931,8 +933,8 @@ At the same density, axes with implicit tracks store one 8-byte track per
 run of identical contributions. A list template uses this path only if it
 covers at most one eighth of the axis. The run table borrows four bytes per
 boundary slot: four for the axis and template ends, three per child (start,
-Hill trail and end), and one per listed track. Layout repeats additions in
-track order so even the Hill trail of a long span keeps its rounded offset.
+last track and end), and one per listed track. Layout repeats additions in
+track order so even the last track of a long span keeps its rounded offset.
 When an axis has auto tracks
 and several different multi-track span lengths, layout sorts a four-byte
 index per spanning child by length and source position. The axes reuse that
@@ -1372,8 +1374,10 @@ it needs.
    height the font supplies its own. `truncate` limits text to one line and
    `line-clamp-N` to N. Only a cut line ends in an ellipsis, or three dots
    if the main font lacks that glyph. A mask is then made from the glyph's
-   outline, from TrueType or CFF outlines alike: four scans inside every pixel
-   row give an exact coverage along each scan. Overlapping contours use a
+   outline. For TrueType, CFF and CFF2, four scans inside every pixel row
+   give exact coverage along each scan. If a CFF2 glyph ends without a close
+   callback, Inuit joins the final point to its contour start before scanning.
+   Overlapping contours use a
    [nonzero winding count](../../crates/inuit-text/tests/fonts.rs) wide
    enough for every segment, with one byte per crossing direction. A scan
    keeps up to 64 coverage values and 16 crossings in 336 local bytes.

@@ -177,6 +177,30 @@ fn pinyin_space_uses_the_first_face_that_maps_it_without_drawing_a_box() {
 }
 
 #[test]
+fn cff2_closes_the_last_contour_at_the_end_of_the_charstring() {
+    // Keep Geist's 1000-unit em and replace its CFF table with a CFF2 square.
+    // The last edge, from (0,32) to (0,0), is implicit in the charstring.
+    let mut font = GEIST_CFF.to_vec();
+    let entry = font[12..].chunks_exact_mut(16).find(|e| &e[..4] == b"CFF ").unwrap();
+    entry[..4].copy_from_slice(b"CFF2");
+    let offset = u32::from_be_bytes(entry[8..12].try_into().unwrap()) as usize;
+    let table = [
+        2, 0, 5, 0, 4, 152, 17, 169, 24, // CharStrings at 13, variation store at 30
+        0, 0, 0, 0, // no global subroutines
+        0, 0, 0, 1, 1, 1, 11, // one ten-byte charstring
+        139, 139, 21, 171, 139, 139, 171, 107, 139, 5, // rmoveto, rlineto
+        0, 22, 0, 1, 0, 0, 0, 12, 0, 1, 0, 0, 0, 16, // default variation data
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // no axes, regions or deltas
+    ];
+    font[offset..offset + table.len()].copy_from_slice(&table);
+    let face = Face::new(&font, 0, 400).unwrap();
+    let mut buffer = [0; 4096];
+    let mut scratch = Scratch::new(&mut buffer);
+    let outline = raster::outline(&face, 0, 125., &mut scratch).unwrap();
+    assert_eq!(raster::rasterize(&outline, &mut scratch).unwrap().pixels, &[255; 16]);
+}
+
+#[test]
 fn a_font_with_cff_outlines_is_drawn_like_one_with_truetype_outlines() {
     let cff = Face::new(GEIST_CFF, 0, 700).unwrap();
     assert!(!cff.is_variable() && !cff.is_italic());
