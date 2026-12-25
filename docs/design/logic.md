@@ -82,6 +82,15 @@ context inputs unchanged (`docs/design/abi.md:39–44`).
 
 ## A tap calls a declared function
 
+The [standalone General program](../../examples/settings/native/main.in)
+owns its `Settings` model in Inauguration. It passes a fresh snapshot to
+`inuit_action_at`, matches the whole borrowed action before reusing scratch,
+then changes one switch or selects a position. It calls `inuit_render` at
+EOF. The [check](../../examples/settings/native/check.sh) compares the
+result with all six reference frames and a sequence that returns to default.
+This is synchronous, handwritten dispatch. It needs no pending ticket and
+does not generate bindings or register login items.
+
 The [General experiment](../../crates/inuit-inaug/tests/handler.rs) lends
 native node events and the result of `Frame::hit` and `Screen::pressable`
 to [handler.in](../../inaug/input/handler.in). It never decodes the CLI event line.

@@ -1,0 +1,10 @@
+name: general
+version: 0.1.0
+dependencies:
+  inuit-abi:
+    kind: rust
+    version: =0.1.0
+    source: path:../../../crates/inuit-abi
+  miniz_oxide_c_api:
+    kind: rust
+    version: =0.3.1

@@ -50,6 +50,7 @@ freestanding renderer produces.
 ## Documentation
 
 - [Write a screen](docs/screens.md) or [browse the examples](examples/).
+- [Run General from Inauguration](examples/settings/README.md#run-general-from-inauguration) with a native settings model and tap handlers.
 - [Use HTML, JSX, TSX, or Svelte](docs/design/frontends.md).
 - [Register a custom path control](docs/design/inauguration.md#custom-path-controls) with caller-owned state.
 - Embed Inuit with the [host C API](docs/design/hosted.md), [mobile libraries](docs/design/phones.md), or [freestanding guest API](docs/design/abi.md).

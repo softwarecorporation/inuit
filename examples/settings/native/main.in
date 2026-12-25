@@ -1,0 +1,105 @@
+import "../../companion/io.in";
+import "../../../inaug/image/snapshot.in";
+extern c fn inuit_action_at(request: Int, report: Int, point: Int) -> Int;
+extern c fn inuit_render(request: Int, report: Int) -> Int;
+
+struct Settings { Bool launch; Bool recent; Bool compact; Int position }
+
+// Layout and PNG encoding use the same arena at different times.
+const ARENA = 1048576
+
+// Native literals carry a word of byte length before the UTF-8 bytes.
+fn matches-action(action: Int, length: Int, literal: Int) -> Bool {
+  if length != load64(literal) { return false; }
+  return memcmp(action, literal + 8, length) == 0;
+}
+
+fn append-text(at: Int, literal: Int) -> Int {
+  let length = load64(literal);
+  memcpy(at, literal + 8, length);
+  return at + length;
+}
+
+fn flag(at: Int, value: Bool) -> Int {
+  if value { return append-text(at, "true"); }
+  return append-text(at, "false");
+}
+
+// Only fixed literals and Booleans enter this bounded snapshot.
+fn context(model: Settings, start: Int) -> Int {
+  let at = flag(append-text(start, "{\"launch_at_login\":"), model.launch);
+  at = flag(append-text(at, ",\"show_recent_apps\":"), model.recent);
+  at = flag(append-text(at, ",\"compact_mode\":"), model.compact);
+  at = append-text(at, ",\"positions\":[{\"label\":\"Top\",\"event\":\"position:top\",\"selected\":");
+  at = flag(at, model.position == 0);
+  at = append-text(at, "},{\"label\":\"Center\",\"event\":\"position:center\",\"selected\":");
+  at = flag(at, model.position == 1);
+  at = append-text(at, "},{\"label\":\"Bottom\",\"event\":\"position:bottom\",\"selected\":");
+  at = flag(at, model.position == 2);
+  return append-text(at, "}]}") - start;
+}
+
+fn general(request: Int, report: Int, input: Int) -> Int {
+  if receive(3, request, input, 65536) == 0 { return 11; }
+  if receive(5, request + 40, input + 65536, 1048576) == 0 { return 12; }
+  let data = input + 65536 + 1048576;
+  let point = data + 512;
+  let scratch = point + 8;
+  let pixels = scratch + ARENA;
+  let width: f32 = 460.0;
+  let height: f32 = 420.0;
+  let scale: f32 = 1.0;
+  request[2] = data;
+  store32(request + 28, width.to_bits());
+  store32(request + 32, height.to_bits());
+  store32(request + 36, scale.to_bits());
+  request[7] = scratch;
+  request[8] = ARENA;
+  request[9] = pixels;
+  request[10] = 460 * 4;
+
+  let model = Settings { launch: false, recent: true, compact: false, position: 1 };
+  while true {
+    store32(request + 24, context(model, data));
+    let used = 0;
+    while used < 8 {
+      let n = read(0, point + used, 8 - used);
+      if n < 0 { return 13; }
+      if n == 0 { break; }
+      used = used + n;
+    }
+    if used == 0 { break; }
+    if used != 8 { return 13; }
+    if (inuit_action_at(request, report, point) & 0xffffffff) != 0 { return 14; }
+    if load32(report + 12) == 1 {
+      // Consume the borrowed action before the next layout reuses scratch.
+      let action = scratch + load32(report + 32);
+      let length = load32(report + 36);
+      if matches-action(action, length, "toggle:launch_at_login") {
+        model.launch = model.launch == false;
+      } else if matches-action(action, length, "toggle:show_recent_apps") {
+        model.recent = model.recent == false;
+      } else if matches-action(action, length, "toggle:compact_mode") {
+        model.compact = model.compact == false;
+      } else if matches-action(action, length, "position:top") {
+        model.position = 0;
+      } else if matches-action(action, length, "position:center") {
+        model.position = 1;
+      } else if matches-action(action, length, "position:bottom") {
+        model.position = 2;
+      } else { return 15; }
+    }
+  }
+  if (inuit_render(request, report) & 0xffffffff) != 0 { return 16; }
+  let size = inuit-png(460, 420, pixels, scratch, ARENA);
+  if size == 0 { return 17; }
+  return write-all(1, scratch, size);
+}
+
+fn main() -> Int {
+  let storage = calloc(1, 88 + 48 + 65536 + 1048576 + 512 + 8 + ARENA + 460 * 420 * 4);
+  if storage == 0 { return 10; }
+  let code = general(storage, storage + 88, storage + 136);
+  free(storage);
+  return code;
+}
