@@ -2901,21 +2901,31 @@ fn clipped_through(
 
 /// The gaps across and along the main axis of a stack, through Inauguration
 /// when the build has linked `inaug/layout/style.in` and through the Rust otherwise.
-/// A node with more classes than the binding can lend is read by the Rust.
+/// Only gap declarations need to cross the binding. Keep the large loan off
+/// the common path and read oversized class lists directly as before.
 fn stack_gaps_through(node: &Node<'_>, scale: f32) -> (f32, f32) {
     let Some(inaug) = inuit_inaug::style() else {
         return stack_gaps(node, scale);
     };
-    const MOST: usize = 48;
+    match node.classes.len() {
+        0 => (node.spacing, node.spacing),
+        1..=4 => lend_gaps::<4>(inaug, node, scale),
+        5..=48 => lend_gaps::<48>(inaug, node, scale),
+        _ => stack_gaps(node, scale),
+    }
+}
+
+#[inline(never)]
+fn lend_gaps<const MOST: usize>(inaug: &inuit_inaug::Style, node: &Node<'_>, scale: f32) -> (f32, f32) {
     let mut classes = [""; MOST];
     let mut count = 0;
     for class in node.classes {
-        let Some(text) = class.str() else { continue };
-        if count == MOST {
-            return stack_gaps(node, scale);
-        }
+        let Some(text) = class.str().filter(|name| name.starts_with("gap-")) else { continue };
         classes[count] = text;
         count += 1;
+    }
+    if count == 0 {
+        return (node.spacing, node.spacing);
     }
     inaug
         .stack_gaps_of(&classes[..count], node.spacing, scale)

@@ -44,6 +44,17 @@ fn vertical_gap_overrides_only_the_column_spacing() {
 }
 
 #[test]
+fn directional_overrides_survive_both_gap_buffer_limits() {
+    for count in [4, 5, 48, 49] {
+        let classes = format!(r#"{}"gap-[1e-1rem]","gap-y-2","gap-x-bad""#, r#""gap-1","#.repeat(count - 3));
+        let row = buttons("row", &classes, 96.0, 1.0, false);
+        let column = buttons("column", &classes, 96.0, 1.0, false);
+        assert_eq!(row[1].x, 41.6);
+        assert_eq!(column[1].y, 48.0);
+    }
+}
+
+#[test]
 fn wrapping_reserves_horizontal_space_and_separates_lines_vertically() {
     let classes = r#""gap-4","gap-x-2","gap-y-[3px]""#;
     let exact = buttons("row", classes, 88.0, 2.0, true);

@@ -490,20 +490,11 @@ fn inuit-style-stack-gaps(classes: Int, count: Int, spacing: Int, scale: Int, ou
     if len >= 4 && style-matches(class, 4, 0x2d706167, 0) == 1 {
       let value = class + 4;
       let size = len - 4;
-      // A side is before the first dash when it is `x` or `y`; then the token
-      // is after the dash. Otherwise the whole value is the token.
-      let dash = 0 - 1;
-      let at = 0;
-      while at < size && dash < 0 {
-        if decimal-byte(value + at) == 45 {
-          dash = at;
-        }
-        at = at + 1;
-      }
+      // Only x- and y- select an axis. Leave signs and exponents to the decimal reader.
       let token = value;
       let token-size = size;
       let side = 0;
-      if dash == 1 {
+      if size >= 2 && decimal-byte(value + 1) == 45 {
         let letter = decimal-byte(value);
         if letter == 120 || letter == 121 {
           side = letter;

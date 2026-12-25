@@ -282,13 +282,19 @@ impl Style {
     pub fn stack_gaps_of(&self, classes: &[&str], spacing: f32, scale: f32) -> Option<(f32, f32)> {
         // Every class is lent as a pair of words: where its bytes lie and how
         // many they are.
-        const MOST: usize = 48;
-        if classes.len() > MOST {
-            return None;
+        match classes.len() {
+            0 => Some((spacing, spacing)),
+            1..=4 => self.read_gaps::<4>(classes, spacing, scale),
+            5..=48 => self.read_gaps::<48>(classes, spacing, scale),
+            _ => None,
         }
-        let mut lent = [(0usize, 0usize); MOST];
+    }
+
+    #[inline(never)]
+    fn read_gaps<const MOST: usize>(&self, classes: &[&str], spacing: f32, scale: f32) -> Option<(f32, f32)> {
+        let mut lent = [[0usize; 2]; MOST];
         for (class, place) in classes.iter().zip(&mut lent) {
-            *place = (class.as_ptr() as usize, class.len());
+            *place = [class.as_ptr() as usize, class.len()];
         }
         // The reader writes the gap of one class to a third word before it
         // keeps it, so three words are lent, and not two.
@@ -297,7 +303,7 @@ impl Style {
         let code = unsafe {
             (self.stack_gaps)(
                 lent.as_ptr().cast(),
-                classes.len(),
+                classes.len().min(MOST),
                 spacing.to_bits() as usize,
                 scale.to_bits() as usize,
                 out.as_mut_ptr(),

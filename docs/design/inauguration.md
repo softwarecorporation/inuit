@@ -1699,8 +1699,10 @@ library. `inuit-core` reads a leading, a border and a radius through
 functions stay as they are, as the measure and as the way when nothing is
 linked. The line-limit and group readers check the length before reading in
 little-endian words. The other readers use `load8`. None reads beyond the
-class. A node with more than 48 classes, or a number that needs more than
-eight words of room, is read by the Rust, which gives the same answer. The
+class. Layout lends only `gap-` classes in declaration order. It uses the
+node's spacing directly if there are none. Each side of the binding reserves
+four entries for short lists and 48 only for longer lists. Rust reads nodes
+with more than 48 classes or numbers needing over eight words. The
 comparison of the layout reads every stack through that binding too, beside
 the reader that is lent the words directly.
 
