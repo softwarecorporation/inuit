@@ -170,9 +170,16 @@ fn plain_pen(face: &inuit_text::Face<'_>, node: &Node<'_>, laid: &TextLayout<'_>
 fn missing_accent(face: &inuit_text::Face<'_>, text: &str, style: &Style, multiline: bool) -> Option<Inline<'static>> {
     let mut latin = false;
     let mut missing = false;
-    for ch in text.chars() {
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
         if matches!(ch, '\u{300}'..='\u{36f}') && latin {
             missing |= face.glyph(ch) == 0;
+        } else if multiline && latin && ch == '\u{200d}' {
+            // A joiner interrupts attachment, but the missing glyph still
+            // advances inside the cluster. Leave other joiners to plain text.
+            let mark = chars.find(|&c| c != '\u{200d}')?;
+            if !matches!(mark, '\u{300}'..='\u{36f}') || face.glyph(mark) != 0 { return None; }
+            missing = true;
         } else if ch.is_ascii() || matches!(ch, 'À'..='ÿ') {
             latin = ch.is_ascii_alphabetic() || (multiline && ch == ' ');
         } else { return None; }
@@ -1901,16 +1908,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             });
             match self.text.plain_face() {
                 _ if hebrew_rows || (joined_row && !visual.is_empty()) => visual,
-                Some(face) if node.multiline && let Some(span) = &accent => {
-                    let cells = inuit_text::plain_inline_cells(face, node.text, &style, core::slice::from_ref(span), room, scratch)?;
+                Some(face) if let Some(span) = &accent => {
+                    let cells = inuit_text::accent_field_cells(face, node.text, &style, span, room, scratch)?;
                     // The inline ellipsis has no source bytes and is not a field stop.
                     match cells.split_last() {
                         Some((last, text)) if last.start == node.text.len() => text,
                         _ => cells,
                     }
                 }
-                Some(face) if let Some(span) = &accent
-                    => inuit_text::accent_field_cells(face, node.text, &style, span, laid.height, scratch)?,
                 Some(face) if (clamped || linked) && !non_ascii
                     && let Some(ink) = inuit_inaug::printable_ink_of(node.text.as_bytes())
                     && (!clamped || !node.text.contains('.') || face.glyph('…') != 0)

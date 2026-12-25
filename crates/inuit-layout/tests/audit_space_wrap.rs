@@ -401,21 +401,24 @@ fn multiline_missing_accent_wraps_with_its_base_without_an_ellipsis_stop() {
     let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
     let face = Face::new(font, 0, 400).unwrap();
     assert_eq!(face.glyph('\u{323}'), 0);
-    for text in ["a \u{323}b", "xq\u{323}W"] {
+    for text in ["a \u{323}b", "xq\u{323}W", "xq\u{200d}\u{323}W", "xq\u{200d}\u{200d}\u{305}W"] {
+        let end = text.len() - 1;
         let data = format!(r#"{{"s":"{text}"}}"#);
         for clamp in [0, 2] {
             let ir = format!(r#"{{"version":7,"root":[{{"kind":"input","bind":"s","multiline":true,
-                "style":{{"width":18,"height":100,"padding":0,"fontSize":20,"lineClamp":{clamp}}}}}]}}"#);
+                "style":{{"width":18,"height":100,"padding":0,"fontSize":20,"lineHeight":18,"lineClamp":{clamp}}}}}]}}"#);
             let mut bytes = vec![0; 64 * 1024];
             let scratch = &mut Scratch::new(&mut bytes);
             let screen = read_view_ir(ir.as_bytes(), Some(data.as_bytes()), 1., scratch).unwrap();
             let field = layout(&screen, 120., 100., &mut SingleFace(&face), scratch).unwrap().nodes[1];
             let cells = field.cells();
             let line = cells[0].bottom;
+            assert_eq!(line, 18.);
             if clamp == 0 {
                 assert_eq!(field.text.unwrap().lines, 3);
-                assert_eq!((cells[1].start, cells[1].end, cells[1].top), (1, 4, line));
-                assert_eq!(inuit_layout::field_hit(text, cells, line, 0., 2. * line), 4);
+                assert_eq!((cells[1].start, cells[1].end, cells[1].top), (1, end, line));
+                assert_eq!(cells[1].right, (face.advance(face.glyph(text.as_bytes()[1] as char)) + face.advance(0)) * 20.);
+                assert_eq!(inuit_layout::field_hit(text, cells, line, 0., 2. * line), end);
             } else {
                 assert_eq!(field.text.unwrap().lines, 2);
                 assert_eq!(cells.len(), 1);

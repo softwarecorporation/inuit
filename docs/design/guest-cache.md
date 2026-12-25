@@ -188,8 +188,10 @@ fits in 160 KiB of layout scratch and retains all 1,025 stops.
 
 In a [multiline field](../../crates/inuit-layout/tests/audit_space_wrap.rs),
 a missing accent on a Latin letter or space can add the font's missing-glyph
-advance. Measurement and caret replay use the same span and available width.
-The accent stays with its base, and a clamped ellipsis adds no caret stop.
+advance. Measurement and caret replay use the same span, available width and
+field line height, even when the font's natural line height is taller.
+The accent stays with its base even across one or more zero-width joiners.
+A clamped ellipsis adds no caret stop.
 Plain text without a span still gives a missing nonspacing mark zero advance.
 
 For a multiline input containing only Hebrew letters in one face, the guest

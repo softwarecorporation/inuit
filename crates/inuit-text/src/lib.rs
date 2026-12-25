@@ -1747,19 +1747,19 @@ pub fn plain_cells<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, sc
 
 #[doc(hidden)]
 pub fn plain_inline_cells<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_>], room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
-    span_cells(face, text, style, spans, room, scratch, None)
+    span_cells(face, text, style, spans, room, scratch, false)
 }
 
 // A synthetic span supplies glyph classes, not a minimum line height.
 #[doc(hidden)]
-pub fn accent_field_cells<'a>(face: &Face<'_>, text: &str, style: &Style, span: &Inline<'_>, height: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
-    span_cells(face, text, style, core::slice::from_ref(span), f32::INFINITY, scratch, Some(height))
+pub fn accent_field_cells<'a>(face: &Face<'_>, text: &str, style: &Style, span: &Inline<'_>, room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    span_cells(face, text, style, core::slice::from_ref(span), room, scratch, true)
 }
 
-fn span_cells<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_>], room: f32, scratch: &mut Scratch<'a>, field_height: Option<f32>) -> Result<&'a [Cell], Full> {
+fn span_cells<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_>], room: f32, scratch: &mut Scratch<'a>, field: bool) -> Result<&'a [Cell], Full> {
     let styled = face.varied(style.font_weight, style.axes);
     let face = styled.as_ref().unwrap_or(face);
-    let height = field_height.unwrap_or_else(|| row_height(face.line_height() * style.font_size, style.line_height, spans));
+    let height = row_height(face.line_height() * style.font_size, style.line_height, if field { &[] } else { spans });
     // Clamping can hide nearly the entire paragraph. Reserve only visible cells.
     if style.line_clamp != 0 {
         let (pens, marker) = plain_pens(face, text, style, spans, room, scratch)?;
