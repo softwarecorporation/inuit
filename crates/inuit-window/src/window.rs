@@ -89,6 +89,7 @@ pub struct Shared {
     capture: Option<Rc<std::cell::Cell<bool>>>,
     /// What came in through the view since the last frame.
     input: Vec<Input>,
+    repeats: Vec<usize>,
     /// The caret in view points. The window can move between frames.
     caret: Option<NSRect>,
     /// What the system's text input is told about the field that has the
@@ -623,6 +624,19 @@ impl InputView {
         if event.r#type() != NSEventType::KeyDown {
             return;
         }
+        if event.isARepeat() {
+            // AppKit may synchronously commit text or produce several inputs.
+            let start = self.ivars().borrow().input.len();
+            self.dispatch_key(event);
+            let mut shared = self.ivars().borrow_mut();
+            let end = shared.input.len();
+            shared.repeats.extend(start..end);
+        } else {
+            self.dispatch_key(event);
+        }
+    }
+
+    fn dispatch_key(&self, event: &NSEvent) {
         // Modifiers normally arrive as flagsChanged, but a host can also
         // forward a key down for one of their physical keys.
         if modifier_of(event.keyCode()).is_some() {
@@ -1172,16 +1186,18 @@ fn draw(state: &Rc<RefCell<App>>, predicted: f64) -> bool {
         app.dirty = true;
     }
     // A click or a key is answered on a screen that was just made.
-    let input = std::mem::take(&mut app.shared.borrow_mut().input);
-    if !app.dirty && input.is_empty() && !app.frames.needs_frame() {
+    if !app.dirty && app.shared.borrow().input.is_empty() && !app.frames.needs_frame() {
         return false;
     }
     app.dirty = false;
     let Some(drawable) = app.layer.nextDrawable() else {
         // Every drawable is still on the screen. The next tick draws.
         app.dirty = true;
-        app.shared.borrow_mut().input = input;
         return false;
+    };
+    let (input, repeats) = {
+        let mut shared = app.shared.borrow_mut();
+        (std::mem::take(&mut shared.input), std::mem::take(&mut shared.repeats))
     };
     let mut failure = app.failure.take();
     let mut commands = None;
@@ -1190,7 +1206,7 @@ fn draw(state: &Rc<RefCell<App>>, predicted: f64) -> bool {
     let now = CACurrentMediaTime();
     let time = FrameTime { id: app.serial, now, target: inuit_inaug::clock_target(now, predicted) };
     app.frames.frame_time(time);
-    let drawn = app.frames.frame(width, height, scale, &input, &mut |source| {
+    let drawn = app.frames.frame_with_repeats(width, height, scale, &input, &repeats, &mut |source| {
         if failure.is_some() || commands.is_some() { return; }
         if objc2::available!(macos = 10.15.4) {
             let feedback = app.feedback.clone();

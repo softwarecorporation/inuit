@@ -21,9 +21,14 @@ mod motion;
 
 type Asked = (f32, f32, f32, Vec<Input>);
 
-struct Panel(Rc<RefCell<Vec<Asked>>>, Vec<Control>);
+struct Panel(Rc<RefCell<Vec<Asked>>>, Vec<Control>, Rc<RefCell<Vec<usize>>>);
 
 impl Frames for Panel {
+    fn frame_with_repeats(&mut self, width: f32, height: f32, scale: f32, input: &[Input], repeats: &[usize], draw: &mut dyn FnMut(Source<'_>)) -> Result<(), String> {
+        *self.2.borrow_mut() = repeats.to_vec();
+        self.frame(width, height, scale, input, draw)
+    }
+
     fn accessibility(&self) -> &[Control] {
         &self.1
     }
@@ -141,6 +146,10 @@ fn mouse(window: &NSWindow, kind: NSEventType, x: f64, y: f64) -> Retained<NSEve
 }
 
 fn key(window: &NSWindow, code: u16, characters: &str) -> Retained<NSEvent> {
+    key_down(window, code, characters, false)
+}
+
+fn key_down(window: &NSWindow, code: u16, characters: &str, repeat: bool) -> Retained<NSEvent> {
     let characters = NSString::from_str(characters);
     NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
         NSEventType::KeyDown,
@@ -151,7 +160,7 @@ fn key(window: &NSWindow, code: u16, characters: &str) -> Retained<NSEvent> {
         None,
         &characters,
         &characters,
-        false,
+        repeat,
         code,
     )
     .expect("AppKit makes a key event")
@@ -206,7 +215,8 @@ pub(super) fn run() {
     assert!(scale > 0.0);
     let asked = Rc::new(RefCell::new(Vec::new()));
     let frame = NSRect::new(NSPoint::new(30.0, 20.0), NSSize::new(200.0, 100.0));
-    let attached = attach(&parent, frame, Box::new(Panel(Rc::clone(&asked), form_controls()))).unwrap();
+    let repeats = Rc::new(RefCell::new(Vec::new()));
+    let attached = attach(&parent, frame, Box::new(Panel(Rc::clone(&asked), form_controls(), repeats.clone()))).unwrap();
     assert_eq!(parent.subviews().count(), 1);
     let view = parent.subviews().objectAtIndex(0);
     assert!(std::ptr::eq(&*window.firstResponder().unwrap(), &**view));
@@ -231,17 +241,18 @@ pub(super) fn run() {
     let responder = window.firstResponder().expect("a click gives focus");
     assert!(std::ptr::eq(&*responder, &**view));
     view.mouseUp(&mouse(&window, NSEventType::LeftMouseUp, 65.0, 135.0));
-    responder.keyDown(&key(&window, 0, "a"));
+    responder.keyDown(&key_down(&window, 0, "a", true));
     responder.keyDown(&key(&window, 36, "\r"));
     attached.handle(&mouse(&window, NSEventType::LeftMouseDown, 90.0, 70.0));
     attached.handle(&mouse(&window, NSEventType::LeftMouseDragged, 80., 130.));
     attached.handle(&mouse(&window, NSEventType::LeftMouseUp, 80., 130.));
     responder.keyDown(&key(&window, 53, "\x1b"));
-    responder.keyDown(&key(&window, 48, "\t"));
+    responder.keyDown(&key_down(&window, 48, "\t", true));
     assert_eq!(view.trackingAreas().count(), 1);
     view.mouseMoved(&mouse(&window, NSEventType::MouseMoved, 70., 140.));
     view.mouseExited(&mouse(&window, NSEventType::MouseMoved, 40., 40.));
     assert!(attached.draw(), "input draws one frame");
+    assert_eq!(*repeats.borrow(), [2, 8]);
     assert!(!attached.draw(), "consumed input does not draw again");
     let input = vec![
         Input::PressDown(15.0 * scale, 25.0 * scale),
@@ -279,6 +290,7 @@ pub(super) fn run() {
     unsafe { text_input.insertText_replacementRange(&NSString::from_str("\u{1e}"), NSRange::new(0, 0)) };
     assert!(attached.draw());
     assert!(!attached.draw(), "a control character drew nothing");
+    assert!(repeats.borrow().is_empty());
     let last = asked.borrow().last().cloned().expect("a frame was asked for");
     assert_eq!(last.3, vec![Input::Key(Key::Down), Input::Key(Key::Command(Chord::named("cmd+k")))]);
 
@@ -303,7 +315,7 @@ pub(super) fn run() {
     };
     parent.addSubview(&host);
     let asked = Rc::new(RefCell::new(Vec::new()));
-    let second = attach(&host, host.frame(), Box::new(Panel(Rc::clone(&asked), vec![]))).unwrap();
+    let second = attach(&host, host.frame(), Box::new(Panel(Rc::clone(&asked), vec![], repeats))).unwrap();
     let view = host.subviews().objectAtIndex(0);
     view.keyUp(&pressed(NSEventType::KeyUp, NSEventModifierFlags(0), &window, 0, "a"));
     assert_eq!(*releases.borrow(), 0, "the release reaches no view above Inuit's");

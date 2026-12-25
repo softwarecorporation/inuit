@@ -414,6 +414,14 @@ because it holds the panel, hands it over with `handle`, for a key, a click
 or a change of the modifiers, or with
 `key_equivalent` for Command with another key.
 
+`Frames::frame_with_repeats` receives the sorted positions of repeated inputs
+in the frame. Its default forwards the original input slice to `frame`.
+AppKit marks inputs produced during a repeated key down, including text.
+The panel test interleaves repeated text and Tab with pointer events and
+checks that neither repeat carries into the next frame. Wayland uses its
+repeat timer. X11 tracks held keycodes only when the server confirms
+detectable repeat, and clears them on focus loss.
+
 At attachment, `Frames::key_capture` connects the view to the screen's
 one-shot flag. Its default returns `None`. `ScreenHandle::capture_next_key`
 sets the flag, and the next non-modifier key down clears it before text
