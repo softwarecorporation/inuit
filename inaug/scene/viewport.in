@@ -104,10 +104,14 @@ fn inuit-scene-scroll-interior(rect: Int, radii: Int, dx: Int, dy: Int, edges: I
 }
 
 fn inuit-scene-rounded(rect: Int, radii: Int, px: Int, py: Int) -> Int {
-  let left = f32_from_bits(rect[0]);
-  let top = f32_from_bits(rect[1]);
-  let width = f32_from_bits(rect[2]);
-  let height = f32_from_bits(rect[3]);
+  let left-bits = rect[0];
+  let top-bits = rect[1];
+  let width-bits = rect[2];
+  let height-bits = rect[3];
+  let left = f32_from_bits(left-bits);
+  let top = f32_from_bits(top-bits);
+  let width = f32_from_bits(width-bits);
+  let height = f32_from_bits(height-bits);
   let x = f32_from_bits(px);
   let y = f32_from_bits(py);
   let right = left + width;
@@ -121,8 +125,9 @@ fn inuit-scene-rounded(rect: Int, radii: Int, px: Int, py: Int) -> Int {
     if x >= left + width * 0.5 { corner = 1; }
     if y >= top + height * 0.5 { corner = 3 - corner; }
   }
-  if radii[corner] == 0 { return 1; }
-  let radius = f32_from_bits(radii[corner]).min(width.min(height) * 0.5);
+  let bits = radii[corner];
+  if bits == 0 { return 1; }
+  let radius = f32_from_bits(bits).min(width.min(height) * 0.5);
   // Distance from the nearest point on the inset box. The arc is inclusive.
   let dx = x - x.max(left + radius).min(right - radius);
   let dy = y - y.max(top + radius).min(bottom - radius);
