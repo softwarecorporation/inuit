@@ -5,6 +5,8 @@ Inuit is to be written completely in Inauguration: that is the point of
 handles it. This document says what was tried, what Inauguration lacks today,
 and the order in which the parts of Inuit move.
 
+Companion measurements in this report use a previous fixture, not the current example data.
+
 ## What was tried on 2026-12-21
 
 Inauguration was read at `b77db352`, the head of its `main` after pull request
@@ -2289,6 +2291,13 @@ Hidden and collapsed groups still pass their styles to children, which can
 restore visibility. `display="none"` skips the whole subtree. The guest checks
 ten declarations with both parent states. The picture and glyph regression
 also puts a hidden rectangle 70,000 units away to catch inflated ink bounds.
+
+Transparent solids, fully transparent gradients and zero-opacity fills or
+strokes contribute no geometry to the glyph allocation. After rasterization,
+`inuit-svg-ink` finds the first and last nonzero alpha, then searches only
+outside the known horizontal span. RGB alone never counts as ink. The guest
+compares all 4,096 masks on a 6×2 surface and each single-pixel position on
+a 37×3 surface to exercise wide reads and odd strides.
 
 ### Reader identity
 

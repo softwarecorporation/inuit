@@ -171,7 +171,7 @@ static const char *functions[] = {
     "inuit-scene-scroll-interior", "inuit-scroll-clip", "inuit-number-read", "inuit-svg-view",
     "inuit-svg-compose", "inuit-svg-gradient", "inuit-svg-spread", "inuit-svg-inherit",
     "inuit-svg-stop", "inuit-svg-row", "inuit-base64", "inuit-svg-color", "inuit-svg-columns",
-    "inuit-svg-edges", "inuit-svg-visible", "inuit-svg-properties"
+    "inuit-svg-edges", "inuit-svg-visible", "inuit-svg-properties", "inuit-svg-ink"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -2184,7 +2184,23 @@ static int base64_cases(Span object, Span cases, uint32_t count) {
 
 enum { SVG_VIEW = 39, SVG_COMPOSE = 40, SVG_GRADIENT = 41, SVG_SPREAD = 42,
        SVG_INHERIT = 43, SVG_STOP = 44, SVG_ROW = 45, SVG_COLOR = 47, SVG_COLUMNS = 48,
-       SVG_EDGES = 49, SVG_VISIBLE = 50, SVG_PROPERTY = 51 };
+       SVG_EDGES = 49, SVG_VISIBLE = 50, SVG_PROPERTY = 51, SVG_INK = 52 };
+static int svg_ink(Span object, Span cases, uint32_t count) {
+    void (*ink)(const uint8_t *, Word, Word, Word *) = load(object, functions[SVG_INK]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word bounds[6] = {1, 0, 0, 0, 0, 1};
+        Word width = *take(&cases, 1);
+        Word height = *take(&cases, 1);
+        ink(take(&cases, width * height * 4), width, height, bounds + 1);
+        if (bounds[0] != 1 || bounds[5] != 1) fail("ink bounds overrun");
+        if (memcmp(bounds + 1, take(&cases, 32), 32)) ++differed;
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, SVG_INK, differed);
+    return differed ? 1 : 0;
+}
+
 static int svg_properties(Span object, Span cases, uint32_t count) {
     void (*resolve)(const uint8_t *, Word, const Word *, Word, const char *, Word *) = load(object, functions[SVG_PROPERTY]);
     const Word keys[] = {(Word)"fill", 4, (Word)"fill-opacity", 12, (Word)"stroke", 6};
@@ -2468,6 +2484,7 @@ int main(int argc, char **argv) {
     if (kind == SVG_EDGES) return svg_edges(read_file(argv[1]), cases, count);
     if (kind == SVG_VISIBLE) return svg_visibility(read_file(argv[1]), cases, count);
     if (kind == SVG_PROPERTY) return svg_properties(read_file(argv[1]), cases, count);
+    if (kind == SVG_INK) return svg_ink(read_file(argv[1]), cases, count);
     if (kind == BASE64) return base64_cases(read_file(argv[1]), cases, count);
     void *fn = load(read_file(argv[1]), functions[kind]);
     for (uint32_t i = 0; i < count; ++i) {

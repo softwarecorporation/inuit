@@ -143,6 +143,20 @@ fn hidden_groups_allow_visible_children_but_display_none_suppresses_the_subtree(
 }
 
 #[test]
+fn transparent_paint_does_not_exhaust_the_glyph_budget() {
+    let svg = br#"<svg>
+        <defs><linearGradient id='clear'><stop stop-opacity='0'/><stop stop-color='transparent'/></linearGradient></defs>
+        <rect x='-70000' width='1' height='1' fill='transparent'/>
+        <rect x='70000' width='1' height='1' fill='url(#clear)'/>
+        <rect y='70000' width='1' height='1' fill-opacity='0' stroke='red' stroke-opacity='0'/>
+        <rect x='-3' y='-7' width='2' height='1' fill='red' fill-opacity='0.004'/>
+    </svg>"#;
+    let (glyph, left, top) = inuit_image::decode_svg_glyph(svg, 1, 16, 16.).unwrap();
+    assert_eq!((left, top, glyph.width, glyph.height), (-3, 7, 2, 1));
+    assert_eq!(glyph.pixels, [255, 0, 0, 1, 255, 0, 0, 1]);
+}
+
+#[test]
 fn inline_priority_controls_both_glyph_bounds_and_picture_paint() {
     let svg = br#"<svg width='3' height='1'>
         <rect width='3' height='1' style='visibility:hidden !important;visibility:visible'/>

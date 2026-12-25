@@ -337,20 +337,16 @@ pub(super) fn decode_glyph(
     scene.draw(&root, Style::default(), shifted, &mut pixels, 0, true, None)?;
 
     // Geometry can include transparent paint or subpixel edges with no ink.
-    let mut ink = Bounds::empty();
-    for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
-        if pixel[3] != 0 {
-            let (x, y) = ((i % width) as i32, (i / width) as i32);
-            ink.left = ink.left.min(x);
-            ink.top = ink.top.min(y);
-            ink.right = ink.right.max(x + 1);
-            ink.bottom = ink.bottom.max(y + 1);
-        }
+    let [left, top, right, bottom] = inuit_inaug::svg_ink(&pixels, width);
+    if bottom == 0 {
+        return Err(ImageError::Damaged("empty SVG glyph"));
     }
-    let (w, h) = ink.size()?;
-    for row in 0..h {
-        let start = ((ink.top as usize + row) * width + ink.left as usize) * 4;
-        pixels.copy_within(start..start + w * 4, row * w * 4);
+    let (w, h) = (right - left, bottom - top);
+    if w != width || top != 0 {
+        for row in 0..h {
+            let start = ((top + row) * width + left) * 4;
+            pixels.copy_within(start..start + w * 4, row * w * 4);
+        }
     }
     pixels.truncate(w * h * 4);
     let image = Image {
@@ -358,7 +354,7 @@ pub(super) fn decode_glyph(
         height: h as u32,
         pixels,
     };
-    Ok((image, bounds.left + ink.left, -(bounds.top + ink.top)))
+    Ok((image, bounds.left + left as i32, -(bounds.top + top as i32)))
 }
 
 #[derive(Clone, Copy)]
@@ -524,11 +520,13 @@ impl<'a> Scene<'a> {
                 }
             };
             if node.name != "line"
+                && style.fill_alpha > 0.
                 && let Some(fill) = brush(style.fill)?
             {
                 paint(&paths, style.even_odd, &fill, style.fill_alpha)?;
             }
             if style.width > 0.
+                && style.stroke_alpha > 0.
                 && let Some(stroke) = brush(style.stroke)?
             {
                 let outline = stroke::outline(

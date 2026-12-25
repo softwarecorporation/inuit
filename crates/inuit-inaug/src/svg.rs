@@ -183,6 +183,35 @@ pub struct SvgStop {
     pub rgba: [u8; 4],
 }
 
+/// Half-open bounds of nonzero alpha in complete RGBA rows, or zeros for no ink.
+pub fn svg_ink(pixels: &[u8], width: usize) -> [usize; 4] {
+    if width == 0 || width > pixels.len() / 4 { return [0; 4]; }
+    let height = pixels.len() / 4 / width;
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-svg-ink"]
+            fn ink(pixels: *const u8, width: usize, height: usize, out: *mut usize);
+        }
+        let mut bounds = [0; 4];
+        // SAFETY: width and height cover only complete rows. The output holds four words.
+        unsafe { ink(pixels.as_ptr(), width, height, bounds.as_mut_ptr()) };
+        return bounds;
+    }
+    let mut bounds = [width, height, 0, 0];
+    for (y, row) in pixels.chunks_exact(width * 4).enumerate() {
+        for (x, pixel) in row.chunks_exact(4).enumerate() {
+            if pixel[3] != 0 {
+                bounds[0] = bounds[0].min(x);
+                bounds[1] = bounds[1].min(y);
+                bounds[2] = bounds[2].max(x + 1);
+                bounds[3] = y + 1;
+            }
+        }
+    }
+    if bounds[3] == 0 { [0; 4] } else { bounds }
+}
+
 /// Sample sorted stops at a position already folded by the spread method.
 #[inline]
 pub fn svg_stop(stops: &[SvgStop], t: f64, uniform_row: bool) -> [u8; 4] {

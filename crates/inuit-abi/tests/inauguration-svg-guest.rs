@@ -295,5 +295,29 @@ fn picture_and_glyph_viewports_match_across_targets() {
             }
         }
     }
-    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples, rows, colors, columns, edges, visibility, properties].into_iter());
+    let mut ink = b"INUITCG1".to_vec();
+    ink.extend(52u32.to_le_bytes());
+    ink.extend((4096u32 + 37 * 3).to_le_bytes());
+    let mut compare_ink = |rgba: &[u8], width: usize| {
+        choose(Way::Rust);
+        let expected = inuit_inaug::svg_ink(rgba, width);
+        choose(Way::Built);
+        assert_eq!(inuit_inaug::svg_ink(rgba, width), expected, "{width}: {rgba:?}");
+        ink.extend([width as u8, (rgba.len() / 4 / width) as u8]);
+        ink.extend(rgba);
+        for edge in expected { ink.extend((edge as u64).to_le_bytes()); }
+    };
+    for mask in 0..4096 {
+        let mut rgba = [255u8; 48];
+        for (i, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+            pixel[3] = ((mask >> i) & 1) as u8;
+        }
+        compare_ink(&rgba, 6);
+    }
+    for i in 0..37 * 3 {
+        let mut rgba = [0u8; 37 * 3 * 4];
+        rgba[i * 4 + 3] = 128;
+        compare_ink(&rgba, 37);
+    }
+    guest::compare("svg", [file, pairs, gradients, spreads, templates, samples, rows, colors, columns, edges, visibility, properties, ink].into_iter());
 }

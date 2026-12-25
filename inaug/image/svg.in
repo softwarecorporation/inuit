@@ -301,6 +301,57 @@ fn inuit-svg-row(pixels: Int, coverage: Int, count: Int, rgba: Int) -> void {
   }
 }
 
+// Four RGBA pixels per test. Transparent pixels may retain nonzero RGB.
+fn clear-four(at: Int) -> Bool {
+  return (((load64(at) | load64(at + 8)) >> 24) & 0xff000000ff) == 0;
+}
+
+fn clear-sixteen(at: Int) -> Bool {
+  let a = load64(at) | load64(at + 8) | load64(at + 16) | load64(at + 24);
+  let b = load64(at + 32) | load64(at + 40) | load64(at + 48) | load64(at + 56);
+  return (((a | b) >> 24) & 0xff000000ff) == 0;
+}
+
+// The first and last inked pixels fix the vertical extent. Between them
+// only pixels outside the known horizontal interval can enlarge the box.
+fn inuit-svg-ink(pixels: Int, width: Int, height: Int, out: Int) -> void {
+  let first = 0;
+  let end = width * height;
+  while first + 16 <= end && clear-sixteen(pixels + first * 4) { first = first + 16; }
+  while first + 4 <= end && clear-four(pixels + first * 4) { first = first + 4; }
+  while first < end && load8(pixels + first * 4 + 3) == 0 { first = first + 1; }
+  if first == end { return; }
+  while end >= first + 16 && clear-sixteen(pixels + end * 4 - 64) { end = end - 16; }
+  while end >= first + 4 && clear-four(pixels + end * 4 - 16) { end = end - 4; }
+  while load8(pixels + end * 4 - 1) == 0 { end = end - 1; }
+  let top = first / width;
+  let bottom = (end - 1) / width + 1;
+  let left = first - top * width;
+  let right = left + 1;
+  let last = end - (bottom - 1) * width;
+  if last > right { right = last; }
+  if last - 1 < left { left = last - 1; }
+  let row = top;
+  while row < bottom && (left > 0 || right < width) {
+    let line = pixels + row * width * 4;
+    let x = 0;
+    while x + 16 <= left && clear-sixteen(line + x * 4) { x = x + 16; }
+    while x + 4 <= left && clear-four(line + x * 4) { x = x + 4; }
+    while x < left && load8(line + x * 4 + 3) == 0 { x = x + 1; }
+    left = x;
+    x = width;
+    while x >= right + 16 && clear-sixteen(line + x * 4 - 64) { x = x - 16; }
+    while x >= right + 4 && clear-four(line + x * 4 - 16) { x = x - 4; }
+    while x > right && load8(line + x * 4 - 1) == 0 { x = x - 1; }
+    right = x;
+    row = row + 1;
+  }
+  out[0] = left;
+  out[1] = top;
+  out[2] = right;
+  out[3] = bottom;
+}
+
 // A vertical gradient has one colour per scanline. Find the first stop
 // strictly past the sample so coincident stops produce a hard edge.
 fn inuit-svg-stop(stops: Int, count: Int, position: Int) -> Int {

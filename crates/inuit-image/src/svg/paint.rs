@@ -169,7 +169,8 @@ impl Paint {
             return Ok(None);
         }
         let Some(id) = s.strip_prefix("url(#").and_then(|v| v.strip_suffix(')')) else {
-            return Ok(Some(Self::Solid(colour(s)?)));
+            let rgba = colour(s)?;
+            return Ok((rgba[3] != 0).then_some(Self::Solid(rgba)));
         };
         let Some([gradient, space, transform, spread, x, y, end, bottom]) =
             gradient_sources(scene, id)
@@ -212,6 +213,9 @@ impl Paint {
         let Some(&last) = stops.last() else {
             return Ok(None);
         };
+        if last.rgba[3] == 0 && stops.iter().all(|stop| stop.rgba[3] == 0) {
+            return Ok(None);
+        }
         let (units, [w, h]) = if space.attr("gradientUnits") == Some("userSpaceOnUse") {
             (matrix, scene.viewport)
         } else {
