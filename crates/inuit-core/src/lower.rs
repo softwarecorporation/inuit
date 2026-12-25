@@ -1864,10 +1864,12 @@ impl<'a> Lower<'a, '_> {
                 }
                 b"classes" => {
                     for class in value.arr().iter().filter_map(|c| c.str()) {
-                        if let Some(radius) = group_blur(class) {
-                            style.blur = (radius * self.scale + 0.5) as u8;
-                        } else if let Some(origin) = group_origin(class) {
-                            style.origin = origin;
+                        if class.starts_with("blur") {
+                            if let Some(radius) = inuit_inaug::group_blur(class) {
+                                style.blur = (radius * self.scale + 0.5) as u8;
+                            }
+                        } else if class.starts_with("origin-") {
+                            if let Some(origin) = inuit_inaug::group_origin(class) { style.origin = origin; }
                         } else if class == "bg-gradient-radial" {
                             direction = Some([0, 0]);
                         } else if class == "shadow-none" {
@@ -2028,32 +2030,6 @@ pub fn border_width(size: &str) -> Option<f32> {
         }
     };
     Some(points)
-}
-
-// Native resolves rotation and scale but leaves the pivot in the class list.
-fn group_origin(class: &str) -> Option<[f32; 2]> {
-    Some(match class.strip_prefix("origin-")? {
-        "top-left" => [0., 0.],
-        "top" => [0.5, 0.],
-        "top-right" => [1., 0.],
-        "left" => [0., 0.5],
-        "center" => [0.5, 0.5],
-        "right" => [1., 0.5],
-        "bottom-left" => [0., 1.],
-        "bottom" => [0.5, 1.],
-        "bottom-right" => [1., 1.],
-        _ => return None,
-    })
-}
-
-// Native 0.7 preserves blur utilities in classes without a resolved field.
-fn group_blur(class: &str) -> Option<f32> {
-    Some(match class {
-        "blur-none" => 0., "blur-sm" => 4., "blur" => 8., "blur-md" => 12.,
-        "blur-lg" => 16., "blur-xl" => 24., "blur-2xl" => 40., "blur-3xl" => 64.,
-        _ => class.strip_prefix("blur-[")?.strip_suffix("px]")?.parse::<f32>().ok()
-            .filter(|v| v.is_finite() && *v >= 0.)?,
-    })
 }
 
 /// A colour written as `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` or

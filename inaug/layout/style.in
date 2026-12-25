@@ -149,6 +149,57 @@ fn inuit-style-border-width(text: Int, len: Int, out: Int, work: Int, room: Int)
   return 1;
 }
 
+// The origin is a fraction of each axis. A lone vertical edge centres x;
+// a corner must name its vertical edge first.
+fn inuit-style-origin(text: Int, len: Int, out: Int) -> Int {
+  if len < 10 || (load64(text) & 0xffffffffffffff) != 0x2d6e696769726f { return 0; }
+  let side = text + 7;
+  let size = len - 7;
+  let x: f32 = 0.5;
+  let y: f32 = 0.5;
+  let edge = 0;
+  if load32(side - 1) == 0x706f742d {
+    edge = 3; // top
+    y = 0.0;
+  } else if size >= 6 && load32(side) == 0x74746f62 && load32(side + 2) == 0x6d6f7474 {
+    edge = 6; // bottom
+    y = 1.0;
+  }
+  if size != edge {
+    if edge != 0 {
+      if load8(side + edge) != 45 { return 0; }
+      side = side + edge + 1;
+      size = size - edge - 1;
+    }
+    if size == 4 && load32(side) == 0x7466656c { x = 0.0; } // left
+    else if size == 5 && load32(side) == 0x68676972 && load8(side + 4) == 116 { x = 1.0; } // right
+    else if edge != 0 || size != 6 || load32(side) != 0x746e6563 || load32(side + 2) != 0x7265746e { return 0; }
+  }
+  out[0] = x.to_bits();
+  out[1] = y.to_bits();
+  return 1;
+}
+
+// Named radii in points. The binding reads bracketed f32 literals.
+fn inuit-style-blur(text: Int, len: Int) -> Int {
+  if len < 4 || load32(text) != 0x72756c62 { return -1; }
+  if len == 4 { return 8; }
+  if len == 7 {
+    let suffix = load32(text + 3);
+    if suffix == 0x6d732d72 { return 4; }  // sm
+    if suffix == 0x646d2d72 { return 12; } // md
+    if suffix == 0x676c2d72 { return 16; } // lg
+    if suffix == 0x6c782d72 { return 24; } // xl
+  } else if len == 8 {
+    let suffix = load32(text + 4);
+    if suffix == 0x6c78322d { return 40; } // 2xl
+    if suffix == 0x6c78332d { return 64; } // 3xl
+  } else if len == 9 && load8(text + 4) == 45 && load32(text + 5) == 0x656e6f6e {
+    return 0; // none
+  }
+  return -1;
+}
+
 // A positive line-clamp-N, zero for truncate, or -1 for neither. Keep
 // truncate distinct: textOverflow can cancel it without losing a clamp.
 fn inuit-style-line-limit(text: Int, len: Int) -> Int {

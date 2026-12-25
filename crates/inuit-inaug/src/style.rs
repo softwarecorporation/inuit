@@ -150,6 +150,54 @@ pub fn style() -> Option<&'static Style> {
 /// has few digits, and nine of them fit in one limb of the reader.
 const WORK: usize = 8;
 
+/// The fractional pivot of a transformed group.
+pub fn group_origin(class: &str) -> Option<[f32; 2]> {
+    #[cfg(all(inauguration_style, target_endian = "little"))]
+    if style().is_some() {
+        unsafe extern "C" {
+            #[link_name = "inuit-style-origin"]
+            fn origin(text: *const u8, len: usize, out: *mut usize) -> isize;
+        }
+        let mut out = [0; 2];
+        // SAFETY: the reader borrows the class and writes two words on success.
+        let read = unsafe { origin(class.as_ptr(), class.len(), out.as_mut_ptr()) };
+        return (read == 1).then(|| out.map(|bits| f32::from_bits(bits as u32)));
+    }
+    Some(match class.strip_prefix("origin-")? {
+        "top-left" => [0., 0.],
+        "top" => [0.5, 0.],
+        "top-right" => [1., 0.],
+        "left" => [0., 0.5],
+        "center" => [0.5, 0.5],
+        "right" => [1., 0.5],
+        "bottom-left" => [0., 1.],
+        "bottom" => [0.5, 1.],
+        "bottom-right" => [1., 1.],
+        _ => return None,
+    })
+}
+
+/// Native 0.7 preserves blur utilities in classes without a resolved field.
+pub fn group_blur(class: &str) -> Option<f32> {
+    if let Some(value) = class.strip_prefix("blur-[") {
+        return value.strip_suffix("px]")?.parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.);
+    }
+    #[cfg(all(inauguration_style, target_endian = "little"))]
+    if style().is_some() {
+        unsafe extern "C" {
+            #[link_name = "inuit-style-blur"]
+            fn blur(text: *const u8, len: usize) -> isize;
+        }
+        // SAFETY: the reader borrows only the class bytes.
+        return u8::try_from(unsafe { blur(class.as_ptr(), class.len()) }).ok().map(f32::from);
+    }
+    Some(match class {
+        "blur-none" => 0., "blur-sm" => 4., "blur" => 8., "blur-md" => 12.,
+        "blur-lg" => 16., "blur-xl" => 24., "blur-2xl" => 40., "blur-3xl" => 64.,
+        _ => return None,
+    })
+}
+
 /// A positive line clamp, zero for `truncate`, or no line limit utility.
 pub fn line_limit_of(class: &str) -> Option<u32> {
     #[cfg(all(inauguration_style, target_endian = "little"))]

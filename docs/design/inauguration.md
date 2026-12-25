@@ -1649,12 +1649,18 @@ zero for `truncate`, a positive signed 32-bit count for `line-clamp-N`, and
 The two utilities stay distinct so `textOverflow` can cancel truncation
 without losing an earlier clamp.
 
+`inuit-style-origin` reads the nine transform pivots as fractions of the
+group's width and height. `inuit-style-blur` reads the named blur scale.
+The Rust binding parses bracketed pixel values as finite nonnegative `f32`s. The caller
+applies screen scale once, after reading the class. Both readers use the
+same borrowed class bytes on the host and in the freestanding guest.
+
 **Inuit reads a class through Inauguration** when the build has linked their
 library. `inuit-core` reads a leading, a border and a radius through
 `leading_through`, `border_through` and `rounding_through` in `lower.rs`, and
 `inuit-layout` reads the gaps of a stack through `stack_gaps_through`. The Rust
 functions stay as they are, as the measure and as the way when nothing is
-linked. The line-limit reader checks the length before reading the prefix in
+linked. The line-limit and group readers check the length before reading in
 little-endian words. The other readers use `load8`. None reads beyond the
 class. A node with more than 48 classes, or a number that needs more than
 eight words of room, is read by the Rust, which gives the same answer. The

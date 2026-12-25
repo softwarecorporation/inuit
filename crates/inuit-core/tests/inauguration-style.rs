@@ -21,6 +21,24 @@ mod style_names;
 const MARK: usize = 0xa5a5_a5a5_a5a5_a5a5;
 
 #[test]
+fn group_effects_require_exact_edges_and_pixel_units() {
+    for (i, name) in ["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"].iter().enumerate() {
+        let pivot = [(i % 3) as f32 / 2., (i / 3) as f32 / 2.];
+        assert_eq!(inuit_inaug::group_origin(&format!("origin-{name}")), Some(pivot));
+    }
+    for name in ["top-", "top-center", "left-top", "bottomright", "bottom-左", "center\0"] {
+        assert_eq!(inuit_inaug::group_origin(&format!("origin-{name}")), None);
+    }
+    for (name, radius) in [("-none", 0.), ("-sm", 4.), ("", 8.), ("-md", 12.), ("-lg", 16.),
+        ("-xl", 24.), ("-2xl", 40.), ("-3xl", 64.), ("-[1.25e1px]", 12.5)] {
+        assert_eq!(inuit_inaug::group_blur(&format!("blur{name}")), Some(radius));
+    }
+    for name in ["blur-", "blur-full", "blur-[1]", "blur-[-1px]", "blur-[infpx]", "blur-[1rem]"] {
+        assert_eq!(inuit_inaug::group_blur(name), None);
+    }
+}
+
+#[test]
 fn line_limits_accept_only_positive_signed_32_bit_counts() {
     assert_eq!(inuit_inaug::line_limit_of("truncate"), Some(0));
     assert_eq!(inuit_inaug::line_limit_of("truncate-1"), None);

@@ -1159,6 +1159,14 @@ static int style_cases(Span object, Span cases, uint32_t count) {
         limit(clamp + 1, 12) != -1 ||
         limit((const uint8_t *)"line-clamp-2147483648", 21) != -1)
         fail("guest line limits disagree at the signed boundary");
+    int64_t (*origin)(const uint8_t *, Word, Word *) = load(object, "inuit-style-origin");
+    int64_t (*blur)(const uint8_t *, Word) = load(object, "inuit-style-blur");
+    Word pivot[2];
+    if (origin((const uint8_t *)"origin-bottom-left", 18, pivot) != 1 || pivot[0] || pivot[1] != 0x3f800000 ||
+        origin((const uint8_t *)"origin-top-center", 17, pivot) != 0 ||
+        blur((const uint8_t *)"blur-2xl", 8) != 40 || blur((const uint8_t *)"blur-none", 9) != 0 ||
+        blur((const uint8_t *)"blur-mdx", 8) != -1)
+        fail("guest group effects disagree");
     Style *asked[4];
     for (int ask = 0; ask < 4; ++ask) asked[ask] = load(object, style_functions[ask]);
     const Word MARK = UINT64_C(0xa5a5a5a5a5a5a5a5);
