@@ -45,11 +45,12 @@ fn key-shortcut(modifiers: Int) -> Int {
 // newline. A printable key with no commit still allows text to arrive later.
 fn inuit-key-input(code: Int, modifiers: Int, letter-a: Int, committed: Int, newline: Int) -> Int {
   let printable = code == 0 || (code >= 4 && code <= 39) || (code >= 44 && code <= 56);
-  let insert = newline;
-  if printable && committed != 0 { insert = 1; }
-  let op = inuit-key-edit(code, modifiers, letter-a, insert);
-  if printable && key-shortcut(modifiers) == 0 { return op; }
-  return op + 256;
+  // A printable key without a shortcut can only insert or wait for text.
+  if printable && key-shortcut(modifiers) == 0 {
+    if committed != 0 || newline != 0 { return 1; }
+    return 0;
+  }
+  return inuit-key-edit(code, modifiers, letter-a, newline) + 256;
 }
 
 fn inuit-key-edit(code: Int, modifiers: Int, letter-a: Int, insert: Int) -> Int {

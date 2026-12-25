@@ -583,9 +583,13 @@ first part of `inuit_key`, are written again in [`inaug/input/keys.in`](../../in
 After capture, `inuit_key` uses `inuit-key-route` to choose a visual row move,
 a newline or a chord to report. A reported chord can still edit the field:
 `inuit-key-input` accepts committed text from AltGr even when the keyboard
-also reports Control. It calls `inuit-key-edit` and tells the host whether to
-suppress a later text event. Rust validates buffers, walks rows and maps horizontal
-movement to the field direction. The [dispatch comparison](../../crates/inuit-abi/tests/inauguration-key-edit.rs)
+also reports Control. It handles printable keys without shortcuts directly,
+asks `inuit-key-edit` about other keys and tells the host whether to suppress
+a later text event. Rust validates buffers, walks rows and maps horizontal
+movement to the field direction. For Delete and Backspace it snaps both ends
+of a selection before calling `inuit_edit`, so a selection that collapses
+deletes a neighbouring grapheme. Key edits use the same `inuit-edit-entry`
+and Rust fallback as direct edits. The [dispatch comparison](../../crates/inuit-abi/tests/inauguration-key-edit.rs)
 checks every modifier combination with and without committed text.
 
 | Function in `inaug/input/keys.in` | Arguments | Returns |

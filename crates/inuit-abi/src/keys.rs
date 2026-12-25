@@ -1,5 +1,5 @@
 //! One event, with the field and one-shot capture owned by the guest.
-use super::{EditReport, EditRequest, INVALID, NO_ROOM, OK, bytes, edit, run_edit};
+use super::{EditReport, EditRequest, INVALID, NO_ROOM, OK, bytes, edit, inuit_edit};
 use core::fmt::{self, Write};
 use inuit_inaug::{KeyInput, KeyRoute};
 
@@ -260,9 +260,11 @@ fn dispatch(e: &KeyRequest, screen: Option<&super::RenderRequest>, out: &mut Key
         caret: 0,
         anchor: 0,
     };
-    let result = run_edit(&request, &mut edit);
+    // SAFETY: inuit_key lends disjoint input and output spans for this call.
+    // The request and its separate report live until the editor returns.
+    let code = unsafe { inuit_edit(&request, &mut edit) };
     out.needed = edit.needed;
-    result?;
+    if code != OK { return Err(code); }
     out.caret = edit.caret;
     out.anchor = edit.anchor;
     out.op = op;
@@ -467,6 +469,10 @@ impl KeyReport {
             if mods & mask != 0 {
                 self.write_str(prefix)?;
             }
+        }
+        // Arrow reports usually write the same lowercase name twice.
+        if name.bytes().all(|b| b.is_ascii_lowercase()) {
+            return self.write_str(name);
         }
         for c in name.chars().flat_map(char::to_lowercase) {
             if matches!(c, '"' | '\\') {

@@ -54,6 +54,34 @@ int boot(void) {
         CHECK(inuit_key(&k, &r) == 0 && r.needed == 1 && out[0] == '!');
         CHECK(r.caret == 0 && r.anchor == 0);
     }
+    // Empty input accepts a null text pointer, but still needs an output pointer.
+    KeyRequest k = {
+        .size = sizeof k, .version = INUIT_KEY_VERSION, .phase = INUIT_KEY_DOWN,
+        .usage_page = 7, .usage = 42, .kind = INUIT_KEY_NAMED, .logical = 42, .focused = 1,
+    };
+    KeyReport r;
+    CHECK(inuit_key(&k, &r) == 4 && r.code == 4 && !r.needed && !r.handled);
+    k.out = out;
+    CHECK(inuit_key(&k, &r) == 0 && r.op == 2 && !r.needed);
+    // Backspace removes the separator, then snaps before the joined CRLF.
+    k.text = (const uint8_t *)"\rX\n";
+    k.text_len = k.out_len = 3;
+    k.caret = k.anchor = 2;
+    CHECK(inuit_key(&k, &r) == 0 && r.needed == 2 && !r.caret && !r.anchor);
+    CHECK(out[0] == '\r' && out[1] == '\n');
+    // The commit forms a single grapheme with the following combining mark.
+    k.caret = k.anchor = 0;
+    k.usage = 8;
+    k.kind = INUIT_KEY_SCALAR;
+    k.logical = 'e';
+    k.buffer = (const uint8_t *)"e";
+    k.buffer_len = k.commit_len = 1;
+    k.text = (const uint8_t *)"\u0301!";
+    out[0] = 0xa5;
+    CHECK(inuit_key(&k, &r) == 4 && r.needed == 4 && !r.handled && out[0] == 0xa5);
+    k.out_len = 4;
+    CHECK(inuit_key(&k, &r) == 0 && r.needed == 4 && r.caret == 3 && r.anchor == 3);
+    CHECK(out[0] == 'e' && out[1] == 0xcc && out[2] == 0x81 && out[3] == '!');
     __asm__ volatile("outb %0, $0xe9" : : "a"((uint8_t)'O'));
     __asm__ volatile("outb %0, $0xe9" : : "a"((uint8_t)'K'));
     return 0;
