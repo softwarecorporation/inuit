@@ -1,0 +1,4 @@
+{
+  "name": "Shuffle", "tempo": 112, "instrument": "Wood block",
+  "steps": [{"hit":true},{"hit":false},{"hit":false},{"hit":true},{"hit":false},{"hit":true},{"hit":false},{"hit":false}]
+}

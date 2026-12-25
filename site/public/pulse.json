@@ -1,0 +1,4 @@
+{
+  "name": "Pulse", "tempo": 96, "instrument": "Bass drum",
+  "steps": [{"hit":true},{"hit":false},{"hit":true},{"hit":false},{"hit":true},{"hit":false},{"hit":true},{"hit":false}]
+}

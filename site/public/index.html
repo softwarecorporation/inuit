@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Inuit · Native UI renderer</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="draw.js"></script>
+<header id="top"><nav aria-label="Main">
+  <a class="brand" href="#top"><svg width="36" height="32" viewBox="0 0 39 32" aria-hidden="true"><path fill="currentColor" d="M0 29 15 3l3 5L6 29zm10 0L25 3l3 5-12 21zm10 0 10-17 9 17h-6l-3-6-4 6z"/></svg>Inuit</a>
+  <a href="#studio">Demo</a><a href="#timing">Benchmarks</a><a href="#compare">Compare</a>
+</nav></header>
+<main>
+  <section class="hero" aria-label="Introduction">
+    <svg id="land" viewBox="0 0 1440 740" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <pattern id="grid" width="50" height="50" patternUnits="userSpaceOnUse"><path d="M50 0H0V50" fill="none" stroke="#3167b2" opacity=".14"/></pattern>
+        <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#144dc4" stroke-width="1.4"/></pattern>
+      </defs>
+      <rect width="100%" height="100%" fill="url(#grid)"/>
+      <circle class="sun" cx="1118" cy="237" r="151" fill="#ff6939"/>
+      <g id="terrain" stroke="#1246bd" stroke-linejoin="round" stroke-linecap="round"></g>
+    </svg>
+    <div class="intro">
+      <h1><svg viewBox="0 0 470 170" role="img" aria-label="Inuit">
+        <path pathLength="1" d="M23 15V163"/>
+        <path pathLength="1" d="M78 163V49 M78 104C78 50 159 43 159 103V163"/>
+        <path pathLength="1" d="M212 49V113C212 170 293 163 293 108 M293 49V163"/>
+        <path pathLength="1" d="M346 49V163 M346 2V35"/>
+        <path pathLength="1" d="M411 17V124Q411 153 454 144 M379 65H458"/>
+      </svg></h1>
+      <p>A native UI renderer. Describe a screen in <code>.inui</code> and draw it to a window or PNG with Metal, Vulkan or software.</p>
+      <a class="cta" href="#studio">See it render <span>↓</span></a>
+    </div>
+    <div class="legend"><button id="replay" hidden>↻ Replay drawing</button><span>Fig. 1 &nbsp; / &nbsp; SVG terrain study</span></div>
+  </section>
+  <section id="studio" class="sheet">
+    <h2>Draw a beat</h2>
+    <div class="pair">
+      <div>
+        <p>Eight steps make a rhythm. A single <code>.inui</code> template draws each hit as a tall orange block and each rest as a short blue one. Switch patterns to change the JSON behind the screen.</p>
+        <pre><code>for step in {steps}
+  if {step.hit}
+    div w-[39px] h-[92px] rounded-lg bg-#ff7847
+  else
+    div w-[39px] h-[28px] rounded-lg bg-#608ae0</code></pre>
+      </div>
+      <figure>
+        <fieldset><legend>Rhythm</legend>
+          <label><input type="radio" name="beat" value="pulse" checked> Pulse</label>
+          <label><input type="radio" name="beat" value="shuffle"> Shuffle</label>
+        </fieldset>
+        <img src="pulse.png" width="840" height="448" alt="Pulse at 96 BPM. Bass drum on steps 1, 3, 5 and 7.">
+        <img src="shuffle.png" width="840" height="448" alt="Shuffle at 112 BPM. Wood block on steps 1, 4 and 6.">
+        <figcaption>Inuit rendered both PNGs at twice the layout size. The browser reveals the saved frames.</figcaption>
+      </figure>
+    </div>
+    <details><summary>Render both patterns yourself</summary>
+      <p>Save <a href="beat.inui" download>beat.inui</a>, <a href="pulse.json" download>pulse.json</a> and <a href="shuffle.json" download>shuffle.json</a> at the root of the Inuit source tree. With stable Rust installed, run this in a shell:</p>
+      <pre><code>for beat in pulse shuffle; do
+  cargo run --locked -p inuit --bin inuit -- render beat.inui \
+    --context "$beat.json" --font 'examples/fonts/Geist[wght].ttf' \
+    --width 420 --height 224 --snap "$beat.png"
+done</code></pre>
+      <p>Change the first <code>true</code> in <code>pulse.json</code> to <code>false</code> and render again. The first block becomes a rest.</p>
+    </details>
+    <details><summary>How .inui and Inauguration fit together</summary>
+      <p>The template uses Crepus syntax to describe the screen. Inuit binds data, lays out text and controls, and draws the scene. A host can pass input back to the screen and update its data in response to events.</p>
+      <p>Inauguration is the language used for <code>.in</code> programs. Inuit is moving from Rust to Inauguration in stages. For example, on supported Mac and GNU/Linux builds, Inauguration validates PNG chunks and encodes pixel rows. In a freestanding guest, the renderer can draw into caller-owned memory without an operating system.</p>
+      <small>Inuit 4c878bd1 · docs/screens.md, docs/design/inauguration.md, docs/design/abi.md, inaug/image/snapshot.in</small>
+    </details>
+  </section>
+  <section class="sheet" id="timing">
+    <h2>One edit, three renderers</h2>
+    <p>Inuit submitted a one-character change on a 320-row screen in <strong>322 µs</strong>. Rune took 395 µs and GPUI took 2,599 µs. The timer stopped at Metal commit, before the frame appeared on screen.</p>
+    <p class="note">24 December 2026 · Apple M5 Pro · Lower is better. Each scale starts at zero.</p>
+    <div class="charts">
+      <figure><h3>Edited submission</h3>
+        <div>Inuit <meter max="2600" value="322"></meter>322 µs</div>
+        <div>Rune <meter max="2600" value="395"></meter>395 µs</div>
+        <div>GPUI <meter max="2600" value="2599"></meter>2,599 µs</div>
+      </figure>
+      <figure><h3>Unchanged submission</h3>
+        <div>Inuit <meter max="2600" value="59"></meter>59 µs</div>
+        <div>Rune <meter max="2600" value="283"></meter>283 µs</div>
+        <div>GPUI <meter max="2600" value="2571"></meter>2,571 µs</div>
+      </figure>
+      <figure><h3>Peak resident memory</h3>
+        <div>Inuit <meter max="125" value="31.5"></meter>31.5 MiB</div>
+        <div>Rune <meter max="125" value="44.4"></meter>44.4 MiB</div>
+        <div>GPUI <meter max="125" value="62.5"></meter>62.5 MiB</div>
+      </figure>
+      <figure><h3>Peak footprint</h3>
+        <div>Inuit <meter max="125" value="102.3"></meter>102.3 MiB</div>
+        <div>Rune <meter max="125" value="103.9"></meter>103.9 MiB</div>
+        <div>GPUI <meter max="125" value="123.1"></meter>123.1 MiB</div>
+      </figure>
+    </div>
+    <p>GPUI ran in a window. Inuit and Rune drew offscreen. The images differed, including text weight. Inuit and Rune’s ranges overlapped for first submission, edited p95 and GPU time.</p>
+    <details><summary>Method, versions and the December 25 run</summary>
+      <p>Five release rounds rotated Inuit <code>ac7dc8c1</code>, Rune <code>2e1b499</code> and GPUI 0.2.2. Each added and removed an exclamation mark on an earlier test screen, separate from the rhythm demo. Charts show the median of five run statistics. All 4,215 frames passed sequence, dimension, draw count and GPU checks. The test excludes drawable wait.</p>
+      <p>On December 25, Inuit alone took 590 µs per edited submission. Both build and machine load changed, so the charts exclude that run.</p>
+      <small>Inuit 4c878bd1 · docs/benchmarks/renderers.md, lines 1–37 and 49–56</small>
+    </details>
+  </section>
+  <section class="sheet" id="compare">
+    <h2>Beyond timing</h2>
+    <p>Inuit combines layout, input and drawing in one renderer. The source studies below show where other engines make different choices. Only Rune and GPUI ran the same timing test.</p>
+    <dl>
+      <dt>Rune</dt><dd>Reuses painted tiles while scrolling. Inuit’s opt-in software cache reuses visible bands. Rune also supports Direct3D, which Inuit lacks.</dd>
+      <dt>GPUI</dt><dd>Supports custom elements and Direct3D. The study covers revision <code>a923622</code>, a different build from the benchmark.</dd>
+      <dt>Skia</dt><dd>Draws paths, images and text on CPU and GPU through one canvas API. Applications supply their own layout, widgets and input.</dd>
+      <dt>Impeller</dt><dd>Draws Flutter display lists with shaders compiled ahead of time. Unlike Inuit, Impeller itself has no software rasterizer.</dd>
+      <dt>WebRender</dt><dd>Firefox can reuse a picture of scrolling rows independently of how much of the window buffer needs a redraw.</dd>
+    </dl>
+    <small>Inuit 4c878bd1 · docs/design/coverage.md and the Rune, GPUI, Skia, Impeller and WebRender studies in docs/research/</small>
+  </section>
+</main>
+<footer><a href="#top">↑ Back to Inuit</a></footer>
+</html>
