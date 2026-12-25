@@ -1978,6 +1978,12 @@ input lengths and checks both targets against an independent bit stream.
 This tests the decoder in isolation. The guest still receives picture pixels
 from its caller and does not open files or data addresses.
 
+The freestanding renderer also omits the PNG and SVG libraries. A program
+that reads picture files through `inuit-image` enables `image-decode` on
+`inuit-inaug`, so it keeps both native decoders even on `x86_64-unknown-none`.
+Hosted builds keep them unconditionally. The [payload manifest](../../scripts/inuit-payload.sh)
+lists the native files actually linked into Space's renderer.
+
 ### PNG allocation budget
 
 [`inuit-png-size`](../../inaug/image/png.in) uses the decoder's four-byte

@@ -81,6 +81,12 @@ fn main() {
     if target.ends_with("-none") {
         sources.remove("base64");
         println!("cargo::rustc-check-cfg=cfg(inauguration_base64)");
+        if !cfg!(feature = "image-decode") {
+            for name in ["png", "svg"] {
+                sources.remove(name);
+                println!("cargo::rustc-check-cfg=cfg(inauguration_{name})");
+            }
+        }
     }
     if !cfg!(feature = "miniz_oxide_c_api") || !(target.contains("linux-gnu") || target.ends_with("apple-darwin")) {
         sources.remove("snapshot");

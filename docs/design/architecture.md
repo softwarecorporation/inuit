@@ -793,6 +793,13 @@ roots. This keeps even uncalled functions such as `inuit-clock-confirm`.
 The checker still verifies every definition in the regular symbol table
 and all ten guest entries. Always take offsets and fixups from the matching build.
 
+Space lends the renderer decoded pixels. Its build therefore leaves the PNG
+and SVG archives out of those roots. On Mac with Rust 1.98.1 the flat image
+fell from 1,361,152 bytes at `3cefefcd` to 1,335,424, retaining 1,199 fixups
+and all ten entries. On Linux the Space packer at `1e98984e` produced a
+342-page boot record instead of 348. A [freestanding picture reader](inauguration.md#embedded-pictures)
+still links both libraries through `inuit-image`.
+
 The intermediate ELF is for the flat packager only. The linker uses 64-byte
 boundaries instead of reserving a 4 KiB page between loadable parts. Space
 still rounds the whole relocated image to 4 KiB before adding its font.
