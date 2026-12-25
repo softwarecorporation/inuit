@@ -4,43 +4,56 @@ extern c fn inuit_host_replay(request: Int, report: Int) -> Int;
 extern c fn calloc(count: Int, size: Int) -> Int;
 extern c fn free(data: Int) -> void;
 
-fn replay(request: Int, report: Int, input: Int) -> Int {
-  request[0] = 1;
-  if receive(3, request + 8, input, 65536) == 0 { return 11; }
-  if receive(4, request + 24, input + 65536, 65536) == 0 { return 12; }
-  if receive(5, request + 56, input + 131072, 1048576) == 0 { return 13; }
-  if receive(0, request + 216, input + 1179648, 65536) == 0 { return 14; }
-  // Two little-endian f32 fields per word: 390 x 844, then scale 2 and padding.
-  request[19] = 0x4453000043c30000;
-  request[20] = 0x40000000;
+const INPUT = 3 * 65536 + 1048576
 
-  // The C return is uint32_t. Only its low word is defined.
-  let code = inuit_host_replay(request, report) & 0xffffffff;
-  if code != 4 { return 15; }
-  let png = report[1];
-  let tree = report[2];
-  let events = report[4];
-  let output = calloc(1, png + tree + events);
-  if output == 0 { return 16; }
+fn render(request: Int, report: Int, output: Int, png: Int, tree: Int, events: Int) -> Int {
   request[21] = output;
   request[22] = png;
   request[23] = output + png;
   request[24] = tree;
   request[29] = output + png + tree;
   request[30] = events;
-  code = inuit_host_replay(request, report) & 0xffffffff;
+  return inuit_host_replay(request, report) & 0xffffffff;
+}
+
+fn replay(request: Int, report: Int, input: Int) -> Int {
+  request[0] = 1;
+  let view = receive(3, request + 8, input, 65536);
+  if view == 0 { return 11; }
+  let context = receive(4, request + 24, input + view, 65536);
+  if context == 0 { return 12; }
+  let font = receive(5, request + 56, input + view + context, 1048576);
+  if font == 0 { return 13; }
+  let steps = receive(0, request + 216, input + view + context + font, 65536);
+  if steps == 0 { return 14; }
+  // Two little-endian f32 fields per word: 390 x 844, then scale 2 and padding.
+  request[19] = 0x4453000043c30000;
+  request[20] = 0x40000000;
+
+  // A sizing call replays every input. First lend the unused tail, half
+  // to the PNG and one quarter each to the tree and event lines.
+  let used = view + context + font + steps;
+  let quarter = (INPUT - used) / 4;
+  let code = render(request, report, input + used, quarter * 2, quarter, quarter);
+  let extra = 0;
+  if code == 4 {
+    // NO_ROOM writes none of the outputs and reports all three lengths.
+    extra = calloc(1, report[1] + report[2] + report[4]);
+    if extra == 0 { return 16; }
+    code = render(request, report, extra, report[1], report[2], report[4]);
+  } else if code != 0 { return 15; }
   if code == 0 {
-    code = write-all(6, output, report[1]);
-    if code == 0 { code = write-all(7, output + png, report[2]); }
-    if code == 0 { code = write-all(1, output + png + tree, report[4]); }
+    code = write-all(6, request[21], report[1]);
+    if code == 0 { code = write-all(7, request[23], report[2]); }
+    if code == 0 { code = write-all(1, request[29], report[4]); }
   }
-  free(output);
+  if extra != 0 { free(extra); }
   return code;
 }
 
 fn main() -> Int {
   // A 248-byte request, a 40-byte report and four input buffers.
-  let storage = calloc(1, 288 + 1245184);
+  let storage = calloc(1, 288 + INPUT);
   if storage == 0 { return 10; }
   let result = replay(storage, storage + 248, storage + 288);
   free(storage);

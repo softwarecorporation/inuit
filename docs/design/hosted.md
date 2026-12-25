@@ -44,7 +44,10 @@ The return value equals `report->code`. A null request or report returns 1.
 | 1 | Inuit refused the request or could not draw it. Both output lengths are zero. |
 | 4 | Neither output was written. `png_len` and `tree_len` give the exact capacities needed for this frame. |
 
-Start with empty `png` and `tree` buffers to measure both, then lend the
+If you already have spare memory, lend it on the first call. The
+[Inauguration replay](../../examples/companion/native/replay.in) divides
+the unused end of its input allocation between the PNG, tree and events.
+Otherwise start with empty buffers. On `INUIT_HOST_NO_ROOM`, lend the
 reported sizes and call again. Each call renders afresh, so keep the inputs
 and picture files the same. On refusal, `message_len` gives the full length
 of the UTF-8 diagnostic. Only the first `min(message_len, message.capacity)`
