@@ -285,6 +285,27 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Case)) -> usize {
     let fill = DrawRecord::fill(SCREEN, SCREEN, 0x1234_56ff);
     let group = DrawRecord { op: inuit_scene::op::BEGIN | (1 << 8), color: 1, border: 0.5, ..fill };
     let glyph = DrawRecord { op: inuit_scene::op::BLIT, ..fill };
+    // A glyph touching both ends of the shared strip disappears. One pixel
+    // beyond either end remains visible on the shorter side of the seam.
+    for (a, b, strip, axis) in [
+        ([0., 3., 21., 40.], [21., 9., 43., 39.], [0., 9., 64., 34.], 1),
+        ([7., 17., 57., 31.], [0., 0., 52., 17.], [7., 0., 45., 48.], 0),
+    ] {
+        let mut before = strip;
+        before[axis] -= 1.;
+        let mut after = strip;
+        after[axis + 2] += 1.;
+        let mut records = [before, strip, after].map(|rect| DrawRecord { rect, ..glyph }).to_vec();
+        records.extend([a, b].map(|rect| DrawRecord { rect, ..fill }));
+        let case = Case { records, starts: vec![0, 3, 4] };
+        let kept = answer(&case);
+        assert_eq!(kept.count, 4);
+        assert_eq!(kept.records[0], case.records[0]);
+        assert_eq!(kept.records[1..4], case.records[2..]);
+        assert_eq!(kept.starts, [0, 2, 3]);
+        visit(&case);
+        cases += 1;
+    }
     // Neither half alone hides the glyph. The trailing glyph is above both.
     for (a, b) in [([0., 0., 21., 48.], [21., 0., 43., 48.]), ([0., 17., 64., 31.], [0., 0., 64., 17.])] {
         let first = DrawRecord { rect: a, ..fill };

@@ -83,7 +83,7 @@ fn hidden-panel(p: Int) -> Int {
   return 0;
 }
 
-// Join one pair sharing a full edge, without merging their colours or runs.
+// Join only the strip along the shared edge, not the exposed ends.
 fn hidden-pair(records: Int, stop: Int, mark: Int) -> Int {
   if stop < 3 { return 0; }
   let a = records + 64 * (stop - 2);
@@ -97,11 +97,19 @@ fn hidden-pair(records: Int, stop: Int, mark: Int) -> Int {
   let v = hidden-number(b + 12);
   let s = hidden-number(b + 16);
   let t = hidden-number(b + 20);
-  if y == v && h == t && (x + w == u || u + s == x) {
+  if x + w == u || u + s == x {
+    let bottom = (y + h).min(v + t);
+    y = y.max(v);
+    if y >= bottom { return 0; }
+    h = bottom - y;
     x = x.min(u);
     w = w + s;
   } else {
-    if x == u && w == s && (y + h == v || v + t == y) {
+    if y + h == v || v + t == y {
+      let right = (x + w).min(u + s);
+      x = x.max(u);
+      if x >= right { return 0; }
+      w = right - x;
       y = y.min(v);
       h = h + t;
     } else { return 0; }

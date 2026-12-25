@@ -19,8 +19,8 @@ fn contains([x, y, w, h]: [f32; 4], [a, b, width, height]: [f32; 4]) -> bool {
     x <= a && y <= b && x + w >= a + width && y + h >= b + height
 }
 
-// Two adjacent panels may cover a draw that crosses their seam. Only join
-// whole, unclipped edges: a gap in either panel could expose the draw.
+// Join only the strip along the shared edge. Beyond either end of the
+// seam, one panel can leave part of a crossing draw visible.
 fn joined(a: &DrawRecord, b: &DrawRecord) -> Option<[f32; 4]> {
     let [x, y, w, h] = a.rect;
     let [u, v, s, t] = b.rect;
@@ -29,10 +29,14 @@ fn joined(a: &DrawRecord, b: &DrawRecord) -> Option<[f32; 4]> {
     {
         return None;
     }
-    if y == v && h == t && (x + w == u || u + s == x) {
-        Some([x.min(u), y, w + s, h])
-    } else if x == u && w == s && (y + h == v || v + t == y) {
-        Some([x, y.min(v), w, h + t])
+    if x + w == u || u + s == x {
+        let top = y.max(v);
+        let bottom = (y + h).min(v + t);
+        (top < bottom).then_some([x.min(u), top, w + s, bottom - top])
+    } else if y + h == v || v + t == y {
+        let left = x.max(u);
+        let right = (x + w).min(u + s);
+        (left < right).then_some([left, y.min(v), right - left, h + t])
     } else {
         None
     }
