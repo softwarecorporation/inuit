@@ -9,6 +9,7 @@
 ///
 /// Lend two writable words to `sin_cos` and four to the other output pointers.
 pub struct Spring {
+    sample: unsafe extern "C" fn(*const f64, u64, *mut u64, *mut u64) -> usize,
     physical: unsafe extern "C" fn(u64, u64, *mut u64) -> usize,
     duration: unsafe extern "C" fn(u64, u64, *mut u64) -> usize,
     /// The square root of a number of zero or more, as `sqrt` does in the
@@ -42,6 +43,16 @@ fn parameters(make: unsafe extern "C" fn(u64, u64, *mut u64) -> usize, x: f64, y
 }
 
 impl Spring {
+    /// Sample a retained segment, or reject a clock before its start or outside finite time.
+    /// Start each frame with thirteen zero words and reuse them for all its tracks.
+    pub fn sample(&self, segment: &[f64; 8], time: f64, frame: &mut [u64; 13]) -> Option<(f64, f64)> {
+        let mut out = [GUARD; 6];
+        // SAFETY: eight input doubles, two six-word entries and a cursor, four separate output words.
+        let valid = unsafe { (self.sample)(segment.as_ptr(), time.to_bits(), frame.as_mut_ptr(), out.as_mut_ptr()) };
+        debug_assert!(guarded(&out, if valid == 1 { 4 } else { 0 }));
+        (valid == 1).then(|| (f64::from_bits(out[0]), f64::from_bits(out[1])))
+    }
+
     /// Stiffness, half damping, root gap and settling time, or an invalid spring.
     pub fn physical(&self, stiffness: f64, damping: f64) -> Option<[f64; 4]> {
         parameters(self.physical, stiffness, damping)
@@ -102,6 +113,8 @@ impl Spring {
 // library declares.
 #[cfg(inauguration_spring)]
 unsafe extern "C" {
+    #[link_name = "inuit-spring-sample"]
+    fn sample(segment: *const f64, time: u64, frame: *mut u64, out: *mut u64) -> usize;
     #[link_name = "inuit-spring-physical"]
     fn physical(stiffness: u64, damping: u64, out: *mut u64) -> usize;
     #[link_name = "inuit-spring-duration"]
@@ -120,7 +133,7 @@ unsafe extern "C" {
 
 /// The functions of `inaug/animation/spring.in`.
 #[cfg(inauguration_spring)]
-static SPRING: Spring = Spring { physical, duration, sqrt, decay, sin_cos, basis, value };
+static SPRING: Spring = Spring { sample, physical, duration, sqrt, decay, sin_cos, basis, value };
 
 /// The functions of `inaug/animation/spring.in`, or `None` without the library.
 #[cfg(inauguration_spring)]

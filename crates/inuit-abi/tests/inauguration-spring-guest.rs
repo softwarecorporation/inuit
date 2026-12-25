@@ -3,7 +3,7 @@
 //! too.
 //!
 //! `inaug/animation/spring.in` computes with numbers of 64 bits, which the compiler
-//! computes for the guest in software. The harness calls each of its seven
+//! computes for the guest in software. The harness calls each of its eight
 //! functions with the same numbers as the Rust and demands that every result is
 //! the same to the bit, a NaN being the same as any NaN. One case in forty of
 //! those drawn from the seed is read, and every other case. Without the compiler

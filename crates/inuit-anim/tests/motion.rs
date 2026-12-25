@@ -93,6 +93,10 @@ fn invalid_calls_leave_the_motion_intact() {
     let spring = Spring::duration(1.0, 0.5).unwrap();
     store.set_target(0, 1.0, spring, 2.0).unwrap();
     assert_eq!(store.sample(1, 2.0), Err(Error::MissingSlot));
+    assert_eq!(store.samples_at(2.0)(1), Err(Error::MissingSlot));
+    for time in [1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(store.samples_at(time)(0), Err(Error::InvalidTime));
+    }
     assert_eq!(store.set_target(1, 0.0, spring, 2.0), Err(Error::MissingSlot));
     assert_eq!(store.set_target(0, 0.0, spring, 1.0), Err(Error::InvalidTime));
     assert_eq!(store.set_target(0, f64::NAN, spring, 2.0), Err(Error::NonFiniteValue));

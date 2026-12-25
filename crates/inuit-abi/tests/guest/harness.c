@@ -308,7 +308,7 @@ enum { GROW = 35 };
 enum { SPRING = 25 };
 static const char *spring_functions[] = {"inuit-spring-sqrt", "inuit-spring-decay", "inuit-spring-sin-cos",
                                          "inuit-spring-basis", "inuit-spring-value",
-                                         "inuit-spring-physical", "inuit-spring-duration"};
+                                         "inuit-spring-physical", "inuit-spring-duration", "inuit-spring-sample"};
 
 // A flag of 1 passes a null output. For kind 6, 2 passes a null request,
 // 4 a null report, 8 null text and 16 null text to insert. A flag of 32 names
@@ -1929,6 +1929,9 @@ static int spring_cases(Span object, Span cases, uint32_t count) {
     Word (*value)(Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, spring_functions[4]);
     Word (*physical)(Word, Word, Word *) = load(object, spring_functions[5]);
     Word (*duration)(Word, Word, Word *) = load(object, spring_functions[6]);
+    Word (*sample)(const Word *, Word, Word *, Word *) = load(object, spring_functions[7]);
+    Word frame[15] = {0};
+    frame[13] = frame[14] = UINT64_MAX;
     uint32_t differed = 0;
     for (uint32_t i = 0; i < count; ++i) {
         Word function, in[7], expected[2];
@@ -1952,12 +1955,13 @@ static int spring_cases(Span object, Span cases, uint32_t count) {
                 for (int j = 0; j < 6; ++j) if (out[j] != UINT64_MAX) fail("invalid spring wrote output");
                 continue;
             }
-            // Sample from rest at zero towards one. Times are nonnegative, so
-            // their bits sort in time order, including the exact stop.
-            Word goal = UINT64_C(0x3ff0000000000000);
-            if (in[4] >= out[3]) { out[0] = goal; out[1] = 0; }
-            else if (!in[4]) { out[0] = out[1] = 0; }
-            else value(0, 0, goal, out[0], out[1], out[2], in[4], out);
+            Word segment[] = {0, 0, UINT64_C(0x3ff0000000000000), out[0], out[1], out[2], out[3], 0};
+            for (int pass = 0; pass < 2; ++pass) {
+                out[0] = out[1] = UINT64_MAX;
+                if (!sample(segment, in[4], frame, out)) fail("spring rejected valid time");
+                if (frame[13] != UINT64_MAX || frame[14] != UINT64_MAX) fail("spring wrote past frame");
+                if (out[0] != expected[0] || out[1] != expected[1]) break;
+            }
             break;
         }
         }

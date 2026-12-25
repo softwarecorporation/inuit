@@ -78,6 +78,12 @@ fn springs_sampled_both_ways_are_the_same() {
             inuit_inaug::choose(inuit_inaug::Way::Inauguration);
             let given = store.sample(0, time).expect("Inauguration samples the slot");
             let other_given = store.sample(1, time).expect("Inauguration samples the slot");
+            let mut sample = store.samples_at(time);
+            for (index, expected) in [(0, rust), (1, other), (0, rust), (1, other)] {
+                let point = sample(index).unwrap();
+                assert_eq!(point.value.to_bits(), expected.value.to_bits());
+                assert_eq!(point.velocity.to_bits(), expected.velocity.to_bits());
+            }
             assert!(
                 same(rust.value, given.value) && same(rust.velocity, given.velocity) && same(other.value, other_given.value) && same(other.velocity, other_given.velocity),
                 "case {case} at {time}: through the Rust ({:?}, {:?}), through Inauguration ({:?}, {:?})",

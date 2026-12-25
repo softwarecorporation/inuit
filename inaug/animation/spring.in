@@ -218,10 +218,14 @@ fn inuit-spring-value(start-value: Int, start-velocity: Int, target: Int, stiffn
   // the two words after them hold the sine and the cosine for a moment. The
   // results take their place once they are read.
   inuit-spring-basis(stiffness, half-damping, root-gap, t, out);
+  return spring-apply(start-value, start-velocity, target, stiffness, half-damping, out, out);
+}
+
+fn spring-apply(start-value: Int, start-velocity: Int, target: Int, stiffness: Int, half-damping: Int, basis: Int, out: Int) -> Int {
   // The words are lent a name first: the compiler does not make a number of a
   // word that was just loaded.
-  let first = out[0];
-  let second = out[1];
+  let first = basis[0];
+  let second = basis[1];
   let c = f64_from_bits(first);
   let s = f64_from_bits(second);
   let x = f64_from_bits(start-value) - f64_from_bits(target);
@@ -229,5 +233,51 @@ fn inuit-spring-value(start-value: Int, start-velocity: Int, target: Int, stiffn
   let d = f64_from_bits(half-damping) * s;
   out[0] = (f64_from_bits(target) + (c + d) * x + s * v).to_bits();
   out[1] = ((c - d) * v - f64_from_bits(stiffness) * s * x).to_bits();
+  return 1;
+}
+
+// One retained segment: position, velocity, goal, four spring parameters
+// and the time the goal changed. Sampling never advances the segment.
+fn inuit-spring-sample(segment: Int, clock: Int, frame: Int, out: Int) -> Int {
+  let time = f64_from_bits(clock);
+  let since = f64_from_bits(load64(segment + 56));
+  if spring-power(clock) == 2047 || time < since { return 0; }
+  let seconds = f64_from_bits(load64(segment + 48));
+  let start = segment[0];
+  let velocity = segment[1];
+  let goal = segment[2];
+  // Test rest first: an instantaneous change is already at its goal.
+  if time >= since + seconds || (f64_from_bits(start) == f64_from_bits(goal) && f64_from_bits(velocity) == 0.0) {
+    out[0] = goal;
+    out[1] = 0;
+  } else if time == since {
+    out[0] = start;
+    out[1] = velocity;
+  } else {
+    let k = segment[3];
+    let a = segment[4];
+    let b = segment[5];
+    let elapsed = (time - since).to_bits();
+    // Two entries let horizontal and vertical motion use different curves.
+    // A running spring has positive stiffness, so zeroed entries never hit.
+    let entry = frame;
+    while entry < frame + 96 {
+      if entry[0] == k && entry[1] == a && entry[2] == b && entry[3] == elapsed {
+        return spring-apply(start, velocity, goal, k, a, entry + 32, out);
+      }
+      entry = entry + 48;
+    }
+    inuit-spring-basis(k, a, b, elapsed, out);
+    let next = frame[12] & 1;
+    entry = frame + next * 48;
+    frame[12] = 1 - next;
+    entry[0] = k;
+    entry[1] = a;
+    entry[2] = b;
+    entry[3] = elapsed;
+    entry[4] = out[0];
+    entry[5] = out[1];
+    return spring-apply(start, velocity, goal, k, a, out, out);
+  }
   return 1;
 }

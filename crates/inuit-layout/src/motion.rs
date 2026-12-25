@@ -38,8 +38,9 @@ pub fn present<'a>(
     let tracks = scratch
         .filled(bindings.len(), Offset::new("", [0.; 2]))
         .map_err(MotionError::Full)?;
-    let sample = |index| {
-        let value = store.sample(index, time).map_err(MotionError::Sample)?.value as f32;
+    let mut samples = store.samples_at(time);
+    let mut sample = |index| {
+        let value = samples(index).map_err(MotionError::Sample)?.value as f32;
         value
             .is_finite()
             .then_some(value)

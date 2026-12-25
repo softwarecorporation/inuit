@@ -2861,6 +2861,7 @@ being one operation as it is in the Rust. Every number comes and goes as the
 | `inuit-spring-sin-cos` | one number and two words | The sine and the cosine, in the two words. Returns 1. |
 | `inuit-spring-basis` | the stiffness, half the damping, the gap between the roots, the time, and four words | The two functions a spring is made of, in the first two words. Returns 1. |
 | `inuit-spring-value` | where the spring started, its value and velocity, the target, the three of the spring, the time, and four words | The value and the velocity, in the first two words. Returns 1. |
+| `inuit-spring-sample` | eight segment words, clock, thirteen zero-initialized frame words and four output words | Rejects a nonfinite or early clock with 0. Otherwise returns 1 and writes position and velocity. |
 
 `spring-round` rounds the exponent for decay and the quadrant for sine and
 cosine. Both fit the same unsigned 32-bit conversion: decay returns zero at
@@ -2900,19 +2901,23 @@ drives stores of springs through their public life, a target being set and
 another replacing it while the spring moves, and samples each slot both ways.
 Every value and every velocity is the same to the bit: 28,800 samples.
 
-When linked, the library constructs both kinds of spring and `Slot::sample`
-takes its value and velocity through `inuit-spring-value`. Rust still owns
-the slots, checks the caller's clock and decides when to return the target.
+`motion::present` opens one `Store::samples_at` sampler per frame. Inauguration
+checks the clock and handles start, rest and motion. Two curves fit in 104
+bytes of caller storage, including the replacement index. Stiffness, half
+damping, root gap and elapsed time must all match. Each property still uses
+its own position, velocity and target. Nothing survives the frame. The guest
+calls the sampler twice per valid trace point and guards the frame and result.
+Individual `Store::sample` calls and retargets keep their Rust clock checks
+and call `inuit-spring-value` only during motion.
 
-**What it costs.** One sample of a spring takes 27 ns through the Rust and from
-330 to 380 ns through Inauguration, in a release build on this Mac. The
-arithmetic is the same on both sides, about 130 operations on numbers of 64
-bits for a spring that swings, so the difference is in the code the compiler
-writes: it passes a number through the stack between two operations. A frame that samples a hundred
-springs costs 33 µs more. Making a whole number a number in the series, which
-happens 31 times in a sample, was tried with other arithmetic and changed
-nothing that could be measured. So the springs stay switched, and the Rust is
-called when the compiler is absent.
+Nine alternating Mac release runs measured CPU time for `present` and a
+checksum of every node position, excluding paint and display. With 32 stacks
+and 64 axes over 3,000 frames, one shared bouncing curve took 15.72 µs
+(15.50–16.16), down from 43.50 µs (43.10–45.46). Alternating two curves
+took 16.28 instead of 38.40 µs. At rest there is no arithmetic to reuse:
+12.56 rose to 13.29 µs. A single stack with two different curves rose from
+1.09 to 1.16 µs. All position checksums matched. These comparisons use
+Inauguration on both sides; builds without it use the Rust equations.
 
 ### Inuit draws through the parts that pass in both places
 

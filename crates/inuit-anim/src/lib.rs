@@ -205,6 +205,26 @@ impl<'a> Store<'a> {
         self.slots.get(index).ok_or(Error::MissingSlot)?.sample(time)
     }
 
+    /// Sample several properties at one presentation time, sharing spring curves only within this frame.
+    pub fn samples_at(&self, time: f64) -> impl FnMut(usize) -> Result<Sample, Error> + '_ {
+        let mut frame = [0; 13];
+        let native = inuit_inaug::spring();
+        move |index| {
+            let Some(inaug) = native else { return self.sample(index, time) };
+            let slot = self.slots.get(index).ok_or(Error::MissingSlot)?;
+            let spring = slot.spring;
+            let segment = [
+                slot.start.value, slot.start.velocity, slot.target, spring.stiffness,
+                spring.half_damping, spring.root_gap, spring.seconds, slot.since,
+            ];
+            let (value, velocity) = inaug.sample(&segment, time, &mut frame).ok_or(Error::InvalidTime)?;
+            if !value.is_finite() || !velocity.is_finite() {
+                return Err(Error::NonFiniteValue);
+            }
+            Ok(Sample { value, velocity })
+        }
+    }
+
     /// Ask at or after the latest change to any slot.
     pub fn any_running(&self, time: f64) -> Result<bool, Error> {
         if !time.is_finite() || time < 0.0 || self.slots.iter().any(|slot| time < slot.since) {
