@@ -50,6 +50,16 @@ struct KeyHandler {
     parent: Option<usize>,
 }
 
+// Runs are in target order. A nested group splits its parent into separate
+// runs, linked in a cycle so an arrow can skip the entire nested subtree.
+struct FocusRun {
+    start: usize,
+    end: usize,
+    first: usize,
+    prev: usize,
+    next: usize,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct TextStyle {
     pub size: f32,
@@ -229,7 +239,8 @@ impl El {
         handlers: &mut Vec<(Option<String>, Press)>,
         targets: &mut Vec<(String, usize)>,
         keys: &mut Vec<KeyHandler>,
-        groups: &mut Vec<std::ops::Range<usize>>,
+        runs: &mut Vec<FocusRun>,
+        mut group: Option<&mut Option<usize>>,
         mut parent: Option<usize>,
     ) -> Value {
         if let Some(handle) = self.on_key {
@@ -244,6 +255,29 @@ impl El {
                     !key.is_empty() && !targets.iter().any(|(id, _)| id == key),
                     "expected a unique Rune focus key: {key}"
                 );
+                if let Some(head) = group.as_deref_mut() {
+                    let start = targets.len();
+                    let next = runs.len();
+                    let first = *head.get_or_insert(next);
+                    let prev = if first == next {
+                        next
+                    } else {
+                        runs[first].prev
+                    };
+                    if prev < next && runs[prev].end == start {
+                        runs[prev].end += 1;
+                    } else {
+                        runs.push(FocusRun {
+                            start,
+                            end: start + 1,
+                            first,
+                            prev,
+                            next: first,
+                        });
+                        runs[prev].next = next;
+                        runs[first].prev = next;
+                    }
+                }
                 targets.push((key.to_owned(), index));
             }
         }
@@ -264,15 +298,19 @@ impl El {
             handlers.push((key, press));
         }
         if !self.children.is_empty() {
-            let start = targets.len();
+            let mut head = None;
+            let mut active = if self.focus_group {
+                Some(&mut head)
+            } else {
+                group
+            };
             self.node["children"] = self
                 .children
                 .into_iter()
-                .map(|child| child.lower(handlers, targets, keys, groups, parent))
+                .map(|child| {
+                    child.lower(handlers, targets, keys, runs, active.as_deref_mut(), parent)
+                })
                 .collect();
-            if self.focus_group && start < targets.len() {
-                groups.push(start..targets.len());
-            }
         }
         self.node
     }

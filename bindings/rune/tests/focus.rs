@@ -1,6 +1,53 @@
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
 
 #[test]
+fn nested_groups_roam_separately_and_tab_from_the_focused_member() {
+    let view = |_: &String, _: &mut Cx<String>| {
+        let item = |id: &'static str| {
+            el().key(id)
+                .size(120., 40.)
+                .focusable(true)
+                .on_key(move |log: &mut String, _, _| {
+                    log.push_str(id);
+                    false
+                })
+        };
+        let inner = col()
+            .size(140., 80.)
+            .focus_group()
+            .children([item("b"), item("c")]);
+        let outer = col()
+            .size(160., 160.)
+            .focus_group()
+            .children([item("a"), inner, item("f")]);
+        col()
+            .size(300., 300.)
+            .children([item("x"), outer, item("y")])
+    };
+    let mut rt = Runtime::new(String::new(), view, (300., 300.), Env::default());
+    rt.frame(0.);
+    rt.key(Key::Tab.into());
+    rt.frame(0.);
+    for (from, key, mods) in [
+        ("x", Key::Tab, Mods::NONE),
+        ("a", Key::Right, Mods::NONE),
+        ("f", Key::Tab, Mods::NONE),
+        ("y", Key::Tab, Mods::SHIFT),
+        ("b", Key::Left, Mods::NONE),
+        ("c", Key::Tab, Mods::SHIFT),
+        ("a", Key::Tab, Mods::NONE),
+        ("b", Key::Tab, Mods::NONE),
+        ("y", Key::Tab, Mods::NONE),
+        ("x", Key::Tab, Mods::NONE),
+    ] {
+        rt.state.clear();
+        rt.key(KeyEvent { key, mods });
+        rt.frame(0.);
+        assert_eq!(rt.state, from);
+    }
+}
+
+#[test]
 fn tab_skips_peers_and_plain_arrows_wrap_after_bubbling() {
     let view = |_: &String, _: &mut Cx<String>| {
         let item = |id: &'static str| {

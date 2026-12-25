@@ -1,6 +1,6 @@
 use super::{
-    AppSpec, Cx, Env, Key, KeyEvent, KeyHandler, Mods, OnKey, PhantomData, Press, Tx, Value, View,
-    json,
+    AppSpec, Cx, Env, FocusRun, Key, KeyEvent, KeyHandler, Mods, OnKey, PhantomData, Press, Tx,
+    Value, View, json,
 };
 use inuit::{Frame, Host, Input};
 use inuit_core::edit::Move;
@@ -71,7 +71,7 @@ pub struct Runtime<S> {
     handlers: Vec<(Option<String>, Press)>,
     targets: Vec<(String, usize)>,
     keys: Vec<KeyHandler>,
-    groups: Vec<std::ops::Range<usize>>,
+    runs: Vec<FocusRun>,
     focused: Option<usize>,
     centers: Vec<(String, (f32, f32))>,
     down: Option<(usize, f32, f32)>,
@@ -97,7 +97,7 @@ impl<S: 'static> Runtime<S> {
             handlers: vec![],
             targets: vec![],
             keys: vec![],
-            groups: vec![],
+            runs: vec![],
             focused: None,
             centers: vec![],
             down: None,
@@ -233,7 +233,45 @@ impl<S: 'static> Runtime<S> {
 
     fn update(&mut self) -> bool {
         let mut dirty = std::mem::take(&mut self.dirty);
-        let group = |i| self.groups.iter().find(|range| range.contains(&i));
+        let runs = &self.runs;
+        let run_at = |i| {
+            runs.get(runs.partition_point(|r| r.end <= i))
+                .filter(|r| r.start <= i)
+        };
+        let tab_target = |from: Option<usize>, back: bool| {
+            let n = self.targets.len();
+            let current = from.and_then(run_at);
+            let advance = |start: usize, end: usize| {
+                if back {
+                    if start == 0 { n - 1 } else { start - 1 }
+                } else if end == n {
+                    0
+                } else {
+                    end
+                }
+            };
+            let mut i = match (from, current) {
+                (_, Some(run)) => advance(run.start, run.end),
+                (Some(i), None) => advance(i, i + 1),
+                (None, None) => advance(0, 0),
+            };
+            while let Some(run) = run_at(i) {
+                // Only the focused run represents its group. All other groups
+                // enter at their first run, even when moving backwards.
+                if let Some(active) = current
+                    && active.start == run.start
+                {
+                    return from;
+                }
+                if runs[run.first].start == run.start
+                    && current.is_none_or(|r| r.first != run.first)
+                {
+                    return Some(run.start);
+                }
+                i = advance(run.start, run.end);
+            }
+            Some(i)
+        };
         'events: for event in self.queued.drain(..) {
             match event {
                 Pending::Focus(target) => self.focused = target,
@@ -259,31 +297,26 @@ impl<S: 'static> Runtime<S> {
                             next = handler.parent;
                         }
                         if tab {
-                            let n = self.targets.len();
-                            let stop = group(i).cloned().unwrap_or(i..i + 1);
-                            if stop.len() == n {
-                                continue;
-                            }
-                            self.focused = Some(if event.mods.shift {
-                                let prev = (stop.start + n - 1) % n;
-                                group(prev).map_or(prev, |range| range.start)
-                            } else {
-                                stop.end % n
-                            });
+                            self.focused = tab_target(Some(i), event.mods.shift);
                             continue;
                         }
                         if event.mods == Mods::NONE
-                            && let Some(range) = group(i)
+                            && let Some(run) = run_at(i)
                         {
-                            let first = range.start;
-                            let last = range.end - 1;
+                            let first = &runs[run.first];
                             let dest = match event.key {
-                                Key::Left | Key::Up => Some(if i == first { last } else { i - 1 }),
-                                Key::Right | Key::Down => {
-                                    Some(if i == last { first } else { i + 1 })
-                                }
-                                Key::Home => Some(first),
-                                Key::End => Some(last),
+                                Key::Left | Key::Up => Some(if i == run.start {
+                                    runs[run.prev].end - 1
+                                } else {
+                                    i - 1
+                                }),
+                                Key::Right | Key::Down => Some(if i + 1 == run.end {
+                                    runs[run.next].start
+                                } else {
+                                    i + 1
+                                }),
+                                Key::Home => Some(first.start),
+                                Key::End => Some(runs[first.prev].end - 1),
                                 _ => None,
                             };
                             if dest.is_some() {
@@ -298,12 +331,7 @@ impl<S: 'static> Runtime<S> {
                     {
                         dirty = true;
                     } else if tab {
-                        self.focused = Some(if event.mods.shift {
-                            let last = self.targets.len() - 1;
-                            group(last).map_or(last, |range| range.start)
-                        } else {
-                            0
-                        });
+                        self.focused = tab_target(None, event.mods.shift);
                     }
                 }
             }
@@ -321,12 +349,13 @@ impl<S: 'static> Runtime<S> {
         self.handlers.clear();
         let previous = std::mem::take(&mut self.targets);
         self.keys.clear();
-        self.groups.clear();
+        self.runs.clear();
         let root = (self.view)(&self.state, &mut self.cx).lower(
             &mut self.handlers,
             &mut self.targets,
             &mut self.keys,
-            &mut self.groups,
+            &mut self.runs,
+            None,
             None,
         );
         // Keep the same key, then try surviving siblings after it, then before it.

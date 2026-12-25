@@ -77,10 +77,12 @@ Use `.focus_group()` on a container to make its targets one Tab stop. Entering
 from either direction selects the first target. If the group is the only stop,
 Tab keeps the current target. After bubbling, unmodified Left/Up and Right/Down
 wrap within the group in view order. Home and End select its first and last targets.
+Each target belongs to its nearest group. Outer arrows skip inner targets. Tab
+counts each group once, at its focused member or, if unfocused, its first member.
 
 The [focus tests](tests/focus.rs) also run against the pinned Rune crate.
 This subset excludes preview handlers, portals, implicit or programmatic focus,
-focus rings, nested or role-specific groups and keyboard activation of press handlers.
+focus rings, role-specific groups and keyboard activation of press handlers.
 
 ## Limits
 
