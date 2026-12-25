@@ -1,3 +1,5 @@
+import "../../inaug/scene/math.in";
+
 fn read_float(p: Int) -> f32 {
   let bits = load32(p);
   return f32_from_bits(bits);

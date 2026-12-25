@@ -22,11 +22,8 @@ if [ "${1:-}" = --extract ]; then
     build cargo run --locked --offline -j 2 --features inuit-crepus --bin extract
     exit
 fi
-cat ../../inaug/scene/math.in points.in paint.in > "$BENCH_NATIVE/paint.in"
 for part in edit data springs paint layout; do
-    source="$part.in"
-    if [ "$part" = paint ]; then source="$BENCH_NATIVE/paint.in"; fi
-    build "$compiler" compile --path "$source" --target native --target-triple aarch64-apple-darwin \
+    build "$compiler" compile --path "$part.in" --target native --target-triple aarch64-apple-darwin \
         --linkage static-lib --profile lean --entry "in_$part" --out "$BENCH_NATIVE/lib$part.a"
 done
 build "$zig" build-obj bench.zig -O ReleaseFast -fllvm -mcpu=native -j2 -femit-bin="$BENCH_NATIVE/bench.o"

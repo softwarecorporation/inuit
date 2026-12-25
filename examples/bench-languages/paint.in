@@ -1,3 +1,5 @@
+import "./points.in";
+
 fn paint_blend(pixel: Int, color: Int, strength: Int) -> void {
   let alpha = (color & 255) * strength / 255;
   if alpha == 0 { return; }
