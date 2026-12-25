@@ -5,6 +5,51 @@ use inuit::{Frame, Host, Input};
 use inuit_core::edit::Move;
 use std::fs;
 
+// Linux sends the unshifted US key name, not a text commit, for shortcuts.
+#[cfg(target_os = "linux")]
+fn linux_shortcut(mut name: &str) -> Option<KeyEvent> {
+    let mut mods = Mods::NONE;
+    while let Some((prefix, rest)) = name.split_once('+') {
+        match prefix {
+            "ctrl" => mods.ctrl = true,
+            "alt" => mods.alt = true,
+            "shift" => mods.shift = true,
+            "cmd" => mods.logo = true, // Inuit calls Super cmd, Rune calls Ctrl primary.
+            _ => return None,
+        }
+        name = rest;
+    }
+    mods.cmd = mods.ctrl;
+    let key = match name {
+        "enter" => Key::Enter,
+        "escape" => Key::Escape,
+        "left" => Key::Left,
+        "right" => Key::Right,
+        "up" => Key::Up,
+        "down" => Key::Down,
+        "home" => Key::Home,
+        "end" => Key::End,
+        "tab" => Key::Tab,
+        "space" => Key::Text(" ".into()),
+        _ if name.len() == 1 => {
+            let mut c = name.as_bytes()[0] as char;
+            if mods.shift {
+                c = match "`1234567890-=[]\\;',./".find(c) {
+                    Some(i) => b"~!@#$%^&*()_+{}|:\"<>?"[i] as char,
+                    None => c.to_ascii_uppercase(),
+                };
+            }
+            if mods.cmd {
+                Key::Command(c.to_ascii_lowercase())
+            } else {
+                Key::Text(c.to_string())
+            }
+        }
+        _ => return None,
+    };
+    Some(KeyEvent { key, mods })
+}
+
 enum Pending {
     Press(usize),
     Key(KeyEvent),
@@ -217,6 +262,13 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
                 Input::Text(ref text) if self.on_key.is_some() && !text.is_empty() => {
                     self.send_key(Key::Text(text.clone()), self.shift);
                 }
+                #[cfg(target_os = "linux")]
+                Input::Key(inuit::Key::Command(ref chord)) if self.on_key.is_some() => {
+                    let Some(event) = linux_shortcut(&chord.name) else {
+                        continue;
+                    };
+                    self.key(event);
+                }
                 Input::Key(inuit::Key::Modifier {
                     modifier: "shift",
                     pressed,
@@ -258,6 +310,31 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
         });
         Ok(())
     }
+}
+
+fn script_mods(step: &Value) -> Mods {
+    let mut mods = Mods::NONE;
+    for (option, value) in step.as_object().unwrap() {
+        let flag = match option.as_str() {
+            "t" | "type" | "name" => continue,
+            "cmd" => &mut mods.cmd,
+            "ctrl" => &mut mods.ctrl,
+            "alt" => &mut mods.alt,
+            "logo" => &mut mods.logo,
+            "shift" => &mut mods.shift,
+            _ => panic!("unsupported key option: {option}"),
+        };
+        *flag = value.as_bool().expect("expected boolean modifier");
+    }
+    // Script ctrl is physical only. Only cmd implies a second flag.
+    if mods.cmd {
+        if cfg!(any(target_os = "macos", target_os = "ios")) {
+            mods.logo = true;
+        } else {
+            mods.ctrl = true;
+        }
+    }
+    mods
 }
 
 pub fn run<S: 'static>(spec: AppSpec<S>) {
@@ -311,13 +388,7 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
             match step["type"].as_str() {
                 Some("tap" | "click") => rt.click(step["key"].as_str().expect("expected a key")),
                 Some("key") => {
-                    assert!(
-                        step.as_object()
-                            .unwrap()
-                            .keys()
-                            .all(|k| matches!(k.as_str(), "t" | "type" | "name" | "shift")),
-                        "unsupported key options"
-                    );
+                    let mods = script_mods(&step);
                     let key = match step["name"].as_str().expect("expected a key name") {
                         "Enter" => Key::Enter,
                         "Escape" => Key::Escape,
@@ -328,13 +399,13 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
                         "Home" => Key::Home,
                         "End" => Key::End,
                         "Tab" => Key::Tab,
+                        name if mods.cmd && name.len() == 1 => {
+                            Key::Command(name.as_bytes()[0].to_ascii_lowercase() as char)
+                        }
                         name if name.chars().count() == 1 => Key::Text(name.into()),
                         name => panic!("unsupported Rune key: {name}"),
                     };
-                    let shift = step
-                        .get("shift")
-                        .is_some_and(|v| v.as_bool().expect("expected boolean shift"));
-                    rt.send_key(key, shift);
+                    rt.key(KeyEvent { key, mods });
                     rt.frame(0.);
                 }
                 _ => panic!("only keyed taps, clicks and key events are supported"),
@@ -444,6 +515,67 @@ fn window_keys_and_presses_keep_input_order() {
     )
     .unwrap();
     assert_eq!(rt.state, "2!+-");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn linux_shortcuts_distinguish_primary_from_super_and_script_control() {
+    use inuit_window::{Chord, Frames};
+    let mut rt = Runtime::new(Vec::new(), |_, _| crate::el(), (80., 40.), Env::default());
+    rt.on_key = Some(|events, event, _| {
+        events.push(event.clone());
+        false
+    });
+    let chord = |name| Input::Key(inuit::Key::Command(Chord::named(name)));
+    Frames::frame(
+        &mut rt,
+        80.,
+        40.,
+        1.,
+        &[
+            chord("ctrl+a"),
+            Input::Key(inuit::Key::SelectAll),
+            chord("cmd+b"),
+            chord("ctrl+alt+shift+right"),
+            chord("ctrl+shift+1"),
+            chord("ctrl+space"),
+            chord("ctrl+f12"),
+            Input::Text("x".into()),
+        ],
+        &mut |_| {},
+    )
+    .unwrap();
+    let primary = Mods {
+        ctrl: true,
+        ..Mods::CMD
+    };
+    assert_eq!(script_mods(&json!({"ctrl":true})), Mods::CTRL);
+    assert_eq!(script_mods(&json!({"cmd":true})), primary);
+    assert_eq!(rt.state.len(), 6);
+    assert!(rt.state[0].is_command('A'));
+    assert_eq!(rt.state[0].mods, primary);
+    assert_eq!(
+        rt.state[1],
+        KeyEvent {
+            key: Key::Text("b".into()),
+            mods: Mods::LOGO
+        }
+    );
+    assert_eq!(
+        rt.state[2],
+        KeyEvent {
+            key: Key::Right,
+            mods: Mods {
+                alt: true,
+                shift: true,
+                ..primary
+            }
+        }
+    );
+    assert_eq!(rt.state[3].key, Key::Command('!'));
+    assert_eq!(rt.state[4].key, Key::Text(" ".into()));
+    assert!(rt.state[4].is_command(' '));
+    assert_eq!(rt.state[5], Key::Text("x".into()).into());
 }
 
 #[test]

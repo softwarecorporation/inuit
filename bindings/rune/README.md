@@ -57,11 +57,22 @@ default font. Distribute its [OFL](../../examples/fonts/OFL.txt) with binaries.
 `--tree` writes Inuit JSON. `--script` runs keyed taps, clicks and key events in
 file order without timing or animation. A key step takes a `name` of `Enter`,
 `Escape`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `Tab` or one character.
-Use `{"type":"key","name":"Tab","shift":true}` for Shift+Tab. Windows forward
-these keys and nonempty text commits as delivered by the host. Only Shift is
-supported (`Mods::SHIFT` or `Mods::NONE`). The standalone macOS host reserves
-Escape for quitting. There is no focused key routing, IME composition or `Tx`
-effect support.
+Key steps accept boolean `shift`, `alt`, `ctrl`, `logo` and `cmd`. For example,
+`{"type":"key","name":"k","cmd":true}` sends `Key::Command('k')` with the
+primary modifier and its physical key (Control off Apple, Command on Apple).
+Script `ctrl` alone sets only physical Control. Supply the character as typed:
+Shift does not change a script's `name`. Other options, including `code` and
+`repeat`, and separate modifier and key-up steps are unsupported.
+
+Windows forward these keys and nonempty text commits as delivered by the host.
+Linux also forwards shortcuts for the host's US key positions. Control sets
+`cmd` and `ctrl`; Super sets `logo`. Use `event.is_command(' ')` for Ctrl+Space:
+Rune sends `Text(" ")` natively and `Command(' ')` in scripts. Unknown native
+chords are ignored. This does not implement layout or Caps Lock translation
+for shortcuts, clipboard edits, or native modifiers beyond Shift on other
+platforms. The standalone macOS host reserves Escape for quitting. There is no
+focused key routing, IME composition or `Tx` effect support.
+
 `--scale` sets headless scale (default 2). `--theme light` and `--theme dark`
 set `Cx::system_dark()` and Inuit's `inuit.appearance` together. As in Rune,
 headless runs use dark unless the value is `light`. Windows default to light

@@ -253,6 +253,7 @@ type OnKey<S> = fn(&mut S, &KeyEvent, &mut Tx) -> bool;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Key {
     Text(String),
+    Command(char),
     Enter,
     Escape,
     Left,
@@ -285,12 +286,42 @@ impl Mods {
         shift: true,
         ..Self::NONE
     };
+    pub const CMD: Self = Self {
+        cmd: true,
+        ..Self::NONE
+    };
+    pub const CTRL: Self = Self {
+        ctrl: true,
+        ..Self::NONE
+    };
+    pub const ALT: Self = Self {
+        alt: true,
+        ..Self::NONE
+    };
+    pub const LOGO: Self = Self {
+        logo: true,
+        ..Self::NONE
+    };
+
+    pub fn primary(self) -> bool {
+        self.cmd
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeyEvent {
     pub key: Key,
     pub mods: Mods,
+}
+
+impl KeyEvent {
+    pub fn is_command(&self, c: char) -> bool {
+        match &self.key {
+            Key::Command(k) => *k == c.to_ascii_lowercase(),
+            Key::Text(t) => self.mods.cmd && c == ' ' && t == " ",
+            _ => false,
+        }
+    }
 }
 
 impl From<Key> for KeyEvent {
