@@ -97,6 +97,8 @@ impl Pending {
                             ('A', 'E') => "Æ".into(),
                             ('s', 's') => "ß".into(),
                             ('\'', c) => accented(c, '\u{301}'),
+                            // Letter-first acute pairs in the X11 en_US.UTF-8 Compose table.
+                            (c, '\'') if "aceijlnorsuyz".contains(c.to_ascii_lowercase()) => accented(c, '\u{301}'),
                             ('`', c) => accented(c, '\u{300}'),
                             ('"', c) => accented(c, '\u{308}'),
                             ('~', c) => accented(c, '\u{303}'),

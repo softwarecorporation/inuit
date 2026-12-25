@@ -140,7 +140,10 @@ and symbol counts before allocation, then checks that each group's key type
 fits its symbol row. Without XKB the client uses the first plain and Shift
 pair from `GetKeyboardMapping` and refreshes on core `MappingNotify`.
 Both [compose](../../crates/inuit-window/src/linux/compose.rs) thirteen dead accents
-and a small set of Compose pairs. Focus loss and layout changes clear pending
+and a small set of Compose pairs. The [window test](../../crates/inuit-window/tests/linux/main.rs)
+checks both acute accent orders on each backend: `Compose ' a` gives `á`,
+`Compose e '` gives `é`, and the next `x` stays plain.
+Focus loss and layout changes clear pending
 composition. Wayland tracks pointer and keyboard focus independently. Entering
 another surface cancels the old focus; a late leave for that surface cannot
 clear fresh focus here. On keyboard focus loss, the client sends a release for

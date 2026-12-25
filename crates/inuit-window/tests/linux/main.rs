@@ -294,6 +294,11 @@ fn companion_pixels_and_input() {
     // Releasing and pressing the same letter is not autorepeat.
     run("xdotool", &["key", "135", "s", "s"]);
     assert_eq!(next(), letter("ß"));
+    // Both orders of the acute pair commit once, before the next plain key.
+    run("xdotool", &["key", "135", "apostrophe", "a", "135", "e", "apostrophe", "x"]);
+    assert_eq!(next(), letter("á"));
+    assert_eq!(next(), letter("é"));
+    assert_eq!(next(), letter("x"));
     eprintln!("Compose: held o + held e → œ then e, held Backspace cancels, separate s taps → ß");
     if wayland {
         let keyboard = |setting, value| {
