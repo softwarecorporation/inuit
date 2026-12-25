@@ -18,7 +18,7 @@ The window starts at 16 px per rem. `window.set_rem_size(px(20.))` changes the b
 
 This is a source subset, not GPUI binary compatibility. `open_window` blocks until close or PNG completion and returns `Result<(), String>`. A second window fails. `Bounds::centered` passes the size only; the desktop controls placement and activation (`activate` has no effect). `ClickEvent` carries no payload. There are no async tasks, actions, custom painting or GPUI macros. Unsupported methods fail to compile. Layout and fonts follow Inuit; `flex_1` sets grow and shrink to 1 with a 0% basis in definite, nonwrapping, nonscrolling stacks. `border_dashed()` uses Inuit's dash spacing and `shadow_lg` uses a single shadow.
 
-`min_w` replaces the automatic minimum, including when set to zero. A preferred `w` caps the automatic minimum without fixing the final share. Ordinary siblings keep Inuit's default shrink factor of zero, whereas GPUI defaults to one. A crowded row can therefore overflow sooner in Inuit.
+`min_w` replaces the automatic minimum, including when set to zero. A preferred `w` caps the automatic minimum without fixing the final share. Ordinary divs shrink by default. Use `flex_none()` to keep a sibling at its own size even when the row overflows.
 
 ## Check the adapter
 

@@ -9,6 +9,16 @@ struct Palette;
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         assert_eq!(window.viewport_size(), size(px(128.), px(96.)));
+        if std::env::var("PALETTE_CHILD").as_deref() == Ok("crowded") {
+            return div().size_full().flex().flex_col().items_start().children(
+                [false, true].map(|fixed| {
+                    let wide = div().w(px(110.)).h(px(24.)).bg(gpui::blue());
+                    div().flex().w(px(120.)).h(px(24.))
+                        .child(if fixed { wide.flex_1().flex_none() } else { wide })
+                        .child(div().flex_1().min_w(px(30.)).h(px(24.)).bg(gpui::red()))
+                }),
+            );
+        }
         if std::env::var("PALETTE_CHILD").as_deref() == Ok("basis") {
             return div().size_full().flex().flex_col().items_start().children(
                 [None, Some(0.), Some(40.)].map(|minimum| {
@@ -102,6 +112,11 @@ fn palette() {
                 image.pixels[start..start + 3].try_into().unwrap()
             }
         };
+        let crowded = render("crowded");
+        for (y, edge) in [(12, 90), (36, 110)] {
+            assert_eq!(crowded(edge - 1, y), [0, 0, 255]);
+            assert_eq!(crowded(edge, y), [255, 0, 0]);
+        }
         let basis = render("basis");
         for y in [12, 36, 60] {
             assert_eq!(basis(89, y), [255, 0, 0]);

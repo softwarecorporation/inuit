@@ -312,7 +312,7 @@ pub struct Div {
 }
 pub fn div() -> Div {
     Div {
-        node: json!({"kind":"stack", "style":{}}),
+        node: json!({"kind":"stack", "style":{"flexShrink":1}}),
         children: vec![],
         clicks: vec![],
         click: None,
@@ -395,6 +395,9 @@ impl Div {
     }
     pub fn flex_1(self) -> Self {
         self.style("flexGrow", 1).style("flexShrink", 1).style("flexBasis", "0%")
+    }
+    pub fn flex_none(self) -> Self {
+        self.style("flexGrow", 0).style("flexShrink", 0).style("flexBasis", "auto")
     }
     pub fn items_center(self) -> Self {
         self.field("alignItems", "center")
