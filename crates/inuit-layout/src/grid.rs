@@ -1,7 +1,9 @@
 //! Grid lines are zero based here. Line zero is the explicit grid's start,
 //! even when a negative placement creates implicit tracks before it.
 use super::*;
-use inuit_inaug::grid_cells::{Area, Lines, Track, checkpoints, place_expiring, place_rows, place_sparse};
+use inuit_inaug::grid_cells::{Area, Lines, Track, checkpoints};
+#[cfg(test)]
+use inuit_inaug::grid_cells::{place_expiring, place_rows, place_sparse};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Template<'a> {
@@ -225,15 +227,18 @@ fn place_rows_rust(areas: &mut [Area], left: i32) -> Result<(), Full> {
 // Unplaced ranges start at AUTO, outside every possible signed Crepus line.
 // A collision skips directly to the far edge of the occupying range.
 fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full> {
+    match inuit_inaug::grid_cells::place(areas, cols, rows) {
+        Some(result) => result.map_err(|_| Full { needed: usize::MAX }),
+        None => place_rust(areas, cols, rows),
+    }
+}
+
+fn place_rust(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full> {
     let first = |s: Lines| if s.start == AUTO { 0 } else { s.start };
     let left = areas.iter().map(|a| first(a.col)).min().unwrap_or(0).min(0);
     let top = areas.iter().map(|a| first(a.row)).min().unwrap_or(0).min(0);
     let too_many = Full { needed: usize::MAX };
-    match place_rows(areas, left) {
-        Some(true) => (),
-        Some(false) => return Err(too_many),
-        None => place_rows_rust(areas, left)?,
-    }
+    place_rows_rust(areas, left)?;
     let mut right = cols;
     let mut occupied_ahead = false;
     for a in areas.iter() {
@@ -243,17 +248,6 @@ fn place_general(areas: &mut [Area], cols: i32, rows: i32) -> Result<Area, Full>
             a.col.end()
         });
         occupied_ahead |= a.row.start != AUTO || a.row.span > 1 || a.col.start != AUTO;
-    }
-    // Below 64 cells the mask's preflight costs as much as the short scans.
-    if occupied_ahead && areas.len() >= 64 && areas.iter().any(|a| a.row.start == AUTO)
-        && let Some(bottom) = place_sparse(areas, left, top, right, rows)
-            .or_else(|| place_expiring(areas, left, top, right, rows))
-    {
-        if bottom < 0 { return Err(too_many); }
-        return Ok(Area {
-            col: Lines { start: left, span: right - left },
-            row: Lines { start: top, span: bottom.checked_sub(top).ok_or(too_many)? },
-        });
     }
     let (mut x, mut y) = (left, top);
     let mut bottom = rows;
@@ -360,6 +354,7 @@ fn parse_track(token: &str, scale: f32) -> Option<Track> {
 #[derive(Default)]
 pub(super) struct Tables<'a> {
     areas: &'a mut [Area],
+    placement: Option<(u32, Area)>,
     cols: AxisTable<'a>,
     rows: AxisTable<'a>,
     order: &'a mut [u32],
@@ -800,19 +795,29 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // Nested grids need separate tables while these are live. Return them only
         // after the last child, without rewinding cached text in the same arena.
         let mut tables = core::mem::take(&mut self.grid_tables);
-        let auto = Lines { start: AUTO, span: 1 };
-        let areas = table(&mut tables.areas, node.children().len(), Area { col: auto, row: auto }, scratch)?;
-        for (i, a) in node.children().zip(areas.iter_mut()) {
-            let Some(child) = self.node(i) else {
-                // A truncated caller-built Screen has no cell at this index.
-                *a = Area::default();
-                continue;
-            };
-            if child.classes.is_empty() { continue; }
-            a.col = Lines::read(child, "col-", template.0.count);
-            a.row = Lines::read(child, "row-", template.1.count);
-        }
-        let bounds = place(areas, template.0.count, template.1.count)?;
+        // The screen is immutable for this Placer. Measuring the same grid
+        // at another width changes track sizes, never its child line numbers.
+        let count = node.children().len();
+        let bounds = if let Some((owner, bounds)) = tables.placement && owner == index {
+            bounds
+        } else {
+            let auto = Lines { start: AUTO, span: 1 };
+            let areas = table(&mut tables.areas, count, Area { col: auto, row: auto }, scratch)?;
+            for (i, a) in node.children().zip(areas.iter_mut()) {
+                let Some(child) = self.node(i) else {
+                    // A truncated caller-built Screen has no cell at this index.
+                    *a = Area::default();
+                    continue;
+                };
+                if child.classes.is_empty() { continue; }
+                a.col = Lines::read(child, "col-", template.0.count);
+                a.row = Lines::read(child, "row-", template.1.count);
+            }
+            let bounds = place(areas, template.0.count, template.1.count)?;
+            tables.placement = Some((index, bounds));
+            bounds
+        };
+        let areas = &tables.areas[..count];
         let mut cols = Tracks::new(template.0, bounds.col, gap.0, self.screen.scale, areas, false, &mut tables.cols, scratch)?;
         let mut rows = Tracks::new(template.1, bounds.row, gap.1, self.screen.scale, areas, true, &mut tables.rows, scratch)?;
         let cells = node.children().zip(areas.iter());
@@ -913,6 +918,72 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
 mod space_cases;
 
 #[test]
+fn general_placement_matches_rust_across_cursor_and_mask_limits() {
+    if inuit_inaug::layout().is_none() { return; }
+    let mut seed = 23u32;
+    let mut draw = |n| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as i32 % n
+    };
+    for count in [0, 1, 8, 63, 64, 65, 131] {
+        for cols in [0, 5, 64, 128, 129, 577] {
+            for case in 0..32 {
+                let mut actual = vec![Area::default(); count];
+                for a in &mut actual {
+                    let x = if draw(4) == 0 { draw(12) - 3 } else { AUTO };
+                    let y = if draw(5) == 0 { draw(16) - 4 } else { AUTO };
+                    a.col = Lines { start: x, span: 1 + draw(7) };
+                    a.row = Lines { start: y, span: 1 + draw(5) };
+                }
+                let mut expected = actual.clone();
+                let bounds = place_rust(&mut expected, cols, 3).unwrap();
+                let placed = inuit_inaug::grid_cells::place(&mut actual, cols, 3).unwrap().unwrap();
+                assert!(placed == bounds && actual == expected, "{count} cells, {cols} columns, case {case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn late_band_decline_preserves_first_fit_on_unsorted_rows() {
+    let cell = |x, w, y, h| Area { col: Lines { start: x, span: w }, row: Lines { start: y, span: h } };
+    // The last reservation blocks column 1 on both rows. The first two
+    // cells fit at 2. A width of 60 then fits exactly; 61 exceeds the band.
+    for width in [60, 61] {
+        let mut areas = [cell(AUTO, 2, 71, 1), cell(AUTO, 2, 0, 1),
+            cell(AUTO, width, 71, 1), cell(1, 1, 0, 72)];
+        let mut expected = areas;
+        let bounds = place_rust(&mut expected, 1, 0).unwrap();
+        assert_eq!(expected.map(|a| a.col.start), [2, 2, 4, 1]);
+        assert!(bounds == cell(0, 4 + width, 0, 72));
+        assert!(place_general(&mut areas, 1, 0).unwrap() == bounds && areas == expected);
+    }
+}
+
+#[test]
+fn row_holes_match_rust_across_word_edges_and_recycled_rows() {
+    if inuit_inaug::layout().is_none() { return; }
+    let cell = |x, w, y, h| Area { col: Lines { start: x, span: w }, row: Lines { start: y, span: h } };
+    for count in [24, 48, 96, 192, 384, 768, 1536] {
+        let mut input: Vec<_> = (0..count).map(|i| {
+            if i % 5 == 0 { cell(1 + i % 20, 1, i % 3, 1) }
+            else if i % 2 == 0 { cell(AUTO, 1 + i % 4, i % 3, 1) }
+            else { cell(AUTO, 1 + i % 4, AUTO, 1 + i % 3) }
+        }).collect();
+        for depth in [3, 72, 73] {
+            // At depth 72 only the first 64 columns fit. A later decline
+            // must retain the holes already filled, without placing twice.
+            if depth > 3 { input[0].row.start = depth - 1; }
+            let mut expected = input.clone();
+            let mut actual = input.clone();
+            let bounds = place_rust(&mut expected, 24, 96).unwrap();
+            let placed = inuit_inaug::grid_cells::place(&mut actual, 24, 96).unwrap().unwrap();
+            assert!(placed == bounds && actual == expected, "{count} cells at depth {depth}");
+        }
+    }
+}
+
+#[test]
 fn sparse_grid_reuses_tall_reservations_until_they_end() {
     let cell = |x, y, height| Area {
         col: Lines { start: x, span: 1 }, row: Lines { start: y, span: height },
@@ -962,9 +1033,8 @@ fn fixed_columns_skip_occupied_rows_without_advancing_the_column_cursor() {
         input[17] = cell(-2, 2, 5, 3);
         input[28] = cell(-1, 2, -3, 7);
         input[36] = cell(-2, 1, 2, 4);
-        // Below 64 cells the general pass uses the Rust cursor.
         let mut expected = input;
-        let bounds = place_general(&mut expected, columns - 2, 0).unwrap();
+        let bounds = place_rust(&mut expected, columns - 2, 0).unwrap();
         assert_eq!(place_expiring(&mut input, -2, -3, columns - 2, 0), Some(bounds.row.end()));
         assert!(input == expected, "{columns} columns");
     }
@@ -988,9 +1058,8 @@ fn mixed_heights_check_the_entire_span_against_future_reservations() {
                 assert_eq!(result, None);
                 assert!(actual == input);
             } else {
-                // This short slice stays on the Rust cursor.
                 let mut expected = input;
-                let bounds = place_general(&mut expected, columns - 3, 0).unwrap();
+                let bounds = place_rust(&mut expected, columns - 3, 0).unwrap();
                 assert_eq!(result, Some(bounds.row.end()));
                 assert!(actual == expected);
             }
@@ -1004,7 +1073,6 @@ fn wide_sparse_batches_match_the_rust_cursor_across_word_edges() {
     let cell = |x, w, y, h| Area { col: Lines { start: x, span: w }, row: Lines { start: y, span: h } };
     for columns in [64, 65, 66, 97, 127, 128] {
         for width in [1, 2, 31, 63, 64, columns] {
-            // Below the 64-cell dispatch threshold place_general uses the Rust search.
             let mut areas = [cell(AUTO, width, AUTO, 1); 39];
             areas[1] = cell(columns - 4, 1, 4, 1);
             areas[9] = cell(60, (columns - 63).min(5), 0, 3);
@@ -1012,7 +1080,7 @@ fn wide_sparse_batches_match_the_rust_cursor_across_word_edges() {
             areas[36] = cell(-3, 4, -2, 3);
             for _ in 0..2 {
                 let mut expected = areas;
-                let bounds = place_general(&mut expected, columns - 3, 0).unwrap();
+                let bounds = place_rust(&mut expected, columns - 3, 0).unwrap();
                 let mut actual = areas;
                 assert_eq!(place_sparse(&mut actual, -3, -2, columns - 3, 0), Some(bounds.row.end()));
                 assert!(actual == expected, "{columns} columns, width {width}");
@@ -1110,7 +1178,7 @@ fn uniform_flow_matches_the_occupancy_pass() {
                 for rows in [0, 2, 256] {
                     let mut actual = vec![cell; count];
                     let mut expected = actual.clone();
-                    let bounds = place_general(&mut expected, cols, rows).unwrap();
+                    let bounds = place_rust(&mut expected, cols, rows).unwrap();
                     let plan = inuit_inaug::grid_flow_of(count, span, cols, rows).unwrap();
                     assert_eq!(plan, ((bounds.col.span / span) as usize, bounds.col.span, bounds.row.span));
                     assert!(place(&mut actual, cols, rows).unwrap() == bounds);

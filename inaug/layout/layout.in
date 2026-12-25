@@ -720,7 +720,7 @@ fn grid-opening(first: Int, limit: Int, start: Int, width: Int, window: Int) -> 
 }
 
 // Check before writing: all definite ranges must share a row, and the two
-// cursors must cover every non-unit width. Otherwise return 2 so Rust can
+// cursors must cover every non-unit width. Otherwise return 2 so the general pass can
 // search the original table. Only overflow (0) can follow a partial write.
 fn inuit-layout-grid-rows(areas: Int, count: Int, left: Int) -> Int {
   if left == 0 - 2147483648 { return 0; }
@@ -1060,6 +1060,400 @@ fn inuit-layout-grid-expiry(areas: Int, count: Int, left: Int, top: Int, right: 
     at = at + 16;
   }
   return bottom;
+}
+
+// Each Area lends two Lines words, column then row. Keep the signed start
+// and positive span together when moving a range through the table.
+fn grid-start(lines: Int) -> Int {
+  return ((lines & 0xffffffff) ^ 2147483648) - 2147483648;
+}
+
+fn grid-span(lines: Int) -> Int { return lines >> 32; }
+
+fn grid-move(lines: Int, start: Int) -> Int {
+  return (grid-span(lines) << 32) | (start & 0xffffffff);
+}
+
+struct GridCell { Int x; Int y; Int width; Int height }
+
+fn grid-hit(areas: Int, first: Int, limit: Int, cell: GridCell) -> Int {
+  let i = first;
+  while i < limit {
+    let row = areas[2 * i + 1];
+    let y = grid-start(row);
+    if y != 0 - 2147483648 && y < cell.y + cell.height && y + grid-span(row) > cell.y {
+      let col = areas[2 * i];
+      let x = grid-start(col);
+      if x != 0 - 2147483648 && x < cell.x + cell.width && x + grid-span(col) > cell.x { return i; }
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// Disjoint rows or more than two wide spans. A narrower item may fill
+// a hole behind the previous one, so only reuse a proven lower bound.
+fn grid-fill-rows(areas: Int, count: Int, left: Int) -> Int {
+  let previous = 0;
+  let width = 0;
+  let edge = left;
+  let i = 0;
+  while i < count {
+    let col = areas[2 * i];
+    let row = areas[2 * i + 1];
+    if grid-start(row) != 0 - 2147483648 && grid-start(col) == 0 - 2147483648 {
+      let x = left;
+      if row == previous && width <= grid-span(col) { x = edge; }
+      width = grid-span(col);
+      let y = grid-start(row);
+      let bottom = y + grid-span(row);
+      // Advance across consecutive blockers in one pass. Only ranges we
+      // skipped to the right can obstruct the new opening on a later pass.
+      let resume = 0;
+      while resume < count {
+        let j = resume;
+        resume = count;
+        let nearest = 2147483647;
+        while j < count {
+          let other = areas[2 * j + 1];
+          let top = grid-start(other);
+          if top != 0 - 2147483648 && top < bottom && top + grid-span(other) > y {
+            let blocker = areas[2 * j];
+            let start = grid-start(blocker);
+            if start >= x + width {
+              if resume == count { resume = j; }
+              if start < nearest { nearest = start; }
+            } else if start != 0 - 2147483648 && start + grid-span(blocker) > x {
+              x = start + grid-span(blocker);
+            }
+          }
+          j = j + 1;
+        }
+        if x + width <= nearest { break; }
+      }
+      edge = x + width;
+      if edge > 2147483647 { return 0; }
+      previous = row;
+      areas[2 * i] = grid-move(col, x);
+    }
+    i = i + 1;
+  }
+  return 1;
+}
+
+// The cursor never moves up. Trim expired cells separately from fixed
+// runs at either end, and omit the unplaced tail after the last reservation.
+fn grid-cursor(areas: Int, count: Int, left: Int, top: Int, right: Int, occupied: Int, first: Int, after: Int) -> Int {
+  let auto = 0 - 2147483648;
+  let x = left;
+  let y = top;
+  let bottom = 0;
+  let start = 0;
+  let end = count;
+  let live = first;
+  let reserved = after;
+  let run = first;
+  let run-y = top;
+  let i = first;
+  while i < after {
+    let row = areas[2 * i + 1];
+    if grid-start(row) == auto {
+      let col = areas[2 * i];
+      let width = grid-span(col);
+      let height = grid-span(row);
+      let fixed = grid-start(col);
+      if fixed != auto {
+        if fixed < x { y = y + 1; }
+        x = fixed;
+      }
+      let until = auto;
+      while true {
+        if x + width > right {
+          x = left;
+          if until == auto { y = y + 1; } else { y = until; }
+          until = auto;
+        }
+        if y + height > 2147483647 { return -1; }
+        if occupied == 0 { break; }
+        while start < first {
+          let front = areas[2 * start + 1];
+          if grid-start(front) + grid-span(front) > y { break; }
+          start = start + 1;
+        }
+        while end > after {
+          let back = areas[2 * end - 1];
+          if grid-start(back) + grid-span(back) > y { break; }
+          end = end - 1;
+        }
+        while live < i {
+          let past = areas[2 * live + 1];
+          if grid-start(past) + grid-span(past) > y { break; }
+          live = live + 1;
+        }
+        while reserved > i {
+          let future = areas[2 * reserved - 1];
+          if grid-start(future) != auto && grid-start(future) + grid-span(future) > y { break; }
+          reserved = reserved - 1;
+        }
+        // Consecutive automatic columns on this row end at or before x.
+        // They become potential blockers again only after a wrap.
+        if y != run-y { run = i; run-y = y; }
+        let cell = GridCell { x: x, y: y, width: width, height: height };
+        let hit = 0 - 1;
+        if start < first { hit = grid-hit(areas, start, first, cell); }
+        if hit < 0 && live < run { hit = grid-hit(areas, live, run, cell); }
+        if hit < 0 && i < reserved { hit = grid-hit(areas, i + 1, reserved, cell); }
+        if hit < 0 && after < end { hit = grid-hit(areas, after, end, cell); }
+        if hit < 0 { break; }
+        let blocker = areas[2 * hit + 1];
+        let expires = grid-start(blocker) + grid-span(blocker);
+        if fixed != auto {
+          y = expires;
+        } else {
+          let span = areas[2 * hit];
+          // Only a search from the left can prove the entire row blocked.
+          if x == left || grid-span(span) == right - left || expires < until { until = expires; }
+          x = grid-start(span) + grid-span(span);
+        }
+      }
+      areas[2 * i + 1] = grid-move(row, y);
+      if fixed == auto {
+        areas[2 * i] = grid-move(col, x);
+        x = x + width;
+      } else { run = i + 1; }
+      if y + height > bottom { bottom = y + height; }
+    } else { run = i + 1; }
+    i = i + 1;
+  }
+  return bottom;
+}
+
+// A band holds all definite rows and at least one full automatic span.
+// Each group of 64 columns borrows one word per row. As the cursor wraps,
+// recycle the row it just left: the new far row is beyond every reservation.
+struct GridBand { Int words; Int depth }
+
+fn grid-reserve(band: GridBand, x: Int, y: Int, width: Int, height: Int) -> void {
+  let words = band.words;
+  if height == 1 && x + width < 64 {
+    words[y] = words[y] | (((1 << width) - 1) << x);
+    return;
+  }
+  let start = x;
+  while start < x + width {
+    let block = start >> 6;
+    let next = (block + 1) << 6;
+    let mask = -1 << (start & 63);
+    if x + width < next { mask = mask & ((1 << ((x + width) & 63)) - 1); }
+    let row = y;
+    let n = 0;
+    while n < height {
+      let index = block * band.depth + row;
+      words[index] = words[index] | mask;
+      row = row + 1;
+      if row == band.depth { row = 0; }
+      n = n + 1;
+    }
+    start = next;
+  }
+}
+
+fn grid-gap(band: GridBand, from: Int, y: Int, width: Int, height: Int, limit: Int) -> Int {
+  let words = band.words;
+  let x = from;
+  let pos = x;
+  while pos < x + width && x + width <= limit {
+    let block = pos >> 6;
+    let row = y;
+    let taken = words[block * band.depth + row];
+    let n = 1;
+    while n < height {
+      row = row + 1;
+      if row == band.depth { row = 0; }
+      taken = taken | words[block * band.depth + row];
+      n = n + 1;
+    }
+    let next = (block + 1) << 6;
+    if taken == -1 { x = next; }
+    else if taken != 0 {
+      while pos < next && pos < x + width {
+        if (taken & (1 << (pos & 63))) != 0 { x = pos + 1; }
+        pos = pos + 1;
+      }
+    }
+    pos = next;
+  }
+  return x;
+}
+
+// After a declined common-row search, share the same occupancy across
+// both passes. If the band fills, only definite rows have been written;
+// their first-fit placements are reservations for the remaining search.
+fn grid-band(areas: Int, count: Int, left: Int, top: Int, columns: Int, depth: Int, work: Int, out: Int) -> Int {
+  let auto = 0 - 2147483648;
+  if depth < 1 || depth > 72 { return 2; }
+  let capacity = (72 / depth) * 64;
+  let right = columns - left;
+  if right > capacity { return 2; }
+  let band = GridBand { words: work, depth: depth };
+  let i = 0;
+  while i < 72 { work[i] = 0; i = i + 1; }
+  i = 0;
+  while i < count {
+    let col = areas[2 * i];
+    let row = areas[2 * i + 1];
+    let x = grid-start(col);
+    let width = grid-span(col);
+    if x == auto { x = left; }
+    else {
+      let y = grid-start(row);
+      if x - left + width > capacity { return 2; }
+      if y != auto { grid-reserve(band, x - left, y - top, width, grid-span(row)); }
+    }
+    if x - left + width > right { right = x - left + width; }
+    i = i + 1;
+  }
+  if right > capacity { return 2; }
+  i = 0;
+  while i < count {
+    let col = areas[2 * i];
+    let row = areas[2 * i + 1];
+    let start = grid-start(row);
+    if start != auto && grid-start(col) == auto {
+      let width = grid-span(col);
+      let height = grid-span(row);
+      let y = start - top;
+      let x = grid-gap(band, 0, y, width, height, capacity);
+      if x + width > capacity { return 2; }
+      grid-reserve(band, x, y, width, height);
+      areas[2 * i] = grid-move(col, left + x);
+      if x + width > right { right = x + width; }
+    }
+    i = i + 1;
+  }
+  let x = 0;
+  let y = 0;
+  let slot = 0;
+  let bottom = out[3];
+  i = 0;
+  while i < count {
+    let row = areas[2 * i + 1];
+    if grid-start(row) == auto {
+      let col = areas[2 * i];
+      let width = grid-span(col);
+      let height = grid-span(row);
+      let fixed = grid-start(col);
+      while true {
+        if fixed == auto {
+          x = grid-gap(band, x, slot, width, height, right);
+          if x + width <= right { break; }
+        } else if fixed - left >= x {
+          x = fixed - left;
+          if grid-gap(band, x, slot, width, height, x + width) == x { break; }
+        }
+        let block = 0;
+        while block * 64 < right {
+          work[block * depth + slot] = 0;
+          block = block + 1;
+        }
+        slot = slot + 1;
+        if slot == depth { slot = 0; }
+        y = y + 1;
+        x = 0;
+      }
+      if y + height > 2147483647 { return 0; }
+      grid-reserve(band, x, slot, width, height);
+      areas[2 * i + 1] = grid-move(row, top + y);
+      if fixed == auto {
+        areas[2 * i] = grid-move(col, left + x);
+        x = x + width;
+      }
+      if y + height > bottom { bottom = y + height; }
+    }
+    i = i + 1;
+  }
+  out[0] = left;
+  out[1] = right;
+  out[2] = top;
+  out[3] = bottom;
+  return 1;
+}
+
+fn inuit-layout-grid-place(areas: Int, count: Int, columns: Int, rows: Int, work: Int, out: Int) -> Int {
+  let auto = 0 - 2147483648;
+  let left = 0;
+  let top = 0;
+  let right = columns;
+  let bottom = rows;
+  let first = count;
+  let after = 0;
+  let occupied = 0;
+  let needs-columns = false;
+  let tallest = 1;
+  let last-row = 0;
+  let i = 0;
+  while i < count {
+    let col = areas[2 * i];
+    let row = areas[2 * i + 1];
+    let x = grid-start(col);
+    let y = grid-start(row);
+    let width = grid-span(col);
+    let height = grid-span(row);
+    // A truncated screen leaves a zero record. Preserve the row preflight's
+    // ordered decline: disjoint rows can precede the missing child.
+    if col == 0 && row == 0 { needs-columns = true; }
+    else if width < 1 || height < 1 || x + width > 2147483647 || y + height > 2147483647 { return 0; }
+    if x != auto && x < left { left = x; }
+    if y == auto {
+      if height > tallest { tallest = height; }
+      if i < first { first = i; }
+      after = i + 1;
+    } else {
+      if y < top { top = y; }
+      if y + height > last-row { last-row = y + height; }
+      if y + height > bottom { bottom = y + height; }
+      if x == auto { needs-columns = true; }
+    }
+    if x != auto || y != auto || height > 1 { occupied = 1; }
+    i = i + 1;
+  }
+  if needs-columns {
+    let status = inuit-layout-grid-rows(areas, count, left);
+    if status == 2 {
+      if bottom - top > 2147483647 { return 0; }
+      if last-row - top > tallest { tallest = last-row - top; }
+      out[3] = bottom - top;
+      let result = grid-band(areas, count, left, top, columns, tallest, work, out);
+      if result != 2 { return result; }
+      status = grid-fill-rows(areas, count, left);
+    }
+    if status == 0 { return 0; }
+  }
+  i = 0;
+  while i < count {
+    let lines = areas[2 * i];
+    let start = grid-start(lines);
+    if start == auto { start = left; }
+    if start + grid-span(lines) > right { right = start + grid-span(lines); }
+    i = i + 1;
+  }
+  if right - left > 2147483647 { return 0; }
+  if first < count {
+    let placed = 0 - 2;
+    if occupied != 0 && count >= 64 {
+      placed = inuit-layout-grid-sparse(areas, count, left, top, right, rows);
+      if placed == 0 - 2 { placed = inuit-layout-grid-expiry(areas, count, left, top, right, rows, work); }
+    }
+    if placed == 0 - 2 { placed = grid-cursor(areas, count, left, top, right, occupied, first, after); }
+    if placed < 0 { return 0; }
+    if placed > bottom { bottom = placed; }
+  }
+  if bottom - top > 2147483647 { return 0; }
+  out[0] = left;
+  out[1] = right - left;
+  out[2] = top;
+  out[3] = bottom - top;
+  return 1;
 }
 
 // Grid lines are zero based. Negative lines precede the explicit grid.

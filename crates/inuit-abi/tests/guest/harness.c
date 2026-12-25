@@ -1297,6 +1297,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*grid_lines)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-lines");
     Word (*grid_flow)(Word, Word, Word, Word, Word *) = load(object, "inuit-layout-grid-flow");
     Word (*grid_rows)(int32_t *, Word, int64_t) = load(object, "inuit-layout-grid-rows");
+    Word (*grid_place)(int32_t *, Word, int64_t, int64_t, Word *, int64_t *) = load(object, "inuit-layout-grid-place");
     Word (*grid_order)(const int32_t *, uint32_t *, Word, Word) = load(object, "inuit-layout-grid-order");
     int64_t (*grid_sparse)(int32_t *, Word, int64_t, int64_t, int64_t, int64_t) = load(object, "inuit-layout-grid-sparse");
     int64_t (*grid_expiry)(int32_t *, Word, int64_t, int64_t, int64_t, int64_t, Word *) = load(object, "inuit-layout-grid-expiry");
@@ -1584,6 +1585,47 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             fail("grid row preflight did not decline before writing");
     }
     printf("67 grid row checks matched, including overflow and both preflight exits.\n");
+    // Disjoint definite rows force the general search. Fill the one-column
+    // hole, wrap the tall span, then move a fixed column behind the cursor.
+    int32_t holes[][4] = {
+        {11,12,13,14}, {INT32_MIN,2,-1,1}, {INT32_MIN,1,-1,1}, {INT32_MIN,1,3,1},
+        {INT32_MIN,2,INT32_MIN,2}, {0,1,INT32_MIN,2}, {INT32_MIN,3,INT32_MIN,1},
+        {-1,1,-1,2}, {1,1,-1,2}, {21,22,23,24},
+    };
+    const int32_t filled[][4] = {
+        {11,12,13,14}, {2,2,-1,1}, {0,1,-1,1}, {-1,1,3,1},
+        {2,2,0,2}, {0,1,1,2}, {1,3,2,1}, {-1,1,-1,2}, {1,1,-1,2}, {21,22,23,24},
+    };
+    Word workspace[74] = {77, [73] = 88};
+    int64_t bounds[6] = {99, [5] = 98};
+    const int64_t expected_bounds[] = {99, -1, 6, -1, 5, 98};
+    if (grid_place(holes[1], 8, 5, 0, workspace + 1, bounds + 1) != 1 ||
+        memcmp(holes, filled, sizeof holes) || memcmp(bounds, expected_bounds, sizeof bounds) ||
+        workspace[0] != 77 || workspace[73] != 88) fail("general grid spans, holes or guards");
+    if (grid_place(full, 2, 1, 0, workspace + 1, bounds + 1) != 0) fail("general grid overflow");
+    for (int w = 60; w <= 61; ++w) {
+        int32_t late[][4] = {{INT32_MIN,2,71,1}, {INT32_MIN,2,0,1}, {INT32_MIN,w,71,1}, {1,1,0,72}};
+        const int32_t placed_late[][4] = {{2,2,71,1}, {2,2,0,1}, {4,w,71,1}, {1,1,0,72}};
+        if (grid_place(late[0], 4, 1, 0, workspace + 1, bounds + 1) != 1 ||
+            memcmp(late, placed_late, sizeof late) || bounds[1] != 0 || bounds[2] != w + 4 ||
+            bounds[3] != 0 || bounds[4] != 72 || workspace[0] != 77 || workspace[73] != 88)
+            fail("late grid band decline changed an earlier placement");
+    }
+    // Cross the word boundary on the first row, then recycle both rows
+    // repeatedly. A stale bit in either word blocks a full-width span.
+    int32_t band[51][4] = {{0,63,0,1}, {INT32_MIN,3,0,1}, {65,1,1,1}};
+    for (int i = 3; i < 51; ++i) {
+        band[i][0] = band[i][2] = INT32_MIN;
+        band[i][1] = 66;
+        band[i][3] = 2;
+    }
+    if (grid_place(band[0], 51, 66, 0, workspace + 1, bounds + 1) != 1 ||
+        band[1][0] != 63 || bounds[2] != 66 || bounds[4] != 98 ||
+        workspace[0] != 77 || workspace[73] != 88) fail("general grid word boundary");
+    for (int i = 3; i < 51; ++i) {
+        if (band[i][0] != 0 || band[i][2] != 2 * (i - 2)) fail("general grid row recycling");
+    }
+    printf("General grid spans, holes, bounds, recycled rows and overflow matched.\n");
     uint32_t tracks[2 * 1024 + 2];
     const uint32_t counts[] = {1, 63, 64, 65, 127, 128, 129, 2048, 65535};
     for (size_t k = 0; k < sizeof counts / sizeof counts[0]; ++k) {

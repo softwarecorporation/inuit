@@ -164,6 +164,9 @@ unsafe extern "C" {
     fn grid_lines(start: isize, end: isize, start_span: isize, end_span: isize, out: *mut isize) -> isize;
     #[link_name = "inuit-layout-grid-flow"]
     fn grid_flow(count: usize, span: isize, columns: isize, rows: isize, out: *mut isize) -> usize;
+    #[link_name = "inuit-layout-grid-place"]
+    fn grid_place(areas: *mut grid_cells::Area, count: usize, columns: isize, rows: isize,
+        work: *mut u64, out: *mut isize) -> usize;
     #[link_name = "inuit-layout-grid-rows"]
     fn grid_rows(areas: *mut grid_cells::Area, count: usize, left: isize) -> usize;
     #[link_name = "inuit-layout-grid-order"]
@@ -240,6 +243,26 @@ pub mod grid_cells {
         pub col: Lines,
         pub row: Lines,
     }
+
+    /// None means no linked layout. A failed placement may have written starts.
+    #[cfg(inauguration_layout)]
+    #[inline(never)]
+    pub fn place(areas: &mut [Area], columns: i32, rows: i32) -> Option<Result<Area, ()>> {
+        super::layout()?;
+        let mut work = [0u64; 72];
+        let mut out = [0isize; 4];
+        // SAFETY: each Area contains two consecutive start/span pairs. The
+        // expiry table and four output words are separate from the area loan.
+        let status = unsafe { super::grid_place(areas.as_mut_ptr(), areas.len(), columns as isize,
+            rows as isize, work.as_mut_ptr(), out.as_mut_ptr()) };
+        let [left, width, top, height] = out.map(|v| v as i32);
+        Some(if status == 1 {
+            Ok(Area { col: Lines { start: left, span: width }, row: Lines { start: top, span: height } })
+        } else { Err(()) })
+    }
+
+    #[cfg(not(inauguration_layout))]
+    pub fn place(_: &mut [Area], _: i32, _: i32) -> Option<Result<Area, ()>> { None }
 
     pub fn sort_spans(areas: &[Area], order: &mut [u32], rows: bool) {
         #[cfg(inauguration_layout)]

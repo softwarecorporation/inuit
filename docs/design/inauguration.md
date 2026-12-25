@@ -1806,14 +1806,22 @@ When all cells are automatic, one row tall and the same span, a single
 Rust fills the rows in order. Mixed spans, reserved cells and builds without
 the helper use the general occupancy pass.
 
-In the general pass `inuit-layout-grid-rows` borrows the existing area table.
-Each record holds the column start and span, then the row start and span, as
-four signed 32-bit numbers. The helper first checks that all definite row
+`inuit-layout-grid-place` borrows the existing area table, finds the implicit
+edges and places items on definite rows before advancing the automatic cursor.
+Each record holds two words: the column and row, each a signed 32-bit start
+and a 32-bit span. `inuit-layout-grid-rows` first checks that all definite row
 ranges share a row and that cells needing a column have at most two distinct
-widths greater than one. Otherwise it leaves the table untouched for the Rust
-sweep. On a match it merges blocked starts in 64-column windows and keeps a
-cursor for each wider span. Single-column cells consume openings in order.
-A wider placement in that window invalidates it.
+widths greater than one. On a match it merges blocked starts in 64-column
+windows and keeps a cursor for each wider span. Single-column cells consume
+openings in order. A wider placement in that window invalidates it.
+
+Otherwise `grid-band` uses the 72 work words as a rolling occupancy map.
+The band covers all definite rows and the tallest automatic item. Each row
+needs one word per 64 columns. The cursor clears a row only when it moves
+past it. If the map runs out of room, `grid-fill-rows` treats completed
+placements as reservations and searches the remaining rows directly.
+Repeated measurements of the same node reuse the completed area table
+within one layout call. Track sizes still depend on the available space.
 
 For grids of at least 64 cells with reservations, `inuit-layout-grid-sparse`
 can place the remaining automatic cells without scanning every child per
@@ -1832,8 +1840,10 @@ cursor moves down to the latest expiry across its span, then skips any
 overlapping reservations. It stays at the cell's starting column. When every
 cell has an automatic row and one fixed column, the same preflight selects
 a loop that reads and updates only that column's expiry. For more
-reservations or grids outside these limits, Rust scans fixed runs at either end
-separately so a tall reservation cannot keep expired middle rows in the scan.
+reservations or grids outside these limits, `grid-cursor` scans fixed runs at
+either end separately so a tall reservation cannot keep expired middle rows
+in the scan. The Rust reference runs only without the binding or when a test
+selects it. Neither path allocates another area table.
 
 When auto tracks have several multi-track span lengths, `inuit-layout-grid-order`
 orders the borrowed child indices by span length and then source position.
@@ -1885,7 +1895,8 @@ checkpoints. Short runs and zero strides keep the direct loop in Rust.
 | `inuit-layout-joined-accent` | two Latin runs, a nonempty run of combining marks and a font lookup | Rust splits the word at the joiner and reads each letter run. Inauguration rejects ligatures within and across runs before checking the font for each mark. A final mark needs no following letter. Kerning and row placement share the rule. |
 | `inuit-layout-grid-lines` | two signed lines (`i32::MIN` for automatic) and their spans | First line and number of tracks. |
 | `inuit-layout-grid-flow` | cell count, common span, explicit column and row counts | Cells per row and final column and row counts, or zero without writing on overflow. |
-| `inuit-layout-grid-rows` | mutable area table, cell count, leftmost column | Writes only automatic column starts on definite rows. Returns 1 on success, 2 for Rust fallback without writing, or 0 for invalid spans, a reserved left edge or overflow. Only placement overflow can follow partial writes. |
+| `inuit-layout-grid-place` | mutable area table, count, explicit columns and rows, 72 work words, four output words | Writes automatic starts and returns 1 with left, width, top and height, or 0 on failure. Failure can follow partial writes. |
+| `inuit-layout-grid-rows` | mutable area table, cell count, leftmost column | Writes only automatic column starts on definite rows. Returns 1 on success, 2 for general search without writing, or 0 for invalid spans, a reserved left edge or overflow. Only placement overflow can follow partial writes. |
 | `inuit-layout-grid-sparse` | mutable area table, count, left, top, right, explicit rows | Writes automatic starts and returns the bottom line, −2 for fallback without writes or −1 for invalid bounds or overflow. |
 | `inuit-layout-grid-expiry` | same arguments plus 72 writable 64-bit words | Same result codes. A decline leaves the area table unchanged. |
 | `inuit-layout-grid-order` | area table, mutable child indices, index count, row flag | Sorts indices by span and source position without moving areas. |
