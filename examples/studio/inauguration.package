@@ -1,0 +1,7 @@
+name: studio
+version: 0.1.0
+dependencies:
+  inuit-inauguration:
+    kind: rust
+    version: =0.1.0
+    source: path:../../bindings/inauguration

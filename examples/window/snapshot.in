@@ -1,0 +1,5 @@
+import "./counter.in";
+
+fn main() -> Int {
+  return inuit_snapshot("examples/window/counter.inui", "counter.png", 360, 160, 1, 10, view);
+}

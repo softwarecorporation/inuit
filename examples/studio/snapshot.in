@@ -1,0 +1,9 @@
+import "./booking.in";
+
+fn main() -> Int {
+  let path: String = "examples/studio/studio.inui";
+  let first: Int = inuit_snapshot(path, "open.png", 360, 240, 1, 0, view);
+  if first != 0 { return first; }
+  let booked: Int = update(0, "réservation");
+  return inuit_snapshot(path, "booked.png", 360, 240, 1, booked, view);
+}

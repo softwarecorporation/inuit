@@ -1,0 +1,218 @@
+//! Native x86-64 Inauguration package. Only the ABI boundary handles Instrings.
+use inuit::{Host, ScreenFrames};
+use inuit_window::{Options, show};
+use serde_json::{Map, Value};
+use std::{cell::RefCell, fs, path::Path};
+
+type View = extern "C" fn(i64);
+type Update = extern "C" fn(i64, *const u64) -> i64;
+
+/// A borrowed native String: a readable eight-byte little-endian byte count
+/// followed by that many UTF-8 bytes in the same immutable allocation. The
+/// caller keeps the entire buffer live through the return of the exported call.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct InString(*const u8);
+
+impl InString {
+    fn text(&self) -> Result<&str, String> {
+        if self.0.is_null() {
+            return Err("null string".into());
+        }
+        // SAFETY: all exports require live, readable Instrings from the native caller.
+        unsafe {
+            let n = self.0.cast::<u64>().read_unaligned();
+            if n > 64 * 1024 * 1024 {
+                return Err("oversize string".into());
+            }
+            std::str::from_utf8(std::slice::from_raw_parts(self.0.add(8), n as usize))
+                .map_err(|e| e.to_string())
+        }
+    }
+}
+
+// Each synchronous view callback writes a fresh object. No model pointer escapes into app code.
+thread_local! {
+    static FIELDS: RefCell<Option<Result<Map<String,Value>,String>>> = const { RefCell::new(None) };
+}
+
+fn bind(key: InString, value: Result<Value, String>) {
+    FIELDS.with_borrow_mut(|slot| {
+        if let Some(Ok(fields)) = slot {
+            match key.text().and_then(|k| Ok((k.to_owned(), value?))) {
+                Ok((k, v)) => {
+                    fields.insert(k, v);
+                }
+                Err(e) => *slot = Some(Err(e)),
+            }
+        }
+    });
+}
+
+/// # Safety
+/// Both arguments must be live native Strings during a view callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_text(key: InString, value: InString) {
+    bind(key, value.text().map(Value::from));
+}
+
+/// # Safety
+/// The key must be a live native String during a view callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_number(key: InString, value: i64) {
+    bind(key, Ok(value.into()));
+}
+
+fn model(view: View, state: i64) -> Result<Vec<u8>, String> {
+    if FIELDS.with_borrow(Option::is_some) {
+        return Err("nested view".into());
+    }
+    FIELDS.set(Some(Ok(Map::new())));
+    view(state);
+    let fields = FIELDS.take().ok_or("missing view")??;
+    serde_json::to_vec(&fields).map_err(|e| e.to_string())
+}
+
+fn dispatch(update: Update, state: i64, action: &str) -> i64 {
+    let mut words = Vec::with_capacity(1 + action.len().div_ceil(8));
+    words.push(action.len() as u64);
+    for bytes in action.as_bytes().chunks(8) {
+        let mut word = [0; 8];
+        word[..bytes.len()].copy_from_slice(bytes);
+        words.push(u64::from_ne_bytes(word));
+    }
+    update(state, words.as_ptr())
+}
+
+fn run(
+    path: InString,
+    w: i64,
+    h: i64,
+    scale: i64,
+    draw: impl FnOnce(Host, Vec<u8>, &str) -> Result<(), String>,
+) -> i64 {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let path = path.text()?;
+        if !inuit::valid_size(w as f32, h as f32, scale as f32) {
+            return Err("invalid dimensions".into());
+        }
+        let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        let ir = inuit_crepus::lower_for_inuit(&source).map_err(|e| e.to_string())?;
+        let mut host = Host::new(
+            include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(),
+            0,
+        )?;
+        host.set_folder(Path::new(path).parent().unwrap_or(Path::new(".")));
+        draw(host, ir.into_bytes(), path)
+    })) {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => {
+            eprintln!("inuit: {e}");
+            1
+        }
+        Err(_) => 2,
+    }
+}
+
+/// # Safety
+/// Use the main thread and a live native path. Non-null callbacks must match
+/// `View` and `Update` exactly, never unwind and stay valid until close. The
+/// event is an immutable InString owned by dispatch, valid only during update.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_window(
+    path: InString,
+    w: i64,
+    h: i64,
+    mut state: i64,
+    view: Option<View>,
+    update: Option<Update>,
+) -> i64 {
+    let (Some(view), Some(update)) = (view, update) else {
+        eprintln!("inuit: null window callback");
+        return 1;
+    };
+    run(path, w, h, 1, |host, ir, title| {
+        let screen = ScreenFrames::from_ir(host, ir, &model(view, state)?)?;
+        let handle = screen.handle();
+        let screen = screen.on_event(move |line| {
+            let Ok(event) = serde_json::from_str::<Value>(line) else {
+                return;
+            };
+            let Some(action) = event["event"].as_str() else {
+                return;
+            };
+            let next = dispatch(update, state, action);
+            match model(view, next).and_then(|data| handle.set_data(&data)) {
+                Ok(_) => state = next,
+                Err(e) => eprintln!("inuit: {e}"),
+            }
+        });
+        show(
+            Options {
+                size: (w as f32, h as f32),
+                title: title.into(),
+            },
+            Box::new(screen),
+        )
+    })
+}
+
+fn snapshot(
+    path: InString,
+    output: InString,
+    w: i64,
+    h: i64,
+    scale: i64,
+    data: impl FnOnce() -> Result<Vec<u8>, String>,
+) -> i64 {
+    run(path, w, h, scale, |mut host, ir, _| {
+        let data = data()?;
+        let frame = host
+            .frame(&ir, &data, w as f32, h as f32, scale as f32)
+            .map_err(|e| e.to_string())?;
+        inuit::write_png(
+            output.text()?,
+            frame.layout.width as u32,
+            frame.layout.height as u32,
+            &inuit::software(&frame),
+        )
+    })
+}
+
+/// # Safety
+/// Pass live native Strings. A non-null callback must match `View` exactly,
+/// never unwind and stay valid throughout the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_snapshot(
+    path: InString,
+    output: InString,
+    w: i64,
+    h: i64,
+    scale: i64,
+    state: i64,
+    view: Option<View>,
+) -> i64 {
+    let Some(view) = view else {
+        eprintln!("inuit: null snapshot callback");
+        return 1;
+    };
+    snapshot(path, output, w, h, scale, || model(view, state))
+}
+
+/// # Safety
+/// All three strings must be live native Strings throughout the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_render_file(
+    path: InString,
+    context: InString,
+    output: InString,
+    w: i64,
+    h: i64,
+    scale: i64,
+) -> i64 {
+    snapshot(path, output, w, h, scale, || {
+        let json = context.text()?;
+        serde_json::from_str::<Map<String, Value>>(json).map_err(|e| e.to_string())?;
+        Ok(json.as_bytes().to_vec())
+    })
+}

@@ -1,7 +1,7 @@
 name: window-demo
 version: 0.1.0
 dependencies:
-  window-bridge:
+  inuit-inauguration:
     kind: rust
     version: =0.1.0
-    source: path:./bridge
+    source: path:../../bindings/inauguration

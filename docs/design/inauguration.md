@@ -7,6 +7,15 @@ and the order in which the parts of Inuit move.
 
 Companion measurements in this report use a previous fixture, not the current example data.
 
+## Native application binding
+
+The [native package](../../bindings/inauguration/) links Inuit from this checkout.
+An `.in` view names its own text and integer fields. Both snapshots and live
+windows use that view. A window passes the event name back as a borrowed String
+and redraws with the state the app returns. The package owns the string layout,
+JSON encoding and frame buffers. This application path is separate from the
+engine migration below.
+
 ## What was tried on 2026-12-21
 
 Inauguration was read at `b77db352`, the head of its `main` after pull request

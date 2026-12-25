@@ -1,0 +1,8 @@
+// Trusted native boundary: Int does not check callback signatures. Only pass
+// nonthrowing view(state: Int) -> void and update(state: Int, event: String) -> Int
+// by name. Borrow the event only during update. See README.md for buffer lifetimes.
+extern c fn inuit_window(path: String, width: Int, height: Int, initial: Int, view: Int, update: Int) -> Int;
+extern c fn inuit_snapshot(path: String, output: String, width: Int, height: Int, scale: Int, state: Int, view: Int) -> Int;
+extern c fn inuit_render_file(path: String, context: String, output: String, width: Int, height: Int, scale: Int) -> Int;
+extern c fn inuit_text(key: String, value: String) -> void;
+extern c fn inuit_number(key: String, value: Int) -> void;

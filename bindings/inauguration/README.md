@@ -1,0 +1,65 @@
+# Native Inauguration apps
+
+The [counter](../../examples/window/) and [studio](../../examples/studio/) use
+one local Cargo dependency and import `inuit.in`. Run from the Inuit root.
+`in build` links the renderer into the native executable. The app needs no Rust
+source, renderer process or JIT. The [native check](#check-the-native-apps)
+requires the Inauguration engine by default.
+
+Use `inuit_window(path, width, height, initial, view, update)` on the main thread.
+`view(state: Int) -> void` calls `inuit_number` and `inuit_text` with the field
+names used in the template. Each synchronous view starts with an empty object.
+`update(state: Int, event: String) -> Int` receives a named action and returns
+the next state. The event is borrowed only until the callback returns.
+
+`inuit_snapshot(path, output, width, height, scale, state, view)` uses the same
+view. For an existing JSON object string, use `inuit_render_file(path, context,
+output, width, height, scale)`. Both write PNGs. Dimensions and scale are positive
+integers. All three entry points return 0 on success, 1 for an input or host
+error, or 2 for a caught Rust panic. Use trusted templates.
+
+The binding uses the x86-64 GNU/Linux compiler's eight-byte length-prefixed
+String ABI. The package embeds the examples' Geist
+Regular font. It supports one integer state, flat fields and named events,
+not arbitrary event payloads. It reads the template at startup.
+
+## Trusted native boundary
+
+Pass function names, never numbers. The `.in` compiler rejects function types
+such as `fn(Int) -> void` and accepts even mismatched functions in `Int` slots.
+The binding rejects null callbacks with status 1 before opening a window or
+writing a snapshot. It cannot validate a nonzero address or its signature.
+An invalid address or mismatched callback can cause undefined behavior.
+Use exactly the `view` and `update` signatures above, with the native C calling
+convention. Neither may throw or unwind. Keep their code live until the window
+closes or the snapshot returns.
+
+Every input String must point to one live, readable allocation containing an
+eight-byte little-endian unsigned byte length and that many UTF-8 bytes, with
+no terminator required. Keep the buffer immutable through the entire call,
+including a blocking window call. The binding rejects null inputs, invalid
+UTF-8 and lengths over 64 MiB, but cannot check the allocation's extent.
+The binding owns the event buffer in the same format. Read it only during
+`update`; never retain, modify or free it. Field setters copy their arguments
+while `view` runs.
+
+## Check the native apps
+
+On x86-64 GNU/Linux, install Cargo, Xvfb, xauth, xdotool, ImageMagick 7 and jq.
+The tested pairing uses two source builds of `in`. Put the engine compiler
+(`f65ca486`) first on `PATH` for Cargo. Set `IN_BIN` to the absolute path of
+the application compiler (`1a7ec686`) for the examples and callback probe.
+From the Inuit root, run:
+
+```sh
+CARGO_BUILD_JOBS=6 INUIT_INAUGURATION=required cargo build --locked -p inuit --bin inuit
+xvfb-run -a -s '-screen 0 640x480x24' bash bindings/inauguration/check.sh
+```
+
+To test the Rust fallback, set `INUIT_INAUGURATION=off` on both commands.
+The application compiler still builds the `.in` programs.
+
+The check compares native window pixels after each click and headless PNGs
+against `inuit render`. It also exercises UTF-8 paths, labels and events, a
+missing template, invalid JSON, a non-object context, an invalid size and
+each null callback position independently.

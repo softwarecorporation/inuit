@@ -1,0 +1,10 @@
+import "../../bindings/inauguration/inuit.in";
+
+fn view(count: Int) -> void {
+  inuit_number("state", count);
+}
+
+fn update(count: Int, event: String) -> Int {
+  if event == "add-seven" { return count + 7; }
+  return count;
+}

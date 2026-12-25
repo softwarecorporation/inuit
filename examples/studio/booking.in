@@ -1,0 +1,16 @@
+import "../../bindings/inauguration/inuit.in";
+
+fn view(reserved: Int) -> void {
+  if reserved == 1 {
+    inuit_text("status", "Your place is booked");
+    inuit_text("action", "Cancel booking");
+  } else {
+    inuit_text("status", "One place left");
+    inuit_text("action", "Reserve a place");
+  }
+}
+
+fn update(reserved: Int, event: String) -> Int {
+  if event == "réservation" { return 1 - reserved; }
+  return reserved;
+}

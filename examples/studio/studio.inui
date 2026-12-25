@@ -1,0 +1,7 @@
+div flex flex-col bg-stone-50 px-6 py-5 gap-3
+  p text-sm text-teal-800 "Clay studio / Thursday"
+  h1 text-3xl font-bold text-stone-900 "Wheel throwing"
+  p text-base text-stone-700 "18:30 to 20:00 · Room 4"
+  p text-lg text-teal-800 "{status}"
+  button #seat @click="réservation" rounded-lg bg-teal-800 p-3 items-center justify-center
+    span text-white font-bold "{action}"
