@@ -92,14 +92,27 @@ fn lower_from(source: &str, file: Option<(PathBuf, PathBuf)>) -> Result<String, 
 
 pub(crate) fn lower_nodes(nodes: &[Node], file: Option<(PathBuf, PathBuf)>) -> Result<String, LowerError> {
     let mut lower = match file {
-        Some((dir, file)) => Lower { oracle: HashMap::new(), dir: Some(dir), open: vec![file], slot: None },
-        None => Lower { oracle: HashMap::new(), dir: None, open: Vec::new(), slot: None },
+        Some((dir, file)) => Lower { oracle: HashMap::new(), dir: Some(dir), open: vec![file], slot: None, has_match: false },
+        None => Lower { oracle: HashMap::new(), dir: None, open: Vec::new(), slot: None, has_match: false },
     };
     let root = lower.nodes(nodes)?;
+    if lower.has_match && !root.iter().all(|node| fits_guest(node, 2)) {
+        return Err(LowerError::Unsupported("match exceeds View IR depth 48".into()));
+    }
     Ok(json!({ "version": IR_VERSION, "producer": "inuit-crepus", "root": root }).to_string())
 }
 
+// Count the document and root array too, as inuit-core's JSON reader does.
+fn fits_guest(value: &Value, depth: u8) -> bool {
+    depth < 48 && match value {
+        Value::Array(items) => items.iter().all(|item| fits_guest(item, depth + 1)),
+        Value::Object(fields) => fields.values().all(|item| fits_guest(item, depth + 1)),
+        _ => true,
+    }
+}
+
 struct Lower {
+    has_match: bool,
     /// What Crepuscularity says about a tag with a set of classes, by key.
     oracle: HashMap<String, Value>,
     /// The folder of the file whose nodes are being lowered, when the lower
@@ -158,7 +171,57 @@ impl Lower {
                 "itemName": block.pattern.trim(),
                 "itemBody": self.nodes(&block.body)?,
             })]),
-            Node::Match(_) => Err(LowerError::Unsupported("match".into())),
+            Node::Match(block) => {
+                self.has_match = true;
+                let subject = block.expr.trim();
+                // Only paths through object fields. Crepus also interprets
+                // some property names as operations on strings and numbers.
+                if !subject.split('.').enumerate().all(|(index, part)| {
+                    part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                        && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                        && literal_text(part).is_none()
+                        && (index == 0 || !matches!(part, "upper" | "lower" | "trim" | "len" | "length"
+                            | "is_empty" | "empty" | "abs" | "floor" | "ceil" | "round"))
+                }) {
+                    return Err(LowerError::Unsupported(format!("match subject {subject}")));
+                }
+                // Every literal adds an if object and a child array. Stop before
+                // building an unbounded chain, even with empty arm bodies.
+                let mut tests = Vec::new();
+                let mut children = Vec::new();
+                for arm in &block.arms {
+                    let pattern = arm.pattern.trim();
+                    if pattern == "_" {
+                        children = self.nodes(&arm.body)?;
+                        break;
+                    }
+                    if tests.len() == 21 {
+                        return Err(LowerError::Unsupported("match exceeds View IR depth 48".into()));
+                    }
+                    let text = match pattern.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+                        Some(s) => crepuscularity_core::parser::unescape_crepus_text_literal(s),
+                        None => pattern.to_owned(),
+                    };
+                    // Crepus stringifies scopes and lists, whereas live
+                    // equality never compares a collection equal to text.
+                    let list = text.strip_prefix('[').and_then(|s| s.strip_suffix(" items]"));
+                    if text.is_empty() || list.is_some_and(|n| n.parse::<usize>().is_ok())
+                        || text.chars().any(|c| c < ' ' && !matches!(c, '\n' | '\t')) {
+                        return Err(LowerError::Unsupported(format!("match pattern {pattern}")));
+                    }
+                    tests.push((format!("{subject} == {}", Value::String(text)), self.nodes(&arm.body)?));
+                }
+                for (condition, body) in tests.into_iter().rev() {
+                    let mut branch = json!({"kind":"if", "condition":condition});
+                    branch["thenChildren"] = Value::Array(body);
+                    branch["elseChildren"] = Value::Array(children);
+                    children = vec![branch];
+                }
+                // Even a miss occupies one column in Crepus.
+                let mut column = json!({"kind":"stack", "axis":"column", "alignItems":"stretch"});
+                column["children"] = Value::Array(children);
+                Ok(vec![column])
+            }
             Node::LetDecl(_) => Err(LowerError::Unsupported("let".into())),
             Node::Include(include) => self.component(&include.path, &include.props, &include.slot),
             Node::Embed(embed) => {
@@ -1047,6 +1110,13 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
             }
             element.children = bind_props(props, element.children, scope)?;
             Ok(Node::Element(element))
+        }
+        Node::Match(mut block) => {
+            rewrite(props, &mut block.expr, "subject of a match")?;
+            for arm in &mut block.arms {
+                arm.body = bind_props(props, std::mem::take(&mut arm.body), scope)?;
+            }
+            Ok(Node::Match(block))
         }
         Node::If(mut block) => {
             rewrite(props, &mut block.condition, "condition of an if")?;

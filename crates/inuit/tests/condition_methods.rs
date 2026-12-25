@@ -1,5 +1,5 @@
 use inuit_core::{Kind, read_view_ir, scratch::Scratch};
-use inuit_crepus::{lower_for_inuit, lower_snapshot};
+use inuit_crepus::{lower, lower_for_inuit, lower_snapshot};
 
 fn assert_texts(ir: &str, data: &[u8], expected: &[&str]) {
     let mut arena = [0; 64 * 1024];
@@ -10,13 +10,88 @@ fn assert_texts(ir: &str, data: &[u8], expected: &[&str]) {
         &mut Scratch::new(&mut arena),
     )
     .unwrap();
-    let texts: Vec<_> = screen
-        .nodes
-        .iter()
-        .filter(|node| node.kind == Kind::Text)
-        .map(|node| node.text)
-        .collect();
+    // Follow the tree: sibling subtrees are not stored in display order.
+    let mut texts = Vec::new();
+    let mut pending = vec![0];
+    while let Some(index) = pending.pop() {
+        let node = screen.node(index).unwrap();
+        if node.kind == Kind::Text {
+            texts.push(node.text);
+        }
+        pending.extend(node.children().rev());
+    }
     assert_eq!(texts, expected);
+}
+
+#[test]
+fn match_keeps_one_column_and_the_first_arm() {
+    let indent = r#"match {state}
+  "a&&b" =>
+    span "first"
+  a&&b =>
+    span "duplicate"
+  "_" =>
+    span "literal"
+  _ =>
+    span "other"
+  later =>
+    span "unreachable"
+"#;
+    let markup = r#"<match on={state}>
+      <case pattern="a&&b"><span>first</span></case>
+      <case when="a&&b"><span>duplicate</span></case>
+      <case pattern={"_"}><span>literal</span></case>
+      <case><span>other</span></case>
+      <case match="later"><span>unreachable</span></case>
+    </match>"#;
+    let live = lower_for_inuit(indent).unwrap();
+    assert_eq!(live, lower_for_inuit(markup).unwrap());
+    for (state, label) in [("a&&b", "first"), ("_", "literal"), ("later", "other"), ("a&&b", "first")] {
+        let data = serde_json::json!({"state":state});
+        for source in [indent, markup] {
+            assert_texts(&lower(source, &data).unwrap(), b"{}", &[label]);
+            assert_texts(&lower_snapshot(source, &data).unwrap(), b"{}", &[label]);
+        }
+        assert_texts(&live, data.to_string().as_bytes(), &[label]);
+    }
+    let no_default = indent.split("  _ =>").next().unwrap();
+    let ir = lower_for_inuit(no_default).unwrap();
+    let mut arena = [0; 64 * 1024];
+    let screen = read_view_ir(ir.as_bytes(), Some(b"{}"), 1.0, &mut Scratch::new(&mut arena)).unwrap();
+    assert_eq!(screen.nodes.len(), 2); // Root and the empty match column.
+}
+
+#[test]
+fn match_depth_includes_the_enclosing_screen_and_arm_contents() {
+    let arm = "<case pattern=\"x\"><span>item</span></case>";
+    let limit = format!("<match on={{state}}>{}</match>", arm.repeat(21));
+    assert_texts(&lower_for_inuit(&limit).unwrap(), b"{}", &[]);
+    for source in [
+        &format!("<div>{limit}</div>"),
+        "<match on={state + 1}><case/></match>",
+        "<match on={state.upper}><case/></match>",
+        "<match on={null.kind}><case/></match>",
+        r#"<match on={state}><case pattern={""}/></match>"#,
+        r#"<match on={state}><case pattern="[1 items]"/></match>"#,
+        "<match on={x} value={y}></match>",
+        "match {x}\n  {} =>\n    span \"bad\"\n",
+    ] {
+        assert!(lower_for_inuit(source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn each_loop_item_selects_its_own_match_arm() {
+    let source = r#"<for let="row" in={rows}><match on={row.kind}>
+        <case pattern="file"><span>{row.name}</span></case>
+        <case><span>folder</span></case>
+    </match></for>"#;
+    let data = serde_json::json!({"rows":[{"kind":"file","name":"a"},{"kind":"dir"},{"kind":"file","name":"b"}]});
+    let expected = ["a", "folder", "b"];
+    // Native View IR retains the loop but resolves match before row is bound.
+    // The snapshot evaluates the same Crepus expression in each row's scope.
+    assert_texts(&lower_snapshot(source, &data).unwrap(), b"{}", &expected);
+    assert_texts(&lower_for_inuit(source).unwrap(), data.to_string().as_bytes(), &expected);
 }
 
 #[test]

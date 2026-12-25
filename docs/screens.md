@@ -41,6 +41,35 @@ evaluates [scoped declarations and branches](../examples/template-expressions).
 Call it again when the data changes. It rejects controls, handlers, bindings,
 and includes.
 
+## Match a live value
+
+Both forms below read `row.kind` each time the data changes. The first matching
+arm wins. An unquoted `_` or a `case` without a pattern matches anything.
+With no matching arm the screen keeps an empty column.
+
+```text
+match {row.kind}
+  "file" =>
+    span "File"
+  _ =>
+    span "Other"
+```
+
+```html
+<match on={row.kind}>
+  <case pattern="file"><span>File</span></case>
+  <case><span>Other</span></case>
+</match>
+```
+
+Use a string or boolean field, not a computed expression. Patterns are text,
+not variable names. Numeric subjects fail live quoted comparisons. For numbers,
+computed properties such as `name.upper`, empty patterns, list display strings
+such as `[2 items]` or control characters other than newline and tab, use
+`lower_snapshot`. Live lowering uses a column and one nested `if` per literal
+arm. At most 21 literal arms fit. Enclosing elements and arm contents count
+toward the same 48-level View IR limit, so fewer may fit.
+
 ## Pictures
 
 Use `image href="noon.svg"` for a local file or `image href={photo}` for a
