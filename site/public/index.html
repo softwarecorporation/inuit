@@ -8,73 +8,69 @@
 <link rel="stylesheet" href="style.css">
 <script defer src="draw.js"></script>
 <nav aria-label="Main">
-  <a href="#intro" aria-label="Inuit home"><svg width="38" height="30" viewBox="0 0 39 32" aria-hidden="true"><path fill="currentColor" d="M0 29 15 3l3 5L6 29zm10 0L25 3l3 5-12 21zm10 0 10-17 9 17h-6l-3-6-4 6z"/></svg></a>
-  <a href="#wave">Playground</a><a href="#speed">Benchmarks</a><a href="#engines">Backends</a>
-  <button id="pause" hidden>Pause</button>
+  <a href="#intro" class="brand"><svg width="31" height="26" viewBox="0 0 39 32" aria-hidden="true"><path fill="currentColor" d="M0 29 15 3l3 5L6 29zm10 0L25 3l3 5-12 21zm10 0 10-17 9 17h-6l-3-6-4 6z"/></svg>Inuit</a>
+  <a href="#wave">Play</a><a href="#speed">Benchmarks</a><button id="code">Inside Inuit</button>
+  <a href="https://github.com/softwarecorporation/inuit">GitHub ↗</a>
 </nav>
-<aside aria-label="Interactive Inuit drawing">
-  <canvas width="960" height="960" tabindex="0" aria-label="Rotate the drawing by dragging horizontally or using the left and right arrow keys"></canvas>
-  <span id="status" role="status">Loading Inuit…</span>
-</aside>
 <main>
-  <section id="intro">
-    <h1><svg viewBox="0 0 470 170" role="img" aria-label="Inuit">
-      <path pathLength="1" d="M23 15V163"/>
-      <path pathLength="1" d="M78 163V49 M78 104C78 50 159 43 159 103V163"/>
-      <path pathLength="1" d="M212 49V113C212 170 293 163 293 108 M293 49V163"/>
-      <path pathLength="1" d="M346 49V163 M346 2V35"/>
-      <path pathLength="1" d="M411 17V124Q411 153 454 144 M379 65H458"/>
-    </svg></h1>
-    <p>A native UI renderer for Metal, Vulkan and the CPU. Its software painter is drawing these 7,392 points in your browser.</p>
-    <a class="next" href="#wave">Scroll to reshape them ↓</a>
-  </section>
-  <section id="wave">
-    <h2>Make waves.</h2>
-    <p>Flatten the surface, then raise the crests. Drag the field sideways to see how the waves cross.</p>
-    <label for="height">Wave height <output for="height">100%</output></label>
-    <input id="height" type="range" min="0" max="160" value="100" disabled>
-    <a class="next" href="#coil">Wind it up ↓</a>
-  </section>
-  <section id="coil">
-    <h2>Wind a coil.</h2>
-    <p>Wrap the same points around an axis. Add turns to pull the loops closer together.</p>
-    <label for="twist">Turns <output for="twist">3</output></label>
-    <input id="twist" type="range" min="1" max="7" value="3" disabled>
-    <button class="next" id="code">How it’s drawn ↗</button>
-  </section>
-  <section id="speed">
-    <h2>One edit, three engines.</h2>
-    <label for="metric">320 rows · M5 Pro · Lower is better</label>
-    <select id="metric">
-      <option>Submit a label edit</option><option>Submit an unchanged frame</option>
-      <option>First submission</option><option>Edited submission · p95</option>
-      <option>CPU time · edit</option><option>GPU time · edit</option>
-      <option>Peak resident memory</option><option>Peak footprint</option>
-    </select>
-    <figure aria-live="polite"></figure>
-    <a href="https://github.com/softwarecorporation/inuit/blob/4c878bd1/docs/benchmarks/renderers.md">Metal test · 24 Dec 2026 · View setup and ranges ↗</a>
-  </section>
-  <section id="engines">
-    <h2>Where it runs.</h2>
-    <table aria-label="Drawing backends in the source study">
-      <thead><tr><th>Renderer</th><th>CPU</th><th>Metal</th><th>Vulkan</th><th>D3D</th><th>GL</th></tr></thead>
+  <section id="intro"><div class="shot">
+    <h1>Inuit</h1>
+    <div class="caption"><p>A native UI renderer, running in your browser.</p>
+    <span class="mouse">Hover to scatter. Drag to stretch.</span><span class="touch">Drag across the letters to stretch them.</span></div>
+  </div></section>
+  <section id="wave"><div class="shot">
+    <h2>Part the tide.</h2>
+    <p>Pull the dots apart. Let go to feel the spring.</p>
+  </div></section>
+  <section id="beat"><div class="shot">
+    <h2>Draw a melody.</h2>
+    <p>Tap the pads to change the loop.</p>
+    <div id="pads" role="group" aria-label="Eight-step sequencer"></div>
+    <div class="transport"><button id="play" disabled>▶ Play</button>
+      <label for="tempo">Tempo</label><input type="range" id="tempo" min="60" max="180" value="110"><output for="tempo">110 BPM</output>
+    </div>
+  </div></section>
+  <section id="speed"><div class="shot">
+    <h2>One edit.<br>Three renderers.</h2>
+    <div class="plot">
+      <select id="metric" aria-label="Measurement">
+        <option>Submit a label edit</option><option>Submit an unchanged frame</option>
+        <option>First submission</option><option>Edited submission · p95</option>
+        <option>CPU time · edit</option><option>GPU time · edit</option>
+        <option>Peak resident memory</option><option>Peak footprint</option>
+      </select>
+      <figure aria-live="polite"></figure>
+      <small>320 rows · M5 Pro · Five-run medians · Lower is better</small>
+      <small>GPUI windowed, others offscreen. Excludes display wait.</small>
+      <a href="https://github.com/softwarecorporation/inuit/blob/4c878bd1/docs/benchmarks/renderers.md">Metal test, 24 Dec 2026 ↗</a>
+    </div>
+  </div></section>
+  <section id="engines"><div class="shot">
+    <h2>Compare engines.</h2>
+    <select id="study" aria-label="Compare capabilities"><option>Drawing backends</option><option>Drawing and text</option><option>Layers and effects</option></select>
+    <table aria-label="Renderer capabilities">
+      <thead><tr></tr></thead>
       <tbody></tbody>
     </table>
     <small>● Supported &nbsp; ◐ Partial &nbsp; – Missing &nbsp; ? Unverified</small>
-    <a href="https://github.com/softwarecorporation/inuit/blob/4c878bd1/docs/design/coverage.md#B1">Backend study ↗</a>
-    <a class="next" href="#intro">Back to the start ↑</a>
-  </section>
+    <div><a id="source" href="https://github.com/softwarecorporation/inuit/blob/4c878bd1/docs/design/coverage.md#B1">Sources ↗</a> · <a href="https://github.com/softwarecorporation/inuit/blob/main/docs/research/windows-graphics.md#what-direct3d-12-would-buy">Why no Direct3D? ↗</a></div>
+  </div></section>
 </main>
+<canvas width="1440" height="720" tabindex="0" aria-label="Interactive dots. Use arrow keys to move the pointer, hold Space to pull."></canvas>
+<span id="status" role="status">Loading Inuit…</span>
+<footer>
+  <button id="pause" hidden>Pause</button>
+  <a id="next" href="#wave">Scroll ↓</a>
+  <span id="count">01 / 05</span>
+</footer>
 <dialog aria-labelledby="how">
   <form method="dialog"><button>Close ×</button></form>
-  <h2 id="how">Inside the field</h2>
-  <p>Rust keeps the angle, height and turns. Each frame, it projects the points onto a flat surface. Inuit paints each point as a rounded rectangle in WebAssembly.</p>
-  <pre><code>let mut dot = DrawRecord::fill(
-    [x, y, d, d], CLIP, ink
-);
-dot.detail = [d / 2.; 4];
-field.dots.push(dot);</code></pre>
-  <p>For a native screen, put the layout in a <code>.inui</code> template and handle events in your program. Inauguration uses <code>.in</code> files for that logic. This browser demo calls the Rust drawing API directly.</p>
-  <a href="https://github.com/softwarecorporation/inuit/blob/4c878bd1/docs/screens.md">Write a screen ↗</a>
+  <h2 id="how">Inside Inuit</h2>
+  <p>Rust tracks each dot’s position and velocity. Dragging stretches a spring between the dot and your pointer. Inuit’s software painter draws the result in WebAssembly.</p>
+  <p>The sequencer works the same way. Rust remembers the notes and Inuit draws the pads. The browser plays the sound.</p>
+  <p>For a native app, describe the screen in <code>.inui</code> and handle events in your language. Inauguration uses <code>.in</code> files for that logic.</p>
+  <pre>button @click="play"
+  span "Play"</pre>
+  <a href="https://github.com/softwarecorporation/inuit/blob/4c878bd1/docs/screens.md">Write a screen ↗</a> · <a href="https://github.com/softwarecorporation/inuit/tree/main/crates">Explore the crates ↗</a>
 </dialog>
 </html>

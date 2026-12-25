@@ -1,148 +1,226 @@
-//! The browser passes input and displays the buffer. Inuit paints every point.
+//! Inuit draws the lettering, particle simulation and sequencer into the same surface.
 use inuit_scene::DrawRecord;
 use inuit_soft::{Target, paint};
-use std::{cell::RefCell, f32::consts::TAU};
+use std::cell::RefCell;
 
-const SIZE: usize = 960;
-const CLIP: [f32; 4] = [0., 0., SIZE as f32, SIZE as f32];
-const ROWS: usize = 44;
-const COLS: usize = 168;
+const W: usize = 1440;
+const H: usize = 720;
+const CLIP: [f32; 4] = [0., 0., W as f32, H as f32];
 
-struct Field {
+#[derive(Default)]
+struct Dot {
+    home: [f32; 2],
+    offset: [f32; 2],
+    velocity: [f32; 2],
+    grip: f32,
+}
+
+// Construct the word from stems and circular shoulders on a five-pixel lattice.
+fn lettering() -> Vec<Dot> {
+    let mut dots = Vec::new();
+    for x in (0_i32..1100).step_by(5) {
+        for y in (0_i32..420).step_by(5) {
+            let arch = |x: i32, y: i32| {
+                let r = (x - 145).pow(2) + (y - 245).pow(2);
+                (0..290).contains(&x)
+                    && ((y >= 245 && !(90..200).contains(&x))
+                        || (y < 245 && (55 * 55..145 * 145).contains(&r))
+                        || (x < 90 && y >= 105))
+            };
+            let inside = match x {
+                0..95 => true,
+                155..445 => arch(x - 155, y),
+                495..785 => y >= 105 && arch(780 - x, 415 - y + 105),
+                840..930 => !(75..105).contains(&y),
+                955..1100 => {
+                    (990..1070).contains(&x) && y >= 25
+                        || (105..180).contains(&y)
+                        || (x >= 1070 && y >= 340)
+                }
+                _ => false,
+            };
+            if inside {
+                dots.push(Dot {
+                    home: [(x + 172) as f32, (y + 152) as f32],
+                    ..Dot::default()
+                });
+            }
+        }
+    }
+    dots
+}
+
+struct Scene {
+    dots: Vec<Dot>,
+    records: Vec<DrawRecord>,
     pixels: Vec<u8>,
-    dots: Vec<DrawRecord>,
-    twist: f32,
-    height: f32,
-    turn: f32,
+    cursor: [f32; 2],
+    anchor: Option<[f32; 2]>,
+    pads: u32,
 }
 
 thread_local! {
-    static FIELD: RefCell<Field> = RefCell::new(Field {
-        pixels: vec![0; SIZE * SIZE * 4],
-        dots: Vec::with_capacity(ROWS * COLS),
-        twist: 3., height: 1., turn: 0.,
+    static SCENE: RefCell<Scene> = RefCell::new(Scene {
+        dots: lettering(), records: Vec::new(), pixels: vec![0; W*H*4],
+        cursor: [-1000.;2], anchor: None, pads: 0x11224488,
     });
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn rotate(delta: f32) {
-    FIELD.with_borrow_mut(|s| s.turn = (s.turn + delta) % TAU);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn shape(twist: f32, height: f32) {
-    FIELD.with_borrow_mut(|s| {
-        s.twist = twist.clamp(1., 7.);
-        s.height = height.clamp(0., 1.6);
+pub extern "C" fn pointer(x: f32, y: f32, down: bool) {
+    SCENE.with_borrow_mut(|scene| {
+        scene.cursor = [x, y];
+        if down && scene.anchor.is_none() {
+            scene.anchor = Some([x, y]);
+        } else if !down {
+            scene.anchor = None;
+            for dot in &mut scene.dots {
+                dot.grip = 0.;
+            }
+        }
     });
 }
 
-// Shared coordinates keep each particle on its own continuous path between scenes.
-fn point(mode: usize, u: f32, v: f32, t: f32, field: &Field) -> [f32; 3] {
-    let a = TAU * u;
-    let b = TAU * v;
-    match mode {
-        0 => {
-            let phase = a * 3. + t;
-            let r = 257. + 78. * phase.cos() + 84. * b.cos();
-            [r * a.cos(), r * a.sin(), 126. * phase.sin() + 84. * b.sin()]
+#[unsafe(no_mangle)]
+pub extern "C" fn toggle(index: u32) -> u32 {
+    SCENE.with_borrow_mut(|scene| {
+        if index < 32 {
+            scene.pads ^= 1 << index;
         }
-        1 => {
-            let x = u * 2. - 1.;
-            let z = v * 2. - 1.;
-            let wave = (a * 1.5 + t * 2. + b).sin() + (a - b * 0.8 - t).cos();
-            [x * 377., wave * 75. * field.height, z * 245.]
+        scene.pads
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn notes(step: u32) -> u32 {
+    SCENE.with_borrow(|scene| (scene.pads >> (step % 8)) & 0x01010101)
+}
+
+fn particles(scene: &mut Scene, blend: f32, time: f32, dt: f32, still: bool, night: bool) {
+    let cols = scene.dots.len().div_ceil(58);
+    let [mx, my] = scene.cursor;
+    for (i, dot) in scene.dots.iter_mut().enumerate() {
+        let u = (i / 58) as f32 / cols as f32;
+        let v = (i % 58) as f32 / 57.;
+        let crest =
+            (u * 9. + v * 3. + time).sin() * 108. + (u * 15. - v * 5. - time * 1.4).cos() * 56.;
+        let wave = [u * 1440., 380. + (v - 0.5) * 310. + crest];
+        let [x, y] = std::array::from_fn(|k| dot.home[k] + (wave[k] - dot.home[k]) * blend);
+        let arrival = if still {
+            0.
+        } else {
+            (1. - time * 1.65 + u * 0.92).clamp(0., 1.)
+        };
+        let y = y + arrival * arrival * 600.;
+        let dx = x - mx;
+        let dy = y - my;
+        let distance = dx.hypot(dy).max(0.1);
+        let near = (1. - distance / 168.).max(0.);
+        let mut target = [dx, dy].map(|d| d / distance * 90. * near * near);
+        if let Some([ax, ay]) = scene.anchor {
+            let weight = (1. - (x - ax).hypot(y - ay) / 255.).max(0.);
+            dot.grip = dot.grip.max(weight * weight).max(near * near * 0.45);
+            let pull = dot.grip.sqrt();
+            target = [
+                (mx - x) * pull - dy * near * 0.45,
+                (my - y) * pull + dx * near * 0.45,
+            ];
         }
-        2 => {
-            let phase = a * field.twist + t;
-            let r = 152. + 48. * b.cos();
-            [
-                r * phase.cos(),
-                (u - 0.5) * 740.,
-                r * phase.sin() + 48. * b.sin(),
-            ]
+        // Damped springs preserve momentum on release. Reduced motion tracks input directly.
+        for (k, goal) in target.into_iter().enumerate() {
+            if still {
+                dot.offset[k] = goal;
+                dot.velocity[k] = 0.;
+            } else {
+                dot.velocity[k] += (goal - dot.offset[k]) * dt * 360.;
+                dot.velocity[k] *= 1. / (1. + 23. * dt);
+                dot.offset[k] += dot.velocity[k] * dt;
+            }
         }
-        3 => {
-            let (s, c) = (v * 3.08 + 0.03).sin_cos();
-            let radius = 320. + 22. * (5. * a + b * 4. + t).sin();
-            [radius * s * a.cos(), radius * c, radius * s * a.sin()]
-        }
-        _ => {
-            let r = 80. + v * 318.;
-            [r * a.cos(), r * a.sin(), 75. * (a * 5. - b + t).cos()]
-        }
+        let energy = (near + dot.grip + dot.offset[0].abs() / 200.).min(1.);
+        let d = 4.45 + blend * (v * 4. - 2.2) + energy * 3.;
+        let color = match (night, energy > 0.23) {
+            (true, true) => 0xffc083ff,
+            (true, false) => {
+                if v > 0.76 {
+                    0xedf7ffff
+                } else {
+                    0x80cbf0ff
+                }
+            }
+            (false, true) => 0x0689dfff,
+            (false, false) => 0x101824ff,
+        };
+        let mut mark = DrawRecord::fill(
+            [x + dot.offset[0] - d / 2., y + dot.offset[1] - d / 2., d, d],
+            CLIP,
+            color,
+        );
+        mark.detail = [d / 2.; 4];
+        scene.records.push(mark);
+    }
+}
+
+fn pads(scene: &mut Scene, step: i32) {
+    for i in 0..32 {
+        let x = (i % 8) as f32 * 180.;
+        let y = (i / 8) as f32 * 180.;
+        let on = scene.pads & (1 << i) != 0;
+        let playing = step == i % 8;
+        let color = match (on, playing) {
+            (true, true) => 0xffffffff,
+            (true, false) => [0xffad80ff, 0xf3d78cff, 0x7adacbff, 0x76aeffff][i as usize / 8],
+            (false, true) => 0x394557ff,
+            _ => 0x202a39ff,
+        };
+        let mut pad = DrawRecord::fill([x + 8., y + 8., 164., 164.], CLIP, color);
+        pad.detail = [30.; 4];
+        scene.records.push(pad);
+        let d = if on { 54. } else { 12. };
+        let mut note = DrawRecord::fill(
+            [x + 90. - d / 2., y + 90. - d / 2., d, d],
+            CLIP,
+            if on { 0x101824ff } else { 0x667891ff },
+        );
+        note.detail = [d / 2.; 4];
+        scene.records.push(note);
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn frame(stage: f32, time: f32, reveal: f32, dark: bool) -> *const u8 {
-    FIELD.with_borrow_mut(|field| {
-        let stage = stage.clamp(0., 4.);
-        let mode = stage as usize;
-        let blend = stage.fract();
-        let (yaw, front) = (field.turn + time * 0.18 + stage * 0.65).sin_cos();
-        let (pitch, up) = (0.64 + 0.18 * time.sin()).sin_cos();
-        let (tilt, right) = (-0.44 + stage * 0.12).sin_cos();
-        field.dots.clear();
-        for col in 0..COLS {
-            let u = col as f32 / COLS as f32;
-            if u > reveal {
-                break;
-            }
-            for row in 0..ROWS {
-                let v = row as f32 / ROWS as f32;
-                let mut p = point(mode, u, v, time, field);
-                if blend > 0. {
-                    let next = point(mode + 1, u, v, time, field);
-                    for (value, end) in p.iter_mut().zip(next) {
-                        *value += (end - *value) * blend;
-                    }
-                }
-                let [x, y, z] = p;
-                let (x, z) = (front * x + yaw * z, front * z - yaw * x);
-                let (y, z) = (up * y - pitch * z, pitch * y + up * z);
-                let depth = (0.5 + z / 900.).clamp(0., 1.);
-                let d = 2.8 + 4.6 * depth * depth;
-                let (x, y) = (
-                    480. + right * x - tilt * y - d / 2.,
-                    480. + tilt * x + right * y - d / 2.,
-                );
-                let ink = match (dark, row) {
-                    (true, 0..=5) => 0xebcb8b00,
-                    (true, _) => 0x88c0d000,
-                    (false, 0..=5) => 0x087b9d00,
-                    (false, _) => 0x16294700,
-                };
-                let mut dot =
-                    DrawRecord::fill([x, y, d, d], CLIP, ink | (135. + 120. * depth) as u32);
-                dot.detail = [d / 2.; 4];
-                field.dots.push(dot);
-            }
+pub extern "C" fn frame(stage: f32, time: f32, dt: f32, still: bool, step: i32) -> *const u8 {
+    SCENE.with_borrow_mut(|scene| {
+        scene.records.clear();
+        let night = stage >= 0.5;
+        if stage >= 1.5 {
+            pads(scene, step);
+        } else {
+            particles(scene, stage.min(1.), time, dt.min(0.04), still, night);
         }
-        // BGRX is Inuit's native output. The browser accepts RGBA.
-        let paper = if dark {
-            [0x40, 0x34, 0x2e, 255]
+        let paper = if night {
+            [0x20, 0x14, 0x0b, 255]
         } else {
             [255; 4]
         };
-        for pixel in field.pixels.chunks_exact_mut(4) {
+        for pixel in scene.pixels.chunks_exact_mut(4) {
             pixel.copy_from_slice(&paper);
         }
         paint(
-            &field.dots,
+            &scene.records,
             &[],
             &[],
             &mut Target {
-                pixels: &mut field.pixels,
-                stride: SIZE * 4,
-                width: SIZE as u32,
-                height: SIZE as u32,
+                pixels: &mut scene.pixels,
+                stride: W * 4,
+                width: W as u32,
+                height: H as u32,
             },
         );
-        for pixel in field.pixels.chunks_exact_mut(4) {
+        // Inuit's BGRX buffer becomes the browser's RGBA frame.
+        for pixel in scene.pixels.chunks_exact_mut(4) {
             pixel.swap(0, 2);
             pixel[3] = 255;
         }
-        field.pixels.as_ptr()
+        scene.pixels.as_ptr()
     })
 }
