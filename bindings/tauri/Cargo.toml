@@ -1,0 +1,13 @@
+[workspace]
+
+[package]
+name = "inuit-tauri"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[dependencies]
+inuit = { path = "../../crates/inuit" }
+inuit-crepus = { path = "../../crates/inuit-crepus" }
+serde_json = "1"

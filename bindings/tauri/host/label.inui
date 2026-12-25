@@ -1,0 +1,3 @@
+div w-full h-full bg-[#123d38] p-5
+  span text-white text-xl
+    "{label}"
