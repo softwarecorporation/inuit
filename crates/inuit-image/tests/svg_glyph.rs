@@ -52,6 +52,15 @@ fn view_box_maps_to_the_em_viewport_without_clipping() {
 }
 
 #[test]
+fn sliced_glyph_keeps_the_overhang_outside_the_em_square() {
+    let svg = br#"<svg viewBox='2 3 8 4' preserveAspectRatio='xMaxYMin slice'>
+        <rect x='2' y='3' width='8' height='4'/>
+    </svg>"#;
+    let (image, left, top) = decode_svg_glyph(svg, 0, 1000, 12.).unwrap();
+    assert_eq!((image.width, image.height, left, top), (24, 12, -12, 0));
+}
+
+#[test]
 fn stroke_below_baseline_has_negative_top() {
     let svg = br#"<svg><path d='M0 3H5' stroke='red' stroke-width='2'/></svg>"#;
     let (image, left, top) = decode_svg_glyph(svg, 0, 10, 10.).unwrap();

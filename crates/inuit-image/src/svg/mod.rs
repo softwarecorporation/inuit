@@ -116,14 +116,33 @@ fn view_box(root: &Node) -> Result<Option<[f64; 4]>, ImageError> {
 
 fn fit_view(root: &Node, [x, y, w, h]: [f64; 4], [dw, dh]: Point) -> Matrix {
     let (sx, sy) = (dw / w, dh / h);
-    let fit = sx.min(sy);
-    let (sx, sy) = if root.attr("preserveAspectRatio") == Some("none") {
-        (sx, sy)
-    } else {
-        (fit, fit)
+    let mut parts = root
+        .attr("preserveAspectRatio")
+        .unwrap_or_default()
+        .split_ascii_whitespace();
+    let (align, slice) = match (parts.next(), parts.next(), parts.next()) {
+        (Some("none"), None | Some("meet" | "slice"), None) => {
+            return Matrix::scale(sx, sy).times(Matrix::offset(-x, -y));
+        }
+        (Some(align), mode @ (None | Some("meet" | "slice")), None) => {
+            (align, mode == Some("slice"))
+        }
+        _ => ("xMidYMid", false),
     };
-    Matrix::offset((dw - w * sx) / 2., (dh - h * sy) / 2.)
-        .times(Matrix::scale(sx, sy))
+    let fraction = |edge| match edge {
+        "Min" => Some(0.),
+        "Mid" => Some(0.5),
+        "Max" => Some(1.),
+        _ => None,
+    };
+    let (ax, ay, slice) = align
+        .strip_prefix('x')
+        .and_then(|s| s.split_once('Y'))
+        .and_then(|(a, b)| Some((fraction(a)?, fraction(b)?, slice)))
+        .unwrap_or((0.5, 0.5, false));
+    let fit = if slice { sx.max(sy) } else { sx.min(sy) };
+    Matrix::offset((dw - w * fit) * ax, (dh - h * fit) * ay)
+        .times(Matrix::scale(fit, fit))
         .times(Matrix::offset(-x, -y))
 }
 

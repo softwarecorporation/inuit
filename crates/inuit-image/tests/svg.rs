@@ -87,6 +87,29 @@ fn viewbox_centres_both_winding_rules() {
 }
 
 #[test]
+fn viewbox_aligns_spare_space_and_crops_the_requested_edge() {
+    for (fit, columns, rows) in [
+        ("xMinYMax", 0..2, 0..2),
+        ("xMaxYMin meet", 4..6, 0..2),
+        ("xMidYMin slice", 0..4, 0..4),
+        ("xMidYMid slice", 0..4, 0..2),
+        ("xMidYMax slice", 0..4, 0..0),
+        (" none ", 0..4, 0..2),
+        ("invalid slice", 2..4, 0..2),
+    ] {
+        let svg = format!(
+            "<svg width='8' height='4' viewBox='2 3 4 4' preserveAspectRatio='{fit}'>\
+            <rect x='2' y='3' width='2' height='2'/></svg>"
+        );
+        let image = decode(svg.as_bytes()).unwrap();
+        for (i, pixel) in image.pixels.chunks_exact(4).enumerate() {
+            let covered = columns.contains(&(i % 8)) && rows.contains(&(i / 8));
+            assert_eq!(pixel[3], if covered { 255 } else { 0 }, "{fit} pixel {i}");
+        }
+    }
+}
+
+#[test]
 fn unsupported_subtrees_do_not_paint_or_hide_siblings() {
     let mut skipped = Vec::new();
     let source = br#"<svg viewBox='0 0 3 1'>
