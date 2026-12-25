@@ -98,6 +98,14 @@ CARGO_BUILD_JOBS=6 INUIT_INAUGURATION=required cargo build --locked -p inuit --b
 xvfb-run -a -s '-screen 0 640x480x24' bash bindings/inauguration/check.sh
 ```
 
+For a display-free check, build the same CLI and run
+`bash bindings/inauguration/check.sh --headless` with `jq` and `timeout` on
+`PATH`. It links the window programs, runs the callback probe and compares
+the snapshots against the CLI in `${CARGO_TARGET_DIR:-target}/debug`.
+It skips native clicks and window captures. On Apple Silicon, the application
+compiler must emit `PAGE21` and `PAGEOFF12` relocations for callback addresses.
+The unpatched 0.9.323 compiler emits a branch relocation and fails to link.
+
 To test the Rust fallback, set `INUIT_INAUGURATION=off` on both commands.
 The application compiler still builds the `.in` programs.
 

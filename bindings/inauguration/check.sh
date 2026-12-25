@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
-# Linux native integration check. Run from the Inuit root on an isolated X display.
+# Run from the Inuit root. Only the window checks need an isolated X display.
 set -euo pipefail
-export CARGO_BUILD_JOBS=6 INUIT_INAUGURATION=${INUIT_INAUGURATION:-required}
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --headless ) ]]; then
+  echo 'usage: check.sh [--headless]' >&2
+  exit 2
+fi
+case ${CARGO_BUILD_JOBS:-} in [1-6]) ;; *) export CARGO_BUILD_JOBS=6 ;; esac
+export INUIT_INAUGURATION=${INUIT_INAUGURATION:-required}
 unset WAYLAND_DISPLAY
 root=$PWD
+renderer=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/inuit
 compiler=${IN_BIN:-in}
 mkdir -p examples/studio/.build
-work=$(mktemp -d "$root/examples/studio/.build/check.XXXXXX")
-trap 'if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || :; fi; rm -rf "$work"' EXIT
+work=$(mktemp -d "${renderer%/*}/check.XXXXXX")
+probe="$root/examples/studio/.build/${work##*/}"
+mkdir "$probe" || { rmdir "$work"; exit 1; }
+trap 'if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || :; fi; rm -rf "$work" "$probe"' EXIT
 ln -s "$root/examples" "$work/examples"
 build() {
   [[ $(df -Pk . | awk 'END {print $4}') -gt 20971520 ]] || exit 1
@@ -18,7 +26,7 @@ for app in window studio trails; do
   build "examples/$app/snapshot.in" "$app-snapshot"
 done
 build examples/trails/declared.in declared
-cat > "$work/probe.in" <<'IN'
+cat > "$probe/probe.in" <<'IN'
 import "../../../../bindings/inauguration/inuit.in";
 fn view(state: Int) -> void { inuit_number("value", state); }
 fn invalid(state: Int) -> void {
@@ -61,7 +69,7 @@ fn main() -> Int {
   return inuit_render_file(path, "{\"status\":\"Café · été\",\"action\":\"Réserver\"}", "café.png", 360, 240, 2);
 }
 IN
-build "$work/probe.in" probe
+build "$probe/probe.in" probe
 cd "$work"
 cp examples/studio/studio.inui café.inui
 timeout 10 ./probe 2>probe.log || { cat probe.log; exit 1; }
@@ -80,7 +88,7 @@ test ! -e bad.png
 ./trails-snapshot
 reference() {
   printf '%s' "$1" > context.json
-  "$root/target/debug/inuit" render "$2" --context context.json --font examples/fonts/Geist-Regular.ttf \
+  "$renderer" render "$2" --context context.json --font examples/fonts/Geist-Regular.ttf \
     --width 360 --height "$3" --scale "$4" --snap "$5.png" --tree "$5.json"
   jq -e '.warnings == []' "$5.json" >/dev/null
 }
@@ -105,6 +113,7 @@ cmp empty.png cleared.png
 grep -q 'réservation' free.json
 grep -q 'Réserver' unicode.json
 if cmp -s free.png held.png || cmp -s 10.png 17.png || cmp -s 17.png 24.png; then exit 1; fi
+if [[ ${1:-} == --headless ]]; then exit 0; fi
 clicks() {
   local app=$1 title=$2 y=$3 win expected first=yes
   shift 3
