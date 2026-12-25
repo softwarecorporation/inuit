@@ -113,7 +113,9 @@ fn cases(kind: u32) -> Vec<u8> {
                             continue;
                         }
                         for (op, way) in [(4, Move::Backward), (5, Move::Forward)] {
+                            inuit_inaug::choose(inuit_inaug::Way::Rust);
                             let edge = word_edge(field, way);
+                            inuit_inaug::choose(inuit_inaug::Way::Built);
                             for extend in [false, true] {
                                 let expected = Selection {
                                     caret: edge,

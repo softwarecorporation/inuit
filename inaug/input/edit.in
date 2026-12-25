@@ -111,6 +111,15 @@ fn inuit-edit-delete-forward(text: Int, len: Int, caret: Int, anchor: Int, out: 
   return replace(text, len, from, to, text, 0, out, room, new-caret, new-anchor);
 }
 
+// Every scalar in a cluster has the same next boundary. Only a backward
+// step needs to find the start of this cluster before crossing into another.
+fn inuit-edit-grapheme-step(text: Int, len: Int, caret: Int, forward: Int) -> Int {
+  if forward != 0 { return inuit_grapheme_next(text, len, inuit_utf8_floor(text, len, caret)); }
+  let at = inuit_grapheme_floor(text, len, caret);
+  if at == 0 { return 0; }
+  return inuit_grapheme_floor(text, len, at - 1);
+}
+
 // Option-arrows skip separators, then stop before the first separator after
 // the word. Walk in logical order, even when the line is drawn right to left.
 fn word-edge(text: Int, len: Int, caret: Int, direction: Int) -> Int {
@@ -214,12 +223,7 @@ fn inuit-edit-entry(request: Int, report: Int) -> Int {
   if op >= 4 {
     let caret = len;
     if op <= 5 {
-      caret = inuit_grapheme_floor(text, len, load32(request + 12));
-      if op == 5 {
-        caret = inuit_grapheme_next(text, len, caret);
-      } else if caret > 0 {
-        caret = inuit_grapheme_floor(text, len, caret - 1);
-      }
+      caret = inuit-edit-grapheme-step(text, len, load32(request + 12), op - 4);
     } else if op == 6 {
       caret = 0;
     }

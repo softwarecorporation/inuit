@@ -172,3 +172,20 @@ pub fn edit() -> Option<&'static Edit> {
 pub fn edit() -> Option<&'static Edit> {
     None
 }
+
+/// Move by one extended grapheme in logical order when the editor is linked.
+#[cfg(inauguration_edit)]
+pub fn grapheme_step(text: &str, caret: usize, forward: bool) -> Option<usize> {
+    edit()?;
+    unsafe extern "C" {
+        #[link_name = "inuit-edit-grapheme-step"]
+        fn step(text: *const u8, len: usize, caret: usize, forward: usize) -> usize;
+    }
+    // SAFETY: the editor only reads this live UTF-8 slice and clamps the caret.
+    Some(unsafe { step(text.as_ptr(), text.len(), caret, usize::from(forward)) })
+}
+
+#[cfg(not(inauguration_edit))]
+pub fn grapheme_step(_: &str, _: usize, _: bool) -> Option<usize> {
+    None
+}

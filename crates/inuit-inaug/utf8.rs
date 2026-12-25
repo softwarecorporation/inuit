@@ -84,6 +84,13 @@ unsafe extern "C" fn inuit_utf8_ceil(text: *const u8, len: usize, at: usize) -> 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn inuit_grapheme_floor(text: *const u8, len: usize, at: usize) -> usize {
     let text = unsafe { valid_text(text, len) };
+    if at >= len { return len; }
+    if at == 0 { return 0; }
+    // CRLF is the only pair of ASCII scalars with no break between them.
+    let bytes = text.as_bytes();
+    if bytes[at - 1].is_ascii() && bytes[at].is_ascii() {
+        return at - usize::from(bytes[at - 1] == b'\r' && bytes[at] == b'\n');
+    }
     let at = text.floor_char_boundary(at);
     let mut cursor = unicode_segmentation::GraphemeCursor::new(at, len, true);
     if cursor.is_boundary(text, 0) == Ok(true) {

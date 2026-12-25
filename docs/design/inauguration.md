@@ -104,6 +104,7 @@ integer.
 | `inuit-edit-delete-backward` | `caret`, `anchor`, `out`, `room`, `new-caret`, `new-anchor` | 0, or the room needed. |
 | `inuit-edit-delete-forward` | `caret`, `anchor`, `out`, `room`, `new-caret`, `new-anchor` | 0, or the room needed. |
 | `inuit-edit-move-caret` | `caret`, `anchor`, `direction`, `extend`, `new-caret`, `new-anchor` | 0. |
+| `inuit-edit-grapheme-step` | `caret`, `forward` | Byte offset one extended grapheme back (0) or forward (1), after rounding the incoming caret down. |
 | `inuit-edit-select-all` | `caret`, `anchor`, `new-caret`, `new-anchor` | 0. |
 
 In `move_caret`, `direction` is 0 for one character back, 1 for one character
@@ -1234,7 +1235,9 @@ public entry calls the Inauguration binding when linked. Other builds keep
 the Rust implementation. The comparison tests force Rust for the reference
 before calling both the public entry and the linked function. The Inauguration entry calls
 `unicode-segmentation` through [two borrowed UTF-8 operations](../../crates/inuit-inaug/utf8.rs).
-It moves by extended grapheme, then checks the new text after a splice:
+The core’s `move_grapheme` and public requests 4 and 5 share the same
+Inauguration step. Between ASCII characters only CRLF stays together.
+The Unicode library handles all other pairs. The entry checks the new text after a splice:
 inserting a joiner can combine two emoji, and deleting a separator can
 turn two regional indicators into one flag. A collapsed edit resolves one
 boundary for both ends. Moving to an endpoint or selecting all skips the

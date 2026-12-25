@@ -78,13 +78,21 @@ pub fn grapheme_boundary(text: &str, at: usize) -> usize {
 /// rounded down to a grapheme boundary like the incoming caret.
 pub fn move_grapheme<'a>(field: &Field<'a>, to: Move, extend: bool) -> Field<'a> {
     let text = field.text;
-    let at = grapheme_boundary(text, field.selection.caret);
-    let mut cursor = GraphemeCursor::new(at, text.len(), true);
     let caret = match to {
-        Move::Backward => cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0),
-        Move::Forward => cursor.next_boundary(text, 0).ok().flatten().unwrap_or(text.len()),
         Move::Start => 0,
         Move::End => text.len(),
+        Move::Backward | Move::Forward => {
+            let forward = to == Move::Forward;
+            inuit_inaug::grapheme_step(text, field.selection.caret, forward).unwrap_or_else(|| {
+                let at = grapheme_boundary(text, field.selection.caret);
+                let mut cursor = GraphemeCursor::new(at, text.len(), true);
+                if forward {
+                    cursor.next_boundary(text, 0).ok().flatten().unwrap_or(text.len())
+                } else {
+                    cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0)
+                }
+            })
+        }
     };
     let anchor = if extend { grapheme_boundary(text, field.selection.anchor) } else { caret };
     Field { text, selection: Selection { caret, anchor } }

@@ -12,7 +12,7 @@
 //! every byte of the arena afterwards is compared too. Without the library the
 //! test prints one line and passes.
 
-use inuit_core::edit::{delete_backward, delete_forward, delete_grapheme, insert, Field};
+use inuit_core::edit::{delete_backward, delete_forward, delete_grapheme, insert, move_grapheme, Field, Move};
 use inuit_core::scratch::{Full, Scratch};
 use inuit_core::tree::Selection;
 use inuit_inaug::Way;
@@ -67,7 +67,7 @@ fn edit(text: &str, caret: usize, anchor: usize, ask: Ask, room: usize) -> Given
 }
 
 /// The texts that are edited.
-const TEXTS: [&str; 11] = ["", "a", "ab", "é", "aé", "你a", "aé你😀", "😀😀", "e\u{301}", "🇨🇦🇫🇷", "ab\u{301}c"];
+const TEXTS: [&str; 13] = ["", "a", "ab", "é", "aé", "你a", "aé你😀", "😀😀", "e\u{301}", "🇨🇦🇫🇷", "ab\u{301}c", "a\r\nb", "👩🏽‍🔧x"];
 
 /// The texts that are put in.
 const INSERTED: [&str; 7] = ["", "a", "é", "你", "😀", "xé你", "ab😀😀😀!"];
@@ -84,6 +84,15 @@ fn fields_edited_both_ways_are_the_same() {
     for text in TEXTS {
         for caret in 0..=text.len() + 2 {
             for anchor in 0..=text.len() + 2 {
+                let field = Field { text, selection: Selection { caret, anchor } };
+                for direction in [Move::Backward, Move::Forward] {
+                    for extend in [false, true] {
+                        inuit_inaug::choose(Way::Rust);
+                        let expected = move_grapheme(&field, direction, extend);
+                        inuit_inaug::choose(Way::Inauguration);
+                        assert_eq!(move_grapheme(&field, direction, extend), expected, "{field:?} {direction:?} {extend}");
+                    }
+                }
                 let deletions = [Ask::Backward, Ask::Forward, Ask::Grapheme(true), Ask::Grapheme(false)];
                 let asks = deletions.into_iter().chain(INSERTED.into_iter().map(Ask::Insert));
                 for ask in asks {
