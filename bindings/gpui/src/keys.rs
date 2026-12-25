@@ -152,7 +152,7 @@ pub(super) struct Keys {
     focus: Option<FocusHandle>,
     capture: Vec<Handler>,
     handlers: Vec<Handler>,
-    pub children: Vec<Keys>,
+    pub children: Vec<(usize, Keys)>,
 }
 
 impl Div {
@@ -211,6 +211,32 @@ impl Keys {
         self.route(event, window, app, None)
     }
 
+    // Follow the hit's ancestors back through the sparse key tree. A text
+    // leaf or untracked child keeps the nearest tracked ancestor's handle.
+    pub fn hit(
+        &self,
+        frame: &inuit::Frame<'_>,
+        index: u32,
+    ) -> (Option<&Self>, Option<&FocusHandle>) {
+        if index == 0 {
+            return (None, None);
+        }
+        let nodes = frame.screen.nodes;
+        let parent = nodes[index as usize].parent;
+        if parent == 0 {
+            return (Some(self), self.focus.as_ref());
+        }
+        let (ancestor, focus) = self.hit(frame, parent);
+        let slot = (index - nodes[parent as usize].first_child) as usize;
+        let child = ancestor.and_then(|keys| {
+            keys.children
+                .iter()
+                .find(|(i, _)| *i == slot)
+                .map(|(_, child)| child)
+        });
+        (child, child.and_then(|keys| keys.focus.as_ref()).or(focus))
+    }
+
     fn route(
         &self,
         event: &KeyDownEvent,
@@ -234,7 +260,7 @@ impl Keys {
         } else if !self
             .children
             .iter()
-            .any(|child| child.route(event, window, app, route))
+            .any(|(_, child)| child.route(event, window, app, route))
         {
             return false;
         }

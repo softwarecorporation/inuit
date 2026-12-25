@@ -385,11 +385,11 @@ impl Div {
     }
     pub fn child(mut self, child: impl IntoElement) -> Self {
         let AnyElement(node, clicks, keys) = child.into_element();
-        self.children.push(node);
         self.clicks.extend(clicks);
         if !keys.is_empty() {
-            self.keys.children.push(keys);
+            self.keys.children.push((self.children.len(), keys));
         }
+        self.children.push(node);
         self
     }
     pub fn children(self, children: impl IntoIterator<Item = impl IntoElement>) -> Self {
