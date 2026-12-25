@@ -61,18 +61,25 @@ The [rows example](../../crates/inuit/examples/rows.rs) runs the Inuit side
 on macOS with Metal, Geist and a 390 × 844 point viewport at 2×. Capture
 separately because reading back pixels redraws the scene.
 
+Both input flags work on any platform. The edited file inserts one `!` after
+`Ridge map` in the second row (id 1) and preserves every other byte. The
+previous edit also sorted the top-level JSON keys. Compare both files when
+checking reference programs. The December results above have not been rerun.
+
 ```sh
 INUIT_INAUGURATION=required cargo build --locked --release -p inuit --example rows
 rows=${CARGO_TARGET_DIR:-target}/release/examples/rows
 out=$(mktemp -d)
 "$rows" --workload > "$out/rows.json"
-shasum -a 256 "$out/rows.json"
+"$rows" --edited-workload > "$out/rows-edited.json"
+shasum -a 256 "$out/rows.json" "$out/rows-edited.json"
+# macOS only:
 "$rows" --capture "$out" > "$out/check"
 cmp "$out/rows-140.png" "$out/rows-280.png"
 /usr/bin/time -l "$rows" > "$out/frames" 2> "$out/memory"
 ```
 
-Record the hash of the generated input for each comparison. The current
+Record both input hashes for each comparison. The current
 example data differs from the fixture used for the December measurements.
 Frame 0 includes host and Metal setup, excluding process launch and template
 lowering. Compute the median and nearest-rank p95 separately for unchanged
@@ -84,6 +91,17 @@ to the generated file, `GPUI_SCALE=2` and `CAPTURE` unset. Rune used
 `2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac`. The GPUI 0.2.2 crate archive
 has SHA-256 `979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707`.
 The revisions alone do not reproduce the instrumentation.
+
+### Checking the input correction on Linux
+
+In 12 alternating release pairs on Linux x86-64, median process CPU per warm
+update was 654 µs [632–704] with sorted keys and 662 µs [633–912] with the
+one-byte edit. Peak process RSS was 14.96 MiB [14.77–15.23] and 15.03 MiB
+[14.84–15.19]. These ranges overlap. A separate harness timed `set_data`
+through entry to the `ScreenFrames` draw callback for frames 161–280. It
+excluded drawing and submission. Separate software captures matched between
+versions before, during and after the edit. The edit changed 102 pixels and
+reverting it restored the original image.
 
 ## Replaying styled text
 

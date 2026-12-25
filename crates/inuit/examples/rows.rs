@@ -1,5 +1,5 @@
 //! The 320-row companion trace from docs/benchmarks/renderers.md.
-//! `--workload` prints the exact reference input on any platform.
+//! `--workload` and `--edited-workload` print the reference inputs on any platform.
 //! On macOS, run without arguments for timings or `--capture DIR` for pictures.
 
 fn workload() -> String {
@@ -26,15 +26,25 @@ fn workload() -> String {
     format!(r#"{before}"items":[{}]{after}"#, rows.join(","))
 }
 
+fn edited_workload(data: &str) -> String {
+    // The label repeats. Insert in row 1 without reordering the JSON members.
+    let row = r#"{"id":1,"label":"Ridge map""#;
+    let at = data.find(row).expect("expected Ridge map in row 1") + row.len() - 1;
+    let mut changed = data.to_owned();
+    changed.insert(at, '!');
+    changed
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [flag] if flag == "--workload" => print!("{}", workload()),
+        [flag] if flag == "--edited-workload" => print!("{}", edited_workload(&workload())),
         #[cfg(target_os = "macos")]
         [] => metal(None),
         #[cfg(target_os = "macos")]
         [flag, dir] if flag == "--capture" => metal(Some(dir.as_ref())),
-        _ => panic!("use --workload on any platform, or [--capture DIR] on macOS"),
+        _ => panic!("use --workload or --edited-workload on any platform, or [--capture DIR] on macOS"),
     }
 }
 
@@ -59,10 +69,7 @@ fn metal(capture: Option<&std::path::Path>) {
     const W: u32 = 780;
     const H: u32 = 1688;
     let data = workload();
-    let mut edit: serde_json::Value = serde_json::from_str(&data).unwrap();
-    assert_eq!(edit["items"][1]["label"], "Ridge map");
-    edit["items"][1]["label"] = "Ridge map!".into();
-    let changed = serde_json::to_vec(&edit).unwrap();
+    let changed = edited_workload(&data);
     let start = Instant::now();
     let ir = inuit_crepus::lower_for_inuit(SCREEN).unwrap();
     println!("lower {}", start.elapsed().as_secs_f64() * 1e6);
@@ -107,7 +114,7 @@ fn metal(capture: Option<&std::path::Path>) {
     let mut screen = inuit::ScreenFrames::new(host, SCREEN, data.as_bytes()).unwrap();
     let handle = screen.handle();
     for number in 141..=280 {
-        let bytes = if number % 2 == 1 { changed.as_slice() } else { data.as_bytes() };
+        let bytes = if number % 2 == 1 { changed.as_bytes() } else { data.as_bytes() };
         let ready = (Instant::now(), cpu_ns());
         assert!(handle.set_data(bytes).unwrap());
         screen.frame(390., 844., 2., &[], &mut |source| draw(number, ready, source)).unwrap();
