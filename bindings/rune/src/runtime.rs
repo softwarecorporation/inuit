@@ -165,23 +165,45 @@ impl<S: 'static> Runtime<S> {
             .expect("cannot lay out Rune view");
         let scale = frame.screen.scale;
         let hit = frame.hit(x * scale, y * scale);
-        let press = hit
-            .and_then(|hit| frame.screen.pressable(hit))
-            .and_then(|index| frame.screen.node(index)?.event.parse().ok());
-        if focus && !self.order.targets.is_empty() {
+        let press = hit.and_then(|hit| frame.screen.pressable(hit));
+        if !self.order.targets.is_empty() {
             let mut target = None;
             let mut at = hit;
+            let mut reached_press = false;
             while let Some(index) = at {
                 let node = &frame.screen.nodes[index as usize];
-                target = self.order.targets.iter().position(|(id, _)| id == node.key);
+                reached_press |= press == at;
+                // A key and an absent press event cannot distinguish two siblings.
+                target = self.order.targets.iter().enumerate().position(|(i, t)| {
+                    if t.id != node.key {
+                        return false;
+                    }
+                    let mut child = index;
+                    for position in
+                        std::iter::once(t.position).chain(self.order.parents(i).map(|s| s.position))
+                    {
+                        let parent = frame.screen.nodes[child as usize].parent;
+                        if child != frame.screen.nodes[parent as usize].first_child + position {
+                            return false;
+                        }
+                        child = parent;
+                    }
+                    child == inuit_core::tree::ROOT
+                });
                 if target.is_some() || index == inuit_core::tree::ROOT {
                     break;
                 }
                 at = Some(node.parent);
             }
-            self.queued.push(Pending::Focus(target));
+            if focus {
+                self.queued.push(Pending::Focus(target));
+            }
+            // A focusable child blocks a press above it, but not one inside it.
+            if target.is_some() && !reached_press {
+                return None;
+            }
         }
-        press
+        frame.screen.node(press?)?.event.parse().ok()
     }
 
     pub fn pointer_down(&mut self, x: f32, y: f32) {
@@ -280,16 +302,30 @@ impl<S: 'static> Runtime<S> {
                         && matches!(event.mods, Mods::NONE | Mods::SHIFT)
                         && !self.order.targets.is_empty();
                     if let Some(i) = self.focused {
-                        let mut next = Some(self.order.targets[i].1);
+                        let target = self.order.targets[i].handler;
+                        let mut next = Some(target);
                         tx.key_on_focused = true;
                         while let Some(index) = next {
                             let handler = &self.keys[index];
-                            if (handler.handle)(&mut self.state, &event, &mut tx) {
+                            if let Some(handle) = &handler.handle
+                                && handle(&mut self.state, &event, &mut tx)
+                            {
                                 dirty = true;
                                 continue 'events;
                             }
                             tx.key_on_focused = false;
                             next = handler.parent;
+                        }
+                        if event.mods == Mods::NONE
+                            && matches!(&event.key, Key::Text(t) if t == " ")
+                        {
+                            if !tx.key_repeat()
+                                && let Some(press) = self.keys[target].press
+                            {
+                                self.handlers[press].1(&mut self.state);
+                                dirty = true;
+                            }
+                            continue;
                         }
                         if tab {
                             self.focused = tab_target(Some(i), event.mods.shift);
@@ -344,7 +380,9 @@ impl<S: 'static> Runtime<S> {
         self.handlers.clear();
         let previous = std::mem::take(&mut self.order);
         self.keys.clear();
-        let root = (self.view)(&self.state, &mut self.cx).lower(
+        let mut view = (self.view)(&self.state, &mut self.cx);
+        view.resolve_focus_keys(&mut Default::default());
+        let root = view.lower(
             &mut self.handlers,
             &mut self.order,
             &mut self.keys,
@@ -590,6 +628,54 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
     if let Some(path) = tree {
         fs::write(path, inuit::tree_json(&frame).to_string()).expect("cannot write tree");
     }
+}
+
+#[test]
+fn ambiguous_press_keys_stay_clickable_without_stealing_keyboard_focus() {
+    let mut rt = Runtime::new(
+        String::new(),
+        |_, _| {
+            let button = |label| {
+                crate::el()
+                    .size(100., 30.)
+                    .focusable(true)
+                    .on_press(move |s: &mut String| s.push(label))
+            };
+            crate::col()
+                .size(100., 240.)
+                .child(button('a'))
+                .child(button('b').key(""))
+                .child(button('c').key("dup"))
+                .child(button('d').key("dup"))
+                .child(button('e').key("tracked"))
+                .child(
+                    button('f')
+                        .key("tracked")
+                        .on_key(|_: &mut String, _, _| false),
+                )
+                .child(button('g').key("tracked"))
+                .child(button('h').key("unique"))
+        },
+        (100., 240.),
+        Env::default(),
+    );
+    rt.frame(0.);
+    for i in 0..8 {
+        let y = 15. + 30. * i as f32;
+        rt.pointer_down(10., y);
+        rt.pointer_up(10., y);
+        rt.frame(0.);
+        rt.key(Key::Text(" ".into()).into());
+        rt.frame(0.);
+    }
+    assert_eq!(rt.state, "abcdeffghh");
+    for _ in 0..2 {
+        rt.key(Key::Tab.into());
+        rt.frame(0.);
+        rt.key(Key::Text(" ".into()).into());
+        rt.frame(0.);
+    }
+    assert_eq!(rt.state, "abcdeffghhfh");
 }
 
 #[test]

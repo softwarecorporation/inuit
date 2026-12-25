@@ -48,8 +48,11 @@ to apply, so the tree reads `Live: 2   Preview: 0`.
 
 ### Focused keyboard input
 
-Give each independent keyboard target a unique, nonempty string key and both
-`.focusable(true)` and `.on_key(...)`. For example:
+Give each independent keyboard target a unique, nonempty string key and
+`.focusable(true)`. Both handlers are optional. A press-only control with a
+missing, empty or repeated focus key stays pointer-only. A handlerless target
+with a repeated nonempty key keeps a Tab stop by sibling position without
+displacing an `.on_key(...)` target. For example:
 
 ```rust
 el().key("left").size(120., 80.).focusable(true)
@@ -60,14 +63,17 @@ el().key("left").size(120., 80.).focusable(true)
     })
 ```
 
-Pointer-down inside the target or its children gives it focus. Pressing outside
+Pointer-down inside the target or its children gives it focus. The target
+blocks presses on ancestors, even if it has no press handler. Pressing outside
 clears focus. Each key, including a repeat, goes to the current target first.
 If it returns `false`, the key bubbles to each ancestor with `.on_key(...)`,
 nearest first. Ancestors need no key or focus flag to listen. Siblings never
 receive the event. `tx.key_on_focused()` is true only at the target, while
 `tx.key_repeat()` stays the same along the route. Returning `true` stops
 dispatch, including Tab navigation. Otherwise Tab and Shift+Tab cycle in view
-order, and other unhandled keys fall through to the app. With
+order. After bubbling, the focused target consumes unmodified Space (`Text(" ")`)
+even without a press handler. The initial key down calls its `.on_press(...)`
+once. Repeats do not activate it. Enter and modified Space fall through to the app. With
 no focus, the app gets first refusal before Tab enters the first target or
 Shift+Tab enters the last. Focus follows a reordered key under the same parents.
 Rune identifies each parent by its key or, without one, its sibling position.
@@ -90,7 +96,8 @@ member or, if unfocused, its first member.
 
 The [focus tests](tests/focus.rs) also run against the pinned Rune crate.
 This subset excludes preview handlers, portals, implicit or programmatic focus,
-focus rings, role-specific groups and keyboard activation of press handlers.
+focus rings, role-specific groups and Return actions, and opt-in activation on key release.
+Window input cannot distinguish a single space committed by an IME from typed Space.
 
 ## Limits
 

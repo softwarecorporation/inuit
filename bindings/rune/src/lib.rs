@@ -46,7 +46,8 @@ type Press = Box<dyn Fn(&mut dyn Any)>;
 type FocusKey = Box<dyn Fn(&mut dyn Any, &KeyEvent, &mut Tx) -> bool>;
 
 struct KeyHandler {
-    handle: FocusKey,
+    handle: Option<FocusKey>,
+    press: Option<usize>,
     parent: Option<usize>,
 }
 
@@ -69,13 +70,21 @@ enum ParentId {
 struct FocusScope {
     children: std::ops::Range<usize>,
     id: ParentId,
+    position: u32,
     focusable: bool,
     group: bool,
 }
 
+struct FocusTarget {
+    id: String,
+    handler: usize,
+    position: u32,
+    positional: bool,
+}
+
 #[derive(Default)]
 struct FocusOrder {
-    targets: Vec<(String, usize)>,
+    targets: Vec<FocusTarget>,
     runs: Vec<FocusRun>,
     scopes: Vec<FocusScope>,
 }
@@ -98,14 +107,16 @@ impl FocusOrder {
             return None;
         }
         let survivor = |j: usize| {
-            self.targets
-                .iter()
-                .position(|(id, _)| *id == old.targets[j].0)
-                .filter(|&k| {
-                    self.parents(k)
+            let previous = &old.targets[j];
+            self.targets.iter().enumerate().position(|(k, target)| {
+                target.id == previous.id
+                    && target.positional == previous.positional
+                    && (!target.positional || target.position == previous.position)
+                    && self
+                        .parents(k)
                         .map(|s| &s.id)
                         .eq(old.parents(j).map(|s| &s.id))
-                })
+            })
         };
         if let Some(same) = survivor(i) {
             return Some(same);
@@ -174,6 +185,7 @@ pub struct El {
     children: Vec<El>,
     press: Option<Press>,
     focusable: bool,
+    unique_focus_key: bool,
     focus_group: bool,
     on_key: Option<FocusKey>,
 }
@@ -184,6 +196,7 @@ pub fn row() -> El {
         children: vec![],
         press: None,
         focusable: false,
+        unique_focus_key: true,
         focus_group: false,
         on_key: None,
     }
@@ -205,6 +218,7 @@ pub fn text(content: impl Into<String>) -> El {
         children: vec![],
         press: None,
         focusable: false,
+        unique_focus_key: true,
         focus_group: false,
         on_key: None,
     }
@@ -319,6 +333,46 @@ impl El {
         self
     }
 
+    // Resolve collisions before building group runs. An existing on_key target
+    // wins regardless of tree order; ambiguous presses stay pointer-only.
+    fn resolve_focus_keys<'a>(
+        &'a mut self,
+        seen: &mut std::collections::HashMap<&'a str, Option<&'a mut bool>>,
+    ) {
+        use std::collections::hash_map::Entry;
+        if self.focusable {
+            let id = self.node["style"]["id"].as_str();
+            if self.on_key.is_some() {
+                let key = id.expect("Rune focus targets require .key(...)");
+                assert!(!key.is_empty(), "expected a unique Rune focus key: {key}");
+                // None reserves the key for an on_key target.
+                if let Some(previous) = seen.insert(key, None) {
+                    let Some(flag) = previous else {
+                        panic!("expected a unique Rune focus key: {key}");
+                    };
+                    *flag = false;
+                }
+            } else if let Some(key) = id.filter(|key| !key.is_empty()) {
+                match seen.entry(key) {
+                    Entry::Vacant(slot) => {
+                        slot.insert(Some(&mut self.unique_focus_key));
+                    }
+                    Entry::Occupied(mut slot) => {
+                        if let Some(flag) = slot.get_mut() {
+                            **flag = false;
+                        }
+                        self.unique_focus_key = false;
+                    }
+                }
+            } else {
+                self.focusable = false;
+            }
+        }
+        for child in &mut self.children {
+            child.resolve_focus_keys(seen);
+        }
+    }
+
     fn lower(
         mut self,
         handlers: &mut Vec<(Option<String>, Press)>,
@@ -328,21 +382,19 @@ impl El {
         mut parent: Option<usize>,
         position: usize,
     ) -> Value {
-        let focusable = self.focusable && self.on_key.is_some();
-        if let Some(handle) = self.on_key {
+        let focusable = self.focusable && (self.unique_focus_key || self.press.is_none());
+        if focusable || self.on_key.is_some() {
             let index = keys.len();
-            keys.push(KeyHandler { handle, parent });
+            keys.push(KeyHandler {
+                handle: self.on_key,
+                press: self.press.as_ref().map(|_| handlers.len()),
+                parent,
+            });
             parent = Some(index);
-            if self.focusable {
+            if focusable {
                 let targets = &mut order.targets;
                 let runs = &mut order.runs;
-                let key = self.node["style"]["id"]
-                    .as_str()
-                    .expect("Rune focus targets require .key(...)");
-                assert!(
-                    !key.is_empty() && !targets.iter().any(|(id, _)| id == key),
-                    "expected a unique Rune focus key: {key}"
-                );
+                let key = self.node["style"]["id"].as_str().unwrap();
                 if let Some(head) = group.as_deref_mut() {
                     let start = targets.len();
                     let next = runs.len();
@@ -366,7 +418,12 @@ impl El {
                         runs[first].prev = next;
                     }
                 }
-                targets.push((key.to_owned(), index));
+                targets.push(FocusTarget {
+                    id: key.to_owned(),
+                    handler: index,
+                    position: position as u32,
+                    positional: !self.unique_focus_key,
+                });
             }
         }
         if let Some(press) = self.press {
@@ -412,6 +469,7 @@ impl El {
                 order.scopes.push(FocusScope {
                     children: start..order.targets.len(),
                     id,
+                    position: position as u32,
                     focusable,
                     group: self.focus_group,
                 });

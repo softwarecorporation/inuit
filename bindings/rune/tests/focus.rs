@@ -1,6 +1,114 @@
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
 
 #[test]
+fn bare_target_consumes_space_without_pressing_its_parent_or_invoking_its_peer() {
+    type State = (bool, String);
+    let view = |(first, _): &State, _: &mut Cx<State>| {
+        let item = || el().size(100., 40.).key("shared").focusable(true);
+        let peer = item().on_key(|s: &mut State, _, _| {
+            s.1.push('k');
+            false
+        });
+        let parent = col()
+            .size(100., 80.)
+            .on_press(|s: &mut State| s.1.push('!'))
+            .on_key(|s: &mut State, _, tx| {
+                assert!(!tx.key_on_focused());
+                s.1.push('p');
+                false
+            });
+        if *first {
+            parent.child(item()).child(peer)
+        } else {
+            parent.child(peer).child(item())
+        }
+    };
+    for first in [true, false] {
+        let mut rt = Runtime::new((first, String::new()), view, (100., 80.), Env::default());
+        rt.on_key = Some(|s, event, _| {
+            if event.key != Key::Text(" ".into()) {
+                return false;
+            }
+            s.1.push('g');
+            true
+        });
+        rt.frame(0.);
+        let space = || Key::Text(" ".into());
+        for key in [space(), Key::Tab, space(), Key::Tab, space()] {
+            rt.key(key.into());
+            rt.frame(0.);
+        }
+        assert_eq!(rt.state.1, if first { "gppkp" } else { "gkpkpp" });
+        for (y, expected) in [(20., first), (60., !first)] {
+            rt.state.1.clear();
+            rt.pointer_down(10., y);
+            rt.pointer_up(10., y);
+            rt.frame(0.);
+            rt.key(space().into());
+            rt.frame(0.);
+            assert_eq!(rt.state.1, if expected { "p" } else { "kp" });
+        }
+    }
+}
+
+#[test]
+fn only_unhandled_plain_space_presses_the_focused_target_once() {
+    type State = (char, String);
+    let view = |(mode, _): &State, _: &mut Cx<State>| {
+        let mut target = el().size(100., 40.).key("target").focusable(true);
+        if *mode != 'o' {
+            target = target.on_press(|s: &mut State| s.1.push('!'));
+        }
+        if *mode != 'b' {
+            target = target.on_key(|s: &mut State, _, tx| {
+                assert!(tx.key_on_focused());
+                s.1.push('t');
+                s.0 == 't'
+            });
+        }
+        col()
+            .size(200., 100.)
+            .on_key(|s: &mut State, _, tx| {
+                assert!(!tx.key_on_focused());
+                s.1.push(if tx.key_repeat() { 'P' } else { 'p' });
+                s.0 == 'p'
+            })
+            .child(target)
+    };
+    for (mode, expected) in [
+        ('b', "pgpgp!P"),     // press only
+        ('o', "tpgtpgtptP"),  // key only
+        ('t', "tttt"),        // target handles
+        ('p', "tptptptP"),    // parent handles
+        ('u', "tpgtpgtp!tP"), // both decline
+    ] {
+        let mut rt = Runtime::new((mode, String::new()), view, (200., 100.), Env::default());
+        rt.frame(0.);
+        rt.key(Key::Tab.into());
+        rt.frame(0.);
+        rt.on_key = Some(|s, _, _| {
+            s.1.push('g');
+            false
+        });
+        let space = Key::Text(" ".into());
+        for event in [
+            Key::Enter.into(),
+            KeyEvent {
+                key: space.clone(),
+                mods: Mods::SHIFT,
+            },
+            space.clone().into(),
+        ] {
+            rt.key(event);
+            rt.frame(0.);
+        }
+        rt.repeat_key(space.into());
+        rt.frame(0.);
+        assert_eq!(rt.state.1, expected, "mode {mode}");
+    }
+}
+
+#[test]
 fn removal_searches_the_wrapper_before_later_group_members() {
     type State = (bool, String);
     let view = |(focusable, log): &State, _: &mut Cx<State>| {
