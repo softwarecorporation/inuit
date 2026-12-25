@@ -29,12 +29,18 @@ check compact-mode-on 70 250
 check position-top 285 200
 check position-bottom 405 200
 check default 285 200 340 200 70 90 0 0 70 90
-# Padding the same face crosses the boundary for sharing storage with the frame.
-for size in 275776 275777; do
+cp "$out/reference.png" "$out/default.png"
+check launch-at-login-on 70 90
+# Leave eight bytes of scratch, then cross the separate-frame boundary.
+# Check the retry with a single toggle (not a miss) and with no tap at all.
+limit=$((65536 + 1048576 + 131072 - 460 * 420 * 4 - $(wc -c < "$out/view.json") - 8))
+for size in "$limit" "$((limit + 1))" 1048575; do
     cp "$font" "$out/padded.ttf"
     python3 -c 'import os,sys; os.truncate(sys.argv[1], int(sys.argv[2]))' "$out/padded.ttf" "$size"
     "$out/general" 3< "$out/view.json" 5< "$out/padded.ttf" < "$out/taps" > "$out/actual.png"
     cmp "$out/reference.png" "$out/actual.png"
+    "$out/general" 3< "$out/view.json" 5< "$out/padded.ttf" < /dev/null > "$out/actual.png"
+    cmp "$out/default.png" "$out/actual.png"
 done
 if printf x | run; then exit 1; else test "$?" = 13; fi
 test ! -s "$out/actual.png"

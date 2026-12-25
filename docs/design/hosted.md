@@ -127,6 +127,9 @@ for the PNG framing and limits DEFLATE to the remaining capacity. A zero
 return means the caller must discard any partial output. The companion
 first lends the aligned tail of its font buffer. If only the compressed
 image exceeds that space, it retries encoding without drawing twice.
+[General](../../examples/settings/README.md#run-general-from-inauguration)
+also uses this space to resolve taps. A short buffer retries the current
+tap before changing the model, so a toggle happens only once.
 When reading a PNG, the same library checks the CRC over the tag and payload
 after Inauguration checks the chunk length and the four ASCII letters.
 The Rust encoder remains the reference for [byte comparisons](../../crates/inuit/tests/drawn_both_ways.rs)

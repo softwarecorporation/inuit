@@ -8,6 +8,8 @@ struct Settings { Bool launch; Bool recent; Bool compact; Int position }
 // Layout and PNG encoding use the same arena at different times.
 const ARENA = 1048576
 const PIXELS = 460 * 420 * 4
+// With Geist, the input tail alone fits hit testing but not the draw list.
+const STORAGE = 65536 + 1048576 + 131072
 
 // Native literals carry a word of byte length before the UTF-8 bytes.
 fn matches-action(action: Int, length: Int, literal: Int) -> Bool {
@@ -40,9 +42,19 @@ fn context(model: Settings, start: Int) -> Int {
   return append-text(at, "}]}") - start;
 }
 
-fn general(request: Int, report: Int, data: Int, pixels: Int) -> Int {
+// Retry only the operation that ran out of space. Earlier taps have already
+// changed the model, and the input stream cannot be rewound.
+fn grow-arena(request: Int) -> Bool {
+  if request[8] == ARENA { return false; }
+  let extra = calloc(1, ARENA);
+  if extra == 0 { return false; }
+  request[7] = extra;
+  request[8] = ARENA;
+  return true;
+}
+
+fn general(request: Int, report: Int, data: Int) -> Int {
   let point = data + 512;
-  let scratch = point + 8;
   let width: f32 = 460.0;
   let height: f32 = 420.0;
   let scale: f32 = 1.0;
@@ -50,9 +62,6 @@ fn general(request: Int, report: Int, data: Int, pixels: Int) -> Int {
   store32(request + 28, width.to_bits());
   store32(request + 32, height.to_bits());
   store32(request + 36, scale.to_bits());
-  request[7] = scratch;
-  request[8] = ARENA;
-  request[9] = pixels;
   request[10] = 460 * 4;
 
   let model = Settings { launch: false, recent: true, compact: false, position: 1 };
@@ -67,10 +76,14 @@ fn general(request: Int, report: Int, data: Int, pixels: Int) -> Int {
     }
     if used == 0 { break; }
     if used != 8 { return 13; }
-    if (inuit_action_at(request, report, point) & 0xffffffff) != 0 { return 14; }
+    let hit = inuit_action_at(request, report, point) & 0xffffffff;
+    if hit == 4 && grow-arena(request) {
+      hit = inuit_action_at(request, report, point) & 0xffffffff;
+    }
+    if hit != 0 { return 14; }
     if load32(report + 12) == 1 {
       // Consume the borrowed action before the next layout reuses scratch.
-      let action = scratch + load32(report + 32);
+      let action = request[7] + load32(report + 32);
       let length = load32(report + 36);
       if matches-action(action, length, "toggle:launch_at_login") {
         model.launch = model.launch == false;
@@ -87,26 +100,39 @@ fn general(request: Int, report: Int, data: Int, pixels: Int) -> Int {
       } else { return 15; }
     }
   }
-  return write-frame(request, report, 460, 420);
+  let code = write-frame(request, report, 460, 420);
+  if code == 17 && grow-arena(request) { return encode-frame(request, 460, 420); }
+  if code == 16 && load32(report) == 4 && grow-arena(request) {
+    return write-frame(request, report, 460, 420);
+  }
+  return code;
 }
 
 fn run(request: Int, report: Int, input: Int) -> Int {
-  if receive(3, request, input, 65536) == 0 { return 11; }
-  let font = input + 65536;
+  let view = receive(3, request, input, 65536);
+  if view == 0 { return 11; }
+  let font = input + view;
   let length = receive(5, request + 40, font, 1048576);
   if length == 0 { return 12; }
-  let data = font + 1048576;
-  // Pack the frame against the end of the font buffer, outside the borrowed bytes.
-  if length <= 1048576 - PIXELS { return general(request, report, data, data - PIXELS); }
-  let pixels = calloc(1, PIXELS);
-  if pixels == 0 { return 10; }
-  let code = general(request, report, data, pixels);
-  free(pixels);
+  let data = input + STORAGE;
+  let scratch = (font + length + 7) & -8;
+  let end = data - PIXELS;
+  request[9] = end;
+  if scratch >= end {
+    request[9] = calloc(1, PIXELS);
+    if request[9] == 0 { return 10; }
+    end = data;
+  }
+  request[7] = scratch;
+  request[8] = end - scratch;
+  let code = general(request, report, data);
+  if request[7] != scratch { free(request[7]); }
+  if end == data { free(request[9]); }
   return code;
 }
 
 fn main() -> Int {
-  let storage = calloc(1, 88 + 48 + 65536 + 1048576 + 512 + 8 + ARENA);
+  let storage = calloc(1, 88 + 48 + STORAGE + 512 + 8);
   if storage == 0 { return 10; }
   let code = run(storage, storage + 88, storage + 136);
   free(storage);
