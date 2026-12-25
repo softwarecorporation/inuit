@@ -1,3 +1,5 @@
+import "../../inaug/layout/stack.in";
+
 // Companion subset: stretched columns, single-child buttons and rows with
 // one growing spacer. Parents precede their children in the bound screen.
 const ROW = 1
@@ -49,8 +51,7 @@ fn layout_widths(nodes: Int, count: Int, ctx: Int, callback: Int, out: Int) -> v
       j = j + 1;
     }
     if spacer != 0 {
-      let gaps: f32 = end - first - 1;
-      let left: f32 = (room - used - layout_px(parent + 12) * gaps).max(0.0);
+      let left = child-room(room, used, layout_px(parent + 12), end - first, 0.0, false, false, true);
       store32(spacer + 8, left.to_bits());
     }
     i = i + 1;
@@ -74,8 +75,7 @@ fn layout_heights(nodes: Int, count: Int, out: Int) -> void {
         j = j + 1;
       }
       if row == 0 {
-        let gaps: f32 = end - first - 1;
-        height = height + layout_px(parent + 12) * gaps;
+        height = height + layout_px(parent + 12) * stack-gaps(end - first);
       }
       let padding: f32 = layout_px(parent + 20) + layout_px(parent + 28);
       height = height + padding;
@@ -116,7 +116,7 @@ fn in_layout(nodes: Int, count: Int, ctx: Int, callback: Int, out: Int) -> void 
         dy = 0.0;
         if (flags & CENTER) != 0 {
           let padding: f32 = layout_px(parent + 20) + layout_px(parent + 28);
-          dy = (layout_px(rect + 12) - padding - main) * 0.5;
+          dy = stack-align(layout_px(rect + 12) - padding, main, 0.0, 0.0, 1);
         }
         main = layout_px(child + 8);
       }

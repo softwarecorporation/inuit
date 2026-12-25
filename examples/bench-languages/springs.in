@@ -4,7 +4,8 @@ import "../../inaug/animation/spring.in";
 // than the frame cache: adjacent springs have different damping coefficients.
 fn in_springs(segments: Int, times: Int, count: Int, dst: Int) -> void {
   for i in 0..count {
-    let clock = spring-number(times[i]);
+    let time = times[i];
+    let clock = f64_from_bits(time);
     for j in 0..1000 {
       // Eight words per Segment in springs.rs. Only the clock needs conversion.
       let base = j * 8;
@@ -14,7 +15,8 @@ fn in_springs(segments: Int, times: Int, count: Int, dst: Int) -> void {
       let stiffness = segments[base + 3];
       let damping = segments[base + 4];
       let gap = segments[base + 5];
-      let elapsed = clock - spring-number(segments[base + 7]);
+      let since = segments[base + 7];
+      let elapsed = clock - f64_from_bits(since);
       let pair = dst + (i * 1000 + j) * 16;
       inuit-spring-value(start, velocity, target, stiffness, damping, gap, elapsed.to_bits(), pair);
     }

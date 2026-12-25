@@ -1,0 +1,20 @@
+// Convert before subtracting, as the layout does for large child counts.
+fn stack-gaps(count: Int) -> f32 {
+  if count <= 1 { return 0.0; }
+  let children: f32 = count;
+  return children - 1.0;
+}
+
+// Wrapping measures against a fresh line. Before shrink, ordinary siblings
+// see the same width so the last one does not pay the entire shortage.
+fn child-room(room: f32, used: f32, gap: f32, count: Int, margins: f32, wrap: Bool, shrink: Bool, fills: Bool) -> f32 {
+  if wrap { return (room - margins).max(0.0); }
+  if shrink && !fills { return room; }
+  return (room - used - gap * stack-gaps(count)).max(0.0);
+}
+
+// Centre and end can put an overflowing child before the stack.
+fn stack-align(room: f32, child: f32, near: f32, far: f32, mode: Int) -> f32 {
+  if mode == 2 { return room - child - far; }
+  return (room - child - near - far) / 2.0 + near;
+}

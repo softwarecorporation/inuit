@@ -266,10 +266,11 @@ its library, or the linker removed a function and the calls around it ended in
 other code. The first painter that drew through `inaug/layout/paint.in` alone
 crashed for that reason, before the compiler changed.
 
-A file can import a file that imports another, and two files at once. Both
-compilers accept it. So `inaug/layout/layout.in` imports `inaug/layout/style.in`, which
-imports `inaug/layout/decimal.in` and `inaug/layout/soft.in`, and the four files are built
-into one library. Two libraries still cannot both import one file.
+`inaug/layout/layout.in` imports `stack.in` for typed gap counts, remaining
+room and alignment, and `style.in` for class names. The latter imports
+`decimal.in` and `soft.in`. All five build into one library. Two libraries
+linked into the same program still cannot both import one file. The language
+benchmark imports `stack.in` with the engine's native libraries disabled.
 
 The build script also sets the configuration `inauguration_bytes` when a linked
 library calls `load8` or `store8`. The crate then lends it the two functions,

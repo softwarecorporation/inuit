@@ -47,7 +47,9 @@ shortest time. A ratio below 1 means less time. A dash means no measurement.
   floats through C and converts counts using the binary64 representation.
   All inputs are finite and in flight.
 - **Layout.** Rust calls `inuit-layout` with the bound 37-node screen.
-  Inauguration implements the subset this screen uses. Both measure text
+  Inauguration implements the subset this screen uses. It imports the
+  engine's [stack arithmetic](../../inaug/layout/stack.in) for gap counts,
+  remaining spacer width and vertical centering. Both measure text
   with Inuit’s Geist Regular face inside the timer. The check compares the
   bits of x, y, width and height for all 37 rectangles. Zig has no layout port.
 
