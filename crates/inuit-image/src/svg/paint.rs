@@ -103,6 +103,64 @@ pub(super) enum Paint {
         stops: Vec<(f64, Rgba)>,
     },
 }
+fn gradient_sources<'a>(scene: &'a Scene, id: &str) -> Option<[&'a Node<'a>; 8]> {
+    let lookup = |id: &str| {
+        scene
+            .root
+            .children
+            .iter()
+            .filter(|n| n.name == "defs")
+            .flat_map(|n| &n.children)
+            .find(|n| {
+                matches!(n.name, "linearGradient" | "radialGradient") && n.attr("id") == Some(id)
+            })
+    };
+    let first = lookup(id)?;
+    let reference = |node: &'a Node<'a>| {
+        node.attr("href")
+            .or_else(|| node.attr("xlink:href"))
+            .and_then(|s| s.trim().strip_prefix('#'))
+            .filter(|id| !id.is_empty())
+    };
+    if reference(first).is_none() {
+        return Some([first; 8]);
+    }
+    let mut chain = [first; 64];
+    let mut fields = [[0; 2]; 64];
+    let mut count = 0;
+    let mut node = first;
+    loop {
+        chain[count] = node;
+        let radial = node.name == "radialGradient";
+        let axis: &[&str] = if radial {
+            &["cx", "cy", "r"]
+        } else {
+            &["x1", "y1", "x2", "y2"]
+        };
+        let mut mask = u8::from(node.children.iter().any(|n| n.name == "stop"));
+        for (i, name) in ["gradientUnits", "gradientTransform", "spreadMethod"]
+            .iter()
+            .chain(axis)
+            .enumerate()
+        {
+            mask |= u8::from(node.attr(name).is_some()) << (i + 1);
+        }
+        fields[count] = [u8::from(radial), mask];
+        count += 1;
+        if count == chain.len() {
+            break;
+        }
+        let Some(next) = reference(node).and_then(lookup) else {
+            break;
+        };
+        if chain[..count].iter().any(|&n| core::ptr::eq(n, next)) {
+            break;
+        }
+        node = next;
+    }
+    Some(inuit_inaug::svg_inherit(&fields[..count]).map(|i| chain[i as usize]))
+}
+
 impl Paint {
     pub(super) fn resolve(
         s: &str,
@@ -116,15 +174,8 @@ impl Paint {
         let Some(id) = s.strip_prefix("url(#").and_then(|v| v.strip_suffix(')')) else {
             return Ok(Some(Self::Solid(colour(s)?)));
         };
-        let Some(gradient) = scene
-            .root
-            .children
-            .iter()
-            .filter(|n| n.name == "defs")
-            .flat_map(|n| &n.children)
-            .find(|n| {
-                matches!(n.name, "linearGradient" | "radialGradient") && n.attr("id") == Some(id)
-            })
+        let Some([gradient, space, transform, spread, x, y, end, bottom]) =
+            gradient_sources(scene, id)
         else {
             return Ok(None);
         };
@@ -143,7 +194,7 @@ impl Paint {
         let Some(&(_, last)) = stops.last() else {
             return Ok(None);
         };
-        let (units, [w, h]) = if gradient.attr("gradientUnits") == Some("userSpaceOnUse") {
+        let (units, [w, h]) = if space.attr("gradientUnits") == Some("userSpaceOnUse") {
             (matrix, scene.viewport)
         } else {
             let mut points = paths.iter().flat_map(|p| &p.points);
@@ -163,26 +214,27 @@ impl Paint {
             let bounds = Matrix([right - x, 0., 0., bottom - y, x, y]);
             (matrix.times(bounds), [1., 1.])
         };
-        let get = |key, default, base| coordinate(gradient.attr(key).unwrap_or(default), base);
-        let radial = gradient.name == "radialGradient";
+        let get =
+            |node: &Node, key, default, base| coordinate(node.attr(key).unwrap_or(default), base);
+        let radial = x.name == "radialGradient";
         let geometry = if radial {
-            let r = get("r", "50%", libm::sqrt((w * w + h * h) / 2.))?;
-            [get("cx", "50%", w)?, get("cy", "50%", h)?, r, 0.]
+            let r = get(end, "r", "50%", libm::sqrt((w * w + h * h) / 2.))?;
+            [get(x, "cx", "50%", w)?, get(y, "cy", "50%", h)?, r, 0.]
         } else {
             [
-                get("x1", "0", w)?,
-                get("y1", "0", h)?,
-                get("x2", "100%", w)?,
-                get("y2", "0", h)?,
+                get(x, "x1", "0", w)?,
+                get(y, "y1", "0", h)?,
+                get(end, "x2", "100%", w)?,
+                get(bottom, "y2", "0", h)?,
             ]
         };
-        let parent = units.transform(gradient.attr("gradientTransform").unwrap_or(""))?;
+        let parent = units.transform(transform.attr("gradientTransform").unwrap_or(""))?;
         let map = Matrix(inuit_inaug::svg_gradient(parent.0, geometry, radial));
         Ok(Some(match map.inverse() {
             Some(inverse) => Self::Gradient {
                 inverse,
                 radial,
-                spread: match gradient.attr("spreadMethod").map(str::trim) {
+                spread: match spread.attr("spreadMethod").map(str::trim) {
                     Some("repeat") => Spread::Repeat,
                     Some("reflect") => Spread::Reflect,
                     _ => Spread::Pad,

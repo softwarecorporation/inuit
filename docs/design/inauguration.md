@@ -2190,6 +2190,14 @@ the freestanding x86-64 build. The guest checks 30 combinations of gradient
 geometry and parent transforms, including zero radius, coincident endpoints
 and overflow.
 
+The XML reader passes `inuit-svg-inherit` up to 64 pairs of gradient kind
+and declared fields, nearest first. Inauguration picks one stop list and
+the nearest declaration of each attribute. Linear and radial gradients
+can share stops, units, transform and spread, but not axis coordinates.
+The reader borrows the selected nodes without cloning their children.
+The guest checks all 256 local masks against a different kind at depth two
+and a matching kind at depth 64.
+
 `inuit-svg-spread` folds each repeating or reflected position into the unit
 interval before stop lookup. Reflection alternates direction on odd intervals;
 repeat wraps negative positions toward the far end. The default `pad` needs

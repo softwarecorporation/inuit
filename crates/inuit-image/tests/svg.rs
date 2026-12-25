@@ -203,6 +203,53 @@ fn gradient_spread_on_both_sides_of_the_axis() {
 }
 
 #[test]
+fn gradient_templates_inherit_individual_attributes_and_whole_stop_lists() {
+    let render = |defs: &str| {
+        let svg = format!(
+            "<svg width='16' height='8'><defs>{defs}</defs>
+            <rect width='16' height='8' fill='url(#ink)'/></svg>"
+        );
+        decode(svg.as_bytes()).unwrap().pixels
+    };
+    let stops = "<stop stop-color='red'/><stop offset='1' stop-color='blue'/>";
+    let base = format!(
+        "<linearGradient id='base' gradientUnits='userSpaceOnUse' x1='1' x2='9'
+        gradientTransform='translate(2 0)' spreadMethod='repeat'>{stops}</linearGradient>"
+    );
+    let chain = format!("{base}<linearGradient id='middle' xlink:href='#base' x2='5'/>");
+    let linked = render(&format!(
+        "{chain}<linearGradient id='ink' href='#middle' xlink:href='#missing' spreadMethod='reflect'/>"
+    ));
+    let flat = render(&format!(
+        "<linearGradient id='ink' gradientUnits='userSpaceOnUse' x1='1' x2='5'
+        gradientTransform='translate(2 0)' spreadMethod='reflect'>{stops}</linearGradient>"
+    ));
+    assert_eq!(linked, flat);
+    assert_eq!(
+        render(&format!(
+            "{chain}<linearGradient id='ink' href='#middle'><stop stop-color='lime'/></linearGradient>"
+        )),
+        [0, 255, 0, 255].repeat(128)
+    );
+    assert_eq!(
+        render(&format!(
+            "{base}<radialGradient id='ink' href='#base' r='3'/>"
+        )),
+        render(&format!(
+            "<radialGradient id='ink' gradientUnits='userSpaceOnUse' r='3' gradientTransform='translate(2 0)' spreadMethod='repeat'>{stops}</radialGradient>"
+        ))
+    );
+    for reference in ["#ink", "#missing", "other.svg#base"] {
+        assert_eq!(
+            render(&format!(
+                "{base}<linearGradient id='ink' href='{reference}'/>"
+            )),
+            vec![0; 512]
+        );
+    }
+}
+
+#[test]
 fn malformed_or_truncated_input_is_refused() {
     for end in 0..NOON.trim_ascii_end().len() {
         assert!(

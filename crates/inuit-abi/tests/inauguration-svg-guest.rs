@@ -104,5 +104,21 @@ fn picture_and_glyph_viewports_match_across_targets() {
         }
     }
     spreads[12..16].copy_from_slice(&count.to_le_bytes());
-    guest::compare("svg", [file, pairs, gradients, spreads].into_iter());
+    let mut templates = b"INUITCG1".to_vec();
+    templates.extend(43u32.to_le_bytes());
+    templates.extend(256u32.to_le_bytes());
+    for mask in 0..=255u8 {
+        let mut chain = [[0, 0]; 64];
+        chain[0] = [0, mask];
+        chain[1] = [1, 255];
+        chain[63] = [0, 255];
+        choose(Way::Rust);
+        let expected = inuit_inaug::svg_inherit(&chain);
+        choose(Way::Built);
+        assert_eq!(inuit_inaug::svg_inherit(&chain), expected);
+        templates.push(64);
+        templates.extend(chain.into_iter().flatten());
+        templates.extend(expected);
+    }
+    guest::compare("svg", [file, pairs, gradients, spreads, templates].into_iter());
 }

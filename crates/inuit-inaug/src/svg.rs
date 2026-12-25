@@ -7,6 +7,34 @@ pub enum SvgFit {
     Stretch,
 }
 
+/// Each row holds the gradient kind and a mask of declared fields, nearest first.
+/// Missing fields read from the original gradient, which supplies the defaults.
+pub fn svg_inherit(chain: &[[u8; 2]]) -> [u8; 8] {
+    let mut sources = [0; 8];
+    if chain.len() < 2 {
+        return sources;
+    }
+    let chain = &chain[..chain.len().min(64)];
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-svg-inherit"]
+            fn inherit(chain: *const [u8; 2], count: usize, sources: *mut u8);
+        }
+        // SAFETY: the chain contains count pairs and each output bit indexes one byte.
+        unsafe { inherit(chain.as_ptr(), chain.len(), sources.as_mut_ptr()) };
+        return sources;
+    }
+    for (field, source) in sources.iter_mut().enumerate() {
+        if let Some(index) = chain.iter().position(|&[kind, mask]| {
+            (field < 4 || kind == chain[0][0]) && mask & (1 << field) != 0
+        }) {
+            *source = index as u8;
+        }
+    }
+    sources
+}
+
 /// Compose a local SVG transform with its parent, in column order.
 pub fn svg_compose(parent: [f64; 6], local: [f64; 6]) -> [f64; 6] {
     #[cfg(all(inauguration_svg, target_pointer_width = "64"))]

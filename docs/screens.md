@@ -68,6 +68,10 @@ including text, scripts, filters, and external images.
   object bounding box or user space coordinates. Outside the gradient,
   `spreadMethod="pad"` holds the end colours by default. Use `repeat` to
   restart the gradient or `reflect` to reverse every other interval.
+  Set `href="#base"` (or `xlink:href`) to borrow another gradient's stops
+  and attributes. Local stops replace the whole list. Each attribute can
+  override its own default. Inuit follows up to 64 definitions including
+  the first, stops at cycles or missing IDs and never loads external files.
 
 ## React input
 

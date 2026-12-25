@@ -5,6 +5,30 @@ fn coordinate(bits: Int) -> Float { return f64_from_bits(bits); }
 
 struct Affine { Float a; Float b; Float c; Float d; Float x; Float y }
 
+// Nearest declaration wins independently for stops, units, transform, spread
+// and the four axis coordinates. Stops always come from one definition.
+fn inuit-svg-inherit(chain: Int, count: Int, sources: Int) -> void {
+  let radial = load8(chain);
+  let missing = 255;
+  let index = 0;
+  while index < count && missing != 0 {
+    let row = chain + 2 * index;
+    let available = load8(row + 1) & missing;
+    // Different gradient kinds can only contribute the four common fields.
+    if load8(row) != radial { available = available & 15; }
+    let field = 0;
+    while available != 0 {
+      if (available & 1) != 0 {
+        store8(sources + field, index);
+        missing = missing ^ (1 << field);
+      }
+      available = available >> 1;
+      field = field + 1;
+    }
+    index = index + 1;
+  }
+}
+
 // Postmultiply the current transform. Only the new origin is a point;
 // the other two columns are directions and receive no translation.
 fn inuit-svg-compose(current: Int, next: Int, out: Int) -> void {
