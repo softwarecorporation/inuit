@@ -1,3 +1,31 @@
+struct PngPass { Int x; Int y; Int dx; Int dy }
+
+// The decoder and planner share the pass table. Each nonempty row has
+// its own filter byte and rounds its own final sample up to a whole byte.
+fn inuit-png-size(width: Int, height: Int, bits: Int, passes: Int, count: Int) -> Int {
+  let limit = 128 * 1024 * 1024;
+  let room = limit - width * height * 4 - 1;
+  if room <= 0 { return 0; }
+  let bytes = 0;
+  while count > 0 {
+    let pass = PngPass {
+      x: load8(passes), y: load8(passes + 1),
+      dx: load8(passes + 2), dy: load8(passes + 3)
+    };
+    if pass.dx <= 0 || pass.dy <= 0 { return 0; }
+    if pass.x < width && pass.y < height {
+      let columns = 1 + (width - pass.x - 1) / pass.dx;
+      let rows = 1 + (height - pass.y - 1) / pass.dy;
+      let stride = (columns * bits + 7) / 8;
+      bytes = bytes + rows * (1 + stride);
+      if bytes > room { return 0; }
+    }
+    passes = passes + 4;
+    count = count - 1;
+  }
+  return bytes;
+}
+
 // Up adds the previous pass row. For 16-bit RGBA Sub, read one restored
 // pixel behind the current one. The first pixel has no predecessor.
 fn inuit-png-add(line: Int, above: Int, count: Int) -> Int {

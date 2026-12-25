@@ -7,15 +7,14 @@ use miniz_oxide::inflate::{
 };
 
 // First column, first row, column step and row step.
-type Pass = (usize, usize, usize, usize);
-const ADAM7: &[Pass] = &[
-    (0, 0, 8, 8),
-    (4, 0, 8, 8),
-    (0, 4, 4, 8),
-    (2, 0, 4, 4),
-    (0, 2, 2, 4),
-    (1, 0, 2, 2),
-    (0, 1, 1, 2),
+const ADAM7: &[[u8; 4]] = &[
+    [0, 0, 8, 8],
+    [4, 0, 8, 8],
+    [0, 4, 4, 8],
+    [2, 0, 4, 4],
+    [0, 2, 2, 4],
+    [1, 0, 2, 2],
+    [0, 1, 1, 2],
 ];
 const TOO_LARGE: ImageError = NotSupported("a PNG too large to decode");
 
@@ -43,22 +42,29 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
     let passes = if header[12] == 1 {
         ADAM7
     } else {
-        &[(0, 0, 1, 1)]
+        &[[0, 0, 1, 1]]
     };
-    const LIMIT: usize = 128 * 1024 * 1024;
     let count = width * height;
-    if count >= LIMIT / 4 {
-        return Err(TOO_LARGE);
-    }
-    // Every pass row has its own padding and filter byte. Empty passes have neither.
-    let expected: usize = passes
-        .iter()
-        .filter(|&&(x, _, _, _)| x < width)
-        .map(|&(x, y, dx, dy)| (1 + stride(x, dx)) * height.saturating_sub(y).div_ceil(dy))
-        .sum();
-    if count * 4 + expected + 1 > LIMIT {
-        return Err(TOO_LARGE);
-    }
+    let expected = match inuit_inaug::png_size(width, height, bits, passes) {
+        Some(0) => return Err(TOO_LARGE),
+        Some(size) => size,
+        None => {
+            const LIMIT: usize = 128 * 1024 * 1024;
+            if count >= LIMIT / 4 {
+                return Err(TOO_LARGE);
+            }
+            let size: usize = passes
+                .iter()
+                .map(|pass| pass.map(usize::from))
+                .filter(|&[x, _, _, _]| x < width)
+                .map(|[x, y, dx, dy]| (1 + stride(x, dx)) * height.saturating_sub(y).div_ceil(dy))
+                .sum();
+            if count * 4 + size + 1 > LIMIT {
+                return Err(TOO_LARGE);
+            }
+            size
+        }
+    };
     let mut raw = Vec::new();
     let mut palette: &[u8] = &[];
     let mut transparency = None;
@@ -162,7 +168,8 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
     }
     let mut pixels = buffer(count * 4)?;
     let mut rest = raw.as_mut_slice();
-    for &(x, y, dx, dy) in passes {
+    for pass in passes {
+        let [x, y, dx, dy] = pass.map(usize::from);
         if x >= width {
             continue;
         }
@@ -629,6 +636,24 @@ mod tests {
                 decode(&picture(grey, &[0], rows)),
                 Err(ImageError::Damaged(_))
             ));
+        }
+    }
+
+    #[test]
+    fn adam7_filter_bytes_count_against_the_image_budget() {
+        // 511 rows of (32832 * 8 + 1) bytes plus the inflater's spare byte
+        // exactly fill 128 MiB. Stop at IEND so the test never allocates it.
+        let mut header = RGB;
+        header[..4].copy_from_slice(&32832u32.to_be_bytes());
+        header[4..8].copy_from_slice(&511u32.to_be_bytes());
+        header[9] = 6;
+        for interlace in [0, 1] {
+            header[12] = interlace;
+            let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+            append(&mut bytes, b"IHDR", &header);
+            append(&mut bytes, b"IEND", &[]);
+            let end = ImageError::Damaged("invalid PNG ending or data length");
+            assert_eq!(decode(&bytes), Err(if interlace == 0 { end } else { TOO_LARGE }));
         }
     }
 

@@ -1,5 +1,24 @@
 //! The binding of `inaug/image/png.in`.
 
+/// Inflated bytes for the decoder's pass table, or zero if over budget.
+pub fn png_size(width: usize, height: usize, bits: usize, passes: &[[u8; 4]]) -> Option<usize> {
+    #[cfg(inauguration_png)]
+    {
+        unsafe extern "C" {
+            #[link_name = "inuit-png-size"]
+            fn size(width: usize, height: usize, bits: usize, passes: *const [u8; 4], count: usize) -> usize;
+        }
+        let plan = crate::given(&size)?;
+        // SAFETY: each pass is four consecutive bytes, borrowed for the call.
+        Some(unsafe { plan(width, height, bits, passes.as_ptr(), passes.len()) })
+    }
+    #[cfg(not(inauguration_png))]
+    {
+        let _ = (width, height, bits, passes);
+        None
+    }
+}
+
 /// Add the row above (Up), or the previous eight-byte pixel (Sub).
 pub fn png_add(line: &mut [u8], above: Option<&[u8]>) -> bool {
     #[cfg(inauguration_png)]

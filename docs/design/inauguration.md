@@ -1966,6 +1966,18 @@ safe method of the binding, which lends the function the words it writes. The
 Rust functions stay as they are, as the measure and as the way when nothing is
 linked.
 
+### PNG allocation budget
+
+[`inuit-png-size`](../../inaug/image/png.in) uses the decoder's four-byte
+pass descriptions to count filtered bytes before allocation. It skips empty
+passes, rounds each packed row separately and charges one filter byte per
+row. The 128 MiB budget includes straight RGBA output and a spare byte for
+the end of the compressed stream. The seven Adam7 records occupy 28 bytes
+instead of 224 on 64-bit targets. This saves static table space, not pixel
+memory. The [boundary test](../../crates/inuit-image/src/png.rs#L643) fits
+32,832 × 511 RGBA8 exactly in ordinary order and rejects the extra filter
+bytes in interlaced order without allocating the image.
+
 ### PNG Up and Sub rows
 
 [`inuit-png-add`](../../inaug/image/png.in) restores each Up byte by adding
