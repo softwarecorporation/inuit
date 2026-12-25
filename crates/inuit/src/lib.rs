@@ -1791,8 +1791,17 @@ mod live {
             if updates.bytes == data {
                 return Ok(false);
             }
+            let pending = updates.data.is_some();
             updates.data = Some(parse(data)?);
-            updates.bytes = data.to_vec();
+            if pending {
+                // Reusing the buffer slowed repeated replacements before a frame.
+                updates.bytes = data.to_vec();
+            } else {
+                updates.bytes.clear();
+                updates.bytes.reserve_exact(data.len());
+                updates.bytes.extend_from_slice(data);
+                trim_tree_buffer(&mut updates.bytes);
+            }
             Ok(true)
         }
     }

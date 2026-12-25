@@ -499,6 +499,12 @@ and retires reader keys even when the new controls have identical paths.
 Obtain a new `ScreenHandle` after replacement. For a label edit, use `set_data`
 on the current handle to keep focus and retained layout.
 
+`set_data` skips identical bytes and validates each new object before replacing
+the queued update. Once a frame has consumed the previous object, the next
+update reuses its byte buffer and requests only the space needed for growth.
+Like the tree buffers, it trims capacity at 16 KiB or more when less than a
+quarter is in use. Replacing a still-pending object takes a fresh buffer.
+
 ### What a live screen keeps
 
 `ScreenFrames` owns one previous frame's layout inputs, glyph positions and
