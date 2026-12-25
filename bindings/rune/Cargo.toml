@@ -11,6 +11,7 @@ publish = false
 
 [dependencies]
 inuit = { path = "../../crates/inuit" }
+inuit-core = { path = "../../crates/inuit-core" }
 inuit-gpu = { path = "../../crates/inuit-gpu" }
 inuit-window = { path = "../../crates/inuit-window" }
 serde_json = "1"

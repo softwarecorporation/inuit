@@ -56,10 +56,12 @@ The binding embeds [Geist](../../examples/fonts/README.md) instead of Rune's
 default font. Distribute its [OFL](../../examples/fonts/OFL.txt) with binaries.
 `--tree` writes Inuit JSON. `--script` runs keyed taps, clicks and key events in
 file order without timing or animation. A key step takes a `name` of `Enter`,
-`Escape` or one character. Scripts and windows supply `Mods::NONE`. Windows
-forward nonempty text commits, Enter and Escape when delivered by the host.
-The standalone macOS host reserves Escape for quitting. There is no modifier
-tracking, focused key routing, IME composition or `Tx` effect support.
+`Escape`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `Tab` or one character.
+Use `{"type":"key","name":"Tab","shift":true}` for Shift+Tab. Windows forward
+these keys and nonempty text commits as delivered by the host. Only Shift is
+supported (`Mods::SHIFT` or `Mods::NONE`). The standalone macOS host reserves
+Escape for quitting. There is no focused key routing, IME composition or `Tx`
+effect support.
 `--scale` sets headless scale (default 2).
 `run` uses light appearance. The binding has no assistive technology
 bridge, themes, motion, text editing, scrolling, advanced layout, GPU effects,

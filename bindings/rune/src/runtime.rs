@@ -2,6 +2,7 @@ use super::{
     AppSpec, Cx, Env, Key, KeyEvent, Mods, OnKey, PhantomData, Press, Tx, Value, View, json,
 };
 use inuit::{Frame, Host, Input};
+use inuit_core::edit::Move;
 use std::fs;
 
 enum Pending {
@@ -20,6 +21,7 @@ pub struct Runtime<S> {
     handlers: Vec<(Option<String>, Press)>,
     centers: Vec<(String, (f32, f32))>,
     down: Option<(usize, f32, f32)>,
+    shift: bool,
     queued: Vec<Pending>,
 }
 
@@ -40,6 +42,7 @@ impl<S: 'static> Runtime<S> {
             handlers: vec![],
             centers: vec![],
             down: None,
+            shift: false,
             queued: vec![],
         }
     }
@@ -103,10 +106,10 @@ impl<S: 'static> Runtime<S> {
         self.queued.push(Pending::Key(event));
     }
 
-    fn plain_key(&mut self, key: Key) {
+    fn send_key(&mut self, key: Key, shift: bool) {
         self.key(KeyEvent {
             key,
-            mods: Mods::NONE,
+            mods: if shift { Mods::SHIFT } else { Mods::NONE },
         });
     }
 
@@ -195,10 +198,30 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
         for event in input {
             match *event {
                 Input::Text(ref text) if self.on_key.is_some() && !text.is_empty() => {
-                    self.plain_key(Key::Text(text.clone()));
+                    self.send_key(Key::Text(text.clone()), self.shift);
                 }
-                Input::Key(inuit::Key::Enter) => self.plain_key(Key::Enter),
-                Input::Key(inuit::Key::Escape) => self.plain_key(Key::Escape),
+                Input::Key(inuit::Key::Modifier {
+                    modifier: "shift",
+                    pressed,
+                }) => {
+                    self.shift = pressed;
+                    continue;
+                }
+                Input::Key(inuit::Key::Move { to, extend }) => {
+                    let key = match to {
+                        Move::Backward => Key::Left,
+                        Move::Forward => Key::Right,
+                        Move::Start => Key::Home,
+                        Move::End => Key::End,
+                    };
+                    self.send_key(key, extend);
+                }
+                Input::Key(inuit::Key::Tab) => self.send_key(Key::Tab, false),
+                Input::Key(inuit::Key::BackTab) => self.send_key(Key::Tab, true),
+                Input::Key(inuit::Key::Up) => self.send_key(Key::Up, self.shift),
+                Input::Key(inuit::Key::Down) => self.send_key(Key::Down, self.shift),
+                Input::Key(inuit::Key::Enter) => self.send_key(Key::Enter, self.shift),
+                Input::Key(inuit::Key::Escape) => self.send_key(Key::Escape, self.shift),
                 Input::PressDown(x, y) => self.pointer_down(x / scale, y / scale),
                 Input::PressUp(x, y) => self.pointer_up(x / scale, y / scale),
                 Input::Tap(x, y) => {
@@ -267,16 +290,26 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
                         step.as_object()
                             .unwrap()
                             .keys()
-                            .all(|k| matches!(k.as_str(), "t" | "type" | "name")),
+                            .all(|k| matches!(k.as_str(), "t" | "type" | "name" | "shift")),
                         "unsupported key options"
                     );
                     let key = match step["name"].as_str().expect("expected a key name") {
                         "Enter" => Key::Enter,
                         "Escape" => Key::Escape,
+                        "Left" => Key::Left,
+                        "Right" => Key::Right,
+                        "Up" => Key::Up,
+                        "Down" => Key::Down,
+                        "Home" => Key::Home,
+                        "End" => Key::End,
+                        "Tab" => Key::Tab,
                         name if name.chars().count() == 1 => Key::Text(name.into()),
                         name => panic!("unsupported Rune key: {name}"),
                     };
-                    rt.plain_key(key);
+                    let shift = step
+                        .get("shift")
+                        .is_some_and(|v| v.as_bool().expect("expected boolean shift"));
+                    rt.send_key(key, shift);
                     rt.frame(0.);
                 }
                 _ => panic!("only keyed taps, clicks and key events are supported"),
@@ -316,6 +349,7 @@ fn window_keys_and_presses_keep_input_order() {
             Key::Text(t) => s.push_str(t),
             Key::Enter => s.push('+'),
             Key::Escape => s.push('-'),
+            _ => panic!("unexpected key"),
         }
         true
     });
@@ -335,6 +369,63 @@ fn window_keys_and_presses_keep_input_order() {
     )
     .unwrap();
     assert_eq!(rt.state, "2!+-");
+}
+
+#[test]
+fn navigation_preserves_shift_across_window_frames() {
+    use inuit::Key as K;
+    use inuit_window::Frames;
+    let mut rt = Runtime::new(
+        Vec::new(),
+        |_, _| crate::el(),
+        (80., 40.),
+        Env::new(false, 1.),
+    );
+    rt.on_key = Some(|events, e, _| {
+        events.push((e.key.clone(), e.mods));
+        false
+    });
+    let shift = |pressed| {
+        Input::Key(K::Modifier {
+            modifier: "shift",
+            pressed,
+        })
+    };
+    Frames::frame(&mut rt, 80., 40., 1., &[shift(true)], &mut |_| {}).unwrap();
+    Frames::frame(
+        &mut rt,
+        80.,
+        40.,
+        1.,
+        &[
+            Input::Key(K::Up),
+            shift(false),
+            Input::Key(K::Down),
+            Input::Key(K::BackTab),
+            Input::Key(K::Tab),
+            Input::Key(K::Move {
+                to: Move::Start,
+                extend: true,
+            }),
+            Input::Key(K::Move {
+                to: Move::Forward,
+                extend: false,
+            }),
+        ],
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(
+        rt.state,
+        [
+            (Key::Up, Mods::SHIFT),
+            (Key::Down, Mods::NONE),
+            (Key::Tab, Mods::SHIFT),
+            (Key::Tab, Mods::NONE),
+            (Key::Home, Mods::SHIFT),
+            (Key::Right, Mods::NONE),
+        ]
+    );
 }
 
 #[test]

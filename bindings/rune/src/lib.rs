@@ -249,6 +249,13 @@ pub enum Key {
     Text(String),
     Enter,
     Escape,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    Tab,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -268,12 +275,25 @@ impl Mods {
         ctrl: false,
         logo: false,
     };
+    pub const SHIFT: Self = Self {
+        shift: true,
+        ..Self::NONE
+    };
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeyEvent {
     pub key: Key,
     pub mods: Mods,
+}
+
+impl From<Key> for KeyEvent {
+    fn from(key: Key) -> Self {
+        Self {
+            key,
+            mods: Mods::NONE,
+        }
+    }
 }
 
 /// Callback context only. Transaction effects are not supported.
