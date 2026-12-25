@@ -168,6 +168,25 @@ fn screens_drawn_through_inauguration_and_through_rust_are_the_same() {
     // The ways through Inauguration: as a guest draws, and with the edge of a
     // rounded rectangle in numbers of 32 bits where that library is linked.
     let numbers = inuit_inaug::edge().is_some();
+    // Cross band boundaries with odd rows, repeated pixels and a changed tail.
+    for (width, height) in [(1, 1), (17, 3), (257, 129)] {
+        let stride = width * 4;
+        let row: Vec<_> = (0..stride).map(|i| i as u8).collect();
+        let mut pixels = row.repeat(height as usize);
+        pixels[(stride * height - 2) as usize] ^= 0xff;
+        inuit_inaug::choose(inuit_inaug::Way::Rust);
+        let expected = inuit::png_bytes(width, height, &pixels);
+        inuit_inaug::choose(inuit_inaug::Way::Inauguration);
+        let encoded = inuit_inaug::encode_png(width, height, &pixels);
+        if cfg!(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))
+            && std::env::var("INUIT_INAUGURATION").as_deref() == Ok("required")
+        {
+            assert!(encoded.is_some(), "missing native PNG encoder");
+        }
+        if let Some(png) = encoded {
+            assert!(png == expected, "PNG differs at {width}×{height}");
+        }
+    }
     let ways = [
         (inuit_inaug::Way::Inauguration, true),
         (inuit_inaug::Way::Numbers, numbers),

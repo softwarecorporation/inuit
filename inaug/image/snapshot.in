@@ -1,0 +1,108 @@
+// Hosted PNG output. miniz_oxide_c_api supplies DEFLATE and CRC, not the
+// image format. Both the CLI and the standalone .in package call this file.
+extern c fn mz_compressBound(bytes: Int) -> Int;
+extern c fn mz_deflateInit(stream: Int, level: Int) -> Int;
+extern c fn mz_deflate(stream: Int, flush: Int) -> Int;
+extern c fn mz_deflateEnd(stream: Int) -> Int;
+extern c fn mz_crc32(seed: Int, data: Int, len: Int) -> Int;
+extern c fn calloc(count: Int, size: Int) -> Int;
+extern c fn free(data: Int) -> void;
+extern c fn memcmp(a: Int, b: Int, length: Int) -> Int;
+extern c fn memcpy(dst: Int, src: Int, length: Int) -> Int;
+
+fn png-be32(at: Int, value: Int) -> void {
+  store8(at, value >> 24);
+  store8(at + 1, value >> 16);
+  store8(at + 2, value >> 8);
+  store8(at + 3, value);
+}
+
+// The payload is already in place. The checksum includes the four-byte tag.
+fn png-chunk(at: Int, tag: Int, length: Int) -> void {
+  png-be32(at, length);
+  png-be32(at + 4, tag);
+  png-be32(at + 8 + length, mz_crc32(0, at + 4, length + 4));
+}
+
+fn inuit-png-bound(width: Int, height: Int) -> Int {
+  if width <= 0 || height <= 0 || width > 67108864 || height > 67108864 { return 0; }
+  if width * height > 67108864 { return 0; }
+  // Signature, three chunk envelopes and the 13-byte header.
+  return 57 + mz_compressBound((width * 4 + 1) * height);
+}
+
+fn inuit-png(width: Int, height: Int, pixels: Int, out: Int, capacity: Int) -> Int {
+  let bound = inuit-png-bound(width, height);
+  if bound == 0 || capacity < bound { return 0; }
+  let stride = width * 4;
+  // LP64 mz_stream followed by a band of complete rows. The filter
+  // bytes stay zero. Even a one-pixel image feeds DEFLATE in batches.
+  let rows = 1 + 32767 / (stride + 1);
+  if rows > height { rows = height; }
+  let stream = calloc(1, 112 + rows * (stride + 1));
+  if stream == 0 { return 0; }
+  if (mz_deflateInit(stream, 6) & 0xffffffff) != 0 { free(stream); return 0; }
+  stream[3] = out + 41;
+  stream[4] = bound - 57;
+  let band = stream + 112;
+  let row = band;
+  let remaining = height;
+  while remaining > 0 {
+    let dest = row + 1;
+    let end = dest + stride;
+    if row != band {
+      if memcmp(pixels, pixels - stride, stride) == 0 {
+        memcpy(dest, row - stride, stride);
+        dest = end;
+        pixels = pixels + stride;
+      }
+    }
+    // Swap red and blue for two BGRX pixels at once. Ignore both unused bytes.
+    while dest + 8 <= end {
+      let pair = load64(pixels);
+      let red = (pair >> 16) & 0x000000ff000000ff;
+      let blue = (pair & 0x000000ff000000ff) << 16;
+      let opaque = -1 ^ 0x00ffffff00ffffff;
+      store64(dest, opaque | blue | (pair & 0x0000ff000000ff00) | red);
+      dest = dest + 8;
+      pixels = pixels + 8;
+    }
+    if dest < end {
+      let pixel = load32(pixels);
+      let red = (pixel >> 16) & 255;
+      let blue = (pixel & 255) << 16;
+      store32(dest, 0xff000000 | blue | (pixel & 0xff00) | red);
+      pixels = pixels + 4;
+    }
+    row = end;
+    remaining = remaining - 1;
+    if row == band + rows * (stride + 1) || remaining == 0 {
+      stream[0] = band;
+      stream[1] = row - band;
+      // Only MZ_FINISH on the last band should return MZ_STREAM_END.
+      let flush = 0;
+      let expected = 0;
+      if remaining == 0 { flush = 4; expected = 1; }
+      let status = mz_deflate(stream, flush) & 0xffffffff;
+      if status != expected || load32(stream + 8) != 0 {
+        mz_deflateEnd(stream);
+        free(stream);
+        return 0;
+      }
+      row = band;
+    }
+  }
+  let length: Int = stream[5];
+  mz_deflateEnd(stream);
+  free(stream);
+  png-be32(out, 0x89504e47);
+  png-be32(out + 4, 0x0d0a1a0a);
+  png-be32(out + 16, width);
+  png-be32(out + 20, height);
+  png-be32(out + 24, 0x08060000);
+  store8(out + 28, 0);
+  png-chunk(out + 8, 0x49484452, 13);
+  png-chunk(out + 33, 0x49444154, length);
+  png-chunk(out + 45 + length, 0x49454e44, 0);
+  return 57 + length;
+}

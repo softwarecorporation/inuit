@@ -573,6 +573,7 @@ pub fn write_png(path: &str, width: u32, height: u32, bgra: &[u8]) -> Result<(),
 
 /// Encodes the same bytes as `write_png` without opening a file.
 pub fn png_bytes(width: u32, height: u32, bgra: &[u8]) -> Vec<u8> {
+    if let Some(png) = inuit_inaug::encode_png(width, height, bgra) { return png; }
     let stride = width as usize * 4;
     let mut rows = Vec::with_capacity((height as usize) * (stride + 1));
     for row in bgra.chunks_exact(stride) {

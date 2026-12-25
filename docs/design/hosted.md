@@ -105,6 +105,16 @@ encoder. The tree is pretty-printed JSON with one final newline. With the same
 inputs both buffers match `--snap` and `--tree` byte for byte, before any
 script runs. The call does not reproduce the command's progress output.
 
+On 64-bit macOS and GNU/Linux builds with the native library, the CLI and
+host use [the Inauguration PNG writer](../../inaug/image/snapshot.in).
+It converts BGRX rows to opaque RGBA in bands, reusing the previous
+converted row when the input repeats within a band. It selects filter
+zero and writes the signature, big-endian lengths and IHDR, IDAT and IEND chunks. It calls
+`miniz_oxide_c_api` directly for compression at level six and for each CRC.
+The Rust encoder remains the reference for [byte comparisons](../../crates/inuit/tests/drawn_both_ways.rs)
+and the fallback for other builds. The freestanding guest returns pixels;
+it links neither the hosted writer nor its compressor.
+
 Save this example as `check.c`. It draws both example screens with the bundled
 Geist font. The first call measures, and the second uses exactly that space.
 

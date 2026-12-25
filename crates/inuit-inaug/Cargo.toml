@@ -8,6 +8,10 @@ license.workspace = true
 [dependencies]
 unicode-segmentation = { version = "1.14", default-features = false }
 
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+# The hosted PNG writer uses the same compressor as the Rust reference.
+miniz_oxide_c_api = { version = "=0.3.1", optional = true }
+
 # Reads what Inauguration's compiler says of a build, which it writes as JSON.
 # It is needed to run the build script, and never to build this crate.
 [build-dependencies]

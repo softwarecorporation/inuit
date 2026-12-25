@@ -1,7 +1,7 @@
 # Third-party code
 
 Every crate that Cargo builds with Inuit is listed here with the licence its
-manifest declares, as read from `cargo metadata` on 2026-12-24. `scripts/third_party.py`
+manifest declares, as read from `cargo metadata` on 2026-12-25. `scripts/third_party.py`
 rewrites this file when a dependency changes. Inuit's own crates (`inuit`, `inuit-abi`, `inuit-android`, `inuit-anim`, `inuit-core`, `inuit-crepus`, `inuit-gpu`, `inuit-host`, `inuit-image`, `inuit-inaug`, `inuit-ios`, `inuit-layout`, `inuit-scene`, `inuit-soft`, `inuit-text`, `inuit-window`)
 are under the ISC licence, as `LICENSE` in the root of the repository says.
 
@@ -25,13 +25,14 @@ whose licence is none of the four would be listed at the end.
 | `bytemuck` | 1.25.2 | Zlib OR Apache-2.0 OR MIT | through harfrust |
 | `bytemuck_derive` | 1.12.1 | Zlib OR Apache-2.0 OR MIT | through bytemuck |
 | `caseless` | 0.2.2 | MIT | through crepuscularity-core |
-| `cc` | 1.15.0 | MIT OR Apache-2.0 | through stacker |
+| `cc` | 1.15.0 | MIT OR Apache-2.0 | through miniz_oxide_c_api |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | through jni |
 | `cfg_aliases` | 0.2.2 | MIT | through naga |
 | `codespan-reporting` | 0.11.1 | Apache-2.0 | through naga |
 | `const-oid` | 0.10.3 | Apache-2.0 OR MIT | through digest |
 | `core_maths` | 0.1.1 | MIT | through harfrust |
 | `cpufeatures` | 0.3.2 | MIT OR Apache-2.0 | through sha2 |
+| `crc32fast` | 1.5.6 | MIT OR Apache-2.0 | through miniz_oxide_c_api |
 | `crepuscularity-colors` | 0.1.0 | ISC | through crepuscularity-core |
 | `crepuscularity-core` | 0.6.1 | ISC | inuit-crepus |
 | `crepuscularity-native` | 0.7.0 | ISC | inuit-crepus |
@@ -57,6 +58,7 @@ whose licence is none of the four would be listed at the end.
 | `log` | 0.4.35 | MIT OR Apache-2.0 | through jni |
 | `memchr` | 2.8.4 | Unlicense OR MIT | through serde_json |
 | `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 | inuit |
+| `miniz_oxide_c_api` | 0.3.1 | MIT | inuit-inaug |
 | `naga` | 24.0.0 | MIT OR Apache-2.0 | inuit-gpu |
 | `nativelite-xkb` | 0.1.0 | MIT | inuit-window |
 | `objc2` | 0.6.5 | MIT | inuit-gpu |

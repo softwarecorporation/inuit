@@ -77,6 +77,10 @@ fn main() {
     if !cfg!(feature = "rust-way") {
         sources.remove("handler");
     }
+    if !cfg!(feature = "miniz_oxide_c_api") || !(target.contains("linux-gnu") || target.ends_with("apple-darwin")) {
+        sources.remove("snapshot");
+        println!("cargo::rustc-check-cfg=cfg(inauguration_snapshot)");
+    }
     let imported: Vec<String> = sources
         .values()
         .flat_map(|source| imports(&fs::read_to_string(source).unwrap()))
@@ -127,6 +131,7 @@ fn bindings(crate_dir: &Path, out: &Path) {
         .into_iter()
         .filter(|name| name != "lib")
     {
+        if binding == "snapshot" && !cfg!(feature = "miniz_oxide_c_api") { continue; }
         let module = binding.replace('-', "_");
         // The list is included from another folder, so each module names its file.
         let file = crate_dir
