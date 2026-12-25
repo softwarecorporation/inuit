@@ -215,3 +215,40 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
         fs::write(path, inuit::tree_json(&frame).to_string()).expect("cannot write tree");
     }
 }
+
+#[test]
+fn adding_press_handlers_preserves_unstyled_and_square_boxes() {
+    use crate::{Color, el, row};
+    let mut rt = Runtime::new(
+        false,
+        |active, _| {
+            let mut plain = el().key("plain").size(40., 32.);
+            let mut square = el().size(40., 32.).fill(Color::srgb_u8(18, 34, 56));
+            if *active {
+                plain = plain.on_press(|active: &mut bool| *active = false);
+                square = square.on_press(|active: &mut bool| *active = false);
+            }
+            row()
+                .w_full()
+                .h_full()
+                .fill(Color::srgb_u8(240, 217, 190))
+                .child(plain)
+                .child(square)
+                .child(
+                    el().key("enable")
+                        .size(40., 32.)
+                        .on_press(|active: &mut bool| *active = true),
+                )
+        },
+        (120., 32.),
+        Env::new(false, 1.),
+    );
+    rt.frame(0.);
+    let before = inuit::software(&rt.draw().unwrap());
+    rt.click("enable");
+    assert!(rt.state);
+    let after = inuit::software(&rt.draw().unwrap());
+    assert!(before == after, "on_press changed the box pixels");
+    rt.click("plain");
+    assert!(!rt.state);
+}

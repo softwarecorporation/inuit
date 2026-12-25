@@ -188,11 +188,13 @@ impl El {
                 self.node["label"] = self.node["content"].take();
             }
             self.node["kind"] = json!("button");
-            self.node["style"]
-                .as_object_mut()
-                .unwrap()
-                .entry("padding")
-                .or_insert(json!(0));
+            // A Rune press handler adds no button chrome. Override Inuit's defaults only.
+            let style = self.node["style"].as_object_mut().unwrap();
+            style.entry("padding").or_insert(json!(0));
+            style.entry("cornerRadius").or_insert(json!(0));
+            style
+                .entry("backgroundColor")
+                .or_insert_with(|| json!("#00000000"));
             self.node["onClick"] = json!(handlers.len().to_string());
             handlers.push(press);
         }
