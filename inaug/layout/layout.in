@@ -167,6 +167,19 @@ fn inuit-layout-gaps(count: Int) -> Int {
   return (children - 1.0).to_bits();
 }
 
+// Wrapping measures against a fresh line. Before shrink, ordinary siblings
+// see the same width so the last one does not pay the entire shortage.
+fn child-room(room: f32, used: f32, gap: f32, count: Int, margins: f32, wrap: Bool, shrink: Bool, fills: Bool) -> f32 {
+  if wrap { return (room - margins).max(0.0); }
+  if shrink && !fills { return room; }
+  let spaces = f32_from_bits(inuit-layout-gaps(count));
+  return (room - used - gap * spaces).max(0.0);
+}
+
+fn inuit-layout-child-room(room: Int, used: Int, gap: Int, count: Int, margins: Int, wrap: Int, shrink: Int, fills: Int) -> Int {
+  return child-room(f32_from_bits(room), f32_from_bits(used), f32_from_bits(gap), count, f32_from_bits(margins), wrap == 1, shrink == 1, fills == 1).to_bits();
+}
+
 // Place one stack or wrapped line. Between expands the gap but never
 // shrinks it. Mode 4 centers overflow; other modes keep the leading edge.
 fn inuit-layout-justify(room: Int, used: Int, gap: Int, count: Int, mode: Int, out: Int) -> Int {

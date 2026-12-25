@@ -2430,22 +2430,21 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         // Measure siblings against the same width before dividing
                         // a shortage. Otherwise the last text pays for it all.
                         let fills = child.style.width == Size::Fill || (child.style.flex_grow > 0.0 && child.kind != Kind::Text);
-                        if row && node.style.wrap {
-                            (room - around).max(0.)
-                        } else if row && shrink && !fills {
-                            room
-                        } else {
-                            (room - used - main_gap * gaps_through(count)).max(0.0)
-                        }
+                        let wrap = row && node.style.wrap;
+                        let shrink = row && shrink;
+                        inuit_inaug::child_room_of(room, used, main_gap, count, around, wrap, shrink, fills).unwrap_or_else(|| {
+                            if wrap { (room - around).max(0.) }
+                            else if shrink && !fills { room }
+                            else { (room - used - main_gap * gaps(count)).max(0.0) }
+                        })
                     });
-                    let main = match axis {
-                        Axis::Row => left.map_or(Constraint::Content, Constraint::AtMost),
-                        // In a column, a child that asks for all the room takes
-                        // the room that is left, as it does in a row.
-                        Axis::Column if child.style.height == Size::Fill => left.map_or(Constraint::Content, Constraint::AtMost),
-                        Axis::Column => Constraint::Content,
+                    let limit = left.map_or(Constraint::Content, Constraint::AtMost);
+                    let (width, height) = match axis {
+                        Axis::Row => (limit, cross),
+                        Axis::Column if child.style.height == Size::Fill => (cross, limit),
+                        Axis::Column => (cross, Constraint::Content),
                     };
-                    let mut size = self.measure(child_index, width_through(axis, main, cross), height_through(axis, main, cross), scratch)?;
+                    let mut size = self.measure(child_index, width, height, scratch)?;
                     // A text whose longest word does not fit in the room that is
                     // left is not broken to fit there. It is measured against the
                     // whole row instead, and the row continues on a new line for it,
@@ -2454,7 +2453,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         && left.is_some_and(|room| self.longest_word(child_index) + inset(&child.style).horizontal() > room + 0.01)
                     {
                         let whole = inner_main.map_or(Constraint::Content, Constraint::AtMost);
-                        size = self.measure(child_index, width_through(axis, whole, cross), height_through(axis, whole, cross), scratch)?;
+                        size = self.measure(child_index, whole, cross, scratch)?;
                         continues = true;
                     }
                     let main = along_through(size, axis);

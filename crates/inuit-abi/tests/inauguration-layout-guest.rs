@@ -82,6 +82,10 @@ fn cases() -> Vec<u8> {
             layout::Ask::Origin(w, h, align, rtl, multiline) => (13, vec![
                 w.to_bits().into(), h.to_bits().into(), (*align).into(), (*rtl).into(), (*multiline).into(),
             ], expected),
+            layout::Ask::ChildRoom(room, used, gap, count, margins, wrap, shrink, fills) => (30, vec![
+                room.to_bits().into(), used.to_bits().into(), gap.to_bits().into(), *count as u64,
+                margins.to_bits().into(), (*wrap).into(), (*shrink).into(), (*fills).into(),
+            ], expected),
             layout::Ask::Justify(room, used, gap, count, mode) => (14, vec![
                 room.to_bits().into(), used.to_bits().into(), gap.to_bits().into(), *count as u64, (*mode).into(),
             ], expected),

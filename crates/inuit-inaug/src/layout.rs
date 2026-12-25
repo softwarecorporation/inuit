@@ -131,6 +131,8 @@ unsafe extern "C" {
     pub(crate) fn limit_of(kind: usize, bits: usize, out: *mut usize) -> isize;
     #[link_name = "inuit-layout-gaps"]
     pub(crate) fn gaps(count: usize) -> usize;
+    #[link_name = "inuit-layout-child-room"]
+    safe fn child_room(room: usize, used: usize, gap: usize, count: usize, margins: usize, wrap: usize, shrink: usize, fills: usize) -> usize;
     #[link_name = "inuit-layout-justify"]
     fn justify(room: usize, used: usize, gap: usize, count: usize, mode: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-align"]
@@ -470,6 +472,20 @@ pub fn align_of(size: (f32, f32), row: bool, room: f32, near: f32, far: f32, mod
 
 #[cfg(not(inauguration_layout))]
 pub fn align_of(_: (f32, f32), _: bool, _: f32, _: f32, _: f32, _: u8) -> Option<f32> {
+    None
+}
+
+/// Main-axis room for the first measurement of an unfixed stack child.
+#[cfg(inauguration_layout)]
+pub fn child_room_of(room: f32, used: f32, gap: f32, count: usize, margins: f32, wrap: bool, shrink: bool, fills: bool) -> Option<f32> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    let result = child_room(bits(room), bits(used), bits(gap), count, bits(margins), wrap.into(), shrink.into(), fills.into());
+    Some(f32::from_bits(result as u32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn child_room_of(_: f32, _: f32, _: f32, _: usize, _: f32, _: bool, _: bool, _: bool) -> Option<f32> {
     None
 }
 

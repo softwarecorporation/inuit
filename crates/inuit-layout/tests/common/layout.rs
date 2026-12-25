@@ -59,6 +59,7 @@ pub enum Ask {
     Origin(f32, f32, u8, bool, bool),
     /// Main-axis room, used length, minimum gap, child count and justify mode.
     Justify(f32, f32, f32, usize, u8),
+    ChildRoom(f32, f32, f32, usize, f32, bool, bool, bool),
     /// Child size, stretch alignment, fixed room, limit and cross-axis margins.
     Cross(u8, u32, bool, Option<f32>, Option<f32>, f32),
     Align((f32, f32), bool, f32, f32, f32, u8),
@@ -161,6 +162,14 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             let x = [0., w.max(0.) / 2., w.max(0.)][column as usize];
             let y = if *multiline || column != 1 { 0. } else { h.max(0.) / 2. };
             vec![bits(x), bits(y)]
+        }
+        Ask::ChildRoom(room, used, gap, count, margins, wrap, shrink, fills) => {
+            let width = match (wrap, shrink, fills) {
+                (true, _, _) => (room - margins).max(0.),
+                (_, true, false) => *room,
+                _ => (room - used - gap * inuit_layout::gaps(*count)).max(0.),
+            };
+            vec![bits(width)]
         }
         Ask::Justify(room, used, gap, count, mode) => {
             // Keep the stack's Rust arithmetic independent of the native helper.
@@ -389,6 +398,14 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         }
     }
     given += for_each_stack(every, |stack| visit(&Ask::Stack(stack.clone())));
+    for (room, used, gap, count) in [(73.25, 9.5, 1.25, 4), (1., 3., 7., 1), (0., 0., 1., 0), (32., 0., f32::MAX, 3)] {
+        for margins in [-1.25, 0., 5.75, 90.] {
+            for flags in 0..8 {
+                visit(&Ask::ChildRoom(room, used, gap, count, margins, flags & 1 != 0, flags & 2 != 0, flags & 4 != 0));
+                given += 1;
+            }
+        }
+    }
     // Every combination reaches both host and guest, including overflowing
     // content, overflowing gap products, fractional lengths and rounded counts.
     for room in [-12., 0., 0.25, 33., 1023.5, f32::MAX] {

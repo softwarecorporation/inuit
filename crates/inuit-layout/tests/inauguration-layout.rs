@@ -85,6 +85,10 @@ fn main_check() {
                     let (x, y) = inuit_inaug::text_origin_of(*w, *h, *align, *rtl, *multiline).unwrap();
                     vec![u64::from(x.to_bits()), u64::from(y.to_bits())]
                 }
+                layout::Ask::ChildRoom(room, used, gap, count, margins, wrap, shrink, fills) => {
+                    let room = inuit_inaug::child_room_of(*room, *used, *gap, *count, *margins, *wrap, *shrink, *fills).unwrap();
+                    vec![room.to_bits().into()]
+                }
                 layout::Ask::Justify(room, used, gap, count, mode) => {
                     let (cursor, gap) = inuit_inaug::justify_of(*room, *used, *gap, *count, *mode).unwrap();
                     vec![u64::from(cursor.to_bits()), u64::from(gap.to_bits())]
