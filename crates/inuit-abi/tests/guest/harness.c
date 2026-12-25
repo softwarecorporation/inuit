@@ -1932,6 +1932,7 @@ static int spring_cases(Span object, Span cases, uint32_t count) {
     Word (*physical)(Word, Word, Word *) = load(object, spring_functions[5]);
     Word (*duration)(Word, Word, Word *) = load(object, spring_functions[6]);
     Word (*sample)(const Word *, Word, Word *, Word *) = load(object, spring_functions[7]);
+    Word (*retarget)(const Word *, const Word *, Word *, Word *) = load(object, "inuit-spring-retarget");
     Word frame[15] = {0};
     frame[13] = frame[14] = UINT64_MAX;
     uint32_t differed = 0;
@@ -1958,6 +1959,17 @@ static int spring_cases(Span object, Span cases, uint32_t count) {
                 continue;
             }
             Word segment[] = {0, 0, UINT64_C(0x3ff0000000000000), out[0], out[1], out[2], out[3], 0};
+            Word proposed[] = {0, 0, segment[2], out[0], out[1], out[2], out[3], in[4]};
+            // A repeat at the deadline must leave the cache for moving tracks.
+            Word settled[13] = {0};
+            proposed[7] = segment[6];
+            if (retarget(segment, proposed, settled, out) != 0) fail("settled goal restarted motion");
+            for (int j = 0; j < 13; ++j) if (settled[j]) fail("settled goal cached a basis");
+            proposed[7] = in[4];
+            if (retarget(segment, proposed, frame, out) != 0) fail("repeated goal restarted motion");
+            proposed[2] = 0;
+            if (retarget(segment, proposed, frame, out) != 1) fail("reversal rejected");
+            if (out[0] != expected[0] || out[1] != expected[1]) fail("reversal lost position or velocity");
             for (int pass = 0; pass < 2; ++pass) {
                 out[0] = out[1] = UINT64_MAX;
                 if (!sample(segment, in[4], frame, out)) fail("spring rejected valid time");

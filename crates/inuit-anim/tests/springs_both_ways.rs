@@ -58,7 +58,9 @@ fn springs_sampled_both_ways_are_the_same() {
         };
         let mut slots = [inuit_anim::Slot::default(); 2];
         let mut store = Store::new(&mut slots);
-        // The way a program drives a store is the Rust's: a target is set and later replaced while the spring moves.
+        // Retarget independent stores so a wrong handoff cannot affect both answers.
+        let mut native_slots = [inuit_anim::Slot::default(); 2];
+        let mut native = Store::new(&mut native_slots);
         inuit_inaug::choose(inuit_inaug::Way::Rust);
         let first = random.below(200.0) - 100.0;
         if store.set_target(0, first, spring, 0.0).is_err() {
@@ -66,19 +68,29 @@ fn springs_sampled_both_ways_are_the_same() {
             continue;
         }
         let second = random.below(200.0) - 100.0;
-        if store.set_target(0, second, spring, 0.5).is_err() || store.set_target(1, first, spring, 0.25).is_err() {
+        // Alternate a shared elapsed time with a staggered start. Only the
+        // basis may be reused: the two slots move in opposite directions.
+        let since = if case % 2 == 0 { 0.0 } else { 0.25 };
+        if store.set_target(0, second, spring, 0.5).is_err()
+            || store.set_target(1, second, spring, since).is_err()
+            || store.set_target(1, first, spring, 0.5).is_err() {
             refused += 1;
             continue;
         }
+        inuit_inaug::choose(inuit_inaug::Way::Inauguration);
+        native.set_target(0, first, spring, 0.0).unwrap();
+        native.set_target(0, second, spring, 0.5).unwrap();
+        native.set_target(1, second, spring, since).unwrap();
+        native.set_target(1, first, spring, 0.5).unwrap();
         for step in 0..24 {
             let time = 0.5 + f64::from(step) * 0.05;
             inuit_inaug::choose(inuit_inaug::Way::Rust);
             let rust = store.sample(0, time).expect("the Rust samples the slot");
             let other = store.sample(1, time).expect("the Rust samples the slot");
             inuit_inaug::choose(inuit_inaug::Way::Inauguration);
-            let given = store.sample(0, time).expect("Inauguration samples the slot");
-            let other_given = store.sample(1, time).expect("Inauguration samples the slot");
-            let mut sample = store.samples_at(time);
+            let given = native.sample(0, time).expect("Inauguration samples the slot");
+            let other_given = native.sample(1, time).expect("Inauguration samples the slot");
+            let mut sample = native.samples_at(time);
             for (index, expected) in [(0, rust), (1, other), (0, rust), (1, other)] {
                 let point = sample(index).unwrap();
                 assert_eq!(point.value.to_bits(), expected.value.to_bits());

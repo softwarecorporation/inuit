@@ -123,12 +123,15 @@ fn inuit-spring-decay(bits: Int) -> Int {
   let log-two = 0.6931471805599453;
   let n = spring-round(value / log-two);
   let r = spring-part(n) * log-two - value;
-  let sum = 1.0;
-  let i = 13;
-  while i >= 1 {
-    sum = 1.0 + r * sum / spring-part(i);
-    i = i - 1;
-  }
+  // Fixed Horner steps avoid converting a loop counter on each term.
+  // Keep the division after multiplication to preserve rounding.
+  let sum = 1.0 + r / 13.0;
+  sum = 1.0 + r * (1.0 + r * sum / 12.0) / 11.0;
+  sum = 1.0 + r * (1.0 + r * sum / 10.0) / 9.0;
+  sum = 1.0 + r * (1.0 + r * sum * 0.125) / 7.0;
+  sum = 1.0 + r * (1.0 + r * sum / 6.0) / 5.0;
+  sum = 1.0 + r * (1.0 + r * sum * 0.25) / 3.0;
+  sum = 1.0 + r * (1.0 + r * sum * 0.5);
   return (f64_from_bits((1023 - n) << 52) * sum).to_bits();
 }
 
@@ -140,16 +143,24 @@ fn inuit-spring-sin-cos(bits: Int, out: Int) -> Int {
   let quarter = 1.5707963267948966;
   let quadrant = spring-round(angle / quarter);
   let x = angle - spring-part(quadrant) * quarter;
-  let sin = 1.0;
-  let cos = 1.0;
   let square = x * x;
-  let i = 8;
-  while i >= 1 {
-    let n = 2 * i;
-    sin = 1.0 - square * sin / spring-part(n * (n + 1));
-    cos = 1.0 - square * cos / spring-part(n * (n - 1));
-    i = i - 1;
-  }
+  // Successive pairs divide by n(n+1) and n(n-1), n = 16, 14, ..., 2.
+  let sin = 1.0 - square / 272.0;
+  let cos = 1.0 - square / 240.0;
+  sin = 1.0 - square * sin / 210.0;
+  cos = 1.0 - square * cos / 182.0;
+  sin = 1.0 - square * sin / 156.0;
+  cos = 1.0 - square * cos / 132.0;
+  sin = 1.0 - square * sin / 110.0;
+  cos = 1.0 - square * cos / 90.0;
+  sin = 1.0 - square * sin / 72.0;
+  cos = 1.0 - square * cos / 56.0;
+  sin = 1.0 - square * sin / 42.0;
+  cos = 1.0 - square * cos / 30.0;
+  sin = 1.0 - square * sin / 20.0;
+  cos = 1.0 - square * cos / 12.0;
+  sin = 1.0 - square * sin / 6.0;
+  cos = 1.0 - square * cos * 0.5;
   let sin = x * sin;
   if quadrant % 4 == 0 {
     out[0] = sin.to_bits();
@@ -236,13 +247,50 @@ fn spring-apply(start-value: Int, start-velocity: Int, target: Int, stiffness: I
   return 1;
 }
 
+struct SpringGoal { Float target; Float stiffness; Float damping; Float gap; Float seconds }
+
+// Both records use the segment ABI. The proposed start is unknown until
+// we sample the old trajectory at the event, not at the predicted frame.
+fn inuit-spring-retarget(segment: Int, proposed: Int, curves: Int, out: Int) -> Int {
+  let old = SpringGoal {
+    target: f64_from_bits(segment[2]), stiffness: f64_from_bits(segment[3]),
+    damping: f64_from_bits(segment[4]), gap: f64_from_bits(segment[5]), seconds: f64_from_bits(segment[6])
+  };
+  let next = SpringGoal {
+    target: f64_from_bits(proposed[2]), stiffness: f64_from_bits(proposed[3]),
+    damping: f64_from_bits(proposed[4]), gap: f64_from_bits(proposed[5]), seconds: f64_from_bits(proposed[6])
+  };
+  let time = f64_from_bits(proposed[7]);
+  let since = f64_from_bits(segment[7]);
+  if spring-power(next.target.to_bits()) == 2047 { return 3; }
+  if spring-power(time.to_bits()) == 2047 { return 2; }
+  let same_curve = old.stiffness == next.stiffness && old.damping == next.damping && old.gap == next.gap;
+  let same = old.target == next.target && old.seconds == next.seconds && same_curve;
+  // No sampling or cache access on a settled rebuild. An equal target
+  // alone doesn't imply rest: a reversal may carry nonzero velocity.
+  if time >= since + old.seconds {
+    if same { return 0; }
+    out[0] = old.target.to_bits();
+    out[1] = 0;
+  } else {
+    // The sampler also handles stationary segments before their deadline.
+    if inuit-spring-sample(segment, time.to_bits(), curves, out) == 0 { return 2; }
+    let position = out[0];
+    let velocity = out[1];
+    if spring-power(position) == 2047 || spring-power(velocity) == 2047 { return 3; }
+    if same { return 0; }
+  }
+  if next.seconds > 0.0 && time + next.seconds == time { return 2; }
+  return 1;
+}
+
 // One retained segment: position, velocity, goal, four spring parameters
 // and the time the goal changed. Sampling never advances the segment.
 fn inuit-spring-sample(segment: Int, clock: Int, frame: Int, out: Int) -> Int {
   let time = f64_from_bits(clock);
-  let since = f64_from_bits(load64(segment + 56));
+  let since = f64_from_bits(segment[7]);
   if spring-power(clock) == 2047 || time < since { return 0; }
-  let seconds = f64_from_bits(load64(segment + 48));
+  let seconds = f64_from_bits(segment[6]);
   let start = segment[0];
   let velocity = segment[1];
   let goal = segment[2];

@@ -9,6 +9,7 @@
 ///
 /// Lend two writable words to `sin_cos` and four to the other output pointers.
 pub struct Spring {
+    retarget: unsafe extern "C" fn(*const f64, *const f64, *mut u64, *mut u64) -> usize,
     sample: unsafe extern "C" fn(*const f64, u64, *mut u64, *mut u64) -> usize,
     physical: unsafe extern "C" fn(u64, u64, *mut u64) -> usize,
     duration: unsafe extern "C" fn(u64, u64, *mut u64) -> usize,
@@ -42,7 +43,34 @@ fn parameters(make: unsafe extern "C" fn(u64, u64, *mut u64) -> usize, x: f64, y
     (valid == 1).then(|| [out[0], out[1], out[2], out[3]].map(f64::from_bits))
 }
 
+/// Two cached bases and a cursor only when the spring library is linked.
+#[derive(Default)]
+pub struct SpringCurves([u64; if cfg!(inauguration_spring) { 13 } else { 0 }]);
+
+pub enum Retarget {
+    Keep,
+    Replace { value: f64, velocity: f64 },
+    InvalidTime,
+    NonFiniteValue,
+}
+
 impl Spring {
+    /// Only a replacement inherits the sample taken at the event time.
+    #[inline]
+    pub fn retarget(&self, segment: &[f64; 8], proposed: &[f64; 8], curves: &mut SpringCurves) -> Retarget {
+        let mut out = [GUARD; 6];
+        // SAFETY: Spring exists only with inauguration_spring, so the cache has
+        // thirteen words. Both segments are read-only and the output is separate.
+        let code = unsafe { (self.retarget)(segment.as_ptr(), proposed.as_ptr(), curves.0.as_mut_ptr(), out.as_mut_ptr()) };
+        debug_assert!(guarded(&out, 4));
+        match code {
+            0 => Retarget::Keep,
+            1 => Retarget::Replace { value: f64::from_bits(out[0]), velocity: f64::from_bits(out[1]) },
+            2 => Retarget::InvalidTime,
+            _ => Retarget::NonFiniteValue,
+        }
+    }
+
     /// Sample a retained segment, or reject a clock before its start or outside finite time.
     /// Start each frame with thirteen zero words and reuse them for all its tracks.
     pub fn sample(&self, segment: &[f64; 8], time: f64, frame: &mut [u64; 13]) -> Option<(f64, f64)> {
@@ -113,6 +141,8 @@ impl Spring {
 // library declares.
 #[cfg(inauguration_spring)]
 unsafe extern "C" {
+    #[link_name = "inuit-spring-retarget"]
+    fn retarget(segment: *const f64, proposed: *const f64, curves: *mut u64, out: *mut u64) -> usize;
     #[link_name = "inuit-spring-sample"]
     fn sample(segment: *const f64, time: u64, frame: *mut u64, out: *mut u64) -> usize;
     #[link_name = "inuit-spring-physical"]
@@ -133,15 +163,17 @@ unsafe extern "C" {
 
 /// The functions of `inaug/animation/spring.in`.
 #[cfg(inauguration_spring)]
-static SPRING: Spring = Spring { sample, physical, duration, sqrt, decay, sin_cos, basis, value };
+static SPRING: Spring = Spring { retarget, sample, physical, duration, sqrt, decay, sin_cos, basis, value };
 
 /// The functions of `inaug/animation/spring.in`, or `None` without the library.
 #[cfg(inauguration_spring)]
+#[inline]
 pub fn spring() -> Option<&'static Spring> {
     crate::given(&SPRING)
 }
 
 #[cfg(not(inauguration_spring))]
+#[inline]
 pub fn spring() -> Option<&'static Spring> {
     None
 }

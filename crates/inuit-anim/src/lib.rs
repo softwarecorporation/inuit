@@ -125,6 +125,14 @@ impl Default for Slot {
 }
 
 impl Slot {
+    fn segment(&self) -> [f64; 8] {
+        let spring = self.spring;
+        [
+            self.start.value, self.start.velocity, self.target, spring.stiffness,
+            spring.half_damping, spring.root_gap, spring.seconds, self.since,
+        ]
+    }
+
     fn running(&self, time: f64) -> bool {
         time < self.since + self.spring.seconds
             && (self.start.value != self.target || self.start.velocity != 0.0)
@@ -170,11 +178,13 @@ impl Slot {
 /// Slot indices belong to the caller. Times are seconds since a common origin.
 pub struct Store<'a> {
     slots: &'a mut [Slot],
+    // Only the curve coefficients and elapsed time enter a basis, never the goal.
+    curves: inuit_inaug::SpringCurves,
 }
 
 impl<'a> Store<'a> {
     pub fn new(slots: &'a mut [Slot]) -> Self {
-        Self { slots }
+        Self { slots, curves: Default::default() }
     }
 
     /// Only the latest segment is retained. Repeating an unchanged goal and
@@ -187,6 +197,19 @@ impl<'a> Store<'a> {
         time: f64,
     ) -> Result<(), Error> {
         let slot = self.slots.get_mut(index).ok_or(Error::MissingSlot)?;
+        if let Some(inaug) = inuit_inaug::spring() {
+            use inuit_inaug::Retarget;
+            let proposed = Slot { start: Sample::default(), target, spring, since: time };
+            return match inaug.retarget(&slot.segment(), &proposed.segment(), &mut self.curves) {
+                Retarget::Keep => Ok(()),
+                Retarget::Replace { value, velocity } => {
+                    *slot = Slot { start: Sample { value, velocity }, ..proposed };
+                    Ok(())
+                }
+                Retarget::InvalidTime => Err(Error::InvalidTime),
+                Retarget::NonFiniteValue => Err(Error::NonFiniteValue),
+            };
+        }
         if !target.is_finite() {
             return Err(Error::NonFiniteValue);
         }
@@ -212,12 +235,7 @@ impl<'a> Store<'a> {
         move |index| {
             let Some(inaug) = native else { return self.sample(index, time) };
             let slot = self.slots.get(index).ok_or(Error::MissingSlot)?;
-            let spring = slot.spring;
-            let segment = [
-                slot.start.value, slot.start.velocity, slot.target, spring.stiffness,
-                spring.half_damping, spring.root_gap, spring.seconds, slot.since,
-            ];
-            let (value, velocity) = inaug.sample(&segment, time, &mut frame).ok_or(Error::InvalidTime)?;
+            let (value, velocity) = inaug.sample(&slot.segment(), time, &mut frame).ok_or(Error::InvalidTime)?;
             if !value.is_finite() || !velocity.is_finite() {
                 return Err(Error::NonFiniteValue);
             }

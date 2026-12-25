@@ -2975,6 +2975,7 @@ being one operation as it is in the Rust. Every number comes and goes as the
 | `inuit-spring-basis` | the stiffness, half the damping, the gap between the roots, the time, and four words | The two functions a spring is made of, in the first two words. Returns 1. |
 | `inuit-spring-value` | where the spring started, its value and velocity, the target, the three of the spring, the time, and four words | The value and the velocity, in the first two words. Returns 1. |
 | `inuit-spring-sample` | eight segment words, clock, thirteen zero-initialized frame words and four output words | Rejects a nonfinite or early clock with 0. Otherwise returns 1 and writes position and velocity. |
+| `inuit-spring-retarget` | old and proposed segments, thirteen initially zero curve-cache words per store, four scratch words | 0 keeps the old segment, 1 replaces it with the sampled position and velocity, 2 rejects the clock, 3 rejects a nonfinite value. |
 
 `spring-round` rounds the exponent for decay and the quadrant for sine and
 cosine. Both fit the same unsigned 32-bit conversion: decay returns zero at

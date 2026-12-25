@@ -78,6 +78,23 @@ fn each_spring_stops_on_schedule_even_if_the_host_repeats_the_goal() {
 }
 
 #[test]
+fn a_new_curve_restarts_the_same_goal_only_after_a_valid_handoff() {
+    let mut slots = [Slot::default()];
+    let mut store = Store::new(&mut slots);
+    let original = Spring::duration(1.0, 0.25).unwrap();
+    let changed = Spring::duration(1.0, 0.75).unwrap();
+    store.set_target(0, 12.0, original, 2.0).unwrap();
+    let handoff = store.sample(0, 2.125).unwrap();
+    assert_eq!(store.set_target(0, 12.0, original, 1.0), Err(Error::InvalidTime));
+    assert_eq!(store.set_target(0, f64::INFINITY, changed, 1.0), Err(Error::NonFiniteValue));
+    assert_eq!(store.set_target(0, 12.0, changed, f64::MAX), Err(Error::InvalidTime));
+    store.set_target(0, 12.0, changed, 2.125).unwrap();
+    assert_eq!(store.sample(0, 2.125).unwrap(), handoff);
+    assert!(store.any_running(3.0).unwrap());
+    assert!(!store.any_running(3.125).unwrap());
+}
+
+#[test]
 fn zero_duration_stops_immediately() {
     let mut slots = [Slot::default()];
     let mut store = Store::new(&mut slots);

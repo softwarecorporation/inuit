@@ -16,9 +16,15 @@ is on time without replaying missed frames.
 ## One slot holds one number
 
 `Store::new(&mut slots)` borrows an array such as `[Slot::default(); 4]`.
-Each slot starts at zero. The library uses no allocator, standard library,
-unsafe code or dependencies. The caller supplies nonnegative seconds from
-one clock, real or scripted.
+Each slot starts at zero. The caller supplies nonnegative seconds from one
+clock, real or scripted. [`spring.in`](../../inaug/animation/spring.in) samples
+the old segment at the event time and compares the target and curve before
+restarting. Rust installs the new segment only on success and keeps the
+reference implementation for builds without Inauguration. Neither path
+allocates or needs the standard library. Only builds that link the spring
+library reserve 104 bytes per store for two recent bases. Retargets with
+matching curve coefficients and elapsed time share the calculation. Each
+slot still applies its own starting position, velocity and goal.
 
 1. Give each stable node key and property a slot index. On first appearance,
    use `set_target(index, value, Spring::duration(0.0, 0.0)?, now)` to place
@@ -123,6 +129,21 @@ Zero seconds bypasses the calculation and stops immediately. Otherwise the
 slow exponential falls to about 0.000000113 after sixteen decay times. This
 is a stopping rule, not an absolute pixel tolerance: at that time the store
 reports the exact target and zero velocity, even after a reversal.
+
+## Retargeting 32 buttons on x86-64 Linux
+
+With Inauguration enabled before and after the change, the two-basis cache
+and revised spring calculation reduced moving frames from 45.91 to 26.01 µs.
+Settled frames took longer, from 16.91 to 19.37 µs. The cache costs 104 bytes
+per `Store` when the spring library is linked and nothing in Rust-only builds.
+
+Each frame called `set_target` for both axes of 32 buttons, prepared scratch
+space, ran `present` and read the resulting positions. The timing excludes
+initial layout, painting and display. At a scripted 60 Hz, moving targets
+reversed every eight frames. Settled buttons received the same targets after
+their deadline. Each figure is the median of seven interleaved release runs
+on one pinned CPU. Each run used the median time per frame across 21 batches
+of 240 frames. The position checksums matched.
 
 ## Time per sweep on an Apple M5 Pro
 
