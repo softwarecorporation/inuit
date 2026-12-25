@@ -1,13 +1,28 @@
 import "./io.in";
-extern c fn calloc(count: Int, size: Int) -> Int;
-extern c fn free(data: Int) -> void;
 extern c fn inuit_render(request: Int, report: Int) -> Int;
 extern c fn inuit_png(width: Int, height: Int, pixels: Int, out: Int, capacity: Int) -> Int;
 
-// RenderRequest from inuit_controls.h. These programs use a tightly packed
-// BGRX frame. Once drawn, the encoder can reuse the whole layout arena.
-fn write-frame(request: Int, report: Int, width: Int, height: Int) -> Int {
+const RENDER_REQUEST = 88
+
+// RenderRequest shares a word between context length and width. Pack the
+// inputs first, then fill in the viewport and tightly packed BGRX stride.
+fn prepare-frame(request: Int, input: Int, size: Viewport, live: Bool) -> Int {
+  let context = request + 16;
+  if live { context = 0; }
+  let used = pack-inputs(input, request, context, request + 40);
+  if used < 0 { return used; }
+  set-viewport(request + 28, size);
+  request[10] = size.width * size.scale * 4;
+  return used;
+}
+
+// Only a completed drawing lets a snapshot reclaim its packed inputs.
+fn draw-frame(request: Int, report: Int, width: Int, height: Int, reclaim: Int) -> Int {
   if (inuit_render(request, report) & 0xffffffff) != 0 { return 16; }
+  if reclaim != 0 {
+    request[7] = request[0];
+    request[8] = reclaim;
+  }
   return encode-frame(request, width, height);
 }
 
@@ -15,4 +30,28 @@ fn encode-frame(request: Int, width: Int, height: Int) -> Int {
   let size = inuit_png(width, height, request[9], request[7], request[8]);
   if size == 0 { return 17; }
   return write-all(1, request[7], size);
+}
+
+// Retry only the failed stage, before any bytes reach stdout. A tap may
+// already have grown the arena to its limit. Leave its ownership unchanged.
+fn write-frame(request: Int, report: Int, width: Int, height: Int, reclaim: Int, limit: Int) -> Int {
+  let code = draw-frame(request, report, width, height, reclaim);
+  if code != 17 && (code != 16 || load32(report) != 4) { return code; }
+  if request[8] == limit { return code; }
+  let extra = calloc(1, limit);
+  if extra == 0 {
+    // Live screens report the failed stage; snapshots report allocation failure.
+    if reclaim == 0 { return code; }
+    return 10;
+  }
+  let saved = request[7];
+  let capacity = request[8];
+  request[7] = extra;
+  request[8] = limit;
+  if code == 17 { code = encode-frame(request, width, height); }
+  else { code = draw-frame(request, report, width, height, 0); }
+  request[7] = saved;
+  request[8] = capacity;
+  free(extra);
+  return code;
 }

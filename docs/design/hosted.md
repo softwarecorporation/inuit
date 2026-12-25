@@ -45,7 +45,7 @@ The return value equals `report->code`. A null request or report returns 1.
 | 4 | Neither output was written. `png_len` and `tree_len` give the exact capacities needed for this frame. |
 
 If you already have spare memory, lend it on the first call. The
-[Inauguration replay](../../examples/companion/native/replay.in) divides
+[Inauguration replay binding](../../bindings/inauguration/guest/replay.in) divides
 the unused end of its input allocation between the PNG, tree and events.
 Otherwise start with empty buffers. On `INUIT_HOST_NO_ROOM`, lend the
 reported sizes and call again. Each call renders afresh, so keep the inputs
@@ -124,11 +124,13 @@ The [shared frame helper](../../bindings/inauguration/guest/frame.in) calls the 
 `inuit_png` export from `inuit-inaug` after rendering. The output replaces
 layout scratch, leaving the pixel buffer intact. The writer reserves 57 bytes
 for the PNG framing and limits DEFLATE to the remaining capacity. A zero
-return means the caller must discard any partial output. The companion
-first lends the aligned tail of its font buffer. If only the compressed
-image exceeds that space, it retries encoding without drawing twice.
+return means the caller must discard any partial output. The
+[snapshot binding](../../bindings/inauguration/guest/snapshot.in) lends the
+aligned tail of its packed inputs to layout, then reclaims the whole input
+block for encoding. If only the compressed image exceeds that space, it
+retries encoding without drawing twice.
 [General](../../examples/settings/README.md#run-general-from-inauguration)
-also uses this space to resolve taps. A short buffer retries the current
+uses its own layout scratch to resolve taps. A short buffer retries the current
 tap before changing the model, so a toggle happens only once.
 When reading a PNG, the same library checks the CRC over the tag and payload
 after Inauguration checks the chunk length and the four ASCII letters.

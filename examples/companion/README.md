@@ -8,8 +8,10 @@ context from `screen.jsonl`. Use `tap-items-1.json` to pick the second row.
 ## Run the companion from Inauguration
 
 The [package](native/inauguration.package) declares the local `inuit-host`
-Rust crate. `in build` links it into [replay.in](native/replay.in). The
-program packs the four inputs together and lends the unused space to
+Rust crate. `in build` links it into [replay.in](native/replay.in). The app
+passes a 390 × 844 viewport at scale 2 to the
+[replay binding](../../bindings/inauguration/guest/replay.in), which packs
+the four inputs together and lends the unused space to
 `inuit_host_replay` for the PNG, tree and events. The bundled tap takes
 one call. Only a short buffer triggers a second call with the exact sizes
 the [host ABI](../../docs/design/hosted.md) reports. The program launches
@@ -38,10 +40,11 @@ allocator. The freestanding guest does not link it.
 ## Encode a snapshot directly in Inauguration
 
 The [snapshot package](snapshot/inauguration.package) imports `inuit-abi`
-and `inuit-inaug` as Rust crates. [main.in](snapshot/main.in) reads
-View IR, context and font on descriptors 3–5 and supplies the same render
-request as the guest. It packs the three byte slices together and lends the
-aligned remainder to layout. Once rendering succeeds, [PNG encoding](../../inaug/image/snapshot.in)
+and `inuit-inaug` as Rust crates. [main.in](snapshot/main.in) passes the
+same viewport to the [snapshot binding](../../bindings/inauguration/guest/snapshot.in).
+It reads View IR, context and font on descriptors 3–5, packs the three
+byte slices together and lends the aligned remainder to layout.
+Once rendering succeeds, [PNG encoding](../../inaug/image/snapshot.in)
 can overwrite the inputs and use the full 1,152 KiB. If either stage runs out
 of room, it retries that stage with 8 MiB before writing to stdout.
 It does not link `inuit-host`. The CLI prepares the View IR before the run.

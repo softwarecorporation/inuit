@@ -1,5 +1,30 @@
 extern c fn read(fd: Int, data: Int, size: Int) -> Int;
 extern c fn write(fd: Int, data: Int, size: Int) -> Int;
+extern c fn calloc(count: Int, size: Int) -> Int;
+extern c fn free(data: Int) -> void;
+
+struct Viewport { Int width; Int height; Int scale }
+
+const TEXT_LIMIT = 65536
+const FONT_LIMIT = 1048576
+const INPUT_BYTES = TEXT_LIMIT * 2 + FONT_LIMIT
+
+// Keep dimensions exact as f32 and bound the product before allocating pixels.
+fn valid-viewport(size: Viewport) -> Bool {
+  if size.width < 1 || size.width > 16777216 || size.height < 1 || size.height > 16777216 { return false; }
+  if size.scale < 1 || size.scale > 8 { return false; }
+  return size.width * size.height * size.scale * size.scale <= 67108864;
+}
+
+// Both ABIs take width, height and scale as consecutive floats.
+fn set-viewport(at: Int, size: Viewport) -> void {
+  let width: f32 = size.width;
+  let height: f32 = size.height;
+  let scale: f32 = size.scale;
+  store32(at, width.to_bits());
+  store32(at + 4, height.to_bits());
+  store32(at + 8, scale.to_bits());
+}
 
 // Leave one byte for detecting an oversized input instead of rendering a prefix.
 fn receive(fd: Int, span: Int, data: Int, capacity: Int) -> Int {
@@ -16,6 +41,24 @@ fn receive(fd: Int, span: Int, data: Int, capacity: Int) -> Int {
     used = used + n;
   }
   return 0;
+}
+
+// Return the packed length or the negative status of the missing input.
+// A live model supplies its own context, so its second input is the font.
+fn pack-inputs(input: Int, view: Int, context: Int, font: Int) -> Int {
+  let used = receive(3, view, input, TEXT_LIMIT);
+  if used == 0 { return -11; }
+  if context != 0 {
+    let length = receive(4, context, input + used, TEXT_LIMIT);
+    if length == 0 { return -12; }
+    used = used + length;
+  }
+  let bytes = receive(5, font, input + used, FONT_LIMIT);
+  if bytes == 0 {
+    if context == 0 { return -12; }
+    return -13;
+  }
+  return used + bytes;
 }
 
 fn write-all(fd: Int, data: Int, len: Int) -> Int {

@@ -4,30 +4,20 @@ extern c fn memcpy(dst: Int, src: Int, length: Int) -> Int;
 extern c fn inuit_action_at(request: Int, report: Int, point: Int) -> Int;
 
 // RenderRequest, ActionReport and a status word, then packed inputs, model and tap.
-const REPORT = 88
-const STATUS = 88 + 44
-const INPUT = 88 + 48
-const STORAGE = 65536 + 1048576 + 131072
+const REPORT = RENDER_REQUEST
+const STATUS = REPORT + 44
+const INPUT = REPORT + 48
+const STORAGE = TEXT_LIMIT + FONT_LIMIT + 131072
 const MODEL = 512
 const ARENA = 1048576
 
-fn prepare-screen(screen: Int, width: Int, height: Int) -> Int {
+fn prepare-screen(screen: Int, size: Viewport) -> Int {
   let input = screen + INPUT;
-  let view = receive(3, screen, input, 65536);
-  if view == 0 { return 11; }
-  let font = input + view;
-  let length = receive(5, screen + 40, font, 1048576);
-  if length == 0 { return 12; }
-  let w: f32 = width;
-  let h: f32 = height;
-  let scale: f32 = 1.0;
+  let used = prepare-frame(screen, input, size, true);
+  if used < 0 { return 0 - used; }
   screen[2] = input + STORAGE;
-  store32(screen + 28, w.to_bits());
-  store32(screen + 32, h.to_bits());
-  store32(screen + 36, scale.to_bits());
-  screen[10] = width * 4;
-  let pixels = width * height * 4;
-  let scratch = (font + length + 7) & -8;
+  let pixels = size.width * size.height * 4;
+  let scratch = (input + used + 7) & -8;
   let end = input + STORAGE - pixels;
   if scratch >= end {
     screen[9] = calloc(1, pixels);
@@ -40,13 +30,11 @@ fn prepare-screen(screen: Int, width: Int, height: Int) -> Int {
 }
 
 fn open-screen(width: Int, height: Int) -> Int {
-  // Bound each dimension before multiplying so it is exact in f32 and the
-  // product cannot overflow. Match the ABI pixel limit before allocating.
-  if width < 1 || height < 1 || width > 16777216 || height > 16777216 { return -16; }
-  if width * height > 67108864 { return -16; }
+  let size = Viewport { width: width, height: height, scale: 1 };
+  if valid-viewport(size) == false { return -16; }
   let screen = calloc(1, INPUT + STORAGE + MODEL + 8);
   if screen == 0 { return -10; }
-  store32(screen + STATUS, prepare-screen(screen, width, height));
+  store32(screen + STATUS, prepare-screen(screen, size));
   return screen;
 }
 
@@ -168,11 +156,7 @@ fn finish-screen(screen: Int) -> Int {
     let width = screen[10] / 4;
     let height = f32_from_bits(load32(screen + 32)).to_i32();
     if code == 0 {
-      code = write-frame(screen, report, width, height);
-      if code == 17 && grow-arena(screen) { code = encode-frame(screen, width, height); }
-      if code == 16 && load32(report) == 4 && grow-arena(screen) {
-        code = write-frame(screen, report, width, height);
-      }
+      code = write-frame(screen, report, width, height, 0, ARENA);
     }
     let scratch = (screen[5] + screen[6] + 7) & -8;
     if screen[7] != scratch { free(screen[7]); }

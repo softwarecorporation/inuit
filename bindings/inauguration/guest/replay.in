@@ -1,0 +1,55 @@
+// Hosted replay using the Rust package's existing inuit_host.h interface.
+import "./io.in";
+extern c fn inuit_host_replay(request: Int, report: Int) -> Int;
+
+const REPLAY_REQUEST = 248
+const REPLAY_HEADER = REPLAY_REQUEST + 40
+const REPLAY_BYTES = INPUT_BYTES + TEXT_LIMIT
+
+fn render(request: Int, report: Int, output: Int, png: Int, tree: Int, events: Int) -> Int {
+  request[21] = output;
+  request[22] = png;
+  request[23] = output + png;
+  request[24] = tree;
+  request[29] = output + png + tree;
+  request[30] = events;
+  return inuit_host_replay(request, report) & 0xffffffff;
+}
+
+fn replay-inputs(request: Int, report: Int, input: Int) -> Int {
+  request[0] = 1;
+  let used = pack-inputs(input, request + 8, request + 24, request + 56);
+  if used < 0 { return 0 - used; }
+  let steps = receive(0, request + 216, input + used, TEXT_LIMIT);
+  if steps == 0 { return 14; }
+
+  // A sizing call replays every input. First lend the unused tail, half
+  // to the PNG and one quarter each to the tree and event lines.
+  used = used + steps;
+  let quarter = (REPLAY_BYTES - used) / 4;
+  let code = render(request, report, input + used, quarter * 2, quarter, quarter);
+  let extra = 0;
+  if code == 4 {
+    // NO_ROOM writes none of the outputs and reports all three lengths.
+    extra = calloc(1, report[1] + report[2] + report[4]);
+    if extra == 0 { return 16; }
+    code = render(request, report, extra, report[1], report[2], report[4]);
+  } else if code != 0 { return 15; }
+  if code == 0 {
+    code = write-all(6, request[21], report[1]);
+    if code == 0 { code = write-all(7, request[23], report[2]); }
+    if code == 0 { code = write-all(1, request[29], report[4]); }
+  }
+  if extra != 0 { free(extra); }
+  return code;
+}
+
+fn replay(size: Viewport) -> Int {
+  if valid-viewport(size) == false { return 15; }
+  let storage = calloc(1, REPLAY_HEADER + REPLAY_BYTES);
+  if storage == 0 { return 10; }
+  set-viewport(storage + 152, size);
+  let result = replay-inputs(storage, storage + REPLAY_REQUEST, storage + REPLAY_HEADER);
+  free(storage);
+  return result;
+}

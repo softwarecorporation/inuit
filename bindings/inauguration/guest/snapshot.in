@@ -1,0 +1,23 @@
+import "./frame.in";
+
+// Reserve 24 bytes for the render report so the packed inputs start aligned.
+const SNAPSHOT_HEADER = RENDER_REQUEST + 24
+
+fn snapshot(size: Viewport) -> Int {
+  if valid-viewport(size) == false { return 16; }
+  let width = size.width * size.scale;
+  let height = size.height * size.scale;
+  let request = calloc(1, SNAPSHOT_HEADER + INPUT_BYTES + width * height * 4);
+  if request == 0 { return 10; }
+  let input = request + SNAPSHOT_HEADER;
+  let used = prepare-frame(request, input, size, false);
+  if used < 0 { free(request); return 0 - used; }
+  // Preserve the inputs for a layout retry. Only scratch needs alignment.
+  let aligned = (used + 15) & -16;
+  request[7] = input + aligned;
+  request[8] = INPUT_BYTES - aligned;
+  request[9] = input + INPUT_BYTES;
+  let code = write-frame(request, request + RENDER_REQUEST, width, height, INPUT_BYTES, 8388608);
+  free(request);
+  return code;
+}

@@ -1,53 +1,6 @@
-import "../../../bindings/inauguration/guest/frame.in";
-
-const INPUT = 65536 + 65536 + 1048576
-
-// RenderRequest from inuit_controls.h. The font length and face index
-// share a word, as do the context length and the logical width.
-fn snapshot(request: Int, report: Int, input: Int) -> Int {
-  let view = receive(3, request, input, 65536);
-  if view == 0 { return 11; }
-  let context = receive(4, request + 16, input + view, 65536);
-  if context == 0 { return 12; }
-  let font = input + view + context;
-  let length = receive(5, request + 40, font, 1048576);
-  if length == 0 { return 13; }
-  let width: f32 = 390.0;
-  let height: f32 = 844.0;
-  let scale: f32 = 2.0;
-  store32(request + 28, width.to_bits());
-  store32(request + 32, height.to_bits());
-  store32(request + 36, scale.to_bits());
-  // Only the layout arena needs alignment. Keep the packed inputs for a layout retry.
-  let used = (view + context + length + 15) & -16;
-  request[7] = input + used;
-  request[8] = INPUT - used;
-  request[9] = input + INPUT;
-  request[10] = 780 * 4;
-  let code = 16;
-  if (inuit_render(request, report) & 0xffffffff) == 0 {
-    // The encoder and its retry read only pixels. Reclaim the inputs too.
-    request[7] = input;
-    request[8] = INPUT;
-    code = encode-frame(request, 780, 1688);
-  }
-  // Only NO_ROOM and an unfinished PNG can retry before writing to stdout.
-  if code == 17 || (code == 16 && load32(report) == 4) {
-    let large = calloc(1, 8388608);
-    if large == 0 { return 10; }
-    request[7] = large;
-    request[8] = 8388608;
-    if code == 17 { code = encode-frame(request, 780, 1688); }
-    else { code = write-frame(request, report, 780, 1688); }
-    free(large);
-  }
-  return code;
-}
+import "../../../bindings/inauguration/guest/snapshot.in";
 
 fn main() -> Int {
-  let storage = calloc(1, 112 + INPUT + 780 * 1688 * 4);
-  if storage == 0 { return 10; }
-  let code = snapshot(storage, storage + 88, storage + 112);
-  free(storage);
-  return code;
+  let phone = Viewport { width: 390, height: 844, scale: 2 };
+  return snapshot(phone);
 }
