@@ -1,0 +1,10 @@
+import "./bridge/window.in";
+
+fn update(count: Int, action: Int) -> Int {
+  if action == 1 { return count + 7; }
+  return count;
+}
+
+fn main() -> Int {
+  return window("examples/window/counter.inui", 360, 160, 10, update);
+}

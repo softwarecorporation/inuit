@@ -1,0 +1,13 @@
+[package]
+name = "window-bridge"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[workspace]
+
+[dependencies]
+inuit = { path = "../../../crates/inuit" }
+inuit-window = { path = "../../../crates/inuit-window" }
+serde_json = "1"

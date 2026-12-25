@@ -1,0 +1,5 @@
+div bg-[#152332] p-6 gap-4
+  span text-white text-[20px]
+    "Count: {state}"
+  button #add w-full h-14 rounded-lg bg-[#80dfbd] @click="1"
+    "Add seven"

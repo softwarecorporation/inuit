@@ -1,0 +1,6 @@
+extern c fn inuit_window_run(path: Int, length: Int, width: Int, height: Int, initial: Int, update: Int) -> Int;
+
+// A native literal starts with its byte length. The callback takes (state, action).
+fn window(path: Int, width: Int, height: Int, initial: Int, update: Int) -> Int {
+  return inuit_window_run(path + 8, load64(path), width, height, initial, update);
+}
