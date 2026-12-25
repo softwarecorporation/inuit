@@ -29,6 +29,13 @@ check compact-mode-on 70 250
 check position-top 285 200
 check position-bottom 405 200
 check default 285 200 340 200 70 90 0 0 70 90
+# Padding the same face crosses the boundary for sharing storage with the frame.
+for size in 275776 275777; do
+    cp "$font" "$out/padded.ttf"
+    python3 -c 'import os,sys; os.truncate(sys.argv[1], int(sys.argv[2]))' "$out/padded.ttf" "$size"
+    "$out/general" 3< "$out/view.json" 5< "$out/padded.ttf" < "$out/taps" > "$out/actual.png"
+    cmp "$out/reference.png" "$out/actual.png"
+done
 if printf x | run; then exit 1; else test "$?" = 13; fi
 test ! -s "$out/actual.png"
 sed 's/toggle:launch_at_login/toggle:launch_at_login_extra/g' "$out/view.json" > "$out/unknown"

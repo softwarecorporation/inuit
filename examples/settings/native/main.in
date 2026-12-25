@@ -7,6 +7,7 @@ struct Settings { Bool launch; Bool recent; Bool compact; Int position }
 
 // Layout and PNG encoding use the same arena at different times.
 const ARENA = 1048576
+const PIXELS = 460 * 420 * 4
 
 // Native literals carry a word of byte length before the UTF-8 bytes.
 fn matches-action(action: Int, length: Int, literal: Int) -> Bool {
@@ -39,13 +40,9 @@ fn context(model: Settings, start: Int) -> Int {
   return append-text(at, "}]}") - start;
 }
 
-fn general(request: Int, report: Int, input: Int) -> Int {
-  if receive(3, request, input, 65536) == 0 { return 11; }
-  if receive(5, request + 40, input + 65536, 1048576) == 0 { return 12; }
-  let data = input + 65536 + 1048576;
+fn general(request: Int, report: Int, data: Int, pixels: Int) -> Int {
   let point = data + 512;
   let scratch = point + 8;
-  let pixels = scratch + ARENA;
   let width: f32 = 460.0;
   let height: f32 = 420.0;
   let scale: f32 = 1.0;
@@ -93,10 +90,25 @@ fn general(request: Int, report: Int, input: Int) -> Int {
   return write-frame(request, report, 460, 420);
 }
 
+fn run(request: Int, report: Int, input: Int) -> Int {
+  if receive(3, request, input, 65536) == 0 { return 11; }
+  let font = input + 65536;
+  let length = receive(5, request + 40, font, 1048576);
+  if length == 0 { return 12; }
+  let data = font + 1048576;
+  // Pack the frame against the end of the font buffer, outside the borrowed bytes.
+  if length <= 1048576 - PIXELS { return general(request, report, data, data - PIXELS); }
+  let pixels = calloc(1, PIXELS);
+  if pixels == 0 { return 10; }
+  let code = general(request, report, data, pixels);
+  free(pixels);
+  return code;
+}
+
 fn main() -> Int {
-  let storage = calloc(1, 88 + 48 + 65536 + 1048576 + 512 + 8 + ARENA + 460 * 420 * 4);
+  let storage = calloc(1, 88 + 48 + 65536 + 1048576 + 512 + 8 + ARENA);
   if storage == 0 { return 10; }
-  let code = general(storage, storage + 88, storage + 136);
+  let code = run(storage, storage + 88, storage + 136);
   free(storage);
   return code;
 }
