@@ -26,11 +26,11 @@ pub(super) struct Scroll {
 
 pub(super) struct Bindings {
     context: Vec<u8>,
-    scrolling: bool,
+    // Only direct edits need offsets. Scroll bindings have no offset table.
     pub(super) text: Vec<[usize; 2]>,
-    strings: String,
+    strings: Box<str>,
     classes: Vec<Range<usize>>,
-    names: Vec<[Range<usize>; 5]>,
+    names: Vec<[Range<u32>; 5]>,
     rows: Vec<(usize, Range<usize>, Range<usize>)>,
     templates: Vec<u32>,
     items: Vec<(Range<usize>, usize)>,
@@ -40,6 +40,8 @@ impl Bindings {
     pub(super) fn capture(screen: &Screen<'_>, scopes: &[Row<'_>], context: &[u8], budget: usize, scroll: Option<&Scroll>) -> Option<Self> {
         let binding = inuit_inaug::binding()?;
         if !screen.warnings.is_empty() || context.len() > 256 * 1024 { return None; }
+        // Both string bytes and class counts are bounded by the scratch budget.
+        u32::try_from(budget).ok()?;
         // A direct rebind needs at least one nonempty string borrowed from the data.
         let is_bound = |text: &str| !text.is_empty() && context.as_ptr_range().contains(&text.as_ptr());
         if scroll.is_none() && !screen.nodes.iter().any(|node| is_bound(node.text)) { return None; }
@@ -56,7 +58,7 @@ impl Bindings {
         let repeat = scopes.iter().any(|row| row.items.iter().any(|&(_, position)| position != 0));
         let mut spans = BTreeMap::<_, Range<usize>>::new();
         let mut names = Vec::with_capacity(screen.nodes.len());
-        let mut text = Vec::with_capacity(screen.nodes.len());
+        let mut text = if scroll.is_some() { Vec::new() } else { Vec::with_capacity(screen.nodes.len()) };
         let (mut rows, mut templates, mut items) = (Vec::new(), Vec::new(), Vec::new());
         for n in screen.nodes {
             if n.semantics.is_some() || !n.inline.is_empty() || n.focused || n.pressed
@@ -79,10 +81,13 @@ impl Bindings {
                 if repeat { spans.insert(source, span.clone()); }
                 span
             };
-            let offset = (n.text.as_ptr() as usize).wrapping_sub(context.as_ptr() as usize);
             let bound = scroll.is_none() && is_bound(n.text);
-            text.push(if bound { [offset, n.text.len()] } else { [0, 0] });
-            names.push([store(n.key)?, store(n.path)?, store(n.event)?, store(if bound { "" } else { n.text })?, span]);
+            if scroll.is_none() {
+                let offset = (n.text.as_ptr() as usize).wrapping_sub(context.as_ptr() as usize);
+                text.push(if bound { [offset, n.text.len()] } else { [0, 0] });
+            }
+            names.push([store(n.key)?, store(n.path)?, store(n.event)?, store(if bound { "" } else { n.text })?, span]
+                .map(|r| r.start as u32..r.end as u32));
         }
         // A string edit cannot change an unbound key. Only screens that
         // display a key as text need scope addresses on a direct rebind.
@@ -97,13 +102,13 @@ impl Bindings {
         if classes.len() * size_of::<Json>() + rows.len() * size_of::<Row>()
             + templates.len() * size_of::<u32>() + items.len() * size_of::<(&str, usize)>() > room { return None; }
         let context = scroll.map_or(context, |s| s.base.as_slice());
-        Some(Self { context: context.to_vec(), scrolling: scroll.is_some(), text, strings, classes, names, rows, templates, items })
+        Some(Self { context: context.to_vec(), text, strings: strings.into_boxed_str(), classes, names, rows, templates, items })
     }
 
     pub(super) fn rebind<'a>(&mut self, saved: &[Saved], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>, scroll: Option<&Scroll>)
         -> Result<Option<(Screen<'a>, Option<&'a [Row<'a>]>, Option<usize>)>, Full>
     {
-        if self.scrolling != scroll.is_some() { return Ok(None); }
+        if self.text.is_empty() != scroll.is_some() { return Ok(None); }
         // Scroll changes can move several subtrees. Restore every row scope
         // and let ordinary layout comparison invalidate each ancestor chain.
         let (first, restore_rows) = if let Some(scroll) = scroll {
@@ -121,14 +126,14 @@ impl Bindings {
         let strings = scratch.put_str(&self.strings)?;
         let classes = scratch.init_with(self.classes.len(), |i| Json::Str(&strings[self.classes[i].clone()]))?;
         let nodes = scratch.init_with(saved.len(), |i| {
-            let [key, path, event, literal, span] = &self.names[i];
-            let [at, len] = self.text[i];
-            let text = if len == 0 { &strings[literal.clone()] } else {
+            let [key, path, event, literal, span] = self.names[i].clone().map(|r| r.start as usize..r.end as usize);
+            let [at, len] = self.text.get(i).copied().unwrap_or_default();
+            let text = if len == 0 { &strings[literal] } else {
                 std::str::from_utf8(&context[at..at + len]).expect("a complete JSON string")
             };
-            let path = &strings[path.clone()];
-            let mut node = Node { text, name: text, key: &strings[key.clone()],
-                path, event: &strings[event.clone()], classes: &classes[span.clone()], ..saved[i].input };
+            let path = &strings[path];
+            let mut node = Node { text, name: text, key: &strings[key],
+                path, event: &strings[event], classes: &classes[span], ..saved[i].input };
             if let Some(scroll) = scroll && matches!(node.kind, Kind::Scroll | Kind::List) {
                 node.scroll = scroll.offsets.get(path).copied().unwrap_or_default() * scale;
             }

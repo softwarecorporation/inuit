@@ -603,6 +603,9 @@ an empty fields map. Both the viewport and the serialized context outside
 the scroll map must match. The host restores every row scope and applies
 the new offsets at the current scale. Each changed scroll or list invalidates
 its ancestors, and previously clipped rows can draw again.
+Only direct text edits keep a table of source offsets. Both caches store
+node names and class spans as [32-bit ranges](../../crates/inuit/src/bindings.rs)
+and skip capture if the reader used more than 4,294,967,295 scratch bytes.
 
 The texts, the shapings and their lines take at most eight megabytes
 in a host, with one entry more; when they would take more, the host forgets
