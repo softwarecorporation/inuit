@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; connect-src 'self'; font-src 'self'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; form-action 'none'">
+<title>Inuit · Renderer benchmarks</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<script defer src="charts.js"></script>
+<body class="results">
+<nav aria-label="Main">
+  <a href="/" class="brand">Inuit</a>
+  <a href="/guide/">Guide</a><a href="/demos/">Demos</a><a href="#engines">Compare</a>
+  <a href="https://github.com/softwarecorporation/inuit">GitHub ↗</a>
+</nav>
+<main>
+  <section id="speed" class="visible"><div class="shot">
+    <h1>One edit.<br>Three renderers.</h1>
+    <div class="plot">
+      <select id="metric" aria-label="Measurement">
+        <option>Submit a label edit</option><option>Submit an unchanged frame</option>
+        <option>First submission</option><option>Edited submission · p95</option>
+        <option>CPU time · edit</option><option>GPU time · edit</option>
+        <option>Peak resident memory</option><option>Peak footprint</option>
+      </select>
+      <figure aria-live="polite"></figure>
+      <small>320 rows · M5 Pro · Five-run medians · Lower is better</small>
+      <small>GPUI windowed, others offscreen. Excludes display wait.</small>
+      <a href="https://github.com/softwarecorporation/inuit/blob/4c878bd1/docs/benchmarks/renderers.md">Metal test, 24 Dec 2026 ↗</a>
+    </div>
+  </div></section>
+  <section id="engines" class="visible"><div class="shot">
+    <h2>Compare engines.</h2>
+    <select id="study" aria-label="Compare capabilities"><option>Drawing backends</option><option>Drawing and text</option><option>Layers and effects</option></select>
+    <table aria-label="Renderer capabilities">
+      <thead><tr></tr></thead>
+      <tbody></tbody>
+    </table>
+    <small>● Supported &nbsp; ◐ Partial &nbsp; – Missing &nbsp; ? Unverified</small>
+    <div><a id="source" href="https://github.com/softwarecorporation/inuit/blob/4c878bd1/docs/design/coverage.md#B1">Sources ↗</a> · <a href="https://github.com/softwarecorporation/inuit/blob/main/docs/research/windows-graphics.md#what-direct3d-12-would-buy">Why no Direct3D? ↗</a></div>
+  </div></section>
+</main>
+<footer><a href="#speed">Timings ↑</a><a href="#engines">Capabilities ↓</a></footer>
+</html>

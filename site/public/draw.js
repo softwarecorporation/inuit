@@ -7,7 +7,7 @@ let inuit, stage = 0, scene = -1, paused = reduce.matches;
 let elapsed = 0, last = 0, pending = false, settle = 0;
 
 function requestFrame() {
-  if (!pending && inuit && scene < 3 && !document.hidden) {
+  if (!pending && inuit && !document.hidden) {
     pending = true;
     requestAnimationFrame(draw);
   }
@@ -15,7 +15,6 @@ function requestFrame() {
 
 function draw(now) {
   pending = false;
-  if (scene >= 3) return;
   const dt = Math.min((now - last) / 1000, .04);
   last = now;
   if (!paused) elapsed += dt;
@@ -108,12 +107,12 @@ function sync() {
     canvas.tabIndex = scene < 2 ? 0 : -1;
     canvas.setAttribute('aria-hidden', scene >= 2);
     $('#next').href = '#' + sections[(scene + 1) % sections.length].id;
-    $('#next').textContent = ['Scroll ↓', 'Make music ↓', 'Benchmarks ↓', 'Compare ↓', 'Start ↑'][scene];
-    $('#count').textContent = `0${scene + 1} / 05`;
+    $('#next').textContent = ['Tide ↓', 'Make music ↓', 'Letters ↑'][scene];
+    $('#count').textContent = `0${scene + 1} / 03`;
     point();
   }
-  canvas.hidden = !inuit || scene >= 3;
-  $('#status').hidden = !!inuit || scene >= 3;
+  canvas.hidden = !inuit;
+  $('#status').hidden = !!inuit;
   $('#pause').hidden = !inuit || scene >= 2;
   $('#pause').textContent = paused ? 'Animate' : 'Pause';
   requestFrame();
@@ -125,7 +124,7 @@ addEventListener('scroll', sync, {passive: true});
 addEventListener('resize', sync);
 document.onvisibilitychange = () => document.hidden ? stop() : sync();
 sync();
-WebAssembly.instantiateStreaming(fetch('field.wasm')).then(({instance}) => {
+WebAssembly.instantiateStreaming(fetch('/field.wasm')).then(({instance}) => {
   inuit = instance.exports;
   const mask = inuit.toggle(32);
   for (let i = 0; i < 32; i++) {
@@ -141,57 +140,3 @@ WebAssembly.instantiateStreaming(fetch('field.wasm')).then(({instance}) => {
   $('#play').disabled = !window.AudioContext;
   sync();
 }).catch(() => { $('#status').textContent = 'Could not load Inuit. Reload to retry.'; });
-
-// docs/benchmarks/renderers.md, December 24. The three columns share a zero baseline.
-const timings = [
-  ['µs', 322, 395, 2599], ['µs', 59, 283, 2571], ['ms', 19.9, 20.1, 57.3],
-  ['µs', 408, 469, 2797], ['µs', 322, 395, 2635], ['µs', 109, 433, 317],
-  ['MiB', 31.5, 44.4, 62.5], ['MiB', 102.3, 103.9, 123.1],
-];
-const metric = $('#metric');
-metric.onchange = () => {
-  const [unit, ...values] = timings[metric.selectedIndex];
-  $('figure').innerHTML = ['Inuit', 'Rune', 'GPUI'].map((name, i) => `
-    <div>${name}<svg aria-hidden="true"><line pathLength="1" y1="4" y2="4" x2="${100 * values[i] / Math.max(...values)}%"/></svg>
-    <span>${values[i].toLocaleString('en-US')} ${unit}</span></div>`).join('');
-};
-metric.onchange();
-
-// docs/design/coverage.md. An unstudied capability is not a missing one.
-const studies = [
-  ['B1', ['CPU','Metal','Vulkan','D3D','GL'], {
-    Inuit: 'SSSMP', Rune: 'SSSSM', GPUI: 'PSSSS', Slint: 'SSSSS', Makepad: 'MSSSS',
-    Skia: 'SSSSS', Impeller: 'MSS?S', Rive: 'MSSSS', WebRender: 'S???S', 'tiny-skia': 'SMMMM',
-  }],
-  // D3, D4, D6, D8, D9
-  ['D3', ['Paths','Gradients','Images','Glyphs','Shaping'], {
-    Inuit: 'SSSSP', Rune: 'SSSSS', GPUI: 'SSSSS', Skia: 'S?SSS', Impeller: 'SS?SM',
-    Rive: 'SSSSM', WebRender: '?SSSM', 'Vello strips': 'SSSSM', 'tiny-skia': 'SSSMM', Slug: '???SS',
-  }],
-  // D11, D12, D13, D17, D18
-  ['D11', ['Filters','Opacity','Transform','Damage','Tiles'], {
-    Inuit: 'PSSPP', Rune: 'PPSSS', GPUI: 'PPM??', Skia: 'SSS??', Impeller: 'SSS??',
-    WebRender: 'S?SSS', Masonry: '??SM?', 'Vello strips': 'PS???',
-  }],
-];
-const key = {S: ['●','Supported'], P: ['◐','Partial'], M: ['–','Missing'], '?': ['?','Unverified']};
-const study = $('#study');
-study.onchange = () => {
-  const [anchor, labels, rows] = studies[study.selectedIndex];
-  $('#source').hash = anchor;
-  $('thead tr').innerHTML = ['Renderer', ...labels].map(label => `<th>${label}</th>`).join('');
-  $('tbody').replaceChildren();
-  for (const [name, codes] of Object.entries(rows)) {
-    const row = $('tbody').insertRow();
-    row.append(document.createElement('th'));
-    row.firstChild.textContent = name;
-    for (const code of codes) {
-      const cell = row.insertCell();
-      const [mark, label] = key[code];
-      cell.textContent = mark;
-      cell.setAttribute('aria-label', label);
-      cell.title = label;
-    }
-  }
-};
-study.onchange();

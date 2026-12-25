@@ -9,7 +9,7 @@ a:hover, button:hover { color: var(--accent) }
 nav, footer { z-index: 5; position: fixed; inset-inline: 5vw; display: flex; align-items: center; gap: clamp(20px, 2.6vw, 44px); font-size: 14px; letter-spacing: -.018em; font-weight: 480 }
 nav { top: 3svh }
 .brand { display: flex; align-items: center; gap: 8px; font-size: 21px; letter-spacing: -.05em; font-weight: 630; margin-right: auto }
-.brand svg { width: 26px; color: var(--accent) }
+.brand::before { content: ''; width: 28px; height: 23px; background: currentColor; clip-path: path('M0 21a14 15 0 0 1 28 0h-9v-4a5 5 0 0 0-10 0v4Z') }
 footer { bottom: 3svh; justify-content: space-between; font-variant-numeric: tabular-nums; pointer-events: none; color: color-mix(in srgb, var(--ink) 70%, var(--paper)) }
 footer > * { pointer-events: auto }
 #next { position: absolute; left: 50%; transform: translateX(-50%) }
@@ -27,14 +27,14 @@ body[data-scene=intro] #status:not([hidden]) { display: grid; place-items: cente
 canvas:active { cursor: grabbing }
 #status { text-align: center; z-index: 3 }
 h1, h2, p, figure { margin: 0 }
-h1 { position: absolute; font-size: 1px; clip-path: inset(100%) }
+.caption h1 { position: absolute; font-size: 1px; clip-path: inset(100%) }
 .caption { display: none; flex: none; text-align: center; pointer-events: auto; padding-inline: 5vw; text-wrap: balance }
 body[data-scene=intro] .caption { display: block }
 .caption p { font-size: clamp(21px, min(2.1vw, 3.8svh), 36px); font-weight: 460; line-height: 1.18; letter-spacing: -.045em; margin-bottom: .55em }
 .caption span, .shot > p { opacity: .68; font-size: 15px }
 .touch { display: none }
 @media (hover: none) { .mouse { display: none } .touch { display: inline } }
-h2 { font-size: min(10vw, 8.5svh, 108px); font-weight: 520; letter-spacing: -.06em; line-height: 1.06 }
+h1, h2 { margin: 0; font-size: min(10vw, 8.5svh, 108px); font-weight: 520; letter-spacing: -.06em; line-height: 1.06 }
 #wave .shot { justify-content: flex-start; padding-top: 12svh; z-index: 2 }
 #wave p, #beat p { font-size: clamp(17px, 1.5vw, 24px); margin-top: .6em; letter-spacing: -.02em }
 body[data-scene=wave] canvas { width: 100%; height: 58svh; top: 61% }
@@ -51,13 +51,16 @@ body[data-scene=beat] canvas, #pads { width: min(86vw, 90svh); aspect-ratio: 2; 
 #tempo { width: clamp(85px, 15vw, 205px); accent-color: #88d7ff; cursor: pointer }
 output { width: 5em }
 #speed .shot { flex-direction: row; justify-content: space-evenly; gap: 5vw; text-align: left }
-#speed h2 { width: 7em; font-size: min(6vw, 12svh) }
+.results .shot { position: static; min-height: 100svh; pointer-events: auto; padding-block: 12svh }
+.results section { height: auto }
+.results nav, .results footer { background: var(--paper) }
+#speed h1 { width: 7em; font-size: min(6vw, 12svh) }
 .plot { width: min(42vw, 680px) }
 select { width: 100%; border-bottom: 1px solid currentColor; border-radius: 0; font-size: clamp(18px, 2vw, 32px); font-weight: 570; letter-spacing: -.035em; background: var(--paper) }
 figure { margin-block: 28px; font-variant-numeric: tabular-nums }
-figure div { display: grid; grid-template-columns: 3em 1fr 5.6em; align-items: center; gap: 10px; line-height: 3; text-align: right }
-figure div:first-child, tbody tr:first-child { color: var(--accent); font-weight: 700 }
-figure svg { width: 100%; height: 8px; background: #899bb11c; stroke: currentColor; stroke-width: 8px }
+.plot figure div { display: grid; grid-template-columns: 3em 1fr 5.6em; align-items: center; gap: 10px; line-height: 3; text-align: right }
+.plot figure div:first-child, tbody tr:first-child { color: var(--accent); font-weight: 700 }
+.plot svg { width: 100%; height: 8px; background: #899bb11c; stroke: currentColor; stroke-width: 8px }
 small, .shot a { font-size: 15px; display: block }
 .shot a, dialog a { color: var(--accent); text-decoration: underline; text-underline-offset: 4px }
 #engines h2 { font-size: min(9vw, 7svh); margin-bottom: 1svh }
@@ -84,7 +87,7 @@ dialog p { margin: 1em 0 }
 @media (max-width: 720px) {
   nav, footer { font-size: clamp(12px, 3.4vw, 15px); gap: 3vw }
   .brand { font-size: 19px; gap: 4px }
-  .brand svg { width: 21px }
+  .brand::before { zoom: .75 }
   .caption p { max-width: 23ch }
   .caption span { font-size: 14px }
   #wave .shot { padding-top: 16svh }
@@ -96,14 +99,14 @@ dialog p { margin: 1em 0 }
   .transport label { position: absolute; clip-path: inset(100%) }
   #play { width: 88px }
   #speed .shot { flex-direction: column; justify-content: center; gap: 5svh }
-  #speed h2 { text-align: center; width: auto; font-size: min(10vw, 9svh) }
+  #speed h1 { text-align: center; width: auto; font-size: min(10vw, 9svh) }
   .plot { width: 88vw }
   table { font-size: min(3.6vw, 2.55svh, 18px) }
   small, .shot a { font-size: 13px }
 }
 @media (max-width: 360px) {
   nav { inset-inline: 3vw; gap: 2vw; white-space: nowrap }
-  .brand svg { display: none }
+  .brand::before { display: none }
 }
 @media (max-height: 570px) {
   nav,footer { font-size: 12px; top: 0 }
@@ -118,7 +121,7 @@ dialog p { margin: 1em 0 }
   table { font-size: min(12px, 3.25svh); line-height: 1.15; margin-block: 1svh }
   #study, small, .shot a, select { padding: 2px 0; font-size: 12px }
   figure { margin: 8px 0; font-size: 14px }
-  figure div { line-height: 2 }
+  .plot figure div { line-height: 2 }
   #speed .shot { gap: 2svh }
   .transport { top: 77% }
   #play { padding: 5px }
