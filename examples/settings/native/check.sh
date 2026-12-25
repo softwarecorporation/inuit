@@ -6,6 +6,15 @@ cli=${CARGO_TARGET_DIR:-target}/debug/inuit
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6}
+"${IN_BIN:-in}" build --path "$app/native/check-model.in" --out "$out/check-model"
+"$out/check-model" > "$out/model.json"
+python3 - "$out/model.json" <<'PY'
+import json, sys
+with open(sys.argv[1], 'rb') as f:
+    model = json.load(f)
+if model != {'rows': [{'label': 'é"\\\n', 'event': 'go', 'selected': True}]}:
+    raise SystemExit('escaped choice did not round-trip')
+PY
 "${IN_BIN:-in}" build --path "$app/native/main.in" --out "$out/general"
 "$cli" ir "$app/general.inui" --for-inuit > "$out/view.json"
 run() {

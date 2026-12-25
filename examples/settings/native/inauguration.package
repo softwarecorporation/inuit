@@ -10,4 +10,4 @@ dependencies:
     version: =0.1.0
     source: path:../../../crates/inuit-inaug
     build:
-      features: miniz_oxide_c_api
+      features: miniz_oxide_c_api, guest-string

@@ -1,6 +1,15 @@
 //! The JSON string reader shares one library with [`crate::list`] and
 //! [`crate::arena`].
 
+// Skip the native string's eight-byte length. The guest reads str-len(text)
+// bytes while the string is live.
+#[cfg(feature = "guest-string")]
+#[unsafe(no_mangle)]
+extern "C" fn inuit_inaug_utf8(text: *const u8) -> *const u8 {
+    if text.is_null() { return text; }
+    text.wrapping_add(8)
+}
+
 /// Reads one string of JSON from the byte at `at` of the `len` bytes at
 /// `source`, into an arena that [`crate::arena`] gives.
 ///

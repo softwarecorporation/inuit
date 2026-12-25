@@ -1,4 +1,5 @@
 import "./frame.in";
+import "./json.in";
 extern c fn memcmp(a: Int, b: Int, length: Int) -> Int;
 extern c fn memcpy(dst: Int, src: Int, length: Int) -> Int;
 extern c fn inuit_action_at(request: Int, report: Int, point: Int) -> Int;
@@ -38,14 +39,13 @@ fn open-screen(width: Int, height: Int) -> Int {
   return screen;
 }
 
-// Native literals start with a word of byte length before the UTF-8 bytes.
-// The renderer needs a JSON object. Append only literals, never user input.
-// A failed binding stops the frame before layout can read a partial model.
-fn append-model(screen: Int, literal: Int) -> void {
+// Only fixed JSON punctuation and boolean literals bypass quoting.
+fn append-model(screen: Int, literal: String) -> void {
+  if load32(screen + STATUS) != 0 { return; }
   let used = load32(screen + 24);
-  let length = load64(literal);
+  let length = str-len(literal);
   if length > MODEL - used { store32(screen + STATUS, 16); return; }
-  memcpy(screen[2] + used, literal + 8, length);
+  memcpy(screen[2] + used, inuit_inaug_utf8(literal), length);
   store32(screen + 24, used + length);
 }
 
@@ -57,48 +57,49 @@ fn begin-model(screen: Int) -> Bool {
   return true;
 }
 
-// Reject literals that would need JSON escaping.
-fn quoted(screen: Int, literal: Int) -> void {
-  let i = 0;
-  while i < load64(literal) {
-    let byte = load8(literal + 8 + i);
-    if byte < 32 || byte == 34 || byte == 92 { store32(screen + STATUS, 16); return; }
-    i = i + 1;
-  }
-  append-model(screen, "\"");
-  append-model(screen, literal);
-  append-model(screen, "\"");
+fn quoted(screen: Int, text: String) -> void {
+  if load32(screen + STATUS) != 0 { return; }
+  let used = load32(screen + 24);
+  let size = json-string-into(screen[2] + used, MODEL - used, text);
+  if size == 0 { store32(screen + STATUS, 16); return; }
+  store32(screen + 24, used + size);
 }
 
-fn field(screen: Int, name: Int) -> void {
-  if load32(screen + 24) > 1 { append-model(screen, ","); }
+fn separator(screen: Int) -> void {
+  let used = load32(screen + 24);
+  if used == 0 { return; }
+  let last = load8(screen[2] + used - 1);
+  if last != 123 && last != 91 { append-model(screen, ","); }
+}
+
+fn field(screen: Int, name: String) -> void {
+  separator(screen);
   quoted(screen, name);
   append-model(screen, ":");
 }
 
-fn boolean(screen: Int, value: Bool) -> void {
+fn bind-text(screen: Int, name: String, value: String) -> void {
+  field(screen, name);
+  quoted(screen, value);
+}
+
+fn bind-flag(screen: Int, name: String, value: Bool) -> void {
+  field(screen, name);
   if value { append-model(screen, "true"); }
   else { append-model(screen, "false"); }
 }
 
-fn bind-flag(screen: Int, name: Int, value: Bool) -> void {
-  field(screen, name);
-  boolean(screen, value);
-}
-
-fn bind-choices(screen: Int, name: Int) -> void {
+fn bind-choices(screen: Int, name: String) -> void {
   field(screen, name);
   append-model(screen, "[");
 }
 
-fn choice(screen: Int, label: Int, event: Int, selected: Bool) -> void {
-  if load8(screen[2] + load32(screen + 24) - 1) != 91 { append-model(screen, ","); }
-  append-model(screen, "{\"label\":");
-  quoted(screen, label);
-  append-model(screen, ",\"event\":");
-  quoted(screen, event);
-  append-model(screen, ",\"selected\":");
-  boolean(screen, selected);
+fn choice(screen: Int, label: String, event: String, selected: Bool) -> void {
+  separator(screen);
+  append-model(screen, "{");
+  bind-text(screen, "label", label);
+  bind-text(screen, "event", event);
+  bind-flag(screen, "selected", selected);
   append-model(screen, "}");
 }
 
@@ -139,11 +140,11 @@ fn next-action(screen: Int) -> Bool {
 }
 
 // The action is borrowed from scratch until the next layout.
-fn action-is(screen: Int, name: Int) -> Bool {
+fn action-is(screen: Int, name: String) -> Bool {
   let report = screen + REPORT;
   let length = load32(report + 36);
-  if length != load64(name) { return false; }
-  return memcmp(screen[7] + load32(report + 32), name + 8, length) == 0;
+  if length != str-len(name) { return false; }
+  return memcmp(screen[7] + load32(report + 32), inuit_inaug_utf8(name), length) == 0;
 }
 
 fn unknown-action(screen: Int) -> void { store32(screen + STATUS, 15); }

@@ -29,6 +29,8 @@ name = "handler"
 required-features = ["rust-way"]
 
 [features]
+# The native settings guest borrows typed String bytes for its JSON writer.
+guest-string = []
 # Freestanding callers that decode files need the same libraries as a host.
 image-decode = []
 # Lets a test ask that the Rust of every part be called although the libraries
