@@ -4,8 +4,29 @@ use super::{Full, Kind, Saved, Scratch, Screen};
 use inuit_core::{Node, json::Json, tree::Row};
 use std::{collections::BTreeMap, ops::Range};
 
+// Inspect decoded IR, including escaped bindings, conditions and handlers.
+// The producer lives outside root. Reject even literal mentions conservatively.
+pub(super) fn independent(ir: &[u8], arena: &mut [u8]) -> bool {
+    fn mentions_state(value: Json<'_>) -> bool {
+        match value {
+            Json::Str(s) => s.contains("inuit"),
+            Json::Obj(fields) => fields.iter().any(|f| f.key.contains("inuit") || mentions_state(f.value)),
+            Json::Arr(items) => items.iter().copied().any(mentions_state),
+            _ => false,
+        }
+    }
+    inuit_core::json::parse(ir, &mut Scratch::new(arena)).ok()
+        .and_then(|ir| ir.field("root")).is_some_and(|root| !mentions_state(root))
+}
+
+pub(super) struct Scroll {
+    pub base: Vec<u8>,
+    pub offsets: BTreeMap<String, f32>,
+}
+
 pub(super) struct Bindings {
     context: Vec<u8>,
+    scrolling: bool,
     pub(super) text: Vec<[usize; 2]>,
     strings: String,
     classes: Vec<Range<usize>>,
@@ -16,12 +37,12 @@ pub(super) struct Bindings {
 }
 
 impl Bindings {
-    pub(super) fn capture(screen: &Screen<'_>, scopes: &[Row<'_>], context: &[u8], budget: usize) -> Option<Self> {
+    pub(super) fn capture(screen: &Screen<'_>, scopes: &[Row<'_>], context: &[u8], budget: usize, scroll: Option<&Scroll>) -> Option<Self> {
         let binding = inuit_inaug::binding()?;
         if !screen.warnings.is_empty() || context.len() > 256 * 1024 { return None; }
         // A direct rebind needs at least one nonempty string borrowed from the data.
         let is_bound = |text: &str| !text.is_empty() && context.as_ptr_range().contains(&text.as_ptr());
-        if !screen.nodes.iter().any(|node| is_bound(node.text)) { return None; }
+        if scroll.is_none() && !screen.nodes.iter().any(|node| is_bound(node.text)) { return None; }
         let mut strings = String::new();
         let mut room = budget.checked_sub(std::mem::size_of_val(screen.nodes) + 5 * align_of::<Node>())?;
         let mut store = |s: &str| {
@@ -59,13 +80,13 @@ impl Bindings {
                 span
             };
             let offset = (n.text.as_ptr() as usize).wrapping_sub(context.as_ptr() as usize);
-            let bound = is_bound(n.text);
+            let bound = scroll.is_none() && is_bound(n.text);
             text.push(if bound { [offset, n.text.len()] } else { [0, 0] });
             names.push([store(n.key)?, store(n.path)?, store(n.event)?, store(if bound { "" } else { n.text })?, span]);
         }
         // A string edit cannot change an unbound key. Only screens that
         // display a key as text need scope addresses on a direct rebind.
-        if binding.has_key(context, &text) {
+        if scroll.is_some() || binding.has_key(context, &text) {
             for row in scopes {
                 let start = (templates.len(), items.len());
                 templates.extend_from_slice(row.template);
@@ -75,21 +96,28 @@ impl Bindings {
         }
         if classes.len() * size_of::<Json>() + rows.len() * size_of::<Row>()
             + templates.len() * size_of::<u32>() + items.len() * size_of::<(&str, usize)>() > room { return None; }
-        Some(Self { context: context.to_vec(), text, strings, classes, names, rows, templates, items })
+        let context = scroll.map_or(context, |s| s.base.as_slice());
+        Some(Self { context: context.to_vec(), scrolling: scroll.is_some(), text, strings, classes, names, rows, templates, items })
     }
 
-    pub(super) fn rebind<'a>(&mut self, saved: &[Saved], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>)
-        -> Result<Option<(Screen<'a>, Option<&'a [Row<'a>]>, usize)>, Full>
+    pub(super) fn rebind<'a>(&mut self, saved: &[Saved], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>, scroll: Option<&Scroll>)
+        -> Result<Option<(Screen<'a>, Option<&'a [Row<'a>]>, Option<usize>)>, Full>
     {
-        // The native matcher looks for one changed string. An identical
-        // redraw already has the right offsets, including after an edit.
-        let (first, key_changed) = if self.context != context {
+        if self.scrolling != scroll.is_some() { return Ok(None); }
+        // Scroll changes can move several subtrees. Restore every row scope
+        // and let ordinary layout comparison invalidate each ancestor chain.
+        let (first, restore_rows) = if let Some(scroll) = scroll {
+            if self.context != scroll.base { return Ok(None); }
+            (None, true)
+        } else if self.context != context {
+            // The native matcher looks for one changed string. An identical
+            // redraw already has the right offsets, including after an edit.
             if context.len() > 256 * 1024 { return Ok(None); }
             let Some(changed) = inuit_inaug::binding().and_then(|b| b.edit(&self.context, context, &mut self.text)) else { return Ok(None) };
             self.context.clear();
             self.context.extend_from_slice(context);
-            changed
-        } else { (self.text.len(), false) };
+            (Some(changed.0), changed.1)
+        } else { (Some(self.text.len()), false) };
         let strings = scratch.put_str(&self.strings)?;
         let classes = scratch.init_with(self.classes.len(), |i| Json::Str(&strings[self.classes[i].clone()]))?;
         let nodes = scratch.init_with(saved.len(), |i| {
@@ -98,11 +126,16 @@ impl Bindings {
             let text = if len == 0 { &strings[literal.clone()] } else {
                 std::str::from_utf8(&context[at..at + len]).expect("a complete JSON string")
             };
-            Node { text, name: text, key: &strings[key.clone()],
-                path: &strings[path.clone()], event: &strings[event.clone()], classes: &classes[span.clone()], ..saved[i].input }
+            let path = &strings[path.clone()];
+            let mut node = Node { text, name: text, key: &strings[key.clone()],
+                path, event: &strings[event.clone()], classes: &classes[span.clone()], ..saved[i].input };
+            if let Some(scroll) = scroll && matches!(node.kind, Kind::Scroll | Kind::List) {
+                node.scroll = scroll.offsets.get(path).copied().unwrap_or_default() * scale;
+            }
+            node
         })?;
         let screen = Screen { nodes, scale, warnings: &[], images: &[], paths: &[] };
-        if !key_changed {
+        if !restore_rows {
             return Ok(Some((screen, None, first)));
         }
         let templates = scratch.put_slice(&self.templates)?;

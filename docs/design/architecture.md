@@ -595,6 +595,15 @@ during capture and rebuilds each list once on a direct edit. Keys, paths
 and events remain separate for every row. The full reader's scratch use
 limits the scratch required to rebind, not the host's heap. If the saved
 data would need more scratch, the next edit uses the full reader.
+
+For a numeric `inuit.scroll` map, the live host can reuse lowering while
+still comparing every layout input. It checks the decoded template root
+once for any mention of `inuit`, and rejects other interaction state except
+an empty fields map. Both the viewport and the serialized context outside
+the scroll map must match. The host restores every row scope and applies
+the new offsets at the current scale. Each changed scroll or list invalidates
+its ancestors, and previously clipped rows can draw again.
+
 The texts, the shapings and their lines take at most eight megabytes
 in a host, with one entry more; when they would take more, the host forgets
 every shaping. The guest keeps no such cache, since it has no memory of its own

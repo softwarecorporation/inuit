@@ -919,6 +919,8 @@ fn label_of(screen: &Screen<'_>, index: usize) -> String {
 #[derive(Default)]
 struct Retained {
     bindings: Option<bindings::Bindings>,
+    scroll: Option<bindings::Scroll>,
+    independent: Option<bool>,
     presented: bool,
     viewport: (f32, f32, f32),
     nodes: Vec<Saved>,
@@ -1273,14 +1275,15 @@ impl<'f> BorrowedHost<'f> {
         let scratch = &mut Scratch::new(&mut *self.arena);
         let mut secure_fields = Vec::new();
         let mut rebound = None;
+        let scroll = cache.as_deref_mut().and_then(|cache| cache.scroll.take());
         if let Some(cache) = cache.as_deref_mut() {
             cache.install();
             if std::mem::take(&mut cache.presented) && cache.viewport == viewport && let Some(bindings) = &mut cache.bindings {
-                rebound = bindings.rebind(&cache.nodes, context, scale, scratch)?;
+                rebound = bindings.rebind(&cache.nodes, context, scale, scratch, scroll.as_ref())?;
             }
         }
-        let (screen, rows, first) = if let Some((screen, rows, first)) = rebound {
-            (screen, rows, Some(first))
+        let (screen, rows, first) = if let Some(frame) = rebound {
+            frame
         } else {
             let mut rows = &[][..];
             let mut field = |path, text| secure_fields.push((path, text));
@@ -1291,7 +1294,9 @@ impl<'f> BorrowedHost<'f> {
                 inuit_core::lower::read_with_rows(ir, Some(context), view, scratch, &mut rows, &mut field)?
             };
             if let Some(cache) = cache.as_deref_mut() {
-                cache.bindings = if direct { bindings::Bindings::capture(&screen, rows, context, scratch.used()) } else { None };
+                cache.bindings = if direct || scroll.is_some() {
+                    bindings::Bindings::capture(&screen, rows, context, scratch.used(), scroll.as_ref())
+                } else { None };
             }
             (screen, Some(rows), None)
         };
@@ -2070,11 +2075,32 @@ mod live {
         }
 
         fn frame_context(&mut self, bind_field: bool) -> Result<Vec<u8>, String> {
-            let bind = |context: &mut Value| {
+            let mut bind = |context: &mut Value| {
                 if bind_field { self.fields.bind(context); }
                 self.pointer.bind(context);
                 self.fields.bind_focus(context);
-                serde_json::to_vec(context).map_err(|e| e.to_string())
+                let bytes = serde_json::to_vec(context).map_err(|e| e.to_string())?;
+                if let Some(cache) = &mut self.retained {
+                    cache.scroll = None;
+                    // Host style overrides can themselves bind sizes to scroll.
+                    if let Some(state) = context["inuit"].as_object()
+                        && let Some(map) = state.get("scroll").and_then(Value::as_object)
+                        && !map.is_empty() && map.values().all(Value::is_number)
+                        && state.iter().all(|(k, v)| k == "scroll" || (k == "fields" && v.as_object().is_some_and(|m| m.is_empty())))
+                        && bytes.len() <= 256 * 1024 && inuit_inaug::binding().is_some()
+                        && *cache.independent.get_or_insert_with(|| bindings::independent(&self.ir, &mut self.host.arena))
+                    {
+                        // Compare everything except the map, after all interaction
+                        // state is bound. Use the reader's decimal rounding.
+                        let data = serde_json::to_vec(&context["inuit"]["scroll"].take()).map_err(|e| e.to_string())?;
+                        if let Ok(map) = inuit_core::json::parse(&data, &mut Scratch::new(&mut self.host.arena)) {
+                            let base = serde_json::to_vec(context).map_err(|e| e.to_string())?;
+                            let offsets = map.fields().iter().map(|f| (f.key.to_owned(), f.value.num().unwrap() as f32)).collect();
+                            cache.scroll = Some(bindings::Scroll { base, offsets });
+                        }
+                    }
+                }
+                Ok(bytes)
             };
             // Only a focused editor can replace an application value. Otherwise
             // save just the interaction state, not every row in the document.
@@ -2697,6 +2723,44 @@ mod live {
                 assert_eq!((&a.path, &a.name, a.rect, a.role, a.disabled), (&b.path, &b.name, b.rect, b.role, b.disabled));
             }
             (calls, rebound)
+        }
+
+        #[test]
+        fn scrolling_nested_rows_matches_full_lowering() {
+            let template = "scroll #outer h-[72px] w-full\n  scroll #inner h-[100px] w-full\n    for row in {rows}\n      button h-[40px] @click=\"read:{row}\"\n        \"{row}\"\n";
+            let data = br#"{"rows":["a","b","c","d","e"],"inuit":{"scroll":{"screen/outer":1}}}"#;
+            let (mut live, mut full) = (screen(template, data), screen(template, data));
+            let mut context: Value = serde_json::from_slice(data).unwrap();
+            compare(&mut live, &mut full, &[], (180., 120., 1.25));
+            assert_eq!(live.retained.as_ref().unwrap().bindings.is_some(), inuit_inaug::binding().is_some());
+            for (i, scale) in [1.25, 1.25, 1.25, 1.5, 1.5].into_iter().enumerate() {
+                context["inuit"]["scroll"] = json!({"screen/outer": 14.75, "screen/outer/inner": 19.375 * i as f32});
+                if i == 2 { context["rows"][2] = json!("changed"); }
+                if i == 4 { context["inuit"]["scroll"].as_object_mut().unwrap().remove("screen/outer"); }
+                let bytes = serde_json::to_vec(&context).unwrap();
+                for view in [&live, &full] { view.handle().set_data(&bytes).unwrap(); }
+                compare(&mut live, &mut full, &[], (180., 120., scale));
+                if i == 1 {
+                    live.show(&[], 180., 120., scale, &mut |frame| {
+                        let offsets: Vec<_> = frame.screen.nodes.iter().filter(|n| n.kind == Kind::Scroll).map(|n| n.scroll).collect();
+                        assert_eq!(offsets, [14.75 * scale, 19.375 * scale]);
+                    }).unwrap();
+                }
+            }
+        }
+
+        #[test]
+        fn escaped_scroll_bindings_read_the_new_value() {
+            let template = "span\n  \"{inuit.scroll.y}\"\n";
+            let data = br#"{"inuit":{"scroll":{"y":1}}}"#;
+            let (mut live, mut full) = (screen(template, data), screen(template, data));
+            live.ir = String::from_utf8(live.ir).unwrap().replace("inuit.scroll", r"in\u0075it.scroll").into_bytes();
+            compare(&mut live, &mut full, &[], (180., 120., 1.));
+            assert!(live.retained.as_ref().unwrap().bindings.is_none());
+            for view in [&live, &full] {
+                view.handle().set_data(br#"{"in\u0075it":{"scro\u006cl":{"y":42}}}"#).unwrap();
+            }
+            compare(&mut live, &mut full, &[], (180., 120., 1.));
         }
 
         #[test]
