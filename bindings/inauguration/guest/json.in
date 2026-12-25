@@ -6,37 +6,40 @@ fn hex-digit(n: Int) -> Int {
 }
 
 // Return the encoded byte count including quotes, or zero on overflow.
-// The caller discards any unfinished string. Never spend the closing quote.
+// Reserve both quotes and one byte per input byte. Only escapes can grow.
 fn json-string-into(out: Int, capacity: Int, text: String) -> Int {
   let length = str-len(text);
   if length > capacity - 2 { return 0; }
   let src = inuit_inaug_utf8(text);
   store8(out, 34);
-  let used = 1;
+  let size = length + 2;
+  // dst + i tracks the next output byte. Shift dst only for escape prefixes.
+  let dst = out + 1;
   let i = 0;
   while i < length {
     let byte = load8(src + i);
-    if byte < 32 {
-      if capacity - used < 7 { return 0; }
-      store8(out + used, 92);
-      store8(out + used + 1, 117);
-      store8(out + used + 2, 48);
-      store8(out + used + 3, 48);
-      store8(out + used + 4, hex-digit(byte >> 4));
-      store8(out + used + 5, hex-digit(byte & 15));
-      used = used + 6;
-    } else {
-      if byte == 34 || byte == 92 {
-        if capacity - used < 3 { return 0; }
-        store8(out + used, 92);
-        used = used + 1;
+    // Nothing above backslash needs escaping, including multibyte UTF-8.
+    if byte <= 92 {
+      if byte < 32 {
+        if capacity - size < 5 { return 0; }
+        store8(dst + i, 92);
+        store8(dst + i + 1, 117);
+        store8(dst + i + 2, 48);
+        store8(dst + i + 3, 48);
+        store8(dst + i + 4, hex-digit(byte >> 4));
+        byte = hex-digit(byte & 15);
+        dst = dst + 5;
+        size = size + 5;
+      } else if byte == 34 || byte == 92 {
+        if size == capacity { return 0; }
+        store8(dst + i, 92);
+        dst = dst + 1;
+        size = size + 1;
       }
-      if capacity - used < 2 { return 0; }
-      store8(out + used, byte);
-      used = used + 1;
     }
+    store8(dst + i, byte);
     i = i + 1;
   }
-  store8(out + used, 34);
-  return used + 1;
+  store8(out + size - 1, 34);
+  return size;
 }
