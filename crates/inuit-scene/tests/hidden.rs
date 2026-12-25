@@ -1,4 +1,4 @@
-//! Only a solid rectangle covering the whole screen can hide its background.
+//! Only solid coverage of the whole screen can hide its background.
 
 use inuit_core::read_view_ir;
 use inuit_core::scratch::Scratch;
@@ -254,4 +254,17 @@ fn a_fractional_cover_keeps_the_background() {
     let mut fractional = cover();
     fractional.rect[2] = 64.5;
     assert_eq!(records, [background(), fractional]);
+}
+
+#[test]
+fn two_panels_can_hide_a_background_but_not_across_a_one_pixel_gap() {
+    let left = DrawRecord::fill([0., 0., 21., 48.], SCREEN, 0x765432ff);
+    let mut right = DrawRecord::fill([21., 0., 43., 48.], SCREEN, 0x123456ff);
+    let mut records = [background(), left, right];
+    assert_eq!(inuit_scene::compact(&mut records, &mut []), 2);
+    assert_eq!(records[..2], [left, right]);
+    right.rect = [22., 0., 42., 48.];
+    let mut records = [background(), left, right];
+    assert_eq!(inuit_scene::compact(&mut records, &mut []), 3);
+    assert_eq!(records, [background(), left, right]);
 }

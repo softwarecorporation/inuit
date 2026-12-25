@@ -71,6 +71,59 @@ fn hidden-solid(record: Int) -> Int {
   return 1;
 }
 
+fn hidden-panel(p: Int) -> Int {
+  if hidden-solid(p) == 0 { return 0; }
+  let x = hidden-number(p + 8);
+  let y = hidden-number(p + 12);
+  let w = hidden-number(p + 16);
+  let h = hidden-number(p + 20);
+  let cx = hidden-number(p + 24);
+  let cy = hidden-number(p + 28);
+  if w > 0.0 && h > 0.0 && cx <= x && cy <= y && cx + hidden-number(p + 32) >= x + w && cy + hidden-number(p + 36) >= y + h { return 1; }
+  return 0;
+}
+
+// Join one pair sharing a full edge, without merging their colours or runs.
+fn hidden-pair(records: Int, stop: Int, mark: Int) -> Int {
+  if stop < 3 { return 0; }
+  let a = records + 64 * (stop - 2);
+  let b = a + 64;
+  if hidden-panel(a) == 0 || hidden-panel(b) == 0 { return 0; }
+  let x = hidden-number(a + 8);
+  let y = hidden-number(a + 12);
+  let w = hidden-number(a + 16);
+  let h = hidden-number(a + 20);
+  let u = hidden-number(b + 8);
+  let v = hidden-number(b + 12);
+  let s = hidden-number(b + 16);
+  let t = hidden-number(b + 20);
+  if y == v && h == t && (x + w == u || u + s == x) {
+    x = x.min(u);
+    w = w + s;
+  } else {
+    if x == u && w == s && (y + h == v || v + t == y) {
+      y = y.min(v);
+      h = h + t;
+    } else { return 0; }
+  }
+  let changed = 0;
+  let i = 0;
+  while i < 64 && i < stop - 2 {
+    i = i + 1;
+    let draw = a - 64 * i;
+    let op = load32(draw);
+    if op >= 1 && op <= 4 {
+      let left = hidden-number(draw + 8);
+      let top = hidden-number(draw + 12);
+      if x <= left && y <= top && x + w >= left + hidden-number(draw + 16) && y + h >= top + hidden-number(draw + 20) {
+        store32(draw, op | mark);
+        changed = 1;
+      }
+    }
+  }
+  return changed;
+}
+
 extern c fn memcpy(to: Int, from: Int, len: Int) -> Int;
 
 // Takes out of the `count` records at `records` the ones that a later record
@@ -140,6 +193,7 @@ fn inuit-scene-hidden(records: Int, count: Int, starts: Int, runs: Int) -> Int {
     rightmost = rightmost.max(left);
     i = i + 1;
   }
+  if hidden-pair(records, stop, mark) == 1 { changed = 1; }
   if changed == 0 {
     return count;
   }

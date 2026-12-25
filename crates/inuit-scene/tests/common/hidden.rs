@@ -285,6 +285,25 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Case)) -> usize {
     let fill = DrawRecord::fill(SCREEN, SCREEN, 0x1234_56ff);
     let group = DrawRecord { op: inuit_scene::op::BEGIN | (1 << 8), color: 1, border: 0.5, ..fill };
     let glyph = DrawRecord { op: inuit_scene::op::BLIT, ..fill };
+    // Neither half alone hides the glyph. The trailing glyph is above both.
+    for (a, b) in [([0., 0., 21., 48.], [21., 0., 43., 48.]), ([0., 17., 64., 31.], [0., 0., 64., 17.])] {
+        let first = DrawRecord { rect: a, ..fill };
+        let second = DrawRecord { rect: b, color: 0xaabbccff, ..fill };
+        for (cover, count) in [
+            (second, 3),
+            (DrawRecord { color: 0xaabbccfe, ..second }, 4),
+            (DrawRecord { clip: [0., 0., 63., 48.], ..second }, 4),
+            (DrawRecord { detail: [1.; 4], ..second }, 4),
+        ] {
+            let case = Case { records: vec![glyph, first, cover, glyph], starts: vec![0, 1, 2, 3] };
+            let kept = answer(&case);
+            assert_eq!(kept.count, count);
+            assert_eq!(&kept.records[..count], &case.records[4 - count..]);
+            assert_eq!(kept.starts, [0, count - 3, count - 2, count - 1]);
+            visit(&case);
+            cases += 1;
+        }
+    }
     for records in [
         vec![fill, group, fill, DrawRecord::end(), glyph],
         vec![fill, fill, group, glyph, DrawRecord::end()],

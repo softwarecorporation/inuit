@@ -1080,6 +1080,11 @@ qualifies. An isolated group cancels compaction before any write, even if
 the group follows a possible cover or carries a clip index. Otherwise both
 implementations stop measuring at the last opaque rectangle but still move
 trailing glyphs and images when compacting the caller's buffer in place.
+If that last rectangle and the draw immediately before it share a full edge,
+their combined area can hide up to 64 preceding draws across the seam.
+Both panels must pass the solid-fill test and each clip must contain its
+entire panel. The two colours and records stay separate. This adds one
+bounded scan without allocating space for spans or changing any clip.
 The guest rebuilds empty or partial runs after compaction so moving a cover
 reveals the text again. Live frames save runs before compaction. On a direct
 text edit, an unchanged placement and clip

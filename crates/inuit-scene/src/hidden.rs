@@ -1,4 +1,4 @@
-//! Remove draws that a later solid rectangle overwrites on every backend.
+//! Remove draws that later solid rectangles overwrite on every backend.
 
 use super::{DrawRecord, alpha, op};
 
@@ -19,7 +19,26 @@ fn contains([x, y, w, h]: [f32; 4], [a, b, width, height]: [f32; 4]) -> bool {
     x <= a && y <= b && x + w >= a + width && y + h >= b + height
 }
 
-/// Removes from `records` the draws that a later solid rectangle overwrites,
+// Two adjacent panels may cover a draw that crosses their seam. Only join
+// whole, unclipped edges: a gap in either panel could expose the draw.
+fn joined(a: &DrawRecord, b: &DrawRecord) -> Option<[f32; 4]> {
+    let [x, y, w, h] = a.rect;
+    let [u, v, s, t] = b.rect;
+    if !solid(a) || !solid(b) || !contains(a.clip, a.rect) || !contains(b.clip, b.rect)
+        || w <= 0. || h <= 0. || s <= 0. || t <= 0.
+    {
+        return None;
+    }
+    if y == v && h == t && (x + w == u || u + s == x) {
+        Some([x.min(u), y, w + s, h])
+    } else if x == u && w == s && (y + h == v || v + t == y) {
+        Some([x, y.min(v), w, h + t])
+    } else {
+        None
+    }
+}
+
+/// Removes from `records` draws covered by a later solid rectangle or pair,
 /// and rewrites each start in `starts` to the place where its run of records
 /// begins among the ones that are left. Returns how many records are left,
 /// which are the first ones of `records`.
@@ -70,6 +89,18 @@ pub fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize {
         rightmost_left = rightmost_left.max(left);
         earliest_right = earliest_right.min(right);
         earliest_bottom = earliest_bottom.min(bottom);
+    }
+    // Bound the extra work to one pair and the preceding 64 draws. Leave
+    // both panels in paint order, even when their colours differ.
+    if let [earlier @ .., a, b] = records.split_at_mut(last + 1).0
+        && !earlier.is_empty() && let Some(area) = joined(a, b)
+    {
+        for draw in earlier.iter_mut().rev().take(64) {
+            if matches!(draw.op, op::RECT | op::BLIT | op::IMAGE | op::EFFECT) && contains(area, draw.rect) {
+                draw.op |= HIDDEN;
+                changed = true;
+            }
+        }
     }
     if !changed {
         return records.len();
