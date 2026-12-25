@@ -693,7 +693,7 @@ Items 1–6 address the [desktop, phone and guest milestones](architecture.md#th
 | Priority and capability | Done when | Reference |
 |---|---|---|
 | 7. Gradients and shadows [D4](#D4) [D5](#D5) | Match stop colors, alpha and shadow falloff on fractional rounded boxes at two scales. | [GPUI](../research/gpui.md?plain=1#L72), [Rune](../research/rune.md?plain=1#L57) |
-| 8. Rounded clips [L8](#L8) | Nested scrolling corners exclude the same pixels and taps. Test disjoint clips and overlapping translucent children. | [WebRender and Vello](../research/clipping.md?plain=1#L58) |
+| 8. Rounded clips [L8](#L8) | The [host and guest ABI test](../../crates/inuit-abi/tests/action_at.rs#L68) checks pixels and taps against both scrolling arcs at 1×, 1.25× and 2×. Two translucent buttons overlap inside the clips. Neither paints or fires when the clips are disjoint. | [WebRender and Vello](../research/clipping.md?plain=1#L58) |
 | 9. Group transforms [D13](#D13) | Rotate and scale nested groups. Inverse hits, clipping, caret and accessible bounds follow the drawn positions. | [Flatland](../research/fuchsia-flatland.md?plain=1#L34), [Fabric](../research/fabric.md?plain=1#L138) |
 | 10. Custom elements [D14](#D14) | A program supplies measurement, drawing, input and semantics for a new control. Its scene replays without host pointers. | [Masonry](../research/masonry.md?plain=1#L24), [Halcyon](../research/halcyon.md?plain=1#L258) |
 | 11. Filters and opacity [D11](#D11) [D12](#D12) | Blur samples beyond damage bounds. A half-transparent group blends once even where children overlap. | [WebRender](../research/webrender.md?plain=1#L168), [Impeller](../research/impeller.md?plain=1#L124) |

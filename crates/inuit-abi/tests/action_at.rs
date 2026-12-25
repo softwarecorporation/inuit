@@ -65,6 +65,55 @@ fn matches_host(req: &RenderRequest, frame: &inuit::Frame<'_>, x: f32, y: f32) -
 }
 
 #[test]
+fn fractional_scroll_clips_pixels_and_actions_together() {
+    let ir = r##"{"version":7,"root":[
+        {"kind":"scroll","axis":"column","style":{"id":"outer","width":40,"height":32,"cornerRadius":16},"children":[
+            {"kind":"scroll","axis":"column","style":{"id":"inner","width":36,"height":40,"cornerRadius":18},"children":[
+                {"kind":"stack","axis":"overlay","style":{"width":36,"height":56},"children":[
+                    {"kind":"button","onClick":"back","style":{"width":36,"height":56,"cornerRadius":0,"backgroundColor":"#ff000080"}},
+                    {"kind":"button","onClick":"front","style":{"width":36,"height":56,"cornerRadius":0,"backgroundColor":"#0000ff80"}}
+                ]}
+            ]},
+            {"kind":"stack","axis":"column","style":{"width":36,"height":40}}
+        ]}
+    ]}"##;
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    for scale in [1., 1.25, 2.] {
+        for offset in [3.25, 7.5, 40.5] {
+            let data = serde_json::json!({"inuit":{"scroll":{"screen/outer":offset,"screen/outer/inner":7.5}}}).to_string();
+            let frame = host.frame(ir.as_bytes(), data.as_bytes(), 40., 32., scale).unwrap();
+            for (id, scroll) in [("outer", offset), ("inner", 7.5)] {
+                assert_eq!(frame.layout.nodes[frame.screen.find(id).unwrap() as usize].scroll, scroll * scale);
+            }
+            let width = (40. * scale) as usize;
+            let mut pixels = vec![0; width * (32. * scale) as usize * 4];
+            let req = RenderRequest {
+                width: 40., height: 32., scale, pixels: pixels.as_mut_ptr(), stride: width as u32 * 4,
+                ..request(ir, data.as_bytes(), &mut scratch)
+            };
+            // SAFETY: both buffers cover the scaled frame and remain live through the call.
+            assert_eq!(unsafe { inuit_render(&req, &mut RenderReport::default()) }, OK);
+            assert_eq!(pixels, inuit::software(&frame));
+            for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+                let x = (i % width) as f32 + 0.5;
+                let y = (i / width) as f32 + 0.5;
+                // Each viewport is a capsule. Measure from its centre segment.
+                let outer = (x - x.clamp(16. * scale, 24. * scale)).powi(2) + (y - 16. * scale).powi(2);
+                let local = y + offset * scale;
+                let inner = (x - 18. * scale).powi(2) + (local - local.clamp(18. * scale, 22. * scale)).powi(2);
+                let visible = x < 36. * scale && local < 40. * scale
+                    && outer <= (16. * scale).powi(2) && inner <= (18. * scale).powi(2);
+                // Half-blue over half-red on the white screen, in BGRX order.
+                assert_eq!(pixel, if visible { [191, 63, 127, 255] } else { [255; 4] }, "{x},{y} at {scale}x");
+                let tap = matches_host(&req, &frame, x, y);
+                assert_eq!(tap["event"].as_str(), visible.then_some("front"), "{x},{y} at {scale}x");
+            }
+        }
+    }
+}
+
+#[test]
 fn linked_text_and_adjacent_edges_match_host_taps_before_focus() {
     let mut host = Host::new(FONT.to_vec(), 0).unwrap();
     let mut scratch = vec![0; 128 * 1024];
