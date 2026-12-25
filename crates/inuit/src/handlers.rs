@@ -124,10 +124,11 @@ impl Handlers {
     }
 
     pub(super) fn dispatch(&mut self, ticket: HandlerTicket, handle: &ScreenHandle) -> Result<(), String> {
-        // Select the activation by generation. The compiled program checks
-        // ownership, binding and single use before Rust calls the closure.
+        // Each activation advances the generation once. Spent entries stay
+        // in place until begin, so tickets can arrive in any order.
         let state = if self.deferred.is_some() {
-            self.pending.iter_mut().find(|state| state[1] == ticket.0[1]).ok_or("stale handler ticket")?
+            let first = self.pending.first().ok_or("stale handler ticket")?[1];
+            self.pending.get_mut(ticket.0[1].wrapping_sub(first)).ok_or("stale handler ticket")?
         } else {
             &mut self.state
         };

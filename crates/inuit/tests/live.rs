@@ -146,10 +146,10 @@ fn two_actions_in_one_frame_have_independent_tickets() {
     view.frame(150., 112., 1., &[], &mut |_| {}).unwrap();
     let tickets = queue.borrow();
     assert_eq!(tickets.len(), 2);
-    view.dispatch(tickets[0]).unwrap();
-    assert!(view.dispatch(tickets[0]).is_err());
     view.dispatch(tickets[1]).unwrap();
-    assert_eq!(*calls.borrow(), ["a", "b"]);
+    assert!(view.dispatch(tickets[1]).is_err());
+    view.dispatch(tickets[0]).unwrap();
+    assert_eq!(*calls.borrow(), ["b", "a"]);
 }
 
 #[test]
