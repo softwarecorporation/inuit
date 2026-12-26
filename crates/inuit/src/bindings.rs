@@ -182,7 +182,7 @@ impl Bindings {
         Some(Self { context, text, escaped, strings: strings.into_boxed_str(), classes, names, rows, templates, items })
     }
 
-    pub(super) fn rebind<'a>(&mut self, saved: &[Saved], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>, scroll: Option<&Scroll>)
+    pub(super) fn rebind<'a>(&mut self, saved: &[Saved], inputs: &[Node<'static>], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>, scroll: Option<&Scroll>)
         -> Result<Option<(Screen<'a>, Option<&'a [Row<'a>]>, Option<usize>)>, Full>
     {
         if self.text.is_empty() != scroll.is_some() { return Ok(None); }
@@ -233,7 +233,7 @@ impl Bindings {
             };
             let path = &strings[path];
             let mut node = Node { text, name: text, key: &strings[key],
-                path, event: &strings[event], classes: &classes[span], ..saved[i].input };
+                path, event: &strings[event], classes: &classes[span], ..inputs[i] };
             if let Some(scroll) = scroll && matches!(node.kind, Kind::Scroll | Kind::List) {
                 node.scroll = scroll.offsets.get(path).copied().unwrap_or_default() * scale;
             }

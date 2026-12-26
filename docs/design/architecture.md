@@ -45,8 +45,9 @@ An idle `ScreenFrames::frame` can submit its previous records again when
 there is no input, pending update or layout callback. The host keeps the
 accessibility controls. An edit still binds the document and visits its
 nodes. Unchanged branches lend their glyphs and cells until the frame ends.
-The host stages changed nodes until those borrows end. Staging grows up to
-the node count. A cold frame hands its buffer to the retained tree, and a
+The host keeps one layout input per node and updates it in place. Pending
+placements replace the old ones after those borrows end. Staging grows up
+to the node count. A cold frame hands its buffer to the retained tree, and a
 resize with the same node count reuses that buffer for the new placements.
 When a long list shrinks, the host releases excess layout, reader, control
 and redraw storage. It keeps small buffers and ordinary growth room.
