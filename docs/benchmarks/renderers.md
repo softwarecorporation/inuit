@@ -1,12 +1,45 @@
 # Inuit, Rune and GPUI on a 320-row screen
 
-On December 24, 2026, Inuit submitted a label edit in **322 µs**, Rune in
-395 µs and GPUI in 2,599 µs. The December 25 run measured **Inuit alone**
-at 590 µs under heavier load. Neither run measured time to display.
+On December 26, 2026, Inuit submitted a one-byte label edit in **640 µs**
+on the current 320-row fixture. The Rune and GPUI numbers below use an older
+fixture. These runs measure submission, not time to display.
+
+## December 26 Inuit run
+
+Five release runs of `f6c6fa7d` on the M5 Pro used the current hiking data.
+The one-minute load average was 17.02. The table gives medians across runs
+and the range of each statistic. All 1,405 timed frames passed the sequence,
+dimensions, draw count and GPU checks. Separate captures changed 102 pixels
+and restored the original PNG byte for byte.
+
+| Measure | Median [range] |
+|---|---:|
+| First submission, ms | 41.4 [31.7–50.1] |
+| Unchanged submission, µs | 111 [97–122] |
+| Edited submission, µs | 640 [546–722] |
+| Edited submission p95, µs | 1,368 [1,289–1,614] |
+| Edited process CPU, µs | 618 [538–686] |
+| Edited GPU, µs | 255 [255–256] |
+| Peak RSS, MiB | 31.7 [31.6–32.5] |
+| Peak footprint, MiB | 102.3 [102.1–103.1] |
+
+The edit took 50 µs longer than the December 25 median, while peak RSS and
+footprint were 1.0 and 1.1 MiB lower. The input and edit changed, and the
+ranges overlap. These differences cannot establish a performance change.
+
+The [stage benchmark](../../crates/inuit/examples/bench.rs) separately times
+software rendering from empty scratch through `inuit_render`. The [raw history](history.json)
+records both medians and minima. Each chart shows the shortest sample.
+
+| Screen | Median software render | Shortest software render |
+|---|---:|---:|
+| [Companion](companion.svg) | 2,483 µs | 2.12 ms |
+| [Panel](panel.svg) | 652 µs | 482 µs |
+| [Keycap](keycap.svg) | 48 µs | 44 µs |
 
 ## December 24 comparison
 
-Both December runs used a previous companion fixture, not the current example data.
+The December 24 and 25 runs used a previous companion fixture.
 Five release rounds rotated the three programs on one M5 Pro. Each added
 an exclamation mark to a label and then removed it.
 The table gives the median of five run statistics, with their ranges in brackets.
@@ -36,15 +69,8 @@ The runs cannot separate code changes from machine load. All 1,405 frames
 passed the same checks. The edit changed 102 pixels and reverting it restored
 the original PNG byte for byte.
 
-The [stage benchmark](../../crates/inuit/examples/bench.rs) separately times
-software rendering from empty scratch through `inuit_render`. The [raw history](history.json)
-records both medians and minima. Each chart shows the shortest sample.
-
-| Screen | Median software render | Shortest software render |
-|---|---:|---:|
-| [Previous companion fixture](companion.svg) | 2,567 µs | 2.12 ms |
-| [Panel](panel.svg) | 580 µs | 415 µs |
-| [Keycap](keycap.svg) | 46 µs | 39 µs |
+Median software rendering took 2,567 µs for the previous companion fixture,
+580 µs for the panel and 46 µs for the keycap.
 
 ## Where the pictures differ
 
@@ -64,7 +90,10 @@ separately because reading back pixels redraws the scene.
 Both input flags work on any platform. The edited file inserts one `!` after
 `Ridge map` in the second row (id 1) and preserves every other byte. The
 previous edit also sorted the top-level JSON keys. Compare both files when
-checking reference programs. The December results above have not been rerun.
+checking reference programs. The December 26 SHA-256 hashes are:
+
+- Original: `5213cb7f8d26eef80999b6d8fd65c9356007ee0fc53623db345795f967cb7997`
+- Edited: `7ee25d4b97d61cd02cdf12a3fd4bb3b40bcda5873048c2123e731b3fd8e5e9d3`
 
 ```sh
 INUIT_INAUGURATION=required cargo build --locked --release -p inuit --example rows
@@ -79,8 +108,7 @@ cmp "$out/rows-140.png" "$out/rows-280.png"
 /usr/bin/time -l "$rows" > "$out/frames" 2> "$out/memory"
 ```
 
-Record both input hashes for each comparison. The current
-example data differs from the fixture used for the December measurements.
+Record both input hashes for each comparison.
 Frame 0 includes host and Metal setup, excluding process launch and template
 lowering. Compute the median and nearest-rank p95 separately for unchanged
 frames 21–140 and alternating edits 161–280. Use wall time to commit minus
