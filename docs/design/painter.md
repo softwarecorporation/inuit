@@ -26,6 +26,11 @@ pictures the rules gave before they came.
      on the left and the last pixel on the right independently. Each must
      pass the clip and have full coverage inside the border before that end
      moves. Otherwise the painter checks those pixels one at a time.
+   - A horizontal edge can cover part of every pixel by the same amount.
+     For a borderless colour with a rectangular clip, the painter checks
+     both ends of the span. If both use the same radius and the horizontal
+     edge sets the distance at each end, it sets it throughout the span.
+     The painter computes coverage once and blends each pixel separately.
 3. **A pixel beside an edge is decided without a square root when it surely
    lies inside or surely outside.** The square of its distance is compared
    with a threshold. Only a pixel that the edge truly cuts is given its exact

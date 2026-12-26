@@ -114,6 +114,21 @@ fn rectangles_draw_the_same_pixels_as_their_plain_formula() {
 }
 
 #[test]
+fn fractional_rows_blend_each_pixel_and_keep_the_radius_of_each_half() {
+    // At this height the two radii round to different coverage on row 1.
+    for radii in [[3.4; 4], [0.0, 3.4, 0.0, 3.4]] {
+        for color in [0x3366_ccff, 0x3366_cc80] {
+            let mut rect = DrawRecord::fill([1.25, 1.092157, 120.5, 40.0], [8.25, 0.0, 97.5, 60.0], color);
+            rect.detail = radii;
+            let (mut actual, mut expected) = (canvas(), canvas());
+            paint(&[rect], &[], &[], &mut Target { pixels: &mut actual, stride: 512, width: 128, height: 96 });
+            plain(&rect, &mut Target { pixels: &mut expected, stride: 512, width: 128, height: 96 });
+            assert!(actual == expected, "radii {radii:?}, colour {color:x}");
+        }
+    }
+}
+
+#[test]
 fn diagonal_gradient_projects_local_pixel_centres_and_mixes_before_blending() {
     let rect = [2.0, 1.0, 5.0, 5.0];
     let draw = DrawRecord { op: op::EFFECT, ..DrawRecord::fill(rect, rect, 1) };

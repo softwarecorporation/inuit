@@ -658,6 +658,20 @@ fn paint_rect(record: &DrawRecord, table: &[DrawRecord], region: Region, target:
                     *pixel = color(px as f32 + 0.5 - x, cy - y).rotate_right(8).to_le_bytes();
                 }
             }
+        } else if record.operation() == op::RECT && inset == 0.0 && record.clip_index() == 0 && right.saturating_sub(left) >= 8 {
+            // On a horizontal edge the distance is independent of x when
+            // across <= min(down, 0). Across is greatest at an end, provided
+            // the radius does not change as we cross the centre of the row.
+            let (first, last) = (left as f32 + 0.5, (right - 1) as f32 + 0.5);
+            let [_, _, a, down, r] = corner(first, cy, record.rect, record.detail);
+            let [_, _, b, _, s] = corner(last, cy, record.rect, record.detail);
+            if r == s && a.max(b) <= down.min(0.0) && inside(record, table, first, cy) && inside(record, table, last, cy) {
+                middle = left..right;
+                let fill = edge(first, cy, record.rect, record.detail, 0.0);
+                for px in middle.clone() {
+                    blend(target, px, py, record.color, fill);
+                }
+            }
         }
         for px in (x0..middle.start).chain(middle.end..x1) {
             let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
