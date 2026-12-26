@@ -28,6 +28,9 @@ median elapsed time, its ratio to Rust’s median for that workload and the
   Inauguration copies opaque spans from earlier rows of the same rectangle.
   At rounded corners it extends a span toward the inner arc only where the
   exact coverage of the new endpoint after clipping is 255.
+  On one side of the rectangle’s centre, distance varies monotonically.
+  If both ends of a 32-pixel block have the same distance, Inauguration
+  computes coverage once and still blends each covered pixel separately.
 - **Changed companion (full repaint).** Each cycle tints the first panel,
   moves the last label 17 pixels right, clips the third panel at x = 530,
   then restores the original. Each edit starts from the original records.

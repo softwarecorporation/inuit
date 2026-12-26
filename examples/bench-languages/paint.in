@@ -55,18 +55,37 @@ fn paint_distance(x: Int, cy: f32, shape: Int) -> f32 {
 }
 
 fn paint_edges(r: Int, row: Int, cy: f32, lo: Int, hi: Int, inset: f32, color: Int, shape: Int) -> void {
+  // On either side of the centre the corner is fixed and distance is
+  // monotone. Equal endpoint distances prove the whole run is flat.
+  // Probe once per block so a curved end cannot force a retry at every pixel.
+  let probe = lo;
   let x = lo;
   while x < hi {
     let d = paint_distance(x, cy, shape);
+    let stop = x + 1;
+    if x == probe {
+      probe = x + 32;
+      if probe <= hi {
+        let middle: f32 = edge-number(shape[0]) + edge-number(shape[2]) * 0.5;
+        let first: f32 = x;
+        let last: f32 = probe - 1;
+        if last + 0.5 < middle || first + 0.5 >= middle {
+          if paint_distance(probe - 1, cy, shape) == d { stop = probe; }
+        }
+      }
+    }
     let fill = inuit-edge-coverage(d);
     if fill > 0 {
       let inner = fill;
       if inset > 0.0 { inner = inuit-edge-coverage(d + inset); }
-      let pixel = row + x * 4;
-      if inner > 0 { paint_blend(pixel, color, inner); }
-      if inner < fill { paint_blend(pixel, load32(r + 56), fill - inner); }
+      while x < stop {
+        let pixel = row + x * 4;
+        if inner > 0 { paint_blend(pixel, color, inner); }
+        if inner < fill { paint_blend(pixel, load32(r + 56), fill - inner); }
+        x = x + 1;
+      }
     }
-    x = x + 1;
+    x = stop;
   }
   return;
 }
