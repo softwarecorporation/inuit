@@ -1,5 +1,7 @@
 import "./points.in";
 
+extern c fn memcpy(dst: Int, src: Int, length: Int) -> Int;
+
 fn paint_blend(pixel: Int, color: Int, strength: Int) -> void {
   let alpha = (color & 255) * strength / 255;
   if alpha == 0 { return; }
@@ -78,6 +80,8 @@ fn paint_rect(r: Int, pixels: Int, x0: Int, y0: Int, x1: Int, y1: Int, shape: In
   let top: f32 = read_float(r + 40).max(read_float(r + 44));
   let bottom: f32 = read_float(r + 48).max(read_float(r + 52));
   let radius: f32 = top.max(bottom).min(w * 0.5).min(h * 0.5).max(0.0);
+  let solid = 0;
+  let available = 0;
   let py = y0;
   while py < y1 {
     let row = pixels + py * 3120;
@@ -97,12 +101,21 @@ fn paint_rect(r: Int, pixels: Int, x0: Int, y0: Int, x1: Int, y1: Int, shape: In
         start = left;
         end = right;
         let pos = row + start * 4;
-        let stop = row + end * 4;
-        while pos + 8 <= stop {
-          store64(pos, pair);
-          pos = pos + 8;
+        let bytes = (end - start) * 4;
+        // A solid span of this rectangle has the same color on every row.
+        // The saved span is on an earlier row, disjoint from this one.
+        if bytes <= available {
+          memcpy(pos, solid, bytes);
+        } else {
+          solid = pos;
+          available = bytes;
+          let stop = pos + bytes;
+          while pos + 8 <= stop {
+            store64(pos, pair);
+            pos = pos + 8;
+          }
+          if pos < stop { store32(pos, pixel); }
         }
-        if pos < stop { store32(pos, pixel); }
       }
     }
     paint_edges(r, row, cy, x0, start, inset, color, shape);
