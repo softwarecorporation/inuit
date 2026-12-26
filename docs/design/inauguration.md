@@ -275,6 +275,9 @@ benchmark imports `stack.in` with the engine's native libraries disabled.
 `stack-balance` subtracts the measured children and their gaps from the
 available length. A negative result tells the stack how much to shrink.
 Child measurement clamps it to zero, while overflow centering keeps its sign.
+`inuit-layout-balance` returns the difference directly for a positive zero
+gap. All other gaps use `stack-balance`, including negative zero because
+subtracting negative zero from negative zero gives positive zero.
 
 The build script also sets the configuration `inauguration_bytes` when a linked
 library calls `load8` or `store8`. The crate then lends it the two functions,
@@ -1972,8 +1975,8 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-The 619,786 cases include six NaN bounds, 84,144 stack gaps, 825 single-line caret positions,
-1,152 multiline shifts, 240 text origins, 4,320 justification cases,
+The 628,272 cases include six NaN bounds, 84,144 stack gaps, 825 single-line caret positions,
+1,152 multiline shifts, 240 text origins, 1,082 signed balances, 5,400 justification cases,
 1,152 cross-axis constraints with independent fixed sizes and limits and
 480 offsets for rows and columns with unequal margins and overflowing children.
 The harness guards both ends of the offset and gap pair. The origin reference mirrors

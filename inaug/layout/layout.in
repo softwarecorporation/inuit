@@ -161,6 +161,8 @@ fn inuit-layout-gaps(count: Int) -> Int {
 }
 
 fn inuit-layout-balance(room: Int, used: Int, gap: Int, count: Int) -> Int {
+  // Test the bits: subtracting a negative zero can change the sign of the balance.
+  if gap == 0 { return (f32_from_bits(room) - f32_from_bits(used)).to_bits(); }
   return stack-balance(f32_from_bits(room), f32_from_bits(used), f32_from_bits(gap), count).to_bits();
 }
 

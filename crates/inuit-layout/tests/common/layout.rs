@@ -408,6 +408,11 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
             }
         }
     }
+    // A negative zero balance stays negative only with a positive zero gap.
+    for gap in [0., -0.] {
+        visit(&Ask::Balance(-0., 0., gap, 1));
+        given += 1;
+    }
     // Every combination reaches both host and guest, including overflowing
     // content, overflowing gap products, fractional lengths and rounded counts.
     for room in [-12., 0., 0.25, 33., 1023.5, f32::MAX] {
