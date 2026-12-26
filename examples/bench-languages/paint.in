@@ -38,8 +38,7 @@ fn paint_mask(r: Int, pixels: Int, page: Int, side: Int, x0: Int, y0: Int, x1: I
       let x = left;
       while x < right {
         let mask = load8(src + x);
-        // Inuit scales the mask by alpha before blending applies alpha again.
-        if mask != 0 { paint_blend(row + x * 4, color, mask * (color & 255) / 255); }
+        if mask != 0 { paint_blend(row + x * 4, color, mask); }
         x = x + 1;
       }
     }

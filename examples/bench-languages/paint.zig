@@ -84,8 +84,7 @@ export fn zig_paint(records: [*]const Record, count: usize, pixels: [*]u32, mask
                     if (cx < cl or cx >= cl + cw or sx < 0 or sx >= side) continue;
                     const mask: u32 = src[@intCast(sx)];
                     if (mask == 0) continue;
-                    // inuit-soft scales the mask by alpha before blend applies alpha again.
-                    blend(&row[px], r.color, mask * (r.color & 255) / 255);
+                    blend(&row[px], r.color, mask);
                 }
             }
             continue;

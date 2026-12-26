@@ -429,6 +429,34 @@ fn main() {
         layout(n, percent),
     ]
     .join("\n");
+    // The timed glyphs are opaque. Check overlapping translucent ink separately.
+    let mut glyph = records[1];
+    assert_eq!(glyph.op, 2);
+    glyph.color = 0x13245680;
+    let mut clipped = glyph;
+    clipped.color = 0xe7913555;
+    clipped.clip = [45., 926., 6., 7.];
+    let scene = [
+        glyph,
+        clipped,
+        DrawRecord {
+            color: 0xfacede00,
+            ..glyph
+        },
+    ];
+    full.fill(0xff739cb1);
+    draw(0, &scene, &pages, &mut full);
+    assert!(full.iter().any(|&pixel| pixel != 0xff739cb1));
+    for (lang, name) in LANGS.iter().enumerate().skip(1) {
+        plain.fill(0xff739cb1);
+        draw(lang, &scene, &pages, &mut plain);
+        if let Some(i) = plain.iter().zip(&full).position(|(a, b)| a != b) {
+            panic!(
+                "{name} glyph pixel {i}: {:08x} != Rust {:08x}",
+                plain[i], full[i]
+            );
+        }
+    }
     if cfg!(target_os = "linux") {
         println!(
             "Linux x86-64: {n} rounds at {percent}%\n{}\nZig {}\n{}\n{}",
