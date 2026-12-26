@@ -154,6 +154,9 @@ Scenes with groups but no transforms use version 4. Keep the 68-byte descriptor,
 records and optional version 3 table suffix. Read the low byte of word 0
 before culling a draw. Operation 7 pushes a transparent premultiplied BGRA8
 layer. Operation 8 pops it; its other words and high bits are zero.
+Reserved words in group and clip records must have all bits clear. For
+example, a caller that writes −0 (`0x80000000`) there gets `INVALID`
+before [replay writes any pixels](../../crates/inuit-abi/tests/scene.rs).
 
 | Begin words | Meaning |
 | --- | --- |

@@ -103,7 +103,7 @@ pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
             if slot.extra as usize > i || !valid_clip(slot.extra)
                 || !slot.rect.iter().all(|v| v.is_finite()) || slot.rect[2] < 0. || slot.rect[3] < 0.
                 || !slot.clip.iter().all(|v| v.is_finite() && *v >= 0.)
-                || slot.detail != [0.; 4] || slot.border != 0.
+                || slot.detail.map(f32::to_bits) != [0; 4] || slot.border.to_bits() != 0
             {
                 return Err(EffectError::Invalid);
             }
@@ -134,7 +134,7 @@ pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
             op::EFFECT if effects.get(r.color as usize).is_some_and(|s| s.op == op::EFFECT_DATA) => {}
             op::BEGIN => {
                 let valid = match r.color {
-                    1 => r.detail == [0.; 4],
+                    1 => r.detail.map(f32::to_bits) == [0; 4],
                     2 => r.detail[2].to_bits() == 0 && r.detail[3].to_bits() == 0 && Map::from_begin(r).inverse().is_some(),
                     other => return Err(EffectError::Unknown(other)),
                 };
@@ -145,7 +145,7 @@ pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
                 depth += 1;
                 if r.extra != 0 && filtered_at.replace(depth).is_some() { return Err(EffectError::Invalid); }
             }
-            op::END if *r == DrawRecord::end() && depth > 0 => {
+            op::END if depth > 0 && r.effect() == DrawRecord::end().effect() => {
                 if filtered_at == Some(depth) { filtered_at = None; }
                 depth -= 1;
             }

@@ -597,6 +597,13 @@ fn groups_replay_once_and_refuse_bad_pairs_before_painting() {
         assert_eq!(inuit_abi::inuit_paint_with_scratch(&paint, &mut count, core::ptr::null_mut(), 0), OK);
         assert_eq!(pixels, fixture.pixels);
         pixels.fill(37);
+        let end = words.chunks_exact(16).position(|r| r[0] == 8).unwrap() * 16;
+        for reserved in [begin + 10, end + 2, end + 15] {
+            words[reserved] = (-0.0_f32).to_bits();
+            paint.records = words.as_ptr().cast();
+            assert_eq!(inuit_paint(&paint, &mut count), INVALID, "word {reserved}");
+            words[reserved] = 0;
+        }
         words[begin + 1] = 712;
         paint.records = words.as_ptr().cast();
         assert_eq!(inuit_paint(&paint, &mut count), inuit_abi::UNSUPPORTED);
@@ -653,6 +660,12 @@ fn nested_scrolled_clips_replay_and_reject_unknown_or_cyclic_shapes() {
         assert_eq!(inuit_paint(&paint, &mut count), OK);
         assert_eq!(pixels, fixture.pixels);
         pixels.fill(37);
+        for reserved in [table + 13, table + 15] {
+            words[reserved] = (-0.0_f32).to_bits();
+            paint.records = words.as_ptr().cast();
+            assert_eq!(inuit_paint(&paint, &mut count), INVALID, "word {reserved}");
+            words[reserved] = 0;
+        }
         words[table + 30] = 2;
         paint.records = words.as_ptr().cast();
         assert_eq!(inuit_paint(&paint, &mut count), INVALID);
