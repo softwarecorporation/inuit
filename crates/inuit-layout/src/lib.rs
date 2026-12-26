@@ -1155,6 +1155,7 @@ fn layout_from<'a>(
     let texts = scratch.init_with(count, |_| TextProbes::default())?;
     let mut warnings = ScratchVec::<Warning>::new(scratch)?;
     let mut placer = Placer { screen, nodes: &mut *nodes, cache, texts, flex: &mut [], grid_tables: grid::Tables::default(),
+        fixed_row: None,
         warnings: &mut warnings, text, measuring: false, memo, previous, borrowed };
     placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
     drop(placer);
@@ -1227,6 +1228,22 @@ struct Child {
     main: f32,
     /// The stack offers the same cross-axis room in every pass.
     cross: Constraint,
+}
+
+struct FixedRow<'a> {
+    index: u32,
+    room: f32,
+    plan: &'a [Child],
+    sizes: &'a [(f32, f32)],
+}
+
+struct WrappedLines<'a> {
+    lines: ScratchVec<'a, (u32, f32, f32)>,
+    breaks: usize,
+    widest: f32,
+    heights: f32,
+    tallest: f32,
+    widths: f32,
 }
 
 /// Freeze only the children that reach their maximum this round. The other
@@ -1377,6 +1394,7 @@ struct Placer<'p, 'a, T: TextMeasurer> {
     /// A distribution finishes before placement recurses, so all stacks can share these triples.
     flex: &'a mut [[usize; 3]],
     grid_tables: grid::Tables<'a>,
+    fixed_row: Option<FixedRow<'a>>,
     memo: &'p mut [Memo],
     previous: &'p [LayoutNode<'p>],
     borrowed: &'p [LayoutNode<'a>],
@@ -2161,6 +2179,70 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         Ok(pen)
     }
 
+    // Release the batch before descending into another wrapped row in the guest.
+    #[cfg_attr(target_os = "none", inline(never))]
+    fn wrap_lines(&self, sizes: &[(f32, f32)], room: f32, gap_x: f32,
+        scratch: &mut Scratch<'a>) -> Result<WrappedLines<'a>, Full> {
+        // Keep the width without gaps for justification. The running width
+        // includes gaps so fractional line breaks retain their rounding order.
+        // Measurement needs only the sum of line heights. Placement remembers
+        // each break, with the last line still in the running accumulators.
+        let mut lines = ScratchVec::<(u32, f32, f32)>::with_capacity(scratch, 0)?;
+        // A single child has no break to plan, even if it overflows.
+        if sizes.len() <= 1 {
+            let (widths, height) = sizes.first().copied().unwrap_or_default();
+            let tallest = height.max(0.);
+            return Ok(WrappedLines { lines, breaks: 0, widest: widths.max(0.), heights: 0., tallest, widths });
+        }
+        let mut breaks = 0;
+        if let Some(wrap) = inuit_inaug::wrap_planner() {
+            let mut state = [0; 5];
+            let mut batch = [[0; 3]; 16];
+            let mut start = 0;
+            for children in sizes.chunks(batch.len()) {
+                let items = &mut batch[..children.len()];
+                for (item, &(w, h)) in items.iter_mut().zip(children) {
+                    item[0] = word(w);
+                    item[1] = word(h);
+                }
+                let closed = wrap(items, start, room, gap_x, &mut state);
+                if !self.measuring {
+                    for &[end, height, width] in &items[..closed] {
+                        lines.push(scratch, (end as u32, length(height), length(width)))?;
+                    }
+                }
+                breaks += closed;
+                start += children.len();
+            }
+            let [used, tallest, widths, widest, heights] = state.map(length);
+            return Ok(WrappedLines { lines, breaks, widest: widest.max(used), heights, tallest, widths });
+        }
+        let mut heights = 0.0f32;
+        let mut widest = 0.0f32;
+        let (mut first, mut used, mut tallest, mut widths) = (0usize, 0.0f32, 0.0f32, 0.0f32);
+        for (position, &(width, height)) in sizes.iter().enumerate() {
+            // A child starts a new line when the room that is left on the line
+            // does not hold it and the gap before it.
+            let before = if position > first { gap_x } else { 0.0 };
+            if position > first && used + before + width > room + 0.01 {
+                widest = widest.max(used);
+                if !self.measuring {
+                    lines.push(scratch, (position as u32, tallest, widths))?;
+                }
+                heights += tallest;
+                breaks += 1;
+                (first, used, tallest, widths) = (position, 0.0, 0.0, 0.0);
+            }
+            if position > first {
+                used += gap_x;
+            }
+            used += width;
+            widths += width;
+            tallest = tallest.max(height);
+        }
+        Ok(WrappedLines { lines, breaks, widest: widest.max(used), heights, tallest, widths })
+    }
+
     /// Lays out a row that wraps: its children go on one line until the room
     /// runs out, and the rest continue on the next line.
     // A wrapped row recurses too, so share the guest placement frame here as well.
@@ -2183,45 +2265,15 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     ) -> Result<(f32, f32), Full> {
         let style = &node.style;
         let padding = inset(style);
-        // Keep the width without gaps for justification. The running width
-        // includes gaps so fractional line breaks retain their rounding order.
-        // Measurement needs only the sum of line heights. Placement remembers
-        // each break, with the last line still in the running accumulators.
-        let mut lines = ScratchVec::<(u32, f32, f32)>::with_capacity(scratch, 0)?;
-        let mut heights = 0.0f32;
-        let mut breaks = 0;
-        let mut widest = 0.0f32;
-        let (mut first, mut used, mut tallest, mut widths) = (0usize, 0.0f32, 0.0f32, 0.0f32);
-        for (position, child) in plan.iter().enumerate() {
-            let margins = self.node(child.index).ok_or(Full { needed: 0 })?.style.margin;
-            let width = sizes[position].0 + margins.horizontal();
-            // A child starts a new line when the room that is left on the line
-            // does not hold it and the gap before it.
-            let before = if position > first { gap_x } else { 0.0 };
-            if position > first && used + before + width > room + 0.01 {
-                widest = widest.max(used);
-                if !self.measuring {
-                    lines.push(scratch, (position as u32, tallest, widths))?;
-                }
-                heights += tallest;
-                breaks += 1;
-                (first, used, tallest, widths) = (position, 0.0, 0.0, 0.0);
-            }
-            if position > first {
-                used += gap_x;
-            }
-            used += width;
-            widths += width;
-            tallest = tallest.max(sizes[position].1 + margins.vertical());
-        }
+        let WrappedLines { lines, breaks, widest, heights, tallest, widths } = self.wrap_lines(sizes, room, gap_x, scratch)?;
         let content = heights + tallest + gap_y * gaps_through(breaks + 1);
-        let width = fixed.0.unwrap_or_else(|| sized_through(style.width, None, Some(room), widest.max(used)) + padding.horizontal());
+        let width = fixed.0.unwrap_or_else(|| sized_through(style.width, None, Some(room), widest) + padding.horizontal());
         let height = fixed.1.unwrap_or_else(|| sized_through(style.height, None, inner_cross, content) + padding.vertical());
         let rect = final_box(style, x, y, width, height);
         // A measurement asks for the size of the row only. Its children were
         // each measured at their final size before, so placing them here would
         // lay them out again at a position that is thrown away.
-        if self.measuring {
+        if self.measuring || plan.is_empty() {
             return Ok((rect.w, rect.h));
         }
         let children_clip = if style.clip { clipped_through(clip, rect) } else { clip };
@@ -2231,9 +2283,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // Justify against the width the row took, not the limit it wrapped at.
         let room = (rect.w - padding.horizontal()).max(0.);
         let mut top = 0.0f32;
-        // A row with no children has one line that holds nothing: its range of
-        // children is empty, so no child is placed.
-        first = 0;
+        let mut first = 0;
         let last = (plan.len() as u32, tallest, widths);
         for (end, tallest, used) in lines.as_slice().iter().copied().chain([last]) {
             let end = end as usize;
@@ -2241,7 +2291,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             for position in first..end {
                 let child_node = self.node(plan[position].index).ok_or(Full { needed: 0 })?;
                 let margins = child_node.style.margin;
-                let across = sizes[position].1 + margins.vertical();
+                let across = sizes[position].1;
                 let align = child_node.style.align_self.unwrap_or(node.align);
                 let across_constraint = match child_node.style.height {
                     Size::Points(_) => plan[position].cross,
@@ -2250,18 +2300,18 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 let offset = if across == tallest || matches!(align, Align::Start | Align::Stretch) {
                     margins.top
                 } else {
-                    align_offset(align, (sizes[position].0, across), Axis::Row, tallest, 0., 0.) + margins.top
+                    align_offset(align, (plan[position].main, across), Axis::Row, tallest, 0., 0.) + margins.top
                 };
                 self.place(
                     plan[position].index,
-                    Constraint::Fixed(sizes[position].0),
+                    Constraint::Fixed(plan[position].main),
                     across_constraint,
                     rect.x + padding.left + cursor + margins.left,
                     rect.y + padding.top + top + offset,
                     children_clip,
                     scratch,
                 )?;
-                cursor += sizes[position].0 + margins.horizontal() + gap;
+                cursor += sizes[position].0 + gap;
             }
             first = end;
             top += tallest + gap_y;
@@ -2380,17 +2430,31 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let (stack_main, stack_cross) = if row { (stack_w, stack_h) } else { (stack_h, stack_w) };
         // A wrapping row stretches children within their line, whose height
         // is unknown until after measuring the children at their natural size.
-        let child_cross = if row && style.wrap && !scrollable && inner_main.is_some() { None } else { stack_cross };
+        let wrapping = row && style.wrap && !scrollable && inner_main.is_some();
+        let child_cross = if wrapping { None } else { stack_cross };
         let children = node.children();
         let count = children.len();
+        if count == 0 && wrapping && let Some(room) = inner_main {
+            return self.wrapped(node, spacing, index, &[], &[], room, inner_cross, (width, height), x, y, clip, scratch);
+        }
         // A wrapper is measured repeatedly. Keep its one child's temporary
         // plan in this frame instead of leaving each pass in the arena.
         let empty = Child { index: 0, main: 0.0, cross: Constraint::Content };
         let mut single = ([empty], [(0.0, 0.0)]);
+        // A fixed child height makes its width probe independent of the row's
+        // height. Even an auto width gets the same offer at the same room.
+        let mut many = None;
         let (plan, sizes) = if count == 1 {
             (&mut single.0[..], &mut single.1[..])
+        } else if let Some(prior) = &self.fixed_row && prior.index == index && inner_main == Some(prior.room) {
+            // Copy instead of zero-filling the usual two loans so the caller's
+            // arena and the first failing allocation stay identical.
+            let plan = scratch.put_slice(prior.plan)?;
+            let sizes = scratch.put_slice(prior.sizes)?;
+            return self.wrapped(node, spacing, index, plan, sizes, prior.room, inner_cross, (width, height), x, y, clip, scratch);
         } else {
-            (scratch.filled(count, empty)?, scratch.filled(count, (0.0f32, 0.0f32))?)
+            let (plan, sizes) = many.insert((scratch.filled(count, empty)?, scratch.filled(count, (0.0f32, 0.0f32))?));
+            (&mut plan[..], &mut sizes[..])
         };
         let shrink = !scrollable && !(row && style.wrap) && inner_main.is_some()
             && children.clone().any(|i| self.node(i).is_some_and(|n| n.style.flex_shrink > 0.0));
@@ -2472,7 +2536,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         size = self.measure(child_index, whole, cross, scratch)?;
                         continues = true;
                     }
-                    let main = along_through(size, axis);
+                    let main = if wrapping { size.0 } else { along_through(size, axis) };
                     // A box that scrolls is no taller than the room that is left
                     // in the column, and scrolls what does not fit.
                     if !row && matches!(child.kind, Kind::Scroll | Kind::List) {
@@ -2573,9 +2637,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         }
 
         // Second pass: each child's full size under its final constraints.
+        let wrap_room = inner_main.filter(|_| row && !scrollable && (style.wrap || continues));
+        let mut fixed_heights = true;
         let mut used = 0.0f32;
         let mut cross_content = 0.0f32;
-        for (position, child) in plan.iter().enumerate() {
+        for (position, child) in plan.iter_mut().enumerate() {
             let Some(child_node) = self.node(child.index) else { continue };
             let cross = child.cross;
             let main = Constraint::Fixed(child.main);
@@ -2584,20 +2650,32 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     Axis::Row => (child.main, across),
                     Axis::Column => (across, child.main),
                 },
+                _ if wrap_room.is_some() => self.measure(child.index, main, cross, scratch)?,
                 _ => self.measure(child.index, width_through(axis, main, cross), height_through(axis, main, cross), scratch)?,
             };
-            sizes[position] = size;
             let margins = child_node.style.margin;
+            if wrap_room.is_some() {
+                fixed_heights &= matches!(child_node.style.height, Size::Points(_));
+                // Keep the actual child width for placement. Both the line
+                // planner and the cursor need its outer size, including margins.
+                child.main = size.0;
+                sizes[position] = (size.0 + margins.horizontal(), size.1 + margins.vertical());
+                continue;
+            }
+            sizes[position] = size;
             used += along_through(size, axis) + if row { margins.horizontal() } else { margins.vertical() };
             cross_content = cross_content.max(across_through(size, axis) + if row { margins.vertical() } else { margins.horizontal() });
         }
         // A row that has no room continues on a second line: one that is told
         // to wrap, and one where a word would otherwise have to be broken.
-        if row && !scrollable && (node.style.wrap || continues) {
-            if let Some(room) = inner_main {
-                let size = self.wrapped(node, spacing, index, plan, sizes, room, inner_cross, (width, height), x, y, clip, scratch)?;
-                return Ok(size);
+        if let Some(room) = wrap_room {
+            let size = self.wrapped(node, spacing, index, plan, sizes, room, inner_cross, (width, height), x, y, clip, scratch)?;
+            // Capped growth may borrow additional scratch during distribution.
+            if style.wrap && self.measuring && fixed_heights && !capped && count > 1
+                && let Some((plan, sizes)) = many {
+                self.fixed_row = Some(FixedRow { index, room, plan, sizes });
             }
+            return Ok(size);
         }
         let content_main = used + main_gap * gaps_through(count);
         // A stack takes the size the caller fixed for it, or else the size of

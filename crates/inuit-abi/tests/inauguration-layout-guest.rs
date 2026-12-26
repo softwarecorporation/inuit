@@ -380,7 +380,65 @@ fn cases() -> Vec<u8> {
     bytes
 }
 
+fn wrap_cases() -> Vec<u8> {
+    let mut bytes = b"INUITCG1".to_vec();
+    bytes.extend(54u32.to_le_bytes());
+    bytes.extend(0u32.to_le_bytes());
+    let mut count = 0u32;
+    let bits = |x: f32| x.to_bits() as usize;
+    // At 0.69, (0.1 + 0.1) + 0.5 fits exactly, while 0.1 + (0.1 + 0.5) breaks.
+    for room in [0., 0.69f32.next_down(), 0.69, 0.69f32.next_up(), 8., 21.5, 1000.] {
+        for gap in [0., 0.1, 2.5] {
+            let mut state = [0usize; 5];
+            let mut start = 0;
+            let (mut used, mut tallest, mut widths, mut widest, mut heights) = (0f32, 0f32, 0f32, 0f32, 0f32);
+            for n in [0, 1, 16, 0, 16, 3] {
+                let mut items: Vec<_> = (start..start + n).map(|i| {
+                    let width = [0.1, 0.5, 0., 9.1, 2.125, 7.25, 0.][i % 7];
+                    [bits(width), bits((i % 5) as f32 * 1.1), MARK as usize]
+                }).collect();
+                let mut expected = items.clone();
+                let mut closed = 0;
+                for (i, &[w, h, _]) in items.iter().enumerate() {
+                    let width = f32::from_bits(w as u32);
+                    if start + i != 0 {
+                        if used + gap + width > room + 0.01 {
+                            expected[closed] = [start + i, bits(tallest), bits(widths)];
+                            closed += 1;
+                            widest = widest.max(used);
+                            heights += tallest;
+                            (used, tallest, widths) = (0., 0., 0.);
+                        } else {
+                            used += gap;
+                        }
+                    }
+                    used += width;
+                    widths += width;
+                    tallest = tallest.max(f32::from_bits(h as u32));
+                }
+                let carry = [used, tallest, widths, widest, heights].map(bits);
+                for word in [n, start, bits(room), bits(gap)].into_iter()
+                    .chain(items.iter().flatten().copied()).chain([MARK as usize]).chain(state)
+                    .chain([MARK as usize, closed]).chain(expected.iter().flatten().copied())
+                    .chain([MARK as usize]).chain(carry).chain([MARK as usize]) {
+                    bytes.extend((word as u64).to_le_bytes());
+                }
+                if let Some(wrap) = inuit_inaug::wrap_planner() {
+                    assert_eq!(wrap(&mut items, start, room, gap, &mut state), closed);
+                    assert_eq!(items, expected);
+                    assert_eq!(state, carry);
+                }
+                state = carry;
+                start += n;
+                count += 1;
+            }
+        }
+    }
+    bytes[12..16].copy_from_slice(&count.to_le_bytes());
+    bytes
+}
+
 #[test]
 fn guest_layout_helpers_match_rust() {
-    guest::compare("layout", std::iter::once_with(cases));
+    guest::compare("layout", std::iter::once_with(cases).chain(std::iter::once_with(wrap_cases)));
 }

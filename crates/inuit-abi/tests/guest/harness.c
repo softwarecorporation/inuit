@@ -2566,6 +2566,29 @@ static int scroll_cases(Span object, Span cases, uint32_t count, uint32_t kind) 
     return differed ? 1 : 0;
 }
 
+static int wrap_cases(Span object, Span cases, uint32_t count) {
+    Word (*wrap)(Word *, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-wrap");
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        Word args[4], items[16 * 3 + 1], state[6], expected;
+        memcpy(args, take(&cases, sizeof args), sizeof args);
+        if (args[0] > 16) fail("oversized wrap batch");
+        size_t size = (args[0] * 3 + 1) * sizeof(Word);
+        memcpy(items, take(&cases, size), size);
+        memcpy(state, take(&cases, sizeof state), sizeof state);
+        Word closed = wrap(items, args[0], args[1], args[2], args[3], state);
+        memcpy(&expected, take(&cases, sizeof expected), sizeof expected);
+        const void *lines = take(&cases, size);
+        const void *carry = take(&cases, sizeof state);
+        if (closed != expected || memcmp(items, lines, size) || memcmp(state, carry, sizeof state)) {
+            if (++differed <= 4) fprintf(stderr, "wrap batch %u differed\n", i + 1);
+        }
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind 54 ran in the code of the guest and %u differed.\n", count, differed);
+    return differed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) fail("usage: harness <object> <cases>");
     Span cases = read_file(argv[2]);
@@ -2573,6 +2596,7 @@ int main(int argc, char **argv) {
     uint32_t kind, count, differed = 0;
     memcpy(&kind, take(&cases, 4), 4);
     memcpy(&count, take(&cases, 4), 4);
+    if (kind == 54) return wrap_cases(read_file(argv[1]), cases, count);
     if (kind >= sizeof functions / sizeof *functions) fail("unknown kind");
     if ((kind >= SCROLL_DELTA && kind <= SCROLL_BAND) || kind == SCROLL_CLIP) return scroll_cases(read_file(argv[1]), cases, count, kind);
     if (kind == JSON) return json_cases(read_file(argv[1]), cases, count);

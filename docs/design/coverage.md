@@ -240,7 +240,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| <a id="L1"></a>L1 · Flex layout (grow, wrap and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/src/lib.rs#L1221-L1222) | [S](../research/rune.md?plain=1#L82) | [P](../research/masonry.md?plain=1#L143) | [S](../research/gpui.md?plain=1#L132) | ? | [P](../research/fabric.md?plain=1#L48) | [S](../research/halcyon.md?plain=1#L230) | [P](../research/vercel-native.md?plain=1#L115) | ? |
+| <a id="L1"></a>L1 · Flex layout (grow, wrapped rows and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/tests/layout.rs#L633-L756) | [S](../research/rune.md?plain=1#L82) | [P](../research/masonry.md?plain=1#L143) | [S](../research/gpui.md?plain=1#L132) | ? | [P](../research/fabric.md?plain=1#L48) | [S](../research/halcyon.md?plain=1#L230) | [P](../research/vercel-native.md?plain=1#L115) | ? |
 | <a id="L2"></a>L2 · Grid tracks and spanning cells | [S](../../crates/inuit/tests/grid.rs) | [S](../research/rune.md?plain=1#L82) | ? | [S](../research/gpui.md?plain=1#L132) | ? | ? | [M](../research/halcyon.md?plain=1#L239) | [P](../research/vercel-native.md?plain=1#L115) | ? |
 | <a id="L3"></a>L3 · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | [S](../research/rune.md?plain=1#L76) | [S](../research/masonry.md?plain=1#L103) | [S](../research/gpui.md?plain=1#L112) | [S](../research/gpui.md?plain=1#L208) | [S](../research/fabric.md?plain=1#L68) | [S](../research/halcyon.md?plain=1#L201) | [S](../research/vercel-native.md?plain=1#L107) | [M](../research/vercel-ui.md?plain=1#L54) |
 | <a id="L4"></a>L4 · Bidirectional paragraph layout (hosts; visual selection runs) | [P](../../crates/inuit-text/src/shaping.rs#L251) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-text-types/src/positioned/tests.rs#L872-L905) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui_platform_windows/src/direct_write.rs#L1739-L1764) | [S](../research/gpui.md?plain=1#L210) | ? | ? | ? | ? |
@@ -258,7 +258,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [L1](#L1) · Flex layout (grow, wrap and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/src/lib.rs#L1221-L1222) | [P](../research/clay.md?plain=1#L73) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L305) | [S](../research/supporting-crates-toolkits.md?plain=1#L385) | ? | ? |
+| [L1](#L1) · Flex layout (grow, wrapped rows and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/tests/layout.rs#L633-L756) | [P](../research/clay.md?plain=1#L73) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L305) | [S](../research/supporting-crates-toolkits.md?plain=1#L385) | ? | ? |
 | [L2](#L2) · Grid tracks and spanning cells | [S](../../crates/inuit/tests/grid.rs) | [M](../research/clay.md?plain=1#L80) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L305) | ? | ? | ? |
 | [L3](#L3) · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | [P](../research/clay.md?plain=1#L111) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L400) | [S](../research/supporting-crates-toolkits.md?plain=1#L467) | ? |
 | [L5](#L5) · Vertical scrolling and viewport clipping | [S](../../crates/inuit/tests/live.rs#L89) | [S](../research/clay.md?plain=1#L121) | ? | ? | ? | ? | ? |
@@ -274,7 +274,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | wgpu | AccessKit | Taffy | Parley | Fontique | HarfBuzz | HarfRust |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [L1](#L1) · Flex layout (grow, wrap and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/src/lib.rs#L1221-L1222) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L79) | ? | ? | ? | ? |
+| [L1](#L1) · Flex layout (grow, wrapped rows and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/tests/layout.rs#L633-L756) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L79) | ? | ? | ? | ? |
 | [L2](#L2) · Grid tracks and spanning cells | [S](../../crates/inuit/tests/grid.rs) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L79) | ? | ? | ? | ? |
 | [L3](#L3) · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | ? | ? | [M](../research/supporting-crates-toolkits.md?plain=1#L107) | [S](../research/supporting-crates-toolkits.md?plain=1#L161) | [M](../research/supporting-crates-toolkits.md?plain=1#L253) | ? | ? |
 | [L4](#L4) · Bidirectional paragraph layout (hosts; visual selection runs) | [P](../../crates/inuit-text/src/shaping.rs#L251) | ? | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L161) | ? | ? | ? |
@@ -282,13 +282,13 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 
 | Capability | Inuit | Core Text | DirectWrite | FreeType | cosmic-text | Swash | rustybuzz | Yoga |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [L1](#L1) · Flex layout (grow, wrap and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/src/lib.rs#L1221-L1222) | ? | ? | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L48) |
+| [L1](#L1) · Flex layout (grow, wrapped rows and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/tests/layout.rs#L633-L756) | ? | ? | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L48) |
 | [L3](#L3) · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | [S](../research/text-input.md?plain=1#L58) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L400) | ? | ? | ? |
 | [L9](#L9) · Retain subtree measurements | [S](../../crates/inuit-layout/src/lib.rs#L202) | ? | ? | ? | ? | ? | ? | [S](../research/fabric.md?plain=1#L52) |
 
 | Capability | Inuit | Core Animation | Scenic / Flatland | Chromium cc / Viz | Smithay | wlroots | DRM / KMS | Wayland |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [L1](#L1) · Flex layout (grow, wrap and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/src/lib.rs#L1221-L1222) | [M](../research/core-animation.md?plain=1#L129) | ? | ? | ? | ? | ? | ? |
+| [L1](#L1) · Flex layout (grow, wrapped rows and weighted shrink on non-wrapping stacks) | [S](../../crates/inuit-layout/tests/layout.rs#L633-L756) | [M](../research/core-animation.md?plain=1#L129) | ? | ? | ? | ? | ? | ? |
 | [L2](#L2) · Grid tracks and spanning cells | [S](../../crates/inuit/tests/grid.rs) | [M](../research/core-animation.md?plain=1#L129) | ? | ? | ? | ? | ? | ? |
 | [L3](#L3) · Wrap lines to available width | [S](../../crates/inuit-text/src/lib.rs#L765) | ? | [M](../research/fuchsia-flatland.md?plain=1#L100) | [M](../research/chromium-viz.md?plain=1#L113) | [M](../research/linux-drm-compositors.md?plain=1#L133) | [M](../research/linux-drm-compositors.md?plain=1#L133) | [M](../research/linux-drm-compositors.md?plain=1#L133) | ? |
 | [L5](#L5) · Vertical scrolling and viewport clipping | [S](../../crates/inuit/tests/live.rs#L89) | ? | ? | [S](../research/chromium-viz.md?plain=1#L134) | ? | ? | ? | ? |

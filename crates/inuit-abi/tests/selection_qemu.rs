@@ -172,6 +172,31 @@ fn deep_flex_stacks_fit_the_64_kib_guest_stack() {
 
 #[test]
 #[ignore = "requires the freestanding release library and QEMU"]
+fn wrapped_rows_match_host_pixels_and_fit_the_64_kib_guest_stack() {
+    use serde_json::json;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
+    let children = vec![json!({"kind":"stack","axis":"column","style":{
+        "width":10.125,"height":6.25,"marginLeft":0.5,"marginBottom":0.25,"backgroundColor":"#ff0000"
+    }}); 17];
+    let ir = json!({"version":7,"root":[{"kind":"stack","axis":"row","spacing":0.25,
+        "style":{"flexWrap":true},"children":children}]}).to_string();
+    let frame = host.frame(ir.as_bytes(), b"{}", 96., 32., 1.).unwrap();
+    assert_eq!(frame.layout.nodes.last().unwrap().rect.y, 13.5);
+    let pixels = inuit::software(&frame);
+    let last = (16 * 96 + 5) * 4;
+    assert_eq!(&pixels[last..last + 3], &[0, 0, 255]);
+    assert!(guest(font, &[ir.as_bytes(), b"\0{}\0"].concat(), &[]) == pixels, "wrapped pixels differ");
+
+    let mut node = json!({"kind":"text","content":"x"});
+    for _ in 0..22 {
+        node = json!({"kind":"stack","axis":"row","style":{"flexWrap":true,"padding":1},"children":[node]});
+    }
+    assert!(stack_guest(font, node, json!({}), 160, 96));
+}
+
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
 fn clamped_hebrew_without_ellipsis_fits_the_64_kib_guest_stack() {
     use serde_json::json;
     let font = subset::ascii(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"));

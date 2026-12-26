@@ -627,6 +627,42 @@ fn wrapped_rows_fit_the_same_arena_with_one_break_record_per_line() {
     let mut narrow = Scratch::new(&mut memory[..budget]);
     let placed = layout(&screen, 16., 500., &mut SingleFace(&face), &mut narrow).unwrap();
     assert_eq!(placed.nodes.last().unwrap().rect.y, 64. * (6.375 + 0.25));
+    let used = narrow.used();
+    let mut exact = Scratch::new(&mut memory[..used]);
+    layout(&screen, 16., 500., &mut SingleFace(&face), &mut exact).unwrap();
+    let mut short = Scratch::new(&mut memory[..used - 1]);
+    assert_eq!(layout(&screen, 16., 500., &mut SingleFace(&face), &mut short).err().unwrap().needed, used);
+}
+
+#[test]
+fn wrapped_auto_width_keeps_the_fractional_break_and_inner_width() {
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"row","spacing":0.1,
+        "style":{"flexWrap":true},"children":[
+            {"kind":"spacer","style":{"width":0.1,"height":2}},
+            {"kind":"stack","axis":"row","style":{"height":2,"marginLeft":0.125},
+             "children":[{"kind":"spacer","style":{"width":0.375,"height":1}}]}
+    ]}]}"#;
+    // The width offered to the row plus its tolerance rounds to exactly
+    // (0.1 + 0.1) + 0.5. Grouping the last two terms would move the child.
+    for (room, y) in [(0.69f32, 0.), (0.69f32.next_down(), 2.1)] {
+        let (_, layout) = laid(ir, "{}", room, 10.);
+        let child = layout.nodes[3].rect;
+        assert_eq!((child.w, child.y), (0.375, y));
+    }
+}
+
+#[test]
+fn wrapped_rows_recompute_growth_after_the_parent_shrinks_them() {
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"row","children":[
+        {"kind":"stack","axis":"row","style":{"flexWrap":true,"flexShrink":1},"children":[
+            {"kind":"spacer","style":{"width":10,"height":10,"flexGrow":1}},
+            {"kind":"spacer","style":{"width":20,"height":10}}
+        ]},
+        {"kind":"spacer","style":{"width":40,"height":10}}
+    ]}]}"#;
+    let (_, layout) = laid(ir, "{}", 100., 40.);
+    let rect = |i: usize| layout.nodes[i].rect;
+    assert_eq!((rect(2).w, rect(4).w, rect(5).x, rect(5).y), (60., 40., 40., 0.));
 }
 
 #[test]

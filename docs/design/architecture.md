@@ -1438,7 +1438,11 @@ it needs.
    on a second line when it has no room. Each child of such a row is measured
    against a whole line less its horizontal margins, so one that does not fit
    moves whole to the next line, with its own width, height and text. The row
-   breaks lines within its width bounds. Under a limit it takes the widest
+   [line planner](../../inaug/layout/stack.in) adds the gap before the next
+   width. It breaks a nonempty line only when the result exceeds the room
+   by more than 0.01 points. Measurement keeps the totals. Placement saves
+   the breaks in scratch and justifies the last line from the running totals.
+   Under a limit the row takes the widest
    line and the sum of the line heights, including gaps and margins, unless
    it asks to fill the room. It justifies each line in that final width. A wrapped
    row measures automatic heights before stretching them to the height of

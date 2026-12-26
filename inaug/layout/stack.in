@@ -23,3 +23,58 @@ fn stack-align(room: f32, child: f32, near: f32, far: f32, mode: Int) -> f32 {
   if mode == 2 { return room - child - far; }
   return (room - child - near - far) / 2.0 + near;
 }
+
+// Read outer sizes in triples. Each child can close at most one line, so
+// the output (exclusive end, height, width without gaps) fits over the input.
+// Carry the open line and the completed lines' extents across batches.
+fn inuit-layout-wrap(items: Int, count: Int, start: Int, room-bits: Int, gap-bits: Int, state: Int) -> Int {
+  let limit = f32_from_bits(room-bits) + 0.01;
+  let gap = f32_from_bits(gap-bits);
+  let used-bits: Int = state[0];
+  let tallest-bits: Int = state[1];
+  let widths-bits: Int = state[2];
+  let widest-bits: Int = state[3];
+  let heights-bits: Int = state[4];
+  let used = f32_from_bits(used-bits);
+  let tallest = f32_from_bits(tallest-bits);
+  let widths = f32_from_bits(widths-bits);
+  let widest = f32_from_bits(widest-bits);
+  let heights = f32_from_bits(heights-bits);
+  let closed = 0;
+  let i = 0;
+  while i < count {
+    let width-bits: Int = items[3 * i];
+    let height-bits: Int = items[3 * i + 1];
+    let width = f32_from_bits(width-bits);
+    let height = f32_from_bits(height-bits);
+    // A nonempty prefix always leaves a child on the open line, even
+    // when that child's width is zero or larger than the entire row.
+    if start + i > 0 {
+      let next = used + gap + width;
+      if next > limit {
+        items[3 * closed] = start + i;
+        items[3 * closed + 1] = tallest.to_bits();
+        items[3 * closed + 2] = widths.to_bits();
+        closed = closed + 1;
+        if used > widest { widest = used; }
+        heights = heights + tallest;
+        used = 0.0 + width;
+        tallest = 0.0;
+        widths = 0.0;
+      } else {
+        used = next;
+      }
+    } else {
+      used = 0.0 + width;
+    }
+    widths = widths + width;
+    if height > tallest { tallest = height; }
+    i = i + 1;
+  }
+  state[0] = used.to_bits();
+  state[1] = tallest.to_bits();
+  state[2] = widths.to_bits();
+  state[3] = widest.to_bits();
+  state[4] = heights.to_bits();
+  return closed;
+}

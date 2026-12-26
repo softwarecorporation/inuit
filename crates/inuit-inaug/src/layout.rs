@@ -131,6 +131,8 @@ unsafe extern "C" {
     pub(crate) fn limit_of(kind: usize, bits: usize, out: *mut usize) -> isize;
     #[link_name = "inuit-layout-gaps"]
     pub(crate) fn gaps(count: usize) -> usize;
+    #[link_name = "inuit-layout-wrap"]
+    fn wrap(items: *mut usize, count: usize, start: usize, room: usize, gap: usize, state: *mut usize) -> usize;
     #[link_name = "inuit-layout-balance"]
     safe fn balance(room: usize, used: usize, gap: usize, count: usize) -> usize;
     #[link_name = "inuit-layout-child-room"]
@@ -474,6 +476,28 @@ pub fn align_of(size: (f32, f32), row: bool, room: f32, near: f32, far: f32, mod
 
 #[cfg(not(inauguration_layout))]
 pub fn align_of(_: (f32, f32), _: bool, _: f32, _: f32, _: f32, _: u8) -> Option<f32> {
+    None
+}
+
+/// Replace outer (width, height, unused) triples with completed lines
+/// (exclusive end, tallest, sum of widths). Lengths are f32 bits. Start
+/// with five zero words and retain them across batches: used width, tallest,
+/// width without gaps, widest completed line and sum of completed heights.
+pub type Wrap = fn(&mut [[usize; 3]], usize, f32, f32, &mut [usize; 5]) -> usize;
+
+#[cfg(inauguration_layout)]
+pub fn wrap_planner() -> Option<Wrap> {
+    layout()?;
+    Some(|items, start, room, gap, state| {
+        // SAFETY: each triple is read before reuse, at most one line per
+        // child is written, and state lends exactly five disjoint words.
+        unsafe { wrap(items.as_mut_ptr().cast(), items.len(), start, room.to_bits() as usize,
+            gap.to_bits() as usize, state.as_mut_ptr()) }
+    })
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn wrap_planner() -> Option<Wrap> {
     None
 }
 
