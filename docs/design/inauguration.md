@@ -50,7 +50,7 @@ and return 32-bit floats.
 
 ## The benchmark with 32-bit floats
 
-Inauguration `0ed6b598` adds `f32`. The [language benchmark](../benchmarks/languages.md)
+Inauguration `0ed6b598` adds `f32`. The [historical language benchmark](../benchmarks/languages.md)
 uses it for distance and coverage, both CPU paints and the companion layout.
 Rust and Inauguration exchange the bits through memory, so these checks
 do not require the C calling convention for floating-point arguments or
@@ -3919,7 +3919,9 @@ compares whole pictures as well as distances, coverages, byte traces and springs
 Linux CI runs `sh examples/bench-languages/run.sh --compile-in` to catch stale
 engine imports in all five workloads without linking, timing or writing a report.
 
-Apple Silicon runs write the [Mac report](../benchmarks/languages.md).
+After all checks pass, Apple Silicon runs write medians, ratios to Rust’s
+median and ranges to `docs/benchmarks/languages-median.md`. The
+[historical Mac report](../benchmarks/languages.md) keeps its original minima.
 On x86-64 Linux with glibc, redirect stdout to save a separate run. Use cached
 Cargo dependencies, Rust with LLD, Zig 0.17 and `in` 0.9.323. Set `ZIG` and
 `IN` to the compiler paths and `IN_REVISION` to record the compiler revision.

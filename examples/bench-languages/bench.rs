@@ -6,7 +6,7 @@ mod springs;
 use inuit_core::scratch::Scratch;
 use inuit_scene::DrawRecord;
 use inuit_soft::{Target, coverage, distance, paint};
-use inuit_text::{Face, MaskPage, SingleFace};
+use inuit_text::{Face, MaskPage};
 use std::{hint::black_box, time::Instant};
 
 #[repr(C)]
@@ -145,47 +145,34 @@ fn draw(lang: usize, records: &[DrawRecord], pages: &[MaskPage], pixels: &mut [u
 }
 
 const LANGS: [&str; 3] = ["Rust", "Zig", "Inauguration"];
-const ALL: &[usize] = &[0, 1, 2];
 
-fn rounds(
-    n: usize,
-    name: &str,
-    languages: &[usize],
-    mut measure: impl FnMut(usize) -> (f64, usize),
-) -> String {
-    let mut samples = vec![vec![0.; n]; 3];
+fn rounds(n: usize, name: &str, mut measure: impl FnMut(usize) -> (f64, usize)) -> String {
+    let mut samples = LANGS.map(|_| Vec::with_capacity(n));
     for round in 0..n {
-        for offset in 0..languages.len() {
-            let lang = languages[(round + offset) % languages.len()];
+        for offset in 0..LANGS.len() {
+            let lang = (round + offset) % LANGS.len();
             let (ms, differences) = measure(lang);
             println!(
-                "{name} {} round={} ms={ms:.4} differences={differences}",
+                "{name} {} round={} ms={ms} differences={differences}",
                 LANGS[lang],
                 round + 1
             );
             assert_eq!(differences, 0);
-            samples[lang][round] = ms;
+            samples[lang].push(ms);
         }
     }
-    let mut row = format!("| {name} |");
-    for (lang, t) in samples.iter_mut().enumerate() {
+    let stats = samples.map(|mut t| {
         t.sort_by(f64::total_cmp);
-        if languages.contains(&lang) {
-            println!(
-                "{name} {} min={:.4} median={:.4} max={:.4} ms",
-                LANGS[lang],
-                t[0],
-                (t[(n - 1) / 2] + t[n / 2]) / 2.,
-                t[n - 1]
-            );
-        }
-    }
-    for (lang, t) in samples.iter().enumerate() {
-        if languages.contains(&lang) {
-            row.push_str(&format!(" {:.2} ms ({:.2}×) |", t[0], t[0] / samples[0][0]));
-        } else {
-            row.push_str(" — No layout port |");
-        }
+        (t[0], (t[(n - 1) / 2] + t[n / 2]) / 2., t[n - 1])
+    });
+    let rust_median = stats[0].1;
+    let mut row = format!("| {name} |");
+    for (lang, (min, median, max)) in LANGS.into_iter().zip(stats) {
+        println!("{name} {lang} min={min:.4} median={median:.4} max={max:.4} ms");
+        row.push_str(&format!(
+            " {median:.4} ms ({:.2}×) [{min:.4}–{max:.4}] |",
+            median / rust_median
+        ));
     }
     row
 }
@@ -193,7 +180,6 @@ fn rounds(
 fn checked<T: Copy + Eq>(
     n: usize,
     name: &str,
-    languages: &[usize],
     count: usize,
     poison: T,
     mut run: impl FnMut(usize, &mut [T]),
@@ -202,7 +188,7 @@ fn checked<T: Copy + Eq>(
     run(0, &mut expected);
     assert!(expected.iter().any(|&v| v != poison));
     let mut out = vec![poison; count];
-    rounds(n, name, languages, |lang| {
+    rounds(n, name, |lang| {
         out.fill(poison);
         let start = Instant::now();
         run(lang, black_box(&mut out));
@@ -221,32 +207,21 @@ fn layout(n: usize, frames: usize) -> String {
         &mut Scratch::new(&mut arena),
     )
     .unwrap();
-    assert_eq!(screen.nodes.len(), 37);
     let face = Face::new(include_bytes!("../fonts/Geist-Regular.ttf"), 0, 400).unwrap();
     let mut memory = vec![0; 4 << 20];
+    let viewport = (780., 1688.);
+    layout::check(&screen, &face, viewport, &mut memory);
     checked(
         n,
-        &format!("37-node layout × {frames}"),
-        &[0, 2],
-        37 * frames,
-        [u32::MAX; 4],
+        &format!("37-node layout without wrapping × {frames}"),
+        37 * 4 * frames,
+        u32::MAX,
         |lang, out| {
-            for frame in out.chunks_exact_mut(37) {
-                if lang == 2 {
-                    layout::run(black_box(&screen), &face, frame);
-                    continue;
-                }
-                let layout = inuit_layout::layout(
-                    black_box(&screen),
-                    780.,
-                    1688.,
-                    &mut SingleFace(&face),
-                    &mut Scratch::new(&mut memory),
-                )
-                .unwrap();
-                for (node, dest) in layout.nodes.iter().zip(frame) {
-                    let r = node.rect;
-                    *dest = [r.x, r.y, r.w, r.h].map(f32::to_bits);
+            for frame in out.as_chunks_mut::<4>().0.as_chunks_mut::<37>().0 {
+                if lang == 0 {
+                    layout::reference(black_box(&screen), &face, viewport, &mut memory, frame);
+                } else {
+                    layout::run(lang, black_box(&screen), &face, frame);
                 }
             }
         },
@@ -296,7 +271,6 @@ fn main() {
         checked(
             n,
             &format!("{name} × {percent}"),
-            ALL,
             780 * 1688,
             0,
             |lang, pixels| {
@@ -311,7 +285,6 @@ fn main() {
     let bindings = checked(
         n,
         &format!("Companion data × {}", 100 * percent),
-        ALL,
         data::SIZE * 100 * percent,
         255,
         |lang, out| {
@@ -323,7 +296,6 @@ fn main() {
     let editing = checked(
         n,
         &format!("Field edit × {}", 1000 * percent),
-        ALL,
         edit::SIZE * 1000 * percent,
         255,
         |lang, out| {
@@ -338,7 +310,6 @@ fn main() {
         checked(
             n,
             &format!("{} points", points.len()),
-            ALL,
             points.len(),
             u64::MAX,
             |lang, out| batch(lang, black_box(&points), black_box(&shapes), out),
@@ -359,6 +330,8 @@ fn main() {
             "Linux x86-64: {n} rounds at {percent}%\n{}\nZig {}\n{}\n{}",
             args[3], args[4], args[5], args[6]
         );
+        println!("Median ms (ratio to Rust’s median) [min–max]");
+        println!("| Work | Rust | Zig | Inauguration |\n| --- | ---: | ---: | ---: |");
         println!("{table}\nAll comparisons matched.");
         return;
     }
@@ -380,6 +353,6 @@ fn main() {
         pages = pages.len(),
         ink = ink
     );
-    std::fs::write("../../docs/benchmarks/languages.md", report).unwrap();
-    println!("{table}\nAll comparisons matched. Wrote docs/benchmarks/languages.md");
+    std::fs::write("../../docs/benchmarks/languages-median.md", report).unwrap();
+    println!("{table}\nAll comparisons matched. Wrote docs/benchmarks/languages-median.md");
 }

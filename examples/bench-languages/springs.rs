@@ -121,21 +121,16 @@ pub fn measure(n: usize, moments: usize) -> String {
         SPRINGS * moments
     );
     assert_eq!(differences, [0; 3]);
-    crate::rounds(
-        n,
-        &format!("1,000 springs × {moments} moments"),
-        crate::ALL,
-        |lang| {
-            let start = Instant::now();
-            for chunk in times.chunks(CHUNK) {
-                if lang == 0 {
-                    rust(black_box(&store), chunk, &mut out);
-                } else {
-                    foreign(lang, black_box(&segments), chunk, &mut out);
-                }
-                black_box(&out);
+    crate::rounds(n, &format!("1,000 springs × {moments} moments"), |lang| {
+        let start = Instant::now();
+        for chunk in times.chunks(CHUNK) {
+            if lang == 0 {
+                rust(black_box(&store), chunk, &mut out);
+            } else {
+                foreign(lang, black_box(&segments), chunk, &mut out);
             }
-            (start.elapsed().as_secs_f64() * 1000., differences[lang])
-        },
-    )
+            black_box(&out);
+        }
+        (start.elapsed().as_secs_f64() * 1000., differences[lang])
+    })
 }

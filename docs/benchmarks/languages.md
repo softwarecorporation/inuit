@@ -57,7 +57,12 @@ shortest time. A ratio below 1 means less time. A dash means no measurement.
   engine's [stack arithmetic](../../inaug/layout/stack.in) for gap counts,
   remaining spacer width and vertical centering. Both measure text
   with Inuit’s Geist Regular face inside the timer. The check compares the
-  bits of x, y, width and height for all 37 rectangles. Zig has no layout port.
+  bits of x, y, width and height for all 37 rectangles. This historical Mac
+  run predates [Zig layout](../../examples/bench-languages/layout.zig).
+  The current driver times only the **37-node layout without wrapping**
+  (frozen companion, scale 2, 780 × 1688). Both ports lack row shrink and
+  reflow. The driver rejects wrapped text before timing and reports buffer
+  capacities separately. See the [current method](../../examples/bench-languages/report.md).
 
 ## How floats cross the boundary
 
@@ -66,7 +71,7 @@ pass pointers and integers. The ports read and write 32-bit float bits in
 memory, so the comparison does not test passing floats in C registers.
 See [Inuit in Inauguration](../design/inauguration.md).
 
-## How to repeat it
+## How to run the current benchmark on Apple Silicon
 
 ```sh
 sh examples/bench-languages/run.sh
@@ -84,9 +89,11 @@ builds the Rust reference with `INUIT_INAUGURATION=off` so it cannot call
 the engine's native ports. The Inauguration column links separate libraries.
 `IN` and `ZIG` override the compiler paths.
 Use `--extract` to regenerate the frozen inputs before a run. The driver
-rotates which language starts each round for each workload. It prints
-every time, the median and range, and writes this report only after all
-checks pass. The build uses `rustc 1.98.1 (48a229cea 2026-09-01)` (release, native CPU, fat LTO, one
+rotates which language starts each round for each workload. It prints each
+time and writes medians, ratios to Rust’s median and ranges to
+`docs/benchmarks/languages-median.md` only after all checks pass.
+
+This historical run used `rustc 1.98.1 (48a229cea 2026-09-01)` (release, native CPU, fat LTO, one
 codegen unit), Zig `0.17.0` (`ReleaseFast`, LLVM, native CPU) and `in 0.9.323`
 (`native`, `aarch64-apple-darwin`, `static-lib`, `lean`).
 

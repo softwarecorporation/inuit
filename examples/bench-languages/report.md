@@ -1,9 +1,9 @@
 # Benchmarks of languages on Inuit’s work
 
 **{mode}: {rounds} rounds at {percent}% of the full workload.** Machine load: `{load}`.
-Every comparison with Rust gave **zero differences**. Each cell gives the
-shortest elapsed time and that time divided by Rust’s
-shortest time. A ratio below 1 means less time. A dash means no measurement.
+Every comparison with Rust gave **zero differences**. Each cell shows the
+median elapsed time, its ratio to Rust’s median for that workload and the
+[minimum–maximum] in milliseconds. A ratio below 1 means less time.
 
 | Work | Rust | Zig | Inauguration |
 | --- | ---: | ---: | ---: |
@@ -46,12 +46,23 @@ shortest time. A ratio below 1 means less time. A dash means no measurement.
   Inauguration’s `Float` is 64-bit. The port passes pointers rather than
   floats through C and converts counts using the binary64 representation.
   All inputs are finite and in flight.
-- **Layout.** Rust calls `inuit-layout` with the bound 37-node screen.
-  Inauguration implements the subset this screen uses. It imports the
-  engine's [stack arithmetic](../../inaug/layout/stack.in) for gap counts,
-  remaining spacer width and vertical centering. Both measure text
-  with Inuit’s Geist Regular face inside the timer. The check compares the
-  bits of x, y, width and height for all 37 rectangles. Zig has no layout port.
+- **37-node layout without wrapping.** The driver checks the frozen companion
+  IR, context and Geist Regular against `layout.sha256`. Only the 780 × 1688
+  screen at scale 2 is timed. Zig and Inauguration implement stretched columns,
+  single-child buttons and rows with one spacer. They cannot shrink labels to
+  redistribute a row deficit. Before timing, the driver rejects multiline Rust
+  text or any coordinate mismatch. Adding 69 px per side to the hut row fits;
+  70 px wraps its label. The latter and 640 × 1200 are rejection controls.
+  Inauguration imports the
+  engine’s [stack arithmetic](../../inaug/layout/stack.in). Both ports pack
+  the same nodes and call the same Geist Regular measurer as Rust. The timer
+  includes packing, text measurement, placement and output writes. It excludes
+  binding, face creation, comparison of all 148 coordinate words per frame
+  and controls that vary padding, gap, text, font size or viewport.
+  The driver prints buffer capacities separately: a 4 MiB Rust layout arena,
+  1,184 bytes of packed nodes and 32 KiB of text scratch per port, and 592
+  output bytes per frame for each solver. These are reserved buffers, not
+  peak use, total stack size or process memory.
 
 ## How floats cross the boundary
 
@@ -87,8 +98,7 @@ codegen unit), Zig `{zig}` (`ReleaseFast`, LLVM, native CPU) and `{compiler}`
 The native compiler now emits the loads and stores itself. Earlier runs
 with `b77db352` included calls to Rust for those operations.
 
-These are single-threaded batches on a shared Mac. The minima can come
-from different rounds. Small gaps may reflect scheduling. The results
-include output writes and foreign calls, and the ports do less validation
-than Inuit. They do not rank languages in general, predict frame latency,
+These are single-threaded batches on a shared Mac. Small gaps may reflect
+scheduling. Times include output writes and foreign calls. The ports do less
+validation than Inuit. The results do not rank languages, predict frame latency,
 or measure GPU work, compilation or the freestanding guest.
