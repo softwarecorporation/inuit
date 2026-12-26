@@ -84,7 +84,9 @@ Use distinct keys among siblings, including containers. The adapter does not
 repair duplicate sibling keys or implement Rune's strict-key diagnostics.
 
 If a target moves to another parent, disappears or sets `.focusable(false)`, focus
-first searches for surviving group members, then for any surviving target.
+first looks for a surviving member of its own group, if any. If the lost target
+had its own Tab stop, focus then prefers another independent Tab stop over
+members of other groups. Otherwise it falls back to any surviving target.
 Each search starts in the nearest container and works outwards, trying later
 children in the old order, then earlier children, then the container itself.
 If no key survives, focus clears.

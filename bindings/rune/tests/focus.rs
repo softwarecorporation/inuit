@@ -192,6 +192,42 @@ fn only_unhandled_plain_space_presses_the_focused_target_once() {
 }
 
 #[test]
+fn removed_tab_stop_prefers_another_independent_stop_over_group_members() {
+    type State = (bool, Vec<&'static str>);
+    let view = |(save, pressed): &State, _: &mut Cx<State>| {
+        let button = |id: &'static str| {
+            el().key(id)
+                .size(100., 30.)
+                .focusable(true)
+                .on_press(move |s: &mut State| s.1.push(id))
+        };
+        let mut panel = col().size(100., 90.);
+        if pressed.is_empty() {
+            panel = panel.child(button("dismiss"));
+        }
+        let colors = col()
+            .key("colors")
+            .size(100., 60.)
+            .focus_group()
+            .children([button("blue"), button("red")]);
+        let mut root = col().size(100., 120.).child(panel.child(colors));
+        if *save {
+            root = root.child(button("save"));
+        }
+        root
+    };
+    for (save, expected) in [(false, "blue"), (true, "save")] {
+        let mut rt = Runtime::new((save, vec![]), view, (100., 120.), Env::default());
+        rt.frame(0.);
+        rt.key(Key::Tab.into());
+        rt.key(Key::Text(" ".into()).into());
+        rt.key(Key::Text(" ".into()).into());
+        rt.frame(0.);
+        assert_eq!(rt.state.1, ["dismiss", expected]);
+    }
+}
+
+#[test]
 fn removal_searches_the_wrapper_before_later_group_members() {
     type State = (bool, String);
     let view = |(focusable, log): &State, _: &mut Cx<State>| {

@@ -106,9 +106,10 @@ impl FocusOrder {
         if self.targets.is_empty() {
             return None;
         }
-        let survivor = |j: usize| {
+        let find = |j: usize, mut range: std::ops::Range<usize>| {
             let previous = &old.targets[j];
-            self.targets.iter().enumerate().position(|(k, target)| {
+            range.find(|&k| {
+                let target = &self.targets[k];
                 target.id == previous.id
                     && target.positional == previous.positional
                     && (!target.positional || target.position == previous.position)
@@ -118,11 +119,12 @@ impl FocusOrder {
                         .eq(old.parents(j).map(|s| &s.id))
             })
         };
+        let survivor = |j| find(j, 0..self.targets.len());
         if let Some(same) = survivor(i) {
             return Some(same);
         }
         // Search inside out, preferring the next child, then the previous
-        // child, then the container itself. Try group peers before any target.
+        // child, then the container itself.
         let search = |pick: &dyn Fn(usize) -> Option<usize>| {
             let mut start = i;
             let mut end = i + 1;
@@ -151,6 +153,23 @@ impl FocusOrder {
             })
         {
             return Some(peer);
+        }
+        // A lost independent Tab stop prefers another one. Search the gaps
+        // between runs so we don't rescan a whole group for each old member.
+        if old.run_at(i).is_none()
+            && !self.runs.is_empty()
+            && let Some(stop) = search(&|j| {
+                let mut start = 0;
+                for run in &self.runs {
+                    if let Some(k) = find(j, start..run.start) {
+                        return Some(k);
+                    }
+                    start = run.end;
+                }
+                find(j, start..self.targets.len())
+            })
+        {
+            return Some(stop);
         }
         search(&survivor)
     }
