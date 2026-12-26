@@ -5,6 +5,9 @@ and controls, handles input, and draws the same scene with Metal, Vulkan, or
 a software renderer.
 
 An `.inui` file uses Crepus syntax. You can also pass a `.crepus` file directly.
+The [React reader](docs/screens.md#react-input) renders a subset of `.jsx`
+without running JavaScript. [Groups](examples/react/groups.jsx) shows how
+to combine prop spreads with `React.Fragment` without adding a layout box.
 Use [adaptive classes](docs/screens.md#adaptive-classes) such as `sm:flex-row`
 and `dark:bg-black` to change a screen without replacing its controls.
 Use [match arms](docs/screens.md#match-a-live-value) to switch content when a field changes.

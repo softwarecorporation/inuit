@@ -4,7 +4,7 @@ inuit=${1:?usage: cli-react.sh /path/to/inuit}
 examples=$(dirname "$0")/../../../examples
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for pair in card rows; do
+for pair in card rows groups; do
     base=$examples/react/$pair
     for ext in jsx crepus; do
         "$inuit" render "$base.$ext" --context "$base.json" --font "$examples/fonts/Geist-Regular.ttf" \

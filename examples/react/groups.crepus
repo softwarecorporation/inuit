@@ -1,0 +1,6 @@
+<div id="groups" class="gap-4">
+  <div id="north" class="bg-[#eef3f2]">North</div>
+  <div id="south" class="bg-[#f7efe4]">South</div>
+  <span class="text-sm">Note</span>
+  <span>Spread</span>
+</div>

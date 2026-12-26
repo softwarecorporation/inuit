@@ -194,10 +194,17 @@ Space receives View IR alone. No JavaScript runs on either side.
 Use named functions with a single JSX return and one `export default function`.
 A function can end with a semicolon and a newline. The reader accepts
 `props.name` or `{ name, children }` parameters, plain text, `<>…</>`,
-object literals and spreads (last prop wins). Nested JSX replaces an explicit
+`<React.Fragment key={…}>` and object literals and spreads. A later prop
+wins over an earlier one, and a spread of `null` or `false` adds nothing, as
+in React. A fragment key names its single host root, as a component key does.
+An explicit fragment renders its `children` prop where it stands and refuses
+any other prop by name; a component, parameter or row named `React` shadows it.
+Nested JSX replaces an explicit
 `children` prop even when a condition hides the nested child. Indenting JSX
 keeps the spaces around `{name}` in `Hello {name} today`. [Card](../examples/react/card.jsx)
-shows `children`, `className` with Crepus utilities and `style`. Styles accept
+shows `children`, `className` with Crepus utilities and `style`. [Groups](../examples/react/groups.jsx)
+spreads props over and inside `React.Fragment`, in both orders, and leaves out
+`null` and `false` spreads. Styles accept
 `#RRGGBB` for `color` and `backgroundColor`, and nonnegative integer points
 for `width`, `height`, `padding`, `borderRadius` and `fontSize`.
 The reader accepts whole numbers in decimal and exponent notation: `12`,
@@ -211,8 +218,10 @@ one host root and must be unique among siblings. Use letters, digits, `_` or
 `-` for IDs, keys and actions. Numeric keys `1`, `1.0` and `1e0` all name
 the same row as `"1"`. The string `"01"` names a different row.
 
-This subset excludes imports, hooks, classes as components, arbitrary calls,
-inline event functions, arithmetic, string escapes, entities and general CSS.
+This subset excludes imports, hooks, classes as components, member component
+tags other than `React.Fragment` (so `<Fragment>` and `<Foo.Bar>` are refused),
+arbitrary calls, inline event functions, arithmetic, string escapes, entities
+and general CSS.
 The reader reports a line and column. Run `sh crates/inuit-crepus/tests/cli-react.sh target/debug/inuit`
 to compare both trees and PNGs with the paired Crepus templates.
 

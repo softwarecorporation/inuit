@@ -646,8 +646,8 @@ as strings. Mixing a number with a quoted string reports an unsupported expressi
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | <a id="R1"></a>R1 · React source: single `.jsx` module to View IR | [P](../../crates/inuit/src/main.rs#L101) | ? | ? | ? | ? | [S](../research/fabric.md?plain=1#L99) | ? | [M](../research/vercel-native.md?plain=1#L10) | [M](../research/vercel-ui.md?plain=1#L14) |
-| <a id="R2"></a>R2 · React props, `className`, seven style properties and object spreads | [P](../screens.md#react-input) | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L78) | ? | ? | ? |
-| <a id="R3"></a>R3 · Local function components, children and shorthand fragments | [P](../../examples/react/card.jsx) | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L78) | ? | ? | [P](../research/vercel-ui.md?plain=1#L80) |
+| <a id="R2"></a>R2 · React props, `className`, seven style properties and ordered spreads (`null` and `false` add nothing) | [P](../screens.md#react-input) | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L78) | ? | ? | ? |
+| <a id="R3"></a>R3 · Local function components, children, shorthand fragments and `React.Fragment` | [P](../../crates/inuit-crepus/tests/react.rs) | ? | ? | ? | ? | [P](../research/fabric.md?plain=1#L78) | ? | ? | [P](../research/vercel-ui.md?plain=1#L80) |
 | <a id="R4"></a>R4 · Keyed `map` with one root per row and boolean `&&` | [P](../../crates/inuit-crepus/tests/react.rs) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="R5"></a>R5 · Named `onClick` and program-owned snapshots, no hooks | [P](../../crates/inuit-crepus/tests/react_updates.py) | ? | ? | ? | ? | [S](../research/fabric.md?plain=1#L124) | ? | ? | ? |
 

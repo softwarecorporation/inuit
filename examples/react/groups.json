@@ -1,0 +1,9 @@
+{
+  "groups": [
+    {"id": "north", "name": "North", "tone": {"className": "bg-[#eef3f2]"}},
+    {"id": "south", "name": "South", "tone": {"className": "bg-[#f7efe4]"}}
+  ],
+  "extra": {"className": "flex flex-col"},
+  "absent": null,
+  "hidden": false
+}

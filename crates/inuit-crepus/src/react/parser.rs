@@ -230,10 +230,22 @@ impl<'a> Reader<'a> {
         let parens = self.eat("(");
         let at = self.pos();
         self.need("<")?;
-        let tag = if self.rest.starts_with('>') {
-            ""
+        self.space();
+        let (tag, close) = if self.rest.starts_with('>') {
+            ("", "")
         } else {
-            self.name()?
+            let name = self.name()?;
+            if self.rest.starts_with('.') {
+                self.rest = &self.rest[1..];
+                let member = self.name()?;
+                if name == "React" && member == "Fragment" {
+                    ("React.Fragment", "React.Fragment")
+                } else {
+                    return Err(error(self.source, at, format!("component {name}.{member}")));
+                }
+            } else {
+                (name, name)
+            }
         };
         let mut props = vec![];
         let mut seen = HashSet::new();
@@ -311,7 +323,7 @@ impl<'a> Reader<'a> {
             }
         }
         self.need("</")?;
-        self.need(tag)?;
+        self.need(close)?;
         self.need(">")?;
         if parens {
             self.need(")")?;

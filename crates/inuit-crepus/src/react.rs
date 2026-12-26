@@ -69,6 +69,7 @@ pub fn lower_tsx(source: &str, context: &Value) -> Result<String> {
 struct Scope<'a> {
     source: &'a str,
     vars: HashMap<&'a str, &'a Value>,
+    declared: &'a [&'a str],
     slot: Option<&'a str>,
     children: &'a [Node],
 }
@@ -96,6 +97,9 @@ impl Scope<'_> {
                     props.insert((*name).into(), value);
                 }
                 (None, Value::Object(values)) => props.extend(values),
+                // A spread of null or false contributes nothing, as in React,
+                // so an optional object can hold no props.
+                (None, Value::Null) | (None, Value::Bool(false)) => (),
                 _ => return Err(error(self.source, at, "spread of a non-object")),
             }
         }
@@ -125,10 +129,12 @@ impl ReactScreen<'_> {
         let (params, body) = &self.components[name];
         let mut vars = HashMap::new();
         let slot_name;
+        let declared: &[&str];
         let slot = match params {
             Params::All(param) => {
                 vars.insert(*param, props);
                 slot_name = format!("{param}.children");
+                declared = std::slice::from_ref(param);
                 Some(slot_name.as_str())
             }
             Params::Fields(names) => {
@@ -137,6 +143,7 @@ impl ReactScreen<'_> {
                         vars.insert(name, value);
                     }
                 }
+                declared = names.as_slice();
                 names.contains(&"children").then_some("children")
             }
         };
@@ -145,6 +152,7 @@ impl ReactScreen<'_> {
             &Scope {
                 source: self.source,
                 vars,
+                declared,
                 slot: slot.filter(|_| props.get("children").is_none()),
                 children,
             },
@@ -156,6 +164,17 @@ impl ReactScreen<'_> {
         let fail = |what: &str| error(self.source, jsx.at, what);
         if depth > LIMIT {
             return Err(fail(&format!("recursive or deeply nested {}", jsx.tag)));
+        }
+        // An explicit fragment is a name, so a component, a declared
+        // parameter or a map row called React shadows it and nothing can
+        // stand in for the tag. The lexical check precedes props and
+        // children, which a broken name would never reach.
+        if jsx.tag == "React.Fragment"
+            && (self.components.contains_key("React")
+                || scope.declared.contains(&"React")
+                || scope.vars.contains_key("React"))
+        {
+            return Err(fail("React.Fragment shadowed by React"));
         }
         let mut props = scope.props(jsx.at, &jsx.props)?;
         let key = props.remove("key");
@@ -212,7 +231,33 @@ impl ReactScreen<'_> {
                 return Err(fail(&format!("duplicate sibling key {id}")));
             }
         }
-        let mut nodes = if jsx.tag.is_empty() {
+        let mut nodes = if jsx.tag == "React.Fragment" {
+            // Fragments take no props but children, as in React: the prop
+            // renders where the fragment stands and any other prop is refused.
+            let child = props.remove("children");
+            if let Some(name) = props.keys().next() {
+                return Err(fail(&format!("React.Fragment prop {name}")));
+            }
+            if jsx.children.is_empty()
+                && let Some(value) = child
+            {
+                let (at, path) = jsx
+                    .props
+                    .iter()
+                    .find_map(|(name, expr)| match (name, expr) {
+                        (Some("children"), Expr::Path(at, path)) => Some((*at, *path)),
+                        _ => None,
+                    })
+                    .unwrap_or((jsx.at, "children"));
+                match value {
+                    Value::String(s) => children.push(text(s)),
+                    Value::Number(n) => children.push(text(number_text(&n))),
+                    Value::Bool(_) | Value::Null => (),
+                    _ => return Err(error(self.source, at, format!("non-scalar child {path}"))),
+                }
+            }
+            children
+        } else if jsx.tag.is_empty() {
             children
         } else if self.components.contains_key(jsx.tag) {
             // A false conditional is still a nested child, even with no nodes.
