@@ -226,8 +226,8 @@ fn read<'a>(
     }
     // A node lowered inside another is appended after it, so the root's own
     // children are found by their parent rather than counted.
-    let source = lower.nodes.into_slice();
-    let (nodes, map) = group_children(source, scratch)?;
+    let (len, map) = group_children(lower.nodes.as_mut_slice(), scratch)?;
+    let nodes = &lower.nodes.into_slice()[..len];
     if let (Some(out), Some(mut sizes)) = (points, lower.points) {
         for (index, _) in sizes.as_mut_slice() { *index = map[*index as usize]; }
         sizes.as_mut_slice().sort_unstable_by_key(|p| p.0);
@@ -288,10 +288,10 @@ fn validate_meshes(nodes: &[Node<'_>]) -> Result<bool, ReadError> {
 ///
 /// Nodes are read in the order a person reads the tree, and there the children
 /// of a node are separated by the families of earlier children. The layout
-/// engine wants the children of a node in one run, so they are written again:
-/// the children of a node as one run, and under each of them its own children.
-fn group_children<'a>(source: &'a [Node<'a>], scratch: &mut Scratch<'a>) -> Result<(&'a [Node<'a>], &'a [u32]), ReadError> {
-    let Some(root) = source.first().copied() else { return Err(ReadError::NoRoot) };
+/// engine wants the children of a node in one run. Assign their final indices
+/// before moving any node so the traversal can still use the original indices.
+fn group_children<'a>(source: &mut [Node<'a>], scratch: &mut Scratch<'a>) -> Result<(usize, &'a [u32]), ReadError> {
+    if source.is_empty() { return Err(ReadError::NoRoot); }
     // Prepending children in reverse keeps siblings in document order without
     // storing a tail for every parent.
     let first = scratch.filled(source.len(), u32::MAX)?;
@@ -307,9 +307,8 @@ fn group_children<'a>(source: &'a [Node<'a>], scratch: &mut Scratch<'a>) -> Resu
         first[parent] = index as u32;
     }
     let map = scratch.filled(source.len(), u32::MAX)?;
-    let mut out: ScratchVec<'a, Node<'a>> = ScratchVec::with_capacity(scratch, source.len())?;
     map[0] = 0;
-    out.push(scratch, root)?;
+    let mut position = 1u32;
     // The work is kept on an explicit stack so that a deep tree cannot overflow
     // the call stack.
     let stack = scratch.filled(source.len(), 0u32)?;
@@ -320,25 +319,32 @@ fn group_children<'a>(source: &'a [Node<'a>], scratch: &mut Scratch<'a>) -> Resu
         depth -= 1;
         let at = stack[depth];
         let parent = map[at as usize];
-        let first_child = out.len() as u32;
-        let mut count = 0u32;
+        let first_child = position;
         let mut child = first[at as usize];
         while child != u32::MAX {
-            map[child as usize] = out.len() as u32;
-            let mut copy = source[child as usize];
-            copy.parent = parent;
-            out.push(scratch, copy)?;
+            map[child as usize] = position;
+            source[child as usize].parent = parent;
+            position += 1;
             stack[depth] = child;
             depth += 1;
-            count += 1;
             child = next[child as usize];
         }
-        let Some(slot) = out.as_mut_slice().get_mut(parent as usize) else { return Err(ReadError::NoRoot) };
-        slot.first_child = first_child;
-        slot.child_count = count;
+        source[at as usize].first_child = first_child;
+        source[at as usize].child_count = position - first_child;
     }
-    link_labels(out.as_mut_slice(), scratch)?;
-    Ok((out.into_slice(), map))
+    // Keep the map for paths, rows and point sizes. The traversal stack is
+    // free to track each node's destination as we swap it into place.
+    let destinations = stack;
+    destinations.copy_from_slice(map);
+    for i in 0..source.len() {
+        while destinations[i] != u32::MAX && destinations[i] as usize != i {
+            let to = destinations[i] as usize;
+            source.swap(i, to);
+            destinations.swap(i, to);
+        }
+    }
+    link_labels(&mut source[..position as usize], scratch)?;
+    Ok((position as usize, map))
 }
 
 // Resolve after grouping: forward references are legal and grouping changes IDs.
@@ -3044,6 +3050,9 @@ mod tests {
         let root = screen.node(0).unwrap();
         assert_eq!(root.children(), 1..3);
         assert_eq!(screen.node(1).unwrap().children(), 3..5);
+        assert_eq!(screen.node(2).unwrap().children(), 3..3);
+        assert_eq!(screen.node(3).unwrap().text, "One");
+        assert_eq!(screen.node(4).unwrap().text, "Two");
         assert_eq!(screen.nodes.len(), 5);
         for (index, node) in screen.nodes.iter().enumerate() {
             assert!(node.first_child as usize + node.child_count as usize <= screen.nodes.len(), "{index}");

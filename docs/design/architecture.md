@@ -8,6 +8,11 @@ The companion measurements below used a previous fixture, not the current exampl
 
 ## What the host keeps
 
+The reader groups siblings in place in the caller's scratch space. It assigns
+child ranges before moving nodes, then reuses the traversal stack to track
+their destinations. This saves a second array of nodes. Paths, loop rows and
+point sizes use the original index map. Labels resolve against the final order.
+
 `Host::frame` can replay one owned screen when the IR and context bytes,
 viewport and scale match. Changing the fonts, fallbacks or picture folder
 invalidates it. The snapshot owns styled runs and keeps each node's class
@@ -652,8 +657,8 @@ values, changing encoded length or editing an escaped row key needs a full
 read. The caller's JSON still goes through the ordinary update parser.
 
 A `Host` owns the arena its frames lay out in and the bytes of the fonts it is
-given, and gives both back when it is dropped. Its arena is four megabytes,
-which holds a little more than 300 rows of the companion's list;
+given, and gives both back when it is dropped. Its default arena is 4 MiB.
+The number of rows that fit depends on their contents and layout.
 `Host::with_room` makes one with more, and `Host::grow_room_for` gives an
 existing host more. The faces of its fonts borrow
 those bytes for as long as the host lives. A host made with

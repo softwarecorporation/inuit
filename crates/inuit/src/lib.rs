@@ -1231,11 +1231,9 @@ impl<'f> BorrowedHost<'f> {
 
     /// A host like [`Self::new`], with `room` bytes of working memory.
     ///
-    /// A host has four megabytes, which holds a frame of a little more than 300
-    /// rows of the companion's list. A longer screen needs a host with more
-    /// room; otherwise each of its frames fails with an error that says how
-    /// many bytes it needed. A host that exists can be given more room with
-    /// [`Self::grow_room_for`].
+    /// The default arena is 4 MiB. If a frame runs out of room, the error
+    /// reports how many bytes the failed allocation needed. Use
+    /// [`Self::grow_room_for`] to enlarge the arena and retry the frame.
     pub fn with_room(font: Vec<u8>, index: u32, room: usize) -> Result<Self, String> {
         let owned = FontBytes::new(font);
         // SAFETY: the bytes are lent to the host alone, which keeps them in
@@ -3659,10 +3657,10 @@ span
             let template = include_str!("../../../examples/companion/CompanionScreen.inui");
             let mut context: Value = serde_json::from_slice(include_bytes!("../../../examples/companion/context.json")).unwrap();
             context["items"] = json!((0..400).map(|at| json!({"id": at, "label": "Ridge map", "tag": "day_hike"})).collect::<Vec<_>>());
+            // Wrap a long log entry below the list without adding visible records.
+            context["log"][0]["json"] = json!("wrap me ".repeat(5000));
             let data = serde_json::to_vec(&context).unwrap();
             let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
-            // The frame after the first keeps the layout and the records of the
-            // frame before it, which no longer fits the four megabytes of a host.
             let small = Host::new(font.to_vec(), 0).unwrap();
             let mut screen = ScreenFrames::new(small, template, &data).unwrap();
             let mut errors = Vec::new();
@@ -3678,7 +3676,7 @@ span
             for _ in 0..5 {
                 screen.frame(390., 844., 2., &[], &mut |frame| records = frame.records.len()).unwrap();
             }
-            assert!(records < 253 + 6 * 12, "{records} records");
+            assert!(records > 0 && records < 253 + 6 * 12, "{records} records");
         }
 
         #[test]
@@ -3710,8 +3708,9 @@ span
             let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
             let mut context: Value = serde_json::from_slice(include_bytes!("../../../examples/companion/context.json")).unwrap();
             let small = serde_json::to_vec(&context).unwrap();
-            // Four hundred rows of the list need more than the four megabytes a host starts with.
+            // More rows can exhaust the reader. Make layout run out of room instead.
             context["items"] = json!((0..400).map(|at| json!({"id": at, "label": "Ridge map", "tag": "day_hike"})).collect::<Vec<_>>());
+            context["log"][0]["json"] = json!("wrap me ".repeat(5000));
             let large = serde_json::to_vec(&context).unwrap();
             let mut host = Host::new(font.to_vec(), 0).unwrap();
             let (width, height, scale) = (390., 844., 2.);
