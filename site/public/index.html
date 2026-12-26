@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Inuit lays out controls, handles input and draws native interfaces on desktops, phones and embedded devices with Metal, Vulkan or software.">
+<title>Inuit · Native UI renderer</title>
+<link rel="icon" href="/icon.svg">
+<link rel="preload" href="/host-grotesk.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/north.css">
+<script type="module" src="/north.js"></script>
+<body class="north">
+<nav aria-label="Main">
+  <a href="/" class="brand">Inuit</a>
+  <a href="/guide/">Guide</a><a href="/demos/">Demos</a><a href="/benchmarks/">Benchmarks</a>
+  <a href="https://github.com/softwarecorporation/inuit">GitHub ↗</a>
+</nav>
+<main>
+  <div class="story">
+    <header id="start">
+      <h1>A renderer for<br>native UI.</h1>
+      <p>Describe a screen in <code>.inui</code>. Inuit draws it on desktops, phones and embedded devices.</p>
+      <div class="actions">
+        <a href="/guide/">Build a screen <span aria-hidden="true">→</span></a>
+        <a class="down" href="#layout">Inspect a screen <span aria-hidden="true">↓</span></a>
+      </div>
+    </header>
+    <div class="unfold">
+      <figure class="drawing">
+        <img src="/igloo.webp" width="1440" height="1080" fetchpriority="high" alt="An igloo built from thousands of black dots, with an arched entrance facing left.">
+        <canvas width="1440" height="1080" tabindex="0" hidden aria-label="An igloo that unfolds into a snowfield. Move with the arrow keys and hold Space to pull the dots."></canvas>
+        <figcaption hidden>
+          <span class="hint" aria-hidden="true"><span class="mouse">Hover to scatter. Drag to pull.</span><span class="touch">Drag the dots</span></span>
+          <button id="pause">
+            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+              <path d="M4 1v12m6-12v12" fill="none" stroke="currentColor" stroke-width="2"/>
+              <path d="M3 1v12l10-6z" fill="currentColor"/>
+            </svg><span>Pause</span>
+          </button>
+          <button id="night" aria-label="Night mode" aria-pressed="false" title="Night mode">
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M17.5 12A7.8 7.8 0 0 1 8 2.5a7.8 7.8 0 1 0 9.5 9.5Z"/>
+              <g><circle cx="10" cy="10" r="4"/><path d="M10 0v3m0 14v3M0 10h3m14 0h3M3 3l2 2m10 10 2 2M3 17l2-2M15 5l2-2"/></g>
+            </svg>
+          </button>
+        </figcaption>
+      </figure>
+      <section id="motion" hidden>
+        <h2><span></span> dots.</h2>
+        <p>Pull a handful of snow and let go. Inuit paints each dot in software as it springs back into place.</p>
+        <div class="actions">
+          <a href="#layout">Inspect a screen <span aria-hidden="true">↓</span></a>
+          <a href="/demos/">Try the demos</a>
+        </div>
+      </section>
+    </div>
+  </div>
+  <article id="layout">
+    <div>
+      <h2>Inside a screen.</h2>
+      <p>Inuit measures the text and places each control before it draws the screen with Metal, Vulkan or software.</p>
+      <p>Select the label, heading or button to see its size in points.</p>
+      <div class="actions">
+        <a href="/guide/">Run this example <span aria-hidden="true">→</span></a>
+        <a href="/benchmarks/">Compare renderers</a>
+      </div>
+    </div>
+    <figure>
+      <svg viewBox="0 0 340 180" role="img" aria-label="Native weather station screen with highlighted layout bounds">
+        <image href="/guide/snow.png" width="340" height="180"/>
+        <g fill="none" stroke="#c73f16" stroke-dasharray="5 3">
+          <rect x="24" y="24" width="101.12" height="18.2"/>
+          <rect x="24" y="54.2" width="149.16" height="39"/>
+          <rect x="24" y="105.2" width="124.24" height="44.8"/>
+        </g>
+      </svg>
+      <figcaption>
+        <button aria-pressed="true">Label</button><button aria-pressed="false">Heading</button><button aria-pressed="false">Button</button>
+        <output aria-live="polite">101.12 × 18.2 pt</output>
+      </figcaption>
+    </figure>
+    <a class="down" href="#start">Back to top <span aria-hidden="true">↑</span></a>
+  </article>
+</main>
+</body>
+</html>

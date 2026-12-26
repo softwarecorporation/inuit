@@ -1,0 +1,151 @@
+html { scroll-snap-type: none }
+.north {
+  --quiet: #626262;
+  --inset: clamp(18px, 5vw, 100px);
+  --edge: clamp(12px, 3svh, 40px);
+}
+.north.night { --ink: #efefef; --quiet: #b5b5b5; --paper: #000; --accent: var(--ink) }
+.north nav { position: absolute; inset-inline: var(--inset); top: var(--edge) }
+.north :is(a, button):hover, #layout button[aria-pressed=true] {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: .32em;
+  text-decoration-thickness: 1px;
+}
+.story, #layout {
+  display: grid;
+  grid-template-columns: minmax(0, 41vw) minmax(0, 1fr);
+  padding-left: var(--inset);
+}
+.unfold { display: contents }
+.story :is(header, section):not([hidden]), #layout {
+  min-height: 100svh;
+  height: auto;
+  position: relative;
+  align-content: center;
+  padding-block: max(86px, 12svh);
+}
+.story :is(header, section) { grid-column: 1 }
+#motion { margin-top: clamp(-17svh, 520px - 80svh, 0px) }
+.north h1, .north h2 { line-height: 1.02; margin-left: -.04em }
+.north h1 { font-size: min(6.7vw, 12.5svh, 128px) }
+.north h2 { font-size: min(5.9vw, 10svh, 104px); text-wrap: balance }
+.north p {
+  margin: clamp(20px, 3.5svh, 36px) 0 0;
+  max-width: min(37ch, 93%);
+  color: var(--quiet);
+  font-size: clamp(17px, 1.4vw, 21px);
+  line-height: 1.55;
+  letter-spacing: -.02em;
+  text-wrap: pretty;
+}
+.north code { color: var(--ink); font: .93em ui-monospace, monospace }
+.actions { margin-top: clamp(16px, 3svh, 30px); display: flex; gap: 4px clamp(18px, 2.4vw, 42px); flex-wrap: wrap }
+.actions a, .down { display: inline-flex; gap: .6em; align-items: center; min-height: 44px; font-size: clamp(15px, 1.1vw, 18px); font-weight: 530; letter-spacing: -.02em }
+.actions a + a, .down { color: var(--quiet) }
+.actions span, .down span { font-size: 1.16em; line-height: 1 }
+
+/* The two chapters share one drawing surface. */
+.drawing {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: start;
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+}
+.drawing :is(img, canvas) {
+  position: static;
+  width: min(100%, 102svh, 1440px);
+  height: auto;
+  aspect-ratio: 4 / 3;
+  transform: none;
+}
+.night .drawing :is(img, canvas) { filter: invert(1) }
+.drawing figcaption:not([hidden]) {
+  display: flex;
+  position: absolute;
+  inset-inline: 0 var(--inset);
+  bottom: var(--edge);
+  justify-content: end;
+  align-items: center;
+  gap: 1.9em;
+  color: var(--quiet);
+  font-size: 14px;
+  letter-spacing: -.015em;
+}
+.drawing button { display: inline-flex; align-items: center; justify-content: center; gap: .5em; min-height: 44px; min-width: 44px }
+#night { margin-inline: -12px }
+#night[aria-pressed=false] g, #night[aria-pressed=true] svg > path { display: none }
+#pause[data-paused=true] path:first-child, #pause[data-paused=false] path:last-child { display: none }
+
+#layout { align-items: center; background: #f5f5f4; padding-block: max(72px, 10svh); padding-right: var(--inset); gap: 4vw }
+.night #layout { background: #191919 }
+#layout .down { position: absolute; bottom: var(--edge); left: var(--inset); font-size: 14px; font-weight: 460 }
+#layout figure { width: min(100%, 680px); margin: 0; justify-self: center }
+#layout svg { display: block; width: 100% }
+#layout rect { pointer-events: all; cursor: pointer; vector-effect: non-scaling-stroke; stroke-width: 2px }
+#layout rect:not(:first-child) { visibility: hidden }
+#layout figcaption { display: flex; align-items: center; gap: .2em 1.2em; flex-wrap: wrap; font-size: 15px; margin-top: .75em; color: var(--quiet) }
+#layout output { width: 8.5em; text-align: right; margin-left: auto; font-variant-numeric: tabular-nums; color: var(--ink) }
+
+@media (scripting: enabled) {
+  header .down { visibility: hidden }
+}
+@media (scripting: none) {
+  #layout :is(p + p, g, figcaption) { display: none }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .actions span, .down span { transition: transform .2s cubic-bezier(.2,.75,.3,1) }
+  .actions a:hover span { transform: translateX(4px) }
+  .actions a[href^="#"]:hover span, .down:hover span { transform: translateY(3px) }
+  #layout .down:hover span { transform: translateY(-3px) }
+}
+@media (min-height: 720px) {
+  #layout { padding-bottom: 26svh }
+}
+@media (max-width: 1024px) and (orientation: portrait), (max-width: 560px) {
+  .north { --edge: max(8px, 2svh); --art: min(48svh, 75vw + 48px + var(--edge)) }
+  .story { display: block; padding: 0 }
+  /* The drawing finishes the first screen and starts the second. */
+  .story:has(#motion:not([hidden])) { min-height: calc(200svh - var(--art)) }
+  .unfold { display: block; position: sticky; top: 0 }
+  .story :is(header, section):not([hidden]) {
+    min-height: calc(100svh - var(--art));
+    padding: max(62px, 9svh) var(--inset) 0;
+  }
+  .north h1 { font-size: min(14.5vw, 9.7svh, 90px) }
+  .north h2 { font-size: min(11.5vw, 8.5svh, 74px) }
+  .north p { max-width: 38ch; margin-top: clamp(16px, 2.4svh, 24px); line-height: 1.45 }
+  .actions { margin-top: clamp(8px, 1.8svh, 20px); gap: 0 6vw }
+  .drawing { position: relative; height: var(--art); padding-bottom: calc(48px + var(--edge)) }
+  .drawing :is(img, canvas) { width: min(100%, (var(--art) - 48px - var(--edge)) * 4 / 3) }
+  .drawing figcaption:not([hidden]) { inset-inline: var(--inset); gap: 1.3em; font-size: 13px }
+  .hint { margin-right: auto }
+  .story #motion:not([hidden]) { margin-top: 0; scroll-margin-top: var(--art); min-height: auto; padding-block: min(6svh, 72px) min(10svh, 100px) }
+  #layout { display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 4svh; padding-block: 8svh max(72px, 10svh) }
+  #layout figure { align-self: center }
+  #layout figcaption { gap: .2em .9em; font-size: 14px }
+}
+@media (max-width: 365px) {
+  .north nav { inset-inline: 4vw }
+  .north p { font-size: 16px }
+  .actions { column-gap: 4vw }
+  .actions a { font-size: 14px }
+  #layout figcaption { font-size: 13px }
+}
+@media (max-height: 540px) and (min-width: 561px) {
+  .north { --edge: 3px }
+  .story :is(header, section):not([hidden]) { padding-block: 55px }
+  #layout { padding-block: 24px 50px }
+  .north h1 { font-size: min(6.7vw, 12svh) }
+  .north p { margin-top: 1em; font-size: 14px; line-height: 1.4 }
+  .actions { margin-top: 8px; gap: 0 2vw }
+  .actions a, .down, .drawing figcaption:not([hidden]), #layout figcaption { font-size: 12px; gap: .5em }
+  .drawing :is(img, canvas) { width: min(100%, (100svh - 96px) * 4 / 3) }
+  .drawing figcaption:not([hidden]) { gap: 1.2em }
+}

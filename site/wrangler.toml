@@ -1,0 +1,11 @@
+name = "inuit"
+account_id = "fc62a6e6528bec6d3d81c3bf8967ceeb"
+compatibility_date = "2026-10-19"
+workers_dev = false
+routes = [{ pattern = "inuit.tsc.hk", custom_domain = true }]
+
+[build]
+command = "cargo build --locked --release --target wasm32-unknown-unknown && cp target/wasm32-unknown-unknown/release/inuit_site.wasm public/field.wasm"
+
+[assets]
+directory = "public"
