@@ -467,7 +467,9 @@ AppKit uses the semantic `role`, `required` state and range (`formMin`,
 `formMax`). Its help text gives `invalid` state and `formStep`. The
 [accessibility export](design/abi.md#reading-accessibility-records-on-a-phone-or-in-a-guest)
 also includes `inputType` and `formName`. Give repeated buttons distinct
-actions, such as `open:{row.id}`, so a queued press follows a row that moves.
+actions, such as `open:{row.id}`, so a queued reader action follows a row
+that moves. A held pointer works differently: if another keyed row moves
+under it, releasing the pointer activates neither row.
 
 Every node has a key and a path of its own. A child of a loop whose body has
 several children is named from the item of its turn and its place in the body,

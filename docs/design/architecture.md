@@ -839,16 +839,18 @@ Crepuscularity Native 0.7 preserves `hover:` utilities in `style.classes`
 but skips their effects. The host walks from the hit node to the nearest
 ancestor with hover utilities, strips the prefix and asks Crepuscularity
 to resolve the remaining classes once per combination. The reader applies
-that style before text inheritance. A press captures the event and full path
-of the hit control. `active:` uses the same cache and `inuit.pressed` by
+that style before text inheritance. A press captures the hit control's event,
+full path and reader ID when available. `active:` uses the same cache and `inuit.pressed` by
 path, after hover and focus. Without that override [Inauguration](../../inaug/scene/color.in)
 darkens the background of the control at `inuit.pressPath` by 12%, keeping
 its alpha. The [colour test](../../crates/inuit-core/tests/inauguration-color.rs)
 checks each channel at every opacity.
 For a missing or transparent background it darkens the hover fill instead,
 or uses 15% black when both are clear. A drag off the control, an exit or a
-different event at the same path cancels the press. Only a matching release
-emits a tap.
+different event at the same path cancels the press. A live screen checks the
+target again after a list update, even with a stationary pointer. A replacement
+row with a different reader ID cannot inherit a press at the same path with
+the same event. Only a matching release emits a tap.
 
 A wheel is a pointer that stays where it is, so the row under it is hovered
 while it scrolls. A finger is not: `Input::FingerScroll` moves the offsets of

@@ -1,5 +1,5 @@
 //! Offsets live in points, so moving the panel between displays keeps its place.
-use crate::{Frame, tap_line};
+use crate::{Frame, reader::Readers, tap_line};
 use inuit_core::tree::{Axis, Kind};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -23,7 +23,8 @@ pub(super) struct Pointer {
     pub pointing_hand: bool,
     offsets: HashMap<String, f32>,
     hover: Option<(String, String)>,
-    down: Option<(String, String)>,
+    // A loop path names a position. Its reader action must still be there.
+    down: Option<(String, String, Option<u64>)>,
     pressed: Option<(String, String)>,
     styles: HashMap<String, Value>,
 }
@@ -78,17 +79,26 @@ pub(super) fn utilities(node: &inuit_core::Node<'_>, prefix: &str) -> Option<(St
     (!classes.is_empty()).then(|| (node.path.to_owned(), classes))
 }
 
-fn target<'a>(frame: &'a Frame<'_>, point: Option<(f32, f32)>) -> Option<(&'a str, &'a str)> {
+fn target<'a>(frame: &'a Frame<'_>, ids: &Readers, point: Option<(f32, f32)>) -> Option<(&'a str, &'a str, Option<u64>)> {
     let (x, y) = point?;
     let hit = frame.hit(x, y)?;
-    if let Some(link) = frame.link_at(hit, x, y) { return Some((link.path, link.event)); }
-    if let Some(index) = frame.screen.pressable(hit) {
-        return frame.screen.node(index).map(|n| (n.path, n.event));
+    if let Some(link) = frame.link_at(hit, x, y) {
+        let index = hit as usize;
+        let id = ids.id(index, 0).and_then(|_| {
+            let part = frame.reading_groups(index)?.position(|(_, group, _)| group[0].link == Some(link))?;
+            ids.id(index, part)
+        });
+        return Some((link.path, link.event, id));
     }
-    // Inputs and buttons without an event still report a held pointer.
-    ancestors(frame, hit).map(|i| &frame.screen.nodes[i])
-        .take_while(|node| !node.disabled)
-        .find(|node| matches!(node.kind, Kind::Button | Kind::Input)).map(|n| (n.path, n.event))
+    let index = if let Some(index) = frame.screen.pressable(hit) {
+        index as usize
+    } else {
+        // Inputs and buttons without an event still report a held pointer.
+        if ancestors(frame, hit).any(|i| frame.screen.nodes[i].disabled) { return None; }
+        ancestors(frame, hit).find(|&i| matches!(frame.screen.nodes[i].kind, Kind::Button | Kind::Input))?
+    };
+    let node = &frame.screen.nodes[index];
+    Some((node.path, node.event, ids.id(index, 0)))
 }
 
 pub(super) fn disabled(frame: &Frame<'_>, x: f32, y: f32) -> bool {
@@ -121,7 +131,7 @@ impl Pointer {
         if !self.offsets.is_empty() {
             context["inuit"]["scroll"] = json!(self.offsets);
         }
-        if let Some((path, _)) = &self.down {
+        if let Some((path, ..)) = &self.down {
             context["inuit"]["pressPath"] = json!(path);
         }
         for (name, state) in [("hover", &self.hover), ("pressed", &self.pressed)] {
@@ -131,35 +141,35 @@ impl Pointer {
         }
     }
 
-    pub fn down(&mut self, frame: &Frame<'_>, x: f32, y: f32, scale: f32) {
+    pub fn down(&mut self, frame: &Frame<'_>, ids: &Readers, x: f32, y: f32, scale: f32) {
         self.finger = false;
         self.position = Some((x / scale, y / scale));
-        self.down = target(frame, Some((x, y))).map(|(path, event)| (path.to_owned(), event.to_owned()));
+        self.down = target(frame, ids, Some((x, y))).map(|(path, event, id)| (path.to_owned(), event.to_owned(), id));
     }
 
-    pub fn up(&mut self, frame: &Frame<'_>, x: f32, y: f32, scale: f32) -> bool {
+    pub fn up(&mut self, frame: &Frame<'_>, ids: &Readers, x: f32, y: f32, scale: f32) -> bool {
         // A finger that scrolled lifts over no row. A mouse that releases
         // hovers where it is.
-        self.track(frame, (!self.finger).then_some((x, y)), scale);
-        self.down.take().is_some_and(|(_, event)| !event.is_empty())
+        self.track(frame, ids, (!self.finger).then_some((x, y)), scale);
+        self.down.take().is_some_and(|(_, event, _)| !event.is_empty())
     }
 
-    pub fn track(&mut self, frame: &Frame<'_>, point: Option<(f32, f32)>, scale: f32) {
+    pub fn track(&mut self, frame: &Frame<'_>, ids: &Readers, point: Option<(f32, f32)>, scale: f32) {
         if point.is_some() {
             self.finger = false;
         }
         self.position = point.map(|(x, y)| (x / scale, y / scale));
-        if let Some((path, event)) = &self.down {
-            if target(frame, point) != Some((path.as_str(), event.as_str())) {
+        if let Some((path, event, id)) = &self.down {
+            if target(frame, ids, point) != Some((path.as_str(), event.as_str(), *id)) {
                 self.down = None;
             }
         }
     }
 
     /// Re-hit the stationary pointer after scrolling or replacing rows.
-    pub fn hover(&mut self, frame: &Frame<'_>, scale: f32) -> Result<bool, String> {
+    pub fn hover(&mut self, frame: &Frame<'_>, ids: &Readers, scale: f32) -> Result<bool, String> {
         let point = self.position.map(|(x, y)| (x * scale, y * scale));
-        self.track(frame, point, scale);
+        self.track(frame, ids, point, scale);
         self.pointing_hand = false;
         let next = point.and_then(|(x, y)| {
             let hit = frame.hit(x, y)?;
@@ -167,7 +177,7 @@ impl Pointer {
             ancestors(frame, hit).take_while(|&i| !frame.screen.nodes[i].disabled)
                 .find_map(|i| utilities(&frame.screen.nodes[i], "hover:"))
         });
-        let held = self.down.as_ref().and_then(|(path, _)| frame.screen.nodes.iter().find(|n| n.path == path));
+        let held = self.down.as_ref().and_then(|(path, ..)| frame.screen.nodes.iter().find(|n| n.path == path));
         let pressed = held.and_then(|n| utilities(n, "active:"));
         if self.hover == next && self.pressed == pressed {
             let drawn = frame.screen.nodes.iter().find(|n| n.pressed).map(|n| n.path);
@@ -207,13 +217,14 @@ impl Pointer {
     pub fn wheel(
         &mut self,
         frame: &Frame<'_>,
+        ids: &Readers,
         scale: f32,
         x: f32,
         y: f32,
         dx: f32,
         dy: f32,
     ) -> bool {
-        self.track(frame, Some((x, y)), scale);
+        self.track(frame, ids, Some((x, y)), scale);
         self.scroll(frame, scale, x, y, dx, dy)
     }
 
@@ -231,7 +242,8 @@ impl Pointer {
         dy: f32,
     ) -> bool {
         self.finger = true;
-        self.track(frame, None, scale);
+        self.position = None;
+        self.down = None;
         self.scroll(frame, scale, x, y, dx, dy)
     }
 
@@ -345,12 +357,14 @@ impl PressScript {
         let key = key.as_str().ok_or("a pointer step needs a key")?;
         let [x, y] = frame.key_center(key)?;
         let scale = frame.screen.scale;
+        // Scripts address keys directly and have no live reader tree.
+        let ids = Readers::default();
         if down.is_some() {
-            self.0.down(frame, x, y, scale);
-        } else if self.0.up(frame, x, y, scale) {
+            self.0.down(frame, &ids, x, y, scale);
+        } else if self.0.up(frame, &ids, x, y, scale) {
             emit(tap_line(frame, x, y, Value::Null));
         }
-        self.0.hover(frame, scale)?;
+        self.0.hover(frame, &ids, scale)?;
         if let Some(state) = context["inuit"].as_object_mut() {
             state.remove("hover");
             state.remove("pressed");

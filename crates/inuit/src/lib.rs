@@ -2516,22 +2516,22 @@ mod live {
                         continue;
                     }
                     match input {
-                        Input::Hover(point) => self.pointer.track(&frame, *point, scale),
-                        Input::Drag(x, y) => self.pointer.track(&frame, Some((*x, *y)), scale),
+                        Input::Hover(point) => self.pointer.track(&frame, ids, *point, scale),
+                        Input::Drag(x, y) => self.pointer.track(&frame, ids, Some((*x, *y)), scale),
                         Input::Scroll { x, y, dx, dy } => {
-                            changed |= self.pointer.wheel(&frame, scale, *x, *y, *dx, *dy);
+                            changed |= self.pointer.wheel(&frame, ids, scale, *x, *y, *dx, *dy);
                         }
                         Input::FingerScroll { x, y, dx, dy } => {
                             changed |= self.pointer.finger_scroll(&frame, scale, *x, *y, *dx, *dy);
                         }
                         Input::PressUp(x, y) => {
-                            if self.pointer.up(&frame, *x, *y, scale) {
+                            if self.pointer.up(&frame, ids, *x, *y, scale) {
                                 deliver(tap_target(&frame, *x, *y), &mut self.event)?;
                             }
                         }
                         Input::Tap(x, y) | Input::PressDown(x, y) => {
                             if matches!(input, Input::PressDown(..)) {
-                                self.pointer.down(&frame, *x, *y, scale);
+                                self.pointer.down(&frame, ids, *x, *y, scale);
                             }
                             if pointer::disabled(&frame, *x, *y) {
                                 continue;
@@ -2596,7 +2596,7 @@ mod live {
                 if changed {
                     continue;
                 }
-                if !hovered && self.pointer.hover(&frame, scale)? {
+                if !hovered && self.pointer.hover(&frame, ids, scale)? {
                     hovered = true;
                     continue;
                 }
@@ -2907,6 +2907,58 @@ mod live {
                 draw(&[Input::PressDown(x, y), Input::PressUp(x, y)], false);
                 assert_eq!(lines.borrow().len(), 1);
                 assert_eq!(lines.borrow()[0]["event"], event);
+            }
+        }
+
+        #[test]
+        fn a_held_press_cannot_transfer_to_another_list_item() {
+            let a = json!({"id":"a", "label":"A", "locked":false});
+            let b = json!({"id":"b", "label":"B", "locked":false});
+            let original = json!([a, b]);
+            let swapped = json!([b, a]);
+            let data = |items: &Value| serde_json::to_vec(&json!({"items":items})).unwrap();
+            for action in ["open", "open:{item.id}"] {
+                let template = format!("for item in {{items}}\n  button h-[32px] w-[160px] disabled={{item.locked}} @click=\"{action}\"\n    \"{{item.label}}\"\n");
+                let lines = Rc::new(RefCell::new(Vec::new()));
+                let output = lines.clone();
+                let mut list = screen(&template, &data(&original)).on_event(move |line| output.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+                let handle = list.handle();
+                let mut draw = |input: &[Input]| {
+                    let mut held = false;
+                    list.show(input, 200., 150., 1., &mut |frame| {
+                        held = frame.screen.nodes.iter().any(|n| n.pressed);
+                    }).unwrap();
+                    held
+                };
+                let down = [Input::PressDown(6., 6.)];
+                let up = [Input::PressUp(6., 6.)];
+                for changes in [
+                    vec![swapped.clone()],
+                    vec![swapped.clone(), original.clone()],
+                    vec![json!([{"id":"c", "label":"A", "locked":false}, b])],
+                    vec![json!([a, a])],
+                    vec![json!([{"id":"a", "label":"A", "locked":true}, b]), original.clone()],
+                ] {
+                    handle.set_data(&data(&original)).unwrap();
+                    assert!(draw(&down));
+                    for items in &changes {
+                        handle.set_data(&data(items)).unwrap();
+                        assert!(!draw(&[]), "{action} stayed pressed after {items}");
+                    }
+                    assert!(!draw(&up));
+                    assert!(lines.borrow().is_empty(), "{action}: {changes:?}");
+                }
+                handle.set_data(&data(&original)).unwrap();
+                assert!(draw(&down));
+                handle.set_data(&data(&swapped)).unwrap();
+                assert!(!draw(&up));
+                assert!(lines.borrow().is_empty());
+                assert!(draw(&down));
+                handle.set_data(&data(&json!([b]))).unwrap();
+                assert!(draw(&[]));
+                assert!(!draw(&up));
+                assert_eq!(lines.borrow().len(), 1);
+                assert_eq!(lines.borrow()[0]["event"], if action == "open" { "open" } else { "open:b" });
             }
         }
 
