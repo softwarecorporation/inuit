@@ -24,30 +24,30 @@ pub(super) fn read(
     {
         return Ok(Some(image));
     }
-    if let Some(doc) = face.face.glyph_svg_image(id) {
-        let expanded;
-        let bytes = if doc.data.starts_with(&[31, 139]) {
-            expanded = gunzip(doc.data);
-            expanded.as_deref().unwrap_or_default()
-        } else {
-            doc.data
-        };
-        if let Ok((image, left, top)) =
-            inuit_image::decode_svg_glyph(bytes, glyph, face.face.units_per_em(), px)
-        {
-            return Ok(Some((
-                GlyphMask {
-                    left,
-                    top,
-                    width: image.width,
-                    height: image.height,
-                    ..GlyphMask::EMPTY
-                },
-                image,
-            )));
-        }
-    }
-    Ok(bitmap::read(face, glyph, px))
+    Ok(svg(face, id, px).or_else(|| bitmap::read(face, glyph, px)))
+}
+
+fn svg(face: &Face<'_>, id: GlyphId, px: f32) -> Option<(GlyphMask, Image)> {
+    let doc = face.face.glyph_svg_image(id)?;
+    let expanded;
+    let bytes = if doc.data.starts_with(&[31, 139]) {
+        expanded = gunzip(doc.data)?;
+        &expanded[..]
+    } else {
+        doc.data
+    };
+    let (image, left, top) =
+        inuit_image::decode_svg_glyph(bytes, id.0, face.face.units_per_em(), px).ok()?;
+    Some((
+        GlyphMask {
+            left,
+            top,
+            width: image.width,
+            height: image.height,
+            ..GlyphMask::EMPTY
+        },
+        image,
+    ))
 }
 
 // OpenType SVG documents can be a single gzip member. Limit expansion before

@@ -6,9 +6,9 @@
 //! bytes the arena needed at that moment. The caller can retry with a bigger
 //! buffer.
 //!
-//! Memory comes back in one way only: everything allocated after a
-//! [`Scratch::mark`] is freed by [`Scratch::reset_to`]. Nothing allocated after
-//! the mark may be used after that.
+//! A temporary arena borrows the free bytes until its last use. Otherwise,
+//! [`Scratch::reset_to`] frees everything allocated after a [`Scratch::mark`].
+//! Nothing allocated after the mark may be used after that.
 //!
 //! Typed storage is initialized before it is exposed: [`Scratch::filled`],
 //! [`Scratch::init_with`] and [`Scratch::put_slice`] write every value they
@@ -61,6 +61,13 @@ impl<'a> Scratch<'a> {
     /// Bytes still free.
     pub fn remaining(&self) -> usize {
         self.end as usize - self.next as usize
+    }
+
+    /// Borrows the free space without advancing this arena. The returned
+    /// arena and its allocations cannot outlive the exclusive borrow.
+    /// Keep the original base so `Full::needed` includes the caller's prefix.
+    pub fn temporary(&mut self) -> Scratch<'_> {
+        Scratch { start: self.start, end: self.end, next: self.next, lifetime: PhantomData }
     }
 
     /// A place to return to later with [`Self::reset_to`].
@@ -346,6 +353,9 @@ mod tests {
         assert_eq!(scratch.alloc(6, 1).unwrap().len(), 6);
         let full = scratch.alloc(8, 1).unwrap_err();
         assert_eq!(full.needed, 14);
+        let mut temporary = scratch.temporary();
+        temporary.alloc(3, 1).unwrap().fill(1);
+        assert_eq!(temporary.alloc(5, 1).unwrap_err(), full);
         let last = scratch.alloc(4, 1).unwrap();
         last.copy_from_slice(&[9, 8, 7, 6]);
         assert_eq!(&buffer[..], &[0, 0, 0, 0, 0, 0, 9, 8, 7, 6]);

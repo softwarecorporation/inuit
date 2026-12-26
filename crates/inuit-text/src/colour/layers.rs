@@ -1,7 +1,7 @@
 //! Resolve palette zero, then composite coverage masks back to front.
 use crate::{Face, GlyphMask, raster};
 use alloc::{vec, vec::Vec};
-use inuit_core::scratch::{Full, Scratch};
+use inuit_core::scratch::{Full, Scratch, ScratchVec};
 use inuit_image::Image;
 use ttf_parser::{
     GlyphId, RgbaColor, Transform,
@@ -19,6 +19,27 @@ struct Layer {
     paint: Transform,
     clip: Option<ClipBox>,
     group: Option<(u8, u8)>,
+}
+
+impl Layer {
+    fn outline<'s, 'a>(
+        &self,
+        face: &Face<'_>,
+        scale: f32,
+        segments: &'s mut ScratchVec<'a, raster::Segment>,
+        scratch: &mut Scratch<'a>,
+    ) -> Result<raster::Outline<'s>, Full> {
+        segments.clear();
+        let bounds = raster::flatten(
+            &face.face,
+            self.glyph.0,
+            scale,
+            self.shape,
+            segments,
+            scratch,
+        )?;
+        Ok(bounds.outline(segments.as_slice()))
+    }
 }
 
 // ttf-parser wraps both operands in SourceOver, then pushes the operator
@@ -61,7 +82,7 @@ impl Painter<'_> for Layers<'_> {
     fn paint(&mut self, paint: Paint<'_>) {
         // Bound the retained masks for composites before rasterizing any
         // outlines. Leave the existing plain-layer path unrestricted.
-        if self.unsupported || (self.groups != 0 && self.layers.len() >= 128) {
+        if self.unsupported || (self.groups != 0 && self.layers.len() >= 256) {
             self.unsupported = true;
             return;
         }
@@ -145,6 +166,36 @@ impl Painter<'_> for Layers<'_> {
     }
 }
 
+// Keep the extra pass off the common path. Probe large composites without
+// consuming the caller's arena: unsupported graphs must still reach SVG or
+// bitmap fallback even when there is no scratch. The local probe admits at
+// most 512 segments per outline, including the closing segment.
+#[inline(never)]
+fn large_capacity(face: &Face<'_>, layers: &[Layer], scale: f32) -> Option<usize> {
+    let mut bytes = [0; 512 * size_of::<raster::Segment>() + align_of::<raster::Segment>() - 1];
+    let mut probe = Scratch::new(&mut bytes);
+    let mut segments = ScratchVec::with_capacity(&mut probe, 512).ok()?;
+    let mut capacity = 0;
+    let mut remaining = 1_048_576u32;
+    let (mut left, mut top, mut right, mut bottom) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for layer in layers {
+        let outline = layer.outline(face, scale, &mut segments, &mut probe).ok()?;
+        if outline.width == 0 || outline.height == 0 {
+            continue;
+        }
+        remaining = remaining.checked_sub(outline.width.checked_mul(outline.height)?)?;
+        left = left.min(outline.left);
+        top = top.min(outline.top);
+        right = right.max(outline.left + outline.width as i32);
+        bottom = bottom.max(outline.top + outline.height as i32);
+        if right.abs_diff(left) > 1024 || bottom.abs_diff(top) > 1024 {
+            return None;
+        }
+        capacity = capacity.max(outline.segments.len());
+    }
+    Some(capacity)
+}
+
 pub(super) fn read(
     face: &Face<'_>,
     id: GlyphId,
@@ -164,10 +215,38 @@ pub(super) fn read(
     {
         return Ok(None);
     }
+    if paint.layers.is_empty() {
+        return Ok(None);
+    }
+    let scale = face.scale(px);
+    if paint.groups != 0 && paint.layers.len() > 128 {
+        if !(px > 0. && px <= 256.) {
+            return Ok(None);
+        }
+        let Some(max) = large_capacity(face, &paint.layers, scale) else {
+            return Ok(None);
+        };
+        // Large composites previously went straight to SVG. Only the owned
+        // picture survives this attempt, so lend the masks temporary space.
+        return render(face, paint, scale, max, &mut scratch.temporary())
+            .or_else(|full| super::svg(face, id, px).map(Some).ok_or(full));
+    }
+    render(face, paint, scale, 32, scratch)
+}
+
+fn render(
+    face: &Face<'_>,
+    paint: Layers<'_>,
+    scale: f32,
+    capacity: usize,
+    scratch: &mut Scratch<'_>,
+) -> Result<Option<(GlyphMask, Image)>, Full> {
+    // Masks retain coverage only. Reuse the flattened outline storage.
+    let mut segments = ScratchVec::with_capacity(scratch, capacity)?;
     let mut masks = Vec::new();
     let (mut left, mut top, mut right, mut bottom) = (i32::MAX, i32::MIN, i32::MIN, i32::MAX);
     for layer in paint.layers {
-        let outline = raster::transformed_outline(face, layer.glyph.0, px, layer.shape, scratch)?;
+        let outline = layer.outline(face, scale, &mut segments, scratch)?;
         if outline.width == 0 || outline.height == 0 {
             continue;
         }
@@ -189,7 +268,6 @@ pub(super) fn read(
     let stride = width as usize * 4;
     let row_buffer = scratch.filled(if paint.groups != 0 { stride } else { 0 }, 0u8)?;
     let mut pixels = vec![0; count as usize * 4];
-    let scale = face.scale(px);
     let draw = |mask: &raster::Mask<'_>, layer: &Layer, row: usize, dest: &mut [u8]| {
         let t = layer.paint;
         let det = t.a * t.d - t.b * t.c;

@@ -60,14 +60,10 @@ fn colr_palette_layers() {
 
 #[test]
 fn colr_source_in_applies_opacity_once_and_rejects_other_modes_as_a_unit() {
-    // Replace just the square's COLR table. Draw the left half red, then
-    // paint the right half twice (red then blue) inside one half-alpha group.
+    // Draw the left half red, then paint the right half red followed by
+    // blue inside one half-alpha group. Repeating red must not change it.
     let mut font = include_bytes!("fixtures/colour/colr.ttf").to_vec();
     let offset = font.len() as u32;
-    let record = font[12..]
-        .chunks_exact_mut(16)
-        .find(|r| &r[..4] == b"COLR")
-        .unwrap();
     #[rustfmt::skip]
     let table: &[u8] = &[
         0,1, 0,0, 0,0,0,0, 0,0,0,0, 0,0, 0,0,0,34, 0,0,0,50, 0,0,0,0, 0,0,0,0, 0,0,0,0,
@@ -78,14 +74,33 @@ fn colr_source_in_applies_opacity_once_and_rejects_other_modes_as_a_unit() {
         10,0,0,6,0,3, 2,0,0,64,0,
         10,0,0,6,0,3, 2,0,1,64,0,
     ];
-    record[8..12].copy_from_slice(&offset.to_be_bytes());
-    record[12..].copy_from_slice(&(table.len() as u32).to_be_bytes());
-    font.extend_from_slice(table);
-    for mode in [5, 23] {
+    // Repeat the red source 227 times before the blue layer. LayerList
+    // offsets are relative to its start, so move the four paints together.
+    let mut large = table[..50].to_vec();
+    large.extend_from_slice(&230u32.to_be_bytes());
+    for start in [20u32, 31].into_iter().chain([50; 227]).chain([61]) {
+        large.extend_from_slice(&(start + 226 * 4).to_be_bytes());
+    }
+    let paints = large.len();
+    large.extend_from_slice(&table[70..]);
+    large[paints + 20] = 228;
+    for (data, mode_offset, mode) in [
+        (table, 85, 5),
+        (table, 85, 23),
+        (&large[..], paints + 15, 5),
+    ] {
+        font.truncate(offset as usize);
+        let record = font[12..]
+            .chunks_exact_mut(16)
+            .find(|r| &r[..4] == b"COLR")
+            .unwrap();
+        record[8..12].copy_from_slice(&offset.to_be_bytes());
+        record[12..].copy_from_slice(&(data.len() as u32).to_be_bytes());
+        font.extend_from_slice(data);
         // SourceIn, Multiply
-        font[offset as usize + 85] = mode;
+        font[offset as usize + mode_offset] = mode;
         let mut atlas = Atlas::new(&font, 0, 16);
-        let mut bytes = [0; 16384];
+        let mut bytes = vec![0; 120_000];
         let mask = atlas
             .mask(1, 32., 400, Family::Sans, &mut Scratch::new(&mut bytes))
             .unwrap();
@@ -101,6 +116,59 @@ fn colr_source_in_applies_opacity_once_and_rejects_other_modes_as_a_unit() {
                         [0, 0, 255, 127]
                     }
                 );
+            }
+            // At 128px the same graph exceeds the aggregate coverage limit.
+            if data.len() == large.len() {
+                let mut oversized = Atlas::new(&font, 0, 16);
+                oversized
+                    .mask(1, 128., 400, Family::Sans, &mut Scratch::new(&mut [0; 512]))
+                    .unwrap();
+                assert!(!oversized.has_pictures());
+
+                let mut small = [0; 4096];
+                let mut failed = Atlas::new(&font, 0, 16);
+                let full = failed
+                    .mask(1, 32., 400, Family::Sans, &mut Scratch::new(&mut small))
+                    .unwrap_err();
+                assert!(full.needed > small.len());
+                assert!(!failed.has_pictures());
+
+                // Replace the optional OS/2 record with the SVG fixture's
+                // glyph 1. Its right half is opaque, unlike the COLR group.
+                let svg = include_bytes!("fixtures/colour/svg.ttf");
+                let source = svg[12..]
+                    .chunks_exact(16)
+                    .find(|r| &r[..4] == b"SVG ")
+                    .unwrap();
+                let start = u32::from_be_bytes(source[8..12].try_into().unwrap()) as usize;
+                let len = u32::from_be_bytes(source[12..16].try_into().unwrap()) as usize;
+                let mut both = font.clone();
+                let offset = both.len() as u32;
+                let record = both[12..]
+                    .chunks_exact_mut(16)
+                    .find(|r| &r[..4] == b"OS/2")
+                    .unwrap();
+                record.copy_from_slice(source);
+                record[8..12].copy_from_slice(&offset.to_be_bytes());
+                both.extend_from_slice(&svg[start..start + len]);
+                let mut fallback = Atlas::new(&both, 0, 16);
+                let mut scratch = Scratch::new(&mut small);
+                let mask = fallback
+                    .mask(1, 32., 400, Family::Sans, &mut scratch)
+                    .unwrap();
+                assert_eq!(scratch.used(), 0);
+                assert_eq!(
+                    &fallback.picture(mask.page).unwrap().pixels[124..128],
+                    &[0, 0, 255, 255]
+                );
+                // Corrupt the gzip trailer without removing the SVG record.
+                *both.last_mut().unwrap() ^= 1;
+                let mut broken = Atlas::new(&both, 0, 16);
+                assert_eq!(
+                    broken.mask(1, 32., 400, Family::Sans, &mut scratch),
+                    Err(full)
+                );
+                assert!(!broken.has_pictures());
             }
         } else {
             assert!(

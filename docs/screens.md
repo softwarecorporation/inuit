@@ -419,10 +419,25 @@ picture. For COLR v1 fonts such as Android's Noto Color Emoji, the atlas
 also reads transformed glyph layers with solid, linear or radial fills.
 It supports `SourceIn` over an unbounded solid backdrop: the backdrop's
 alpha applies once to the combined source, including overlapping shapes.
-The atlas accepts up to eight non-nested groups and 128 painted layers per
-composite glyph. For other composites, nested glyph clips or sweep gradients,
+The atlas accepts up to eight non-nested groups per composite glyph. For
+129–256 painted layers it checks the size before allocating masks: at most
+256 pixels per em, 512 segments per outline, 1,048,576 total mask pixels
+and a combined extent of 1024 × 1024 pixels. Larger composites fall back
+as a whole. If a 129–256 layer composite runs out of caller scratch, the
+atlas releases its temporary masks and tries the glyph's SVG. It caches
+the first successful picture at that size, even if a later frame has more
+scratch. Without a decodable SVG it returns the original `Full`. Smaller
+supported composites still return `Full` directly on exhaustion.
+For other composites, nested glyph clips or sweep gradients,
 it skips the whole COLR drawing and tries SVG, bitmap, then outline. TIFF
 and PDF strikes remain unsupported.
+
+Less scratch can cost more host heap and change the pixels. On Linux x86-64,
+the first 4× software frame with the Noto Color Emoji 2.055 lizard at 128 px
+peaked at 28.9 MB of additional heap with 512 KiB of scratch (SVG), versus
+1.5 MB with 4 MiB (COLR). These figures count live allocation requests above
+the pre-frame baseline, including the software buffer, not process memory.
+The freestanding guest builds masks in caller memory without this decoder.
 
 A program calls `host.add_fallback(bytes, index)?` in preference order. To
 use the readable fonts Inuit finds on macOS, opt in at host setup:

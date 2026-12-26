@@ -93,7 +93,7 @@ pub(super) fn instance_segments<'a>(face: &Face<'_>, glyph: u16, px: f32, weight
     flatten(&reader, glyph, face.scale(px), ttf_parser::Transform::default(), segments, scratch)
 }
 
-fn flatten<'a>(face: &ttf_parser::Face<'_>, glyph: u16, scale: f32, transform: ttf_parser::Transform, segments: &mut ScratchVec<'a, Segment>, scratch: &mut Scratch<'a>) -> Result<Bounds, Full> {
+pub(super) fn flatten<'a>(face: &ttf_parser::Face<'_>, glyph: u16, scale: f32, transform: ttf_parser::Transform, segments: &mut ScratchVec<'a, Segment>, scratch: &mut Scratch<'a>) -> Result<Bounds, Full> {
     let mut builder = Builder {
         segments,
         scratch,
