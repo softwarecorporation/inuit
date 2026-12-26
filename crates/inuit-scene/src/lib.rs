@@ -1047,6 +1047,12 @@ fn emit<'a, const VIEWPORT: bool>(
             }
         }
         if let Some(text) = laid.text.filter(|_| has_glyph_ink(node)) {
+            // Snap the block once, not each line. Measured baselines already
+            // include fractional line advances and subtract half the font gap.
+            let aligned = if node.kind == Kind::Text && node.inline.is_empty() {
+                masks.aligned_line_gap(style.family, style.font_weight, style.axes)
+                    .map(|gap| round(laid.text_origin.1) + gap * style.font_size * 0.5)
+            } else { None };
             for line in link_lines(node, laid, screen.scale) { push(DrawRecord { clip, ..line })?; }
             let placeholder = node.muted.then(|| node.placeholder_color.unwrap_or_else(|| inuit_inaug::field_ink(style.color, false)));
             for (glyph, span) in glyph_spans(node, laid, text) {
@@ -1080,7 +1086,11 @@ fn emit<'a, const VIEWPORT: bool>(
                 if mask.is_empty() {
                     continue;
                 }
-                let y = (round(laid.text_origin.1 + glyph.baseline) as i32).saturating_sub(mask.top) as f32;
+                let baseline = match aligned {
+                    Some(top) => inuit_core::math::floor(top + glyph.baseline),
+                    None => round(laid.text_origin.1 + glyph.baseline),
+                };
+                let y = (baseline as i32).saturating_sub(mask.top) as f32;
                 if VIEWPORT && outside(y, mask.height as f32, 0., ink_view.y, ink_view.h) { continue; }
                 let pen = if quarter_pixels && mask.page & inuit_text::GlyphMask::PICTURE == 0 {
                     round(laid.text_origin.0) + inuit_core::math::floor(glyph.x)

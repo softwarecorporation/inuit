@@ -2637,6 +2637,10 @@ pub trait MaskSource<'a> {
     /// True if `variable_mask` includes the horizontal phase of the pen.
     fn quarter_pixels(&self) -> bool { false }
 
+    /// For pixel-aligned text blocks, the line gap in ems to exclude when
+    /// centering the ascent and descent. None keeps the measured pen.
+    fn aligned_line_gap(&mut self, _family: Family, _weight: u16, _axes: FontAxes) -> Option<f32> { None }
+
     /// Keep a path mask for this frame and return its coverage page number.
     /// Glyph-only sources report that they cannot store the page.
     fn install_path(&mut self, page: MaskPage<'a>, _scratch: &mut Scratch<'a>) -> Result<u32, Full> {

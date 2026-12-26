@@ -63,9 +63,13 @@ impl RasterJob<'_, '_> {
 pub struct Prepared<'a, 'f> {
     atlas: &'a mut Atlas<'f>,
     pending: BTreeMap<Key, Pending>,
+    align_baselines: bool,
 }
 
 impl Prepared<'_, '_> {
+    /// Align text blocks and floor their baselines for this scene only.
+    pub fn align_baselines(&mut self) { self.align_baselines = true; }
+
     /// Collect unique misses without retaining the layout or its arena.
     pub fn add(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, axes: FontAxes) {
         // Bound speculative storage even for large documents. Later misses
@@ -113,6 +117,12 @@ impl<'a> MaskSource<'a> for Prepared<'_, '_> {
     }
 
     fn quarter_pixels(&self) -> bool { self.atlas.quarter_pixels }
+
+    fn aligned_line_gap(&mut self, family: Family, weight: u16, axes: FontAxes) -> Option<f32> {
+        if !self.align_baselines { return None; }
+        let index = self.atlas.face_index(family, weight, axes).ok()?;
+        Some(self.atlas.faces.get(index)?.1.line_gap)
+    }
 
     fn variable_mask(&mut self, placed: &Placed, px: f32, weight: u16, family: Family, axes: FontAxes, scratch: &mut Scratch<'a>) -> Result<GlyphMask, Full> {
         let phase = if self.quarter_pixels() { phase(placed.x) } else { 0 };
@@ -200,7 +210,7 @@ impl<'f> Atlas<'f> {
     /// many slots as the largest frame so far. Glyph pages stay in place.
     pub fn prepare(&mut self) -> Prepared<'_, 'f> {
         self.path_cursor = 0;
-        Prepared { atlas: self, pending: BTreeMap::new() }
+        Prepared { atlas: self, pending: BTreeMap::new(), align_baselines: false }
     }
 
     /// An atlas that draws from face number `index` of a font file, with pages

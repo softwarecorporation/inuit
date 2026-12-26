@@ -8,7 +8,9 @@ gpui = { package = "inuit-gpui", path = "../inuit/bindings/gpui" }
 
 Run the application normally for an Inuit desktop window. To draw one software frame instead, run `INUIT_GPUI_PNG=frame.png cargo run`. Set `INUIT_GPUI_FONT` to a TTF or OTF path to override font discovery (macOS system font, common DejaVu Sans or Segoe UI paths).
 
-Add `features = ["quarter-pixel-text"]` to the dependency to opt into quarter-pixel horizontal text placement in both modes. Inuit can then cache up to four masks per outline instead of one. The default stays at whole pixels. Font hinting, vertical placement and blending still follow Inuit.
+Add `features = ["quarter-pixel-text"]` to the dependency to opt into quarter-pixel horizontal text placement in both modes. Inuit can then cache up to four masks per outline instead of one. The default stays at whole pixels. Font hinting and blending still follow Inuit.
+
+In both modes the binding uses `Host::with_aligned_baselines()` for plain text. It rounds the top of each text block to a device pixel, keeps fractional line spacing and rounds each baseline down after centering the font's ascent and descent. Other Inuit hosts keep their existing placement by default.
 
 `Application::run` calls the launch closure once. `open_window` builds one entity with `cx.new`, calls `Render::render`, and converts nested `div()` and string children to Inuit View IR. Inuit lays out and paints that scene. The binding supports window size and title, pixel dimensions, row and column stacks, gaps, alignment, padding, colors, text sizes, borders, rounded corners and selected spacing presets. See `src/lib.rs` for the exact methods.
 

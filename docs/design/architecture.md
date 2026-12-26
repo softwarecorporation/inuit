@@ -81,6 +81,12 @@ masks, in draw order. The guest uses its own serial mask source and keeps
 complete runs. See `parallel.rs`, `masks.rs` and `replay.rs` in `crates/inuit/src`,
 the fractional scroll test in `inuit-layout` and `inuit-scene/tests/viewport.rs`.
 
+`Host::with_aligned_baselines()` rounds a plain text block's vertical origin
+once in device pixels. The scene adds back half the font's line gap so that
+the ascent and descent alone center the ink, then floors each baseline.
+The GPUI binding requests this when painting. Measured glyphs, line advances,
+input fields, inline spans and default hosts keep their original coordinates.
+
 `Host::with_quarter_pixel_text()` rounds the line's horizontal origin to a device
 pixel and rounds each relative pen down to the nearest quarter pixel. The atlas
 translates the outline before computing bounds and coverage. Both cold workers

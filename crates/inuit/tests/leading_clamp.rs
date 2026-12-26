@@ -3,6 +3,31 @@ use inuit_text::Face;
 
 const MONO: &[u8] = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
 
+#[test]
+fn aligned_baselines_snap_the_block_once_and_keep_fractional_line_steps() {
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"padding":8.25},"children":[
+        {"kind":"text","content":"H\nH\nH","style":{"fontSize":17,"lineHeight":1.618034}}
+    ]}]}"#;
+    let mut host = Host::new(MONO.to_vec(), 0).unwrap();
+    let face = Face::new(MONO, 0, 400).unwrap();
+    for (scale, plain, aligned) in [(1., [28, 56, 83], [27, 55, 82]), (1.5, [42, 83, 125], [41, 82, 124])] {
+        let mut buf = [0; 8192];
+        let mut scratch = inuit_core::scratch::Scratch::new(&mut buf);
+        let top = inuit_text::raster::outline(&face, face.glyph('H'), 17. * scale, &mut scratch).unwrap().top;
+        let positions = |host: &mut Host| {
+            let frame = host.frame(ir, b"{}", 120., 120., scale).unwrap();
+            let mut ys: Vec<_> = frame.records.iter().filter(|r| r.operation() == inuit_scene::op::BLIT)
+                .map(|r| r.rect[1] as i32 - top).collect();
+            ys.sort_unstable();
+            ys
+        };
+        assert_eq!(positions(&mut host), plain);
+        let mut snapped = Host::new(MONO.to_vec(), 0).unwrap().with_aligned_baselines();
+        assert_eq!(positions(&mut snapped), aligned);
+        assert_eq!(positions(&mut snapped), aligned);
+    }
+}
+
 // At 12 points, five Geist Mono glyphs fit in 39 points but six do not.
 fn template(classes: &str, text: &str) -> String {
     let source = format!("vstack\n  span text-[12px] w-[39px] {classes}\n    \"{text}\"\n");

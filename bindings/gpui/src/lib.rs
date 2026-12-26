@@ -238,7 +238,9 @@ impl App {
                 .ok_or("set INUIT_GPUI_FONT to a TrueType or OpenType file")
             })?,
         };
-        let host = inuit::Host::new(font, index)?.with_rounded_layout();
+        let host = inuit::Host::new(font, index)?
+            .with_rounded_layout()
+            .with_aligned_baselines();
         #[cfg(feature = "quarter-pixel-text")]
         let host = host.with_quarter_pixel_text();
         let mut host = host;

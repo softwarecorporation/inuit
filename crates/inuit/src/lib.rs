@@ -131,6 +131,7 @@ pub struct BorrowedHost<'f> {
     folder: std::path::PathBuf,
     arena: Box<[u8]>,
     round_layout: bool,
+    align_baselines: bool,
     replay: Option<replay::Replay>,
     /// The font bytes the host owns, which its faces borrow. They come after
     /// the fields that borrow from them, so they are dropped last.
@@ -1114,6 +1115,7 @@ impl<'f> BorrowedHost<'f> {
             folder: std::path::PathBuf::from("."),
             arena: vec![0u8; room].into_boxed_slice(),
             round_layout: false,
+            align_baselines: false,
             replay: None,
             owned: Vec::new(),
             shaped: Shapings::default(),
@@ -1227,6 +1229,14 @@ impl<'f> BorrowedHost<'f> {
     /// Measurement and flex distribution keep their fractional coordinates.
     pub fn with_rounded_layout(mut self) -> Self {
         self.round_layout = true;
+        self.replay = None;
+        self
+    }
+
+    /// Snap plain text blocks to device pixels, center ascent and descent
+    /// within each line and floor the baseline. Does not change measurement.
+    pub fn with_aligned_baselines(mut self) -> Self {
+        self.align_baselines = true;
         self.replay = None;
         self
     }
@@ -1384,6 +1394,7 @@ impl<'f> BorrowedHost<'f> {
         let mut images = pages(screen.images, &self.pictures);
         let mut pictures = Pictures { held: screen.images, next_inline: 0, read: &self.pictures, next: 0 };
         let mut masks = masks::prepare(&mut self.atlas, &screen, &layout);
+        if self.align_baselines { masks.align_baselines(); }
         let count = if let Some((_, memo, starts, pending)) = update {
             inuit_scene::build_viewport_cached(&screen, &layout, &mut masks, &mut pictures, scratch, records, &runs, starts,
                 |starts, draws| Retained::save(pending, memo, starts, &screen, &measured, draws))?
