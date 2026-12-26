@@ -1234,7 +1234,8 @@ impl<'f> BorrowedHost<'f> {
     /// A host has four megabytes, which holds a frame of a little more than 300
     /// rows of the companion's list. A longer screen needs a host with more
     /// room; otherwise each of its frames fails with an error that says how
-    /// many bytes it needed.
+    /// many bytes it needed. A host that exists can be given more room with
+    /// [`Self::grow_room_for`].
     pub fn with_room(font: Vec<u8>, index: u32, room: usize) -> Result<Self, String> {
         let owned = FontBytes::new(font);
         // SAFETY: the bytes are lent to the host alone, which keeps them in
@@ -1248,6 +1249,32 @@ impl<'f> BorrowedHost<'f> {
     /// for as long as the host lives.
     pub fn from_font(font: &'f [u8], index: u32) -> Result<Self, String> {
         Self::make(font, index, HOST_ROOM)
+    }
+
+    /// Makes room for a frame that failed because the host's working memory
+    /// was too small and said it needed at least `needed` bytes. The room at
+    /// least doubles, as it does for an edit of the field editor, and is never
+    /// more than `max` bytes or less than it was.
+    ///
+    /// Returns false and keeps the room when the frame needs more than `max`
+    /// bytes or when the memory could not be obtained. The room is the working
+    /// memory one frame is laid out in. It is not all the memory a host uses:
+    /// its fonts, glyph masks and caches take more.
+    pub fn grow_room_for(&mut self, needed: usize, max: usize) -> bool {
+        if needed > max {
+            return false;
+        }
+        let room = needed.max(self.arena.len().saturating_mul(2)).min(max);
+        if room <= self.arena.len() {
+            return false;
+        }
+        let mut arena = Vec::new();
+        if arena.try_reserve_exact(room).is_err() {
+            return false;
+        }
+        arena.resize(room, 0);
+        self.arena = arena.into_boxed_slice();
+        true
     }
 
     fn make(font: &'f [u8], index: u32, room: usize) -> Result<Self, String> {
@@ -3674,6 +3701,40 @@ span
             // reach the screen.
             assert!(counts[0] < 253 + 6 * 12, "{} records", counts[0]);
             assert_eq!(pictures[0], pictures[1]);
+        }
+
+        #[test]
+        fn a_host_given_more_room_draws_the_frame_that_did_not_fit() {
+            let template = include_str!("../../../examples/companion/CompanionScreen.inui");
+            let ir = inuit_crepus::lower_for_inuit(template).unwrap();
+            let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+            let mut context: Value = serde_json::from_slice(include_bytes!("../../../examples/companion/context.json")).unwrap();
+            let small = serde_json::to_vec(&context).unwrap();
+            // Four hundred rows of the list need more than the four megabytes a host starts with.
+            context["items"] = json!((0..400).map(|at| json!({"id": at, "label": "Ridge map", "tag": "day_hike"})).collect::<Vec<_>>());
+            let large = serde_json::to_vec(&context).unwrap();
+            let mut host = Host::new(font.to_vec(), 0).unwrap();
+            let (width, height, scale) = (390., 844., 2.);
+            let before = software(&host.frame(ir.as_bytes(), &small, width, height, scale).unwrap());
+            let start = host.arena.len();
+            let needed = match host.frame(ir.as_bytes(), &large, width, height, scale) {
+                Err(FrameError::Full(full)) => full.needed,
+                Err(error) => panic!("a list of 400 rows failed for another reason: {error}"),
+                Ok(_) => panic!("a list of 400 rows fit into {start} bytes"),
+            };
+            assert!(needed > start, "a frame that failed asked for {needed} of {start} bytes");
+            // A need past the limit and a room that cannot be obtained are refused.
+            assert!(!host.grow_room_for(needed, needed - 1), "a need past the limit grew the room");
+            assert!(!host.grow_room_for(usize::MAX - 1, usize::MAX), "an impossible room was taken");
+            assert!(!host.grow_room_for(start / 2, start), "the room changed without a need for more");
+            assert_eq!(host.arena.len(), start, "a refused need changed the room");
+            // The need is of one allocation. Later ones need more, so the room doubles.
+            assert!(host.grow_room_for(needed, 12 * 1024 * 1024));
+            assert_eq!(host.arena.len(), start * 2, "the room did not double");
+            let frame = host.frame(ir.as_bytes(), &large, width, height, scale).unwrap();
+            assert!(!frame.records.is_empty(), "the list drew no record");
+            let after = software(&host.frame(ir.as_bytes(), &small, width, height, scale).unwrap());
+            assert!(before == after, "the host drew differently after it was given more room");
         }
 
         #[test]

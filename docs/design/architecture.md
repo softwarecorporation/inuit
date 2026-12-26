@@ -402,7 +402,8 @@ the Mac shares its cores with other builds.
 The smallest host arenas were 731,885 and 740,872 bytes
 respectively, excluding the output and atlas. The 4 MiB default fits both.
 A smaller arena returns `FrameError::Full` with a lower bound on the bytes
-needed; a host can retry with `Host::with_room`. The sheet's processor tile
+needed; a host can retry with `Host::with_room`, or an existing host can take
+more room with `Host::grow_room_for` and keep its caches. The sheet's processor tile
 uses 16 × 8 × 4 = 512 bytes per active group on the stack.
 
 The 320 × 240 card in `group_cost` measured these medians over 11 paints
@@ -631,7 +632,8 @@ read. The caller's JSON still goes through the ordinary update parser.
 A `Host` owns the arena its frames lay out in and the bytes of the fonts it is
 given, and gives both back when it is dropped. Its arena is four megabytes,
 which holds a little more than 300 rows of the companion's list;
-`Host::with_room` makes one with more. The faces of its fonts borrow
+`Host::with_room` makes one with more, and `Host::grow_room_for` gives an
+existing host more. The faces of its fonts borrow
 those bytes for as long as the host lives. A host made with
 `BorrowedHost::from_font` borrows its fonts instead, as the hosted C interface
 does for one call.

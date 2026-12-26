@@ -42,23 +42,21 @@ software renderer. Neither path needs the Rune repository at build or run time.
 
 The [signals example](examples/signals.rs) uses the app-level `on_key` pattern
 from Rune's `matched` example. `Runtime::key` queues a `KeyEvent` until the next
-frame. Return `true` to handle the key and rebuild the view. Returning `false`
-keeps state mutations but does not itself refresh the view. A held press follows
-a button with a unique explicit key across a handled key event. A resize or
-scale change cancels the press. The script applies
+frame. Returning `true` handles the key and rebuilds the view by default.
+Returning `false` keeps state mutations but does not itself refresh the view.
+A held press follows a keyed button across a rebuild if its path stays the
+same. A resize or scale change cancels the press. The script applies
 channel 2, previews 1, ignores 9, then cancels. The final Enter has no preview
 to apply, so the tree reads `Live: 2   Preview: 0`.
 
 ### Focused keyboard input
 
-Give each independent keyboard target a unique, nonempty string key and
-`.focusable(true)`. Handlers are optional. A press-only control with a
-missing, empty or repeated focus key stays pointer-only. A handlerless target
-with a repeated nonempty key keeps a Tab stop by sibling position without
-displacing an `.on_key(...)` target. For example:
+Use `.focusable(true)` for a keyboard target. Add a unique, nonempty string
+key if focus should follow it when siblings move. The key is optional even
+with `.on_key(...)`:
 
 ```rust
-el().key("left").size(120., 80.).focusable(true)
+el().size(120., 80.).focusable(true)
     .on_key(|count: &mut usize, event, tx| {
         if event.key != Key::Down { return false; }
         if !tx.key_repeat() { *count += 1; }
@@ -66,16 +64,67 @@ el().key("left").size(120., 80.).focusable(true)
     })
 ```
 
+Without a key, a target takes focus by its zero-based position among **all**
+siblings. Swapping two unkeyed buttons leaves focus and a held press on the
+same slot. After a rebuild, the button now in that slot handles the next key.
+A keyed parent can move without changing its children's slots.
+
+An explicit empty key is not a slot. If you give a focusable `.on_key(...)`
+target a key, the binding rejects an empty key or one shared with another
+focusable `.on_key(...)` target, even under different parents. Empty or
+repeated keys on press-only controls keep them pointer-only. A handlerless
+target with a repeated nonempty key keeps a Tab stop by sibling position
+without displacing an `.on_key(...)` target.
+
 Pointer-down inside the target or its children gives it focus. The target
 blocks presses on ancestors, even if it has no press handler. Pressing outside
 clears focus. With focus, `.on_key_preview(...)` runs from the outermost
 ancestor down to the target, then `.on_key(...)` bubbles from the target back
-out. Both take the same callback signature. Setting a second preview replaces
-the first. Ancestors need no key or focus flag to listen. A preview adds no
-Tab stop. Siblings never receive the event.
-In both phases `tx.key_on_focused()` is true only at the target and
-`tx.key_repeat()` stays the same along the route. Returning `true` rebuilds
-the view and stops all remaining handlers, navigation and activation.
+out. Both take the same callback signature. Each setter replaces all handlers
+for its phase on that element. To keep them, use `.chain_on_key_preview(...)`
+to run a new preview first, or `.chain_on_key(...)` to run a new bubble handler
+last. Ancestors need no key or focus flag to listen. A preview adds no Tab stop.
+Siblings never receive the event. In both phases `tx.key_on_focused()` is true
+only at the target and `tx.key_repeat()` stays the same along the route.
+Returning `true` stops all remaining handlers, navigation and activation.
+
+In a preview, bubble or app handler, `tx.live_only()` skips the view rebuild
+for that key. Use it only when the view reads nothing that changed. For a
+queue of keys, the initial view and pending appearance changes build first.
+`tx.local_only()` still rebuilds the active window unless the handler also
+called `live_only()`. Either makes `tx.stays_local()` true. Returning `false`
+clears both requests before the next handler, without undoing state edits.
+`tx.chain_step(f)` runs `f` with fresh flags and returns its result. The
+combined update stays local only if both steps stay local, and skips the view
+only if both steps are live-only.
+
+`Runtime::frame` processes queued inputs in order. It rebuilds a dirty view
+before each key and at the end of the queue. Pointer-down uses the last
+built view. For example, if an appearance change is pending, `pointer_down`
+and `pointer_up` queued before the first key still use the old press handler.
+If the key runs before the release, the binding looks up the captured path
+in the rebuilt view. It calls the handler there or drops the press if no
+unique match remains. It does not pick a new button by the old coordinates.
+The `click` helper runs a frame before looking up the button by key.
+
+Pointer downs in one native input batch, taps included, hit the layout from
+the start of that batch, even if a key or an earlier release rebuilds the
+view. Release uses the current handler at the captured path, never a
+replacement at the same point. A down in a subsequent batch uses the new
+layout.
+
+A queued pointer hit whose target has disappeared or collapsed can still
+name the focused key until the next rebuild, without routing keys to the old
+handlers. If the path is absent both before and after that rebuild, the hit
+can pass focus to a neighbor only until Rune's default exit would retire it.
+`Runtime::frame(dt)` counts elapsed seconds after dispatch, including idle
+frames. A disabled control still has a path. Focus that was already live
+when its control disappeared follows the usual recovery rules below.
+
+Inuit uses the final layout immediately. It does not draw or hit-test
+intermediate animation frames. The timing rule assumes a fully visible
+control and default motion. It does not model interrupted entrances,
+reduced motion or how Rune orders exiting nodes among moving siblings.
 
 After bubbling, Tab and Shift+Tab cycle in view order. The focused target
 consumes unmodified Space (`Text(" ")`) even without a press handler. The
@@ -86,6 +135,31 @@ or Shift+Tab enters the last. Focus follows a reordered key under the same paren
 Rune identifies each parent by its key or, without one, its sibling position.
 Use distinct keys among siblings, including containers. The adapter does not
 repair duplicate sibling keys or implement Rune's strict-key diagnostics.
+Under duplicate sibling keys an unkeyed control can still be clicked, but it
+cannot take focus or carry a press across a rebuild. If a queued hit loses
+its unkeyed target because two parents now share a key, Tab starts at the
+first target and Shift+Tab at the last.
+
+In a preview, bubble or app handler, `tx.focused()` returns the key that had
+focus at the start of dispatch. An unkeyed target reports its position, such
+as `#1` for the second child. A literal key `"#1"` is a separate identity:
+`tx.focus("#1", true)` requests that key, not the second child. Switching
+between them cancels activation repeats even though `tx.focused()` reads the
+same. `tx.focus_visible()` reports keyboard mode at the start of dispatch.
+Tab, arrows, Home and End (plain or with Shift) switch to
+keyboard mode for the next event. Pointer-down switches it off immediately,
+even for keys still waiting in the queue.
+
+Call `tx.focus("save", true)` to focus the first shown element keyed `save`
+or its first shown focusable descendant. `tx.focus_in("editor", "save", true)`
+requires an ancestor keyed `editor`. The last argument sets keyboard mode on
+success. The last focus request wins, even over `tx.blur()`, and resolves in
+the rebuilt view before the next key or at the end of the frame. It survives
+`false`, `live_only()` and pointer actions before that rebuild.
+A missing target leaves navigation and normal focus recovery in effect.
+Without a focus request, `tx.blur()` clears focus. A box with zero width or
+height after padding cannot take focus. If it collapses while focused, focus
+clears without moving to a neighbor.
 
 If a target moves to another parent, disappears or sets `.focusable(false)`, focus
 first looks for a surviving member of its own group, if any. If the lost target
@@ -93,22 +167,57 @@ had its own Tab stop, focus then prefers another independent Tab stop over
 members of other groups. Otherwise it falls back to any surviving target.
 Each search starts in the nearest container and works outwards, trying later
 children in the old order, then earlier children, then the container itself.
-If no key survives, focus clears.
+A sibling or container that just became focusable can inherit focus if its
+path existed in the old view. A newly inserted path cannot. If no eligible
+path survives, focus clears.
 
-Use `.focus_group()` on a container to make its targets one Tab stop. Entering
-from either direction selects the first target. If the group is the only stop,
-Tab keeps the current target. After bubbling, unmodified Left/Up and Right/Down
-wrap within the group in view order. Home and End select its first and last targets.
-Outer arrows skip inner groups and the children of focusable members. Those
-children have their own Tab stops. Tab counts each group once, at its focused
-member or, if unfocused, its first member.
+Use `.focus_group()` on a container to make its members one Tab stop. Tab and
+Shift+Tab enter at the first member. If the group is the only stop, Tab keeps
+the current member. After bubbling, unmodified Left/Up and Right/Down wrap in
+view order. Home and End select the first and last members. Navigation skips
+nested groups and the children of focusable members, which have their own Tab
+stops. Tab counts each group once, at its focused member or, if unfocused,
+its first member.
+
+A focusable group container has its own stop. With focus on the container,
+Right, Down and Home enter at the first member. Left, Up and End enter at the
+last. If the container is itself a member of an outer group, those keys move
+within the outer group instead. Empty groups leave the keys to the app.
 
 The [focus tests](tests/focus.rs) also run against the pinned Rune crate.
-This subset excludes chained handlers, portals, implicit or programmatic focus,
-focus rings, role-specific groups and Return actions, and opt-in activation on key release.
+This subset excludes portals, implicit focus, deferred `focus_when_shown`,
+`Runtime::update` and `update_if`, press handlers taking `Tx`, drawing focus
+rings, role-specific groups and Return actions, and opt-in activation on key release.
 Window input cannot distinguish a single space committed by an IME from typed Space.
 
 ## Limits
+
+Inuit's host starts with four megabytes of working memory. A view that needs
+more makes the host take more, up to 64 MiB, and is laid out again. No view
+function or handler runs a second time, and a host keeps the room it has taken.
+A view that needs more than 64 MiB still fails with Inuit's "the arena is full"
+error. The same words are used when Inuit runs out of room while reading the
+view.
+
+`Runtime::frame` returns no error, so it panics with that message, as does a
+headless `--script` or `--snap` run. A window's frame returns the error
+instead and draws nothing. It also does so when Inuit runs out of room while
+it measures focus for a new view. Focus is then measured again on the next
+frame, and a focus requested in a frame that failed is not applied later, so
+ask for it again. Until a newer view is drawn, a press hits the view that was
+drawn last, and nothing while the newer view cannot be drawn. That view is hit
+where it was drawn, so a resize or a scale change moves none of its controls
+before a newer view is drawn. If no view has been drawn yet, a frame that could
+not be drawn makes a press hit nothing until a view is drawn, and drops a
+press begun in that frame. A release that moved is tracked to the captured
+control's bounds in that view too: it fires inside them and is cancelled
+outside them. A release is delivered only when the view in front of the
+program can be drawn, so it never activates a control that was not drawn. A
+later frame is drawn once the view fits, and no handler runs a second time on
+the way.
+
+The 64 MiB is scratch memory for laying out one frame. It is not the whole
+memory a program uses: fonts, glyph masks, the view and its state take more.
 
 This is source compatibility for the subset above, not binary or pixel parity.
 Centered rows use Inuit's `inuit-center-overflow` class to center the measured
@@ -153,15 +262,17 @@ Rune sends `Text(" ")` natively and `Command(' ')` in scripts. Unknown native
 chords are ignored. Shortcuts without Control still use US positions.
 This does not implement clipboard edits or native modifiers beyond Shift on other
 platforms. The standalone macOS host reserves Escape for quitting. There is no
-IME composition or `Tx` effect support.
+IME composition, shared-window support, `Live` value drawing, debug validation
+of `live_only()` or other `Tx` effect support.
 
 `--scale` sets headless scale (default 2). `--theme light` and `--theme dark`
 set `Cx::system_dark()` and Inuit's `inuit.appearance` together. As in Rune,
 headless runs use dark unless the value is `light`. Windows default to light
 because the Inuit window host sends no system appearance events. An embedding
-host can call `Runtime::set_system_dark` to update `Runtime::env()` immediately
-and rebuild the view on the next frame without resetting state. The view
-chooses its own colors; switching appearance does not recolor fixed fills.
+host can call `Runtime::set_system_dark` to update `Runtime::env()` immediately.
+A change marks the view dirty without resetting state. The next `frame`
+applies it before the first queued key, or at the end if there are no keys.
+The view chooses its own colors. Changing appearance does not recolor fixed fills.
 
 The binding has no assistive technology bridge, motion, text editing, scrolling,
 advanced layout, GPU effects, additional Rune crates, feature flags or mobile

@@ -707,6 +707,11 @@ impl ReadError {
 impl core::fmt::Display for ReadError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match *self {
+            Self::Json(JsonError::Full(full)) => write!(
+                f,
+                "the arena is full: it needed at least {} bytes",
+                full.needed
+            ),
             Self::Json(error) => write!(f, "the document is not valid JSON: {error:?}"),
             Self::NoVersion => write!(f, "the View IR has no version"),
             Self::OtherVersion(version) => {

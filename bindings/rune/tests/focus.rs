@@ -15,14 +15,18 @@ fn previews_descend_the_focused_branch_before_keys_bubble() {
             .size(120., 40.)
             .focusable(true)
             .on_key_preview(record("target preview"))
-            .on_key(record("target"));
+            .chain_on_key_preview(record("outer target preview"))
+            .on_key(record("target"))
+            .chain_on_key(record("outer target"));
         let parent = col()
             .size(120., 40.)
-            .on_key_preview(record("parent preview"))
+            .chain_on_key_preview(record("parent preview"))
+            .chain_on_key(record("parent"))
             .child(target);
         col()
             .size(120., 100.)
-            .on_key_preview(record("replaced"))
+            .chain_on_key_preview(record("replaced preview"))
+            .chain_on_key(record("replaced"))
             .on_key(record("root"))
             .on_key_preview(record("root preview"))
             .child(parent)
@@ -43,12 +47,665 @@ fn previews_descend_the_focused_branch_before_keys_bubble() {
             ("app", false, false),
             ("root preview", false, true),
             ("parent preview", false, true),
+            ("outer target preview", true, true),
             ("target preview", true, true),
             ("target", true, true),
+            ("outer target", true, true),
+            ("parent", false, true),
             ("root", false, true),
             ("app", false, true),
         ]
     );
+}
+
+#[test]
+fn only_the_consuming_key_handler_decides_whether_to_rebuild() {
+    let view = |log: &String, cx: &mut Cx<String>| {
+        let step = |id| {
+            move |log: &mut String, event: &KeyEvent, tx: &mut Tx| {
+                assert!(!tx.stays_local());
+                log.push(id);
+                match (id, &event.key) {
+                    ('B', Key::Right) if tx.key_repeat() => tx.live_only(),
+                    ('b', Key::Right) => tx.local_only(),
+                    ('a', Key::Enter) => tx.live_only(),
+                    _ => {
+                        tx.live_only();
+                        tx.local_only();
+                        return false;
+                    }
+                }
+                true
+            }
+        };
+        col()
+            .size(140., 100.)
+            .child(
+                el().key("target")
+                    .size(120., 40.)
+                    .focusable(true)
+                    .on_key_preview(step('A'))
+                    .chain_on_key_preview(step('B'))
+                    .chain_on_key_preview(step(if cx.system_dark() { 'C' } else { 'L' }))
+                    .on_key(step('a'))
+                    .chain_on_key(step('b'))
+                    .chain_on_key(step('c')),
+            )
+            .child(el().key(format!("shown:{log}")).size(10., 10.))
+    };
+    let mut rt = Runtime::new(String::new(), view, (140., 100.), Env::default());
+    rt.on_key = Some(|log, event, tx| {
+        assert!(!tx.stays_local());
+        log.push('g');
+        if event.key == Key::Enter {
+            tx.live_only();
+        }
+        event.key != Key::Tab
+    });
+    // The initial view must exist before the first live-only key runs.
+    for (key, repeat, handlers, shown) in [
+        (Key::Enter, false, "g", ""),
+        (Key::Tab, false, "g", ""),
+        (Key::Right, true, "CB", ""),
+        (Key::Right, false, "CBAab", "CBAab"),
+        (Key::Enter, false, "CBAa", "CBAab"),
+        (Key::Escape, false, "CBAabcg", "CBAabcg"),
+    ] {
+        rt.state.clear();
+        if repeat {
+            rt.repeat_key(key.into());
+        } else {
+            rt.key(key.into());
+        }
+        rt.frame(0.);
+        assert_eq!(rt.state, handlers);
+        assert!(rt.find(&format!("shown:{shown}")).is_some());
+    }
+
+    // Rebuild the pending light view before routing the live-only repeat.
+    rt.state.clear();
+    rt.set_system_dark(false);
+    rt.repeat_key(Key::Right.into());
+    rt.frame(0.);
+    assert_eq!(rt.state, "LB");
+    assert!(rt.find("shown:").is_some());
+}
+
+#[test]
+fn queued_presses_follow_the_hit_path_across_a_key_rebuild() {
+    type State = (bool, String);
+    let view = |(reparent, _): &State, cx: &mut Cx<State>| {
+        let dark = cx.system_dark();
+        let item = |id: &'static str| {
+            el().key(id).size(100., 30.).focusable(true).on_key(
+                move |(_, log): &mut State, _, tx| {
+                    log.push_str(id);
+                    tx.live_only();
+                    true
+                },
+            )
+        };
+        let lamp =
+            item("l").on_press(move |(_, log): &mut State| log.push(if dark { '+' } else { '-' }));
+        let group = col()
+            .key(if dark && *reparent { "new" } else { "old" })
+            .size(100., 30.)
+            .child(lamp);
+        let peer = item("p").on_press(|(_, log): &mut State| log.push('!'));
+        let root = col().size(100., 90.).child(item("w"));
+        if dark {
+            root.children([peer, group])
+        } else {
+            root.children([group, peer])
+        }
+    };
+    for (queue, reparent, expected) in [
+        ("dpk", false, "-l"),
+        ("dkp", false, "l+"),
+        ("kdpk", false, "w+l"),
+        ("kdpk", true, "w?"),
+        ("dkfp", true, "p"),
+    ] {
+        let mut rt = Runtime::new(
+            (reparent, String::new()),
+            view,
+            (100., 90.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        rt.key(Key::Tab.into());
+        rt.frame(0.);
+        rt.on_key = Some(|(_, log), _, _| {
+            log.push('?');
+            true
+        });
+        rt.set_system_dark(true);
+        for action in queue.chars() {
+            match action {
+                'd' => rt.pointer_down(50., 45.),
+                'p' => rt.pointer_up(50., 45.),
+                'k' => rt.key(Key::Right.into()),
+                'f' => {
+                    rt.frame(0.);
+                }
+                _ => unreachable!(),
+            }
+        }
+        rt.frame(0.);
+        assert_eq!(rt.state.1, expected, "{queue}, reparent={reparent}");
+    }
+}
+
+#[test]
+fn chain_steps_skip_the_view_only_if_both_steps_are_live_only() {
+    let view = |count: &usize, _: &mut Cx<usize>| el().key(format!("count:{count}")).size(40., 40.);
+    let mut rt = Runtime::new(0, view, (40., 40.), Env::default());
+    rt.on_key = Some(|count, event, tx| {
+        *count += 1;
+        if event.key != Key::Left {
+            tx.live_only();
+            tx.local_only();
+        }
+        let local = tx.chain_step(|tx| {
+            assert!(!tx.stays_local());
+            match event.key {
+                Key::Up | Key::Left => tx.live_only(),
+                Key::Down => tx.local_only(),
+                _ => (),
+            }
+            tx.stays_local()
+        });
+        assert_eq!(local, event.key != Key::Enter);
+        assert_eq!(tx.stays_local(), matches!(event.key, Key::Up | Key::Down));
+        true
+    });
+    rt.frame(0.);
+    for (key, shown) in [
+        (Key::Up, 0),
+        (Key::Down, 2),
+        (Key::Enter, 3),
+        (Key::Left, 4),
+    ] {
+        rt.key(key.into());
+        rt.frame(0.);
+        assert!(rt.find(&format!("count:{shown}")).is_some());
+    }
+}
+
+#[test]
+fn focus_requests_wait_for_the_new_view_and_keep_the_current_route() {
+    let view = |log: &String, _: &mut Cx<String>| {
+        let source = el()
+            .key("source")
+            .size(120., 30.)
+            .focusable(true)
+            .on_key_preview(|log: &mut String, _, tx| {
+                log.push('p');
+                tx.focus("source", true);
+                false
+            })
+            .on_key(|log: &mut String, _, tx| {
+                log.push('k');
+                tx.chain_step(|t| t.focus(String::from("added"), false));
+                tx.blur();
+                false
+            });
+        let mut panel = col().size(120., 60.).child(source);
+        if !log.is_empty() {
+            panel = panel.child(el().key("added").size(120., 30.).focusable(true).on_key(
+                |log: &mut String, _, tx| {
+                    assert_eq!(tx.focused(), Some("added"));
+                    assert!(!tx.focus_visible());
+                    log.push('n');
+                    true
+                },
+            ));
+        }
+        panel
+    };
+    let mut rt = Runtime::new(String::new(), view, (120., 60.), Env::default());
+    rt.on_key = Some(|log, e, tx| {
+        if e.key == Key::Tab {
+            return false;
+        }
+        assert_eq!(tx.focused(), Some("source"));
+        assert!(tx.focus_visible());
+        log.push('a');
+        tx.live_only();
+        true
+    });
+    rt.frame(0.);
+    for key in [Key::Tab, Key::Enter, Key::Down] {
+        rt.key(key.into());
+    }
+    rt.frame(0.);
+    assert_eq!(rt.state, "pkan");
+}
+
+#[test]
+fn a_missing_last_request_keeps_navigation_and_blur_clears_focus() {
+    let view = |_: &String, _: &mut Cx<String>| {
+        col()
+            .size(120., 90.)
+            .on_key_preview(|log: &mut String, e, tx| {
+                log.push_str(tx.focused().unwrap());
+                log.push(if tx.focus_visible() { '+' } else { '.' });
+                match e.key {
+                    Key::Tab => {
+                        tx.focus("c", false);
+                        tx.focus("missing", false);
+                        return false;
+                    }
+                    Key::Enter => {
+                        tx.focus("c", true);
+                        tx.focus("c", false);
+                    }
+                    Key::Escape => tx.blur(),
+                    _ => unreachable!(),
+                }
+                true
+            })
+            .children(["a", "b", "c"].map(|id| el().key(id).size(120., 30.).focusable(true)))
+    };
+    let mut rt = Runtime::new(String::new(), view, (120., 90.), Env::default());
+    rt.on_key = Some(|log, _, tx| {
+        assert_eq!(tx.focused(), None);
+        log.push('-');
+        true
+    });
+    rt.click("a");
+    for key in [Key::Tab, Key::Enter, Key::Escape, Key::Enter] {
+        rt.key(key.into());
+    }
+    rt.frame(0.);
+    assert_eq!(rt.state, "a.b+c.-");
+}
+
+#[test]
+fn scoped_focus_picks_the_first_sized_target_under_the_named_anchor() {
+    let view = |_: &String, _: &mut Cx<String>| {
+        let bank = |name, id| {
+            col()
+                .key(name)
+                .size(120., 40.)
+                .focus_group()
+                .on_key(|log: &mut String, e, tx| {
+                    if e.key != Key::Right {
+                        return false;
+                    }
+                    log.push_str(tx.focused().unwrap());
+                    true
+                })
+                .child(
+                    col()
+                        .key("slot")
+                        .size(120., 40.)
+                        .child(el().key("zero").size(0., 10.).focusable(true))
+                        .child(el().key("empty").focusable(true))
+                        .child(el().key(id).size(100., 30.).focusable(true)),
+                )
+        };
+        col()
+            .size(120., 80.)
+            .children([bank("west", "w"), bank("east", "e")])
+    };
+    let mut rt = Runtime::new(String::new(), view, (120., 80.), Env::default());
+    rt.on_key = Some(|_, _, tx| {
+        tx.focus_in("east", "slot", true);
+        false
+    });
+    rt.frame(0.);
+    for key in [Key::Enter, Key::Right, Key::Tab, Key::Right] {
+        rt.key(key.into());
+    }
+    rt.frame(0.);
+    assert_eq!(rt.state, "ew");
+}
+
+#[test]
+fn queued_focus_requests_and_pointer_hits_keep_their_own_targets() {
+    type State = (char, String);
+    let view = |(change, _): &State, cx: &mut Cx<State>| {
+        let height = if cx.system_dark() && *change == 'z' {
+            0.
+        } else {
+            30.
+        };
+        let enabled = !cx.system_dark() || *change != 'i';
+        let item = |id| el().key(id).size(100., height).focusable(enabled);
+        let b = item("b").on_press(|(_, log): &mut State| log.push('!'));
+        let rack = col()
+            .size(120., 90.)
+            .on_key_preview(|(_, log): &mut State, event, _| {
+                if matches!(&event.key, Key::Text(k) if k == "x") {
+                    log.push(':');
+                }
+                false
+            })
+            .child(item("a"));
+        let rack = match (cx.system_dark(), change) {
+            (true, '0') => rack.child(b.h(0.)),
+            (true, 'd') => rack.child(b.focusable(false)),
+            (true, '-' | 'r') => rack,
+            _ => rack.child(b),
+        };
+        rack.child(item("c").on_press(|(_, log): &mut State| log.push('?')))
+    };
+    // A colon marks a live route. A detached hit still reports its key to the app.
+    for (change, queue, expected) in [
+        ('=', "rdp", "a.!:c+"),
+        ('=', "rxdp", "a.:c+!:b."),
+        ('=', "bdp", "a.!-."),
+        ('=', "drfp", "b.!:c+"),
+        ('-', "kdp", "a.b."),
+        ('-', "kdxt", "a.b.:a+"),
+        ('-', "kdrp", "a.b.:c+"),
+        ('-', "kdpod", "a.:c."),
+        // The first key after an exit still sees b. Idle frames advance the
+        // exit; a disabled b on either side of z can still pass focus to c.
+        ('-', "kdmmzw", "a.b.?:c."),
+        ('-', "kdmmmzw", "a.b.-.-."),
+        ('-', "kdszw", "a.b.-.-."),
+        ('d', "kdszw", "a.b.?:c."),
+        ('i', "kdszw", "-.b.?:c."),
+        ('r', "kdszw", "a.b.?:c."),
+        ('-', "dkszw", "c.c+?:c+"),
+        ('0', "kdp", "a.!-."),
+        ('0', "kdrp", "a.b.!:c+"),
+        ('0', "kdt", "a.:c+"),
+        ('z', "kdt", "-.b.b+"),
+        ('d', "kdp", "a.!:c."),
+        ('d', "kdt", "a.:c+"),
+    ] {
+        let mut rt = Runtime::new(
+            (change, String::new()),
+            view,
+            (120., 90.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        rt.key(Key::Tab.into());
+        rt.frame(0.);
+        rt.on_key = Some(|(change, log), event, tx| {
+            log.push_str(tx.focused().unwrap_or("-"));
+            log.push(if tx.focus_visible() { '+' } else { '.' });
+            match event.key {
+                Key::Enter => tx.focus("c", true),
+                Key::Escape => tx.blur(),
+                Key::Text(ref s) if s == "z" => {
+                    match *change {
+                        'i' => *change = '-', // Re-enable the row without b.
+                        'r' => *change = 'd', // Bring b back disabled.
+                        _ => (),
+                    }
+                    return true;
+                }
+                _ => (),
+            }
+            tx.live_only();
+            true
+        });
+        rt.set_system_dark(true);
+        for event in queue.chars().chain(['x']) {
+            match event {
+                'r' => rt.key(Key::Enter.into()),
+                'b' => rt.key(Key::Escape.into()),
+                'k' => rt.key(Key::Right.into()),
+                't' => rt.key(Key::Tab.into()),
+                'x' => rt.key(Key::Text("x".into()).into()),
+                'z' => rt.key(Key::Text("z".into()).into()),
+                'w' => rt.key(Key::Text(" ".into()).into()),
+                'd' => rt.pointer_down(50., 45.),
+                'p' => rt.pointer_up(50., 45.),
+                'o' => {
+                    rt.pointer_down(110., 45.);
+                    rt.pointer_up(110., 45.);
+                }
+                'f' | 'm' | 's' => {
+                    rt.frame(match event {
+                        'm' => 0.1,
+                        's' => 1.,
+                        _ => 0.,
+                    });
+                }
+                _ => unreachable!(),
+            }
+        }
+        rt.frame(0.);
+        assert_eq!(rt.state.1, expected, "change={change}, queue={queue}");
+    }
+}
+
+#[test]
+fn unkeyed_focus_stays_at_the_same_slot_under_a_moving_parent() {
+    let view = |_: &String, cx: &mut Cx<String>| {
+        let button = |name| {
+            el().size(100., 30.)
+                .focusable(true)
+                .on_press(move |s: &mut String| s.push(name))
+        };
+        let panel = |key, first, second| {
+            col()
+                .key(key)
+                .size(100., 90.)
+                .child(el().size(100., 30.))
+                .child(button(first))
+                .child(button(second))
+        };
+        let root = col()
+            .size(100., 210.)
+            .on_key_preview(|s: &mut String, _, tx| {
+                s.push_str(tx.focused().unwrap());
+                false
+            });
+        let peer = panel("peer", 'c', 'd');
+        if cx.system_dark() {
+            root.child(el().size(100., 30.))
+                .child(peer)
+                .child(panel("tray", 'b', 'a'))
+        } else {
+            root.child(panel("tray", 'a', 'b')).child(peer)
+        }
+    };
+    let mut rt = Runtime::new(String::new(), view, (100., 210.), Env::new(false, 1.));
+    rt.frame(0.);
+    rt.pointer_down(40., 45.);
+    rt.set_system_dark(true);
+    rt.key(Key::Right.into());
+    rt.pointer_up(40., 45.);
+    rt.key(Key::Text(" ".into()).into());
+    rt.key(Key::Tab.into());
+    rt.key(Key::Text(" ".into()).into());
+    rt.frame(0.);
+    assert_eq!(rt.state, "#1b#1b#1#2a");
+}
+
+#[test]
+fn unkeyed_key_handlers_follow_the_rebuilt_slot_and_cancel_cross_panel_repeats() {
+    let view = |log: &String, _: &mut Cx<String>| {
+        let panel = |key, name| {
+            col()
+                .key(key)
+                .size(100., 60.)
+                .child(el().size(100., 30.))
+                .child(el().size(100., 30.).focusable(true).on_key(
+                    move |log: &mut String, event, tx| {
+                        assert!(tx.key_on_focused());
+                        assert_eq!(tx.focused(), Some("#1"));
+                        log.push(name);
+                        if event.key == Key::Enter {
+                            tx.focus("peer", false);
+                        }
+                        true
+                    },
+                ))
+        };
+        let root = col().size(100., 120.);
+        let peer = panel("peer", 'c');
+        if log.is_empty() {
+            root.child(panel("tray", 'a')).child(peer)
+        } else {
+            root.child(peer).child(panel("tray", 'b'))
+        }
+    };
+    let mut rt = Runtime::new(String::new(), view, (100., 120.), Env::default());
+    rt.frame(0.);
+    rt.key(Key::Tab.into());
+    rt.key(Key::Down.into());
+    rt.key(Key::Enter.into());
+    rt.repeat_key(Key::Enter.into());
+    rt.key(Key::Down.into());
+    rt.frame(0.);
+    assert_eq!(rt.state, "abc");
+}
+
+#[test]
+fn lost_positional_focus_can_pass_to_a_newly_focusable_sibling_or_parent() {
+    type State = (bool, String);
+    let view = |(sibling, _): &State, cx: &mut Cx<State>| {
+        let changed = cx.system_dark();
+        let button = |name, active| {
+            el().size(100., 30.)
+                .focusable(active)
+                .on_press(move |s: &mut State| s.1.push(name))
+        };
+        let panel = col()
+            .key("panel")
+            .size(100., 60.)
+            .focusable(changed)
+            .on_press(|s: &mut State| s.1.push('p'))
+            .child(button('a', !changed))
+            .child(button('b', changed && *sibling));
+        col()
+            .size(100., 90.)
+            .child(panel)
+            .child(button('c', true).key("tail"))
+    };
+    for (sibling, expected) in [(true, "b"), (false, "p")] {
+        let mut rt = Runtime::new(
+            (sibling, String::new()),
+            view,
+            (100., 90.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        rt.key(Key::Tab.into());
+        rt.frame(0.);
+        rt.set_system_dark(true);
+        rt.key(Key::Text(" ".into()).into());
+        rt.frame(0.);
+        assert_eq!(rt.state.1, expected);
+    }
+}
+
+#[test]
+fn lost_keyed_focus_can_pass_to_an_enabled_sibling_but_not_a_new_one() {
+    type State = (bool, Vec<&'static str>);
+    let view = |(present, pressed): &State, _: &mut Cx<State>| {
+        let button = |id: &'static str, enabled| {
+            let item = el().key(id).size(100., 30.);
+            if enabled {
+                item.focusable(true)
+                    .on_press(move |s: &mut State| s.1.push(id))
+            } else {
+                item
+            }
+        };
+        let ready = !pressed.is_empty();
+        let mut panel = col()
+            .key("panel")
+            .size(100., 60.)
+            .child(button("current", !ready));
+        if *present || ready {
+            panel = panel.child(button("next", ready));
+        }
+        col()
+            .size(100., 90.)
+            .child(panel)
+            .child(button("tail", true))
+    };
+    for (present, expected) in [(false, "tail"), (true, "next")] {
+        let mut rt = Runtime::new((present, vec![]), view, (100., 90.), Env::default());
+        rt.frame(0.);
+        rt.key(Key::Tab.into());
+        rt.key(Key::Text(" ".into()).into());
+        rt.key(Key::Text(" ".into()).into());
+        rt.frame(0.);
+        assert_eq!(rt.state.1, ["current", expected]);
+    }
+}
+
+#[test]
+fn positional_focus_and_literal_keys_do_not_share_activation_repeats() {
+    let view = |_: &String, _: &mut Cx<String>| {
+        let item = |name: char| {
+            el().size(100., 30.)
+                .focusable(true)
+                .on_key_preview(move |s: &mut String, _, tx| {
+                    assert_eq!(tx.focused(), Some("#1"));
+                    assert!(tx.key_on_focused());
+                    s.push(if tx.key_repeat() {
+                        name.to_ascii_uppercase()
+                    } else {
+                        name
+                    });
+                    false
+                })
+        };
+        col()
+            .size(100., 120.)
+            .child(el().size(100., 30.))
+            .child(item('a'))
+            .child(item('b').key("#1"))
+    };
+    let mut rt = Runtime::new(String::new(), view, (100., 120.), Env::default());
+    rt.on_key = Some(|_, event, tx| {
+        if event.key == Key::Enter && !tx.key_repeat() {
+            tx.focus("#1", true);
+        }
+        false
+    });
+    rt.frame(0.);
+    rt.key(Key::Tab.into());
+    rt.key(Key::Enter.into());
+    rt.repeat_key(Key::Enter.into());
+    rt.key(Key::Enter.into());
+    rt.repeat_key(Key::Enter.into());
+    rt.frame(0.);
+    assert_eq!(rt.state, "abB");
+    assert_eq!(rt.find("#1"), Some((50., 75.)));
+    rt.click("#1");
+    rt.key(Key::Right.into());
+    rt.frame(0.);
+    assert_eq!(rt.state, "abBb");
+}
+
+#[test]
+fn a_missing_literal_parent_does_not_anchor_tab_at_an_unkeyed_peer() {
+    let view = |_: &String, cx: &mut Cx<String>| {
+        let panel = |name| {
+            col().size(100., 30.).child(
+                el().size(100., 30.)
+                    .focusable(true)
+                    .on_press(move |s: &mut String| s.push(name)),
+            )
+        };
+        col()
+            .size(100., 90.)
+            .child(panel('a').key(if cx.system_dark() { "new" } else { "#1" }))
+            .child(panel('b'))
+            .child(panel('c'))
+    };
+    let mut rt = Runtime::new(String::new(), view, (100., 90.), Env::new(false, 1.));
+    rt.frame(0.);
+    rt.set_system_dark(true);
+    rt.key(Key::Right.into());
+    rt.pointer_down(40., 15.);
+    rt.key(Key::Tab.into());
+    rt.key(Key::Text(" ".into()).into());
+    rt.frame(0.);
+    assert_eq!(rt.state, "a");
+    assert_eq!(rt.find("#1"), None);
 }
 
 #[test]
@@ -484,6 +1141,48 @@ fn nested_groups_roam_separately_and_tab_from_the_focused_member() {
         rt.key(KeyEvent { key, mods });
         rt.frame(0.);
         assert_eq!(rt.state, from);
+    }
+}
+
+#[test]
+fn navigation_enters_a_focused_group_unless_it_belongs_to_an_outer_group() {
+    let view = |(outer, _): &(bool, String), _: &mut Cx<(bool, String)>| {
+        let item = |id: &'static str| {
+            el().key(id)
+                .size(100., 20.)
+                .focusable(true)
+                .on_press(move |(_, log): &mut (bool, String)| log.push_str(id))
+        };
+        let group = col()
+            .key("panel")
+            .size(120., 100.)
+            .focusable(true)
+            .focus_group()
+            .children([
+                item("hidden").h(0.),
+                col().size(100., 20.).focus_group().child(item("nested")),
+                item("first"),
+                item("last"),
+            ]);
+        let root = col().size(120., 140.).children([group, item("peer")]);
+        if *outer { root.focus_group() } else { root }
+    };
+    for (outer, key, expected) in [
+        (false, Key::Right, "first"),
+        (false, Key::Down, "first"),
+        (false, Key::Home, "first"),
+        (false, Key::Left, "last"),
+        (false, Key::Up, "last"),
+        (false, Key::End, "last"),
+        (true, Key::Right, "peer"),
+    ] {
+        let mut rt = Runtime::new((outer, String::new()), view, (120., 140.), Env::default());
+        rt.frame(0.);
+        rt.key(Key::Tab.into());
+        rt.key(key.into());
+        rt.key(Key::Text(" ".into()).into());
+        rt.frame(0.);
+        assert_eq!(rt.state.1, expected);
     }
 }
 

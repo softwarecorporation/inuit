@@ -3611,4 +3611,17 @@ mod tests {
         assert_eq!(screen.warnings.len(), 1, "{:?}", screen.warnings);
         assert!(screen.warnings[0].text.contains("fontFamily"), "{}", screen.warnings[0].text);
     }
+
+    #[test]
+    fn a_json_reader_that_ran_out_of_room_is_not_reported_as_invalid_json() {
+        use crate::json::JsonError;
+        use crate::scratch::Full;
+        let full = ReadError::Json(JsonError::Full(Full { needed: 4_194_368 }));
+        assert_eq!(
+            full.to_string(),
+            "the arena is full: it needed at least 4194368 bytes"
+        );
+        let deep = ReadError::Json(JsonError::TooDeep);
+        assert_eq!(deep.to_string(), "the document is not valid JSON: TooDeep");
+    }
 }
