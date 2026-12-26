@@ -14,7 +14,7 @@ In both modes the binding uses `Host::with_aligned_baselines()` for plain text. 
 
 Add `features = ["gpui-wrap"]` to use GPUI 0.2.2-style line breaks for plain left-to-right labels. The binding fits the shaped paragraph, including spaces, before moving words or splitting long words. You can combine this with `quarter-pixel-text`. By default Inuit keeps its own line breaks.
 
-The comparison target is Linux. Inuit keeps a combining mark with its base, treats CRLF as one hard break and uses its own font shaping. GPUI can split a mark or give the carriage return a width. Reordered text, inline spans, letter spacing and line clamps keep Inuit's original behavior.
+The comparison target is Linux. The binding shapes common Latin punctuation pairs in separate spans where Linux GPUI does, so `->` stays two glyphs even in a font with an arrow ligature. This covers a subset of Unicode line breaks. Inuit keeps a combining mark with its base and treats CRLF as one hard break. GPUI can split a mark or give the carriage return a width. Reordered text, inline spans, letter spacing and line clamps keep Inuit's original behavior.
 
 `Application::run` calls the launch closure once. `open_window` builds one entity with `cx.new`, calls `Render::render`, and converts nested `div()` and string children to Inuit View IR. Inuit lays out and paints that scene. The binding supports window size and title, pixel dimensions, row and column stacks, gaps, alignment, padding, colors, text sizes, borders, rounded corners and selected spacing presets. See `src/lib.rs` for the exact methods.
 

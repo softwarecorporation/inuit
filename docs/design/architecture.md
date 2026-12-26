@@ -100,11 +100,20 @@ The GPUI binding requests this when painting. Measured glyphs, line advances,
 input fields, inline spans and default hosts keep their original coordinates.
 
 The GPUI binding's optional `gpui-wrap` feature selects a separate line breaker
-on its own host. The serial pass and cold workers fit the same cached clusters
-in logical points, including the next space's advance. They keep kerning across
-soft breaks and do not separate a combining mark from its base. Changing scale
-invalidates these measurements. Compiling the feature alone does not change
-another host's breaks. See `crates/inuit/tests/leading_clamp.rs`.
+on its own host. The serial pass and cold workers shape common Latin punctuation
+in separate spans at grapheme boundaries before measuring in logical points.
+This keeps kerning within a word even when it wraps, but prevents a ligature
+across a boundary such as the hyphen and `>` in `->`. The cache distinguishes
+these runs from the ordinary shaping used for a line clamp. On a serial miss,
+the host can reuse repeated spans in its existing 8 MiB shaping cache. The
+first split allocates a 4 KiB history inside that limit. It tracks hashes
+only to decide what to keep; reuse still requires the full text and font key.
+An edit retires replaced spans, and a scale or font change clears the cache.
+Uncached spans write directly into the label's glyph and cluster buffers.
+Without fallbacks, printable ASCII spans of one label share a HarfRust shaper
+and clear its input buffer between spans. Neither survives the label.
+Compiling the feature alone does not change another host's breaks. See
+`crates/inuit/tests/leading_clamp.rs`.
 
 `Host::with_quarter_pixel_text()` rounds the line's horizontal origin to a device
 pixel and rounds each relative pen down to the nearest quarter pixel. The atlas

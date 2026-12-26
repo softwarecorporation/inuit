@@ -26,6 +26,10 @@ impl<'a> Font<'a> {
         let instance = ShaperInstance::from_coords(&font, coords.iter().map(|c| NormalizedCoord::from_bits(c.get())));
         Ok(Self { font, data, instance, latin_ltr: OnceBox::new(), secondary: OnceBox::new() })
     }
+
+    fn shaper(&self) -> harfrust::Shaper<'_> {
+        self.data.shaper(&self.font).instance(Some(&self.instance)).build()
+    }
 }
 
 /// Horizontal glyph metrics in device pixels, before adding the pen position.
@@ -40,7 +44,7 @@ pub struct Glyph {
 }
 
 /// All input bytes in this range contributed to this slice of glyphs.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Cluster {
     pub bytes: Range<usize>,
     pub glyphs: Range<usize>,
@@ -85,15 +89,47 @@ fn face_for(face: &Face<'_>, fallbacks: &[Face<'_>], grapheme: &str) -> u16 {
 pub fn shape(face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, out: &mut Runs) {
     out.glyphs.clear();
     out.clusters.clear();
-    // Printable ASCII alone forms one left-to-right run. Common characters
-    // inherit Latin only if the label contains a letter.
-    if fallbacks.is_empty() && !text.is_empty() && text.bytes().all(|b| matches!(b, b' '..=b'~')) {
-        let script = if text.bytes().any(|b| b.is_ascii_alphabetic()) { Script::Latin } else { Script::Common };
-        let run = Run { slot: 0, script, level: Level::ltr(), base: Level::ltr() };
+    if let Some(run) = ascii_run(fallbacks, text) {
         out.run(face, text, 0..text.len(), px, run, None);
         return;
     }
     shape_paragraphs(face, fallbacks, &BidiInfo::new(text, None), px, out);
+}
+
+fn ascii_run(fallbacks: &[Face<'_>], part: &str) -> Option<Run> {
+    // Printable ASCII alone forms one left-to-right run. Common characters
+    // inherit Latin only if the label contains a letter.
+    if fallbacks.is_empty() && !part.is_empty() && part.bytes().all(|b| matches!(b, b' '..=b'~')) {
+        let script = if part.bytes().any(|b| b.is_ascii_alphabetic()) { Script::Latin } else { Script::Common };
+        Some(Run { slot: 0, script, level: Level::ltr(), base: Level::ltr() })
+    } else {
+        None
+    }
+}
+
+/// Append independent spans at their byte offsets in one label. Printable
+/// ASCII runs on the primary face can share a shaper and an empty buffer,
+/// never the previous span's script or context.
+#[doc(hidden)]
+pub fn span_shaper(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32) -> impl FnMut(&str, usize, &mut Runs) {
+    let mut shaper = None;
+    let mut scratch: Option<UnicodeBuffer> = None;
+    move |part, start, out| {
+        if let Some(run) = ascii_run(fallbacks, part) {
+            let shaper = shaper.get_or_insert_with(|| face.font.shaper());
+            let mut buffer = scratch.take().unwrap_or_default();
+            buffer.push_str(part);
+            let bytes = start..start + part.len();
+            scratch = Some(out.emit(face, bytes, px, run, shaper, buffer).clear());
+            return;
+        }
+        let first = out.clusters.len();
+        shape_paragraphs(face, fallbacks, &BidiInfo::new(part, None), px, out);
+        for c in out.clusters.iter_mut().skip(first) {
+            c.bytes.start += start;
+            c.bytes.end += start;
+        }
+    }
 }
 
 fn shape_paragraphs(face: &Face<'_>, fallbacks: &[Face<'_>], bidi: &BidiInfo<'_>, px: f32, out: &mut Runs) {
@@ -200,8 +236,6 @@ impl Runs {
             });
             return;
         }
-        let font = &face.font;
-        let shaper = font.data.shaper(&font.font).instance(Some(&font.instance)).build();
         let mut buffer = UnicodeBuffer::new();
         // Controls are separate runs, so every ASCII byte here starts a grapheme.
         if part.is_ascii() {
@@ -218,6 +252,19 @@ impl Runs {
             buffer.set_pre_context(&text[line.start..bytes.start]);
             buffer.set_post_context(&text[bytes.end..line.end]);
         }
+        self.emit(face, bytes, px, run, &face.font.shaper(), buffer);
+    }
+
+    fn emit(
+        &mut self,
+        face: &Face<'_>,
+        bytes: Range<usize>,
+        px: f32,
+        run: Run,
+        shaper: &harfrust::Shaper<'_>,
+        mut buffer: UnicodeBuffer,
+    ) -> harfrust::GlyphBuffer {
+        let font = &face.font;
         buffer.set_direction(if run.level.is_rtl() {
             Direction::RightToLeft
         } else {
@@ -234,7 +281,7 @@ impl Runs {
             &font.secondary
         };
         // A different script or direction may already own the second slot.
-        let plan = slot.get_or_init(|| Box::new(ShapePlan::new(&shaper, direction, script, None, &[])));
+        let plan = slot.get_or_init(|| Box::new(ShapePlan::new(shaper, direction, script, None, &[])));
         let key = harfrust::ShapePlanKey::new(script, direction).instance(Some(&font.instance));
         let shaped = shaper.shape(buffer, ShapeOptions::default().plan(key.matches(plan).then_some(plan)));
         let scale = face.scale(px);
@@ -281,6 +328,7 @@ impl Runs {
             c.bytes.end = end;
             end = c.bytes.start;
         }
+        shaped
     }
 }
 

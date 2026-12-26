@@ -58,10 +58,30 @@ fn gpui_breaks_the_shaped_paragraph_without_splitting_clusters() {
         assert_eq!(rows(&mut host, "A  B   C", 40., scale), [1, 2]);
         assert_eq!(rows(&mut host, "A\tBC", 43., scale), [3]);
         assert_eq!(rows(&mut host, "foo/bar/baz", 58.5, scale), [3, 4, 4]);
+        // Linux shapes across a decimal point but not between the period
+        // and backslash. A hyphen before '>' must not form Geist's arrow.
+        assert_eq!(rows(&mut host, "m.\\b", 35.125, scale), [2, 2]);
+        assert_eq!(rows(&mut host, ".1", 9., scale), [2]);
+        assert_eq!(rows(&mut host, "->", 15., scale), [1, 1]);
+        assert_eq!(rows(&mut host, "->", 17., scale), [2]);
+        // U+0345 is alphabetic, but belongs to the hyphen's grapheme.
+        assert_eq!(rows(&mut host, "-\u{345}>", 2., scale), [2, 1]);
+        // The middle span uses UTF-8 clusters between two ASCII runs.
+        assert_eq!(rows(&mut host, "A->B\u{301}/Z->W", 2., scale), [1, 1, 1, 2, 1, 1, 1, 1, 1]);
         assert_eq!(rows(&mut host, "A\n\nB\n", 2., scale), [1, 0, 1, 0]);
         assert_eq!(rows(&mut host, "A\r\nB", 2., scale), [1, 1]);
         assert_eq!(rows(&mut host, "B\u{301}B\u{301}", 2., scale), [2, 2]);
     }
+
+    // A clamp uses Inuit's original ligature even beside the same label.
+    let ir = br#"{"version":7,"root":[
+        {"kind":"text","content":"->","style":{"fontSize":17}},
+        {"kind":"text","content":"->","style":{"fontSize":17,"lineClamp":1}},
+        {"kind":"text","content":"->","style":{"fontSize":17}}
+    ]}"#;
+    let frame = host.frame(ir, b"{}", 120., 240., 1.).unwrap();
+    let counts: Vec<_> = frame.layout.nodes.iter().filter_map(|n| n.text.map(|t| t.glyphs.len())).collect();
+    assert_eq!(counts, [2, 1, 2]);
 }
 
 // At 12 points, five Geist Mono glyphs fit in 39 points but six do not.

@@ -3,7 +3,7 @@
 
 use super::{
     Face, Fonts, Kind, Measurer, SHAPINGS, Scratch, Screen, Shapings, Style, TextLayout,
-    Wrapping, retained_bytes,
+    Wrapping,
 };
 use inuit_text::shaping::Runs;
 use std::thread;
@@ -29,7 +29,7 @@ fn fixed_room(style: &Style) -> Option<f32> {
 
 pub(super) fn prewarm(screen: &Screen<'_>, measurer: &mut Measurer<'_, '_>) {
     let cache = &measurer.shaped;
-    if screen.nodes.len() < MIN_TEXTS || cache.bytes != retained_bytes(&cache.slots) {
+    if screen.nodes.len() < MIN_TEXTS || !cache.is_empty() {
         return;
     }
 
@@ -92,7 +92,7 @@ pub(super) fn prewarm(screen: &Screen<'_>, measurer: &mut Measurer<'_, '_>) {
     for (job, (runs, lines)) in jobs.iter().zip(results) {
         #[cfg(test)]
         super::SHAPED.with_borrow_mut(|texts| texts.push(job.text.to_owned()));
-        let Ok(entry) = measurer.shaped.kept(job.text, job.style, || runs) else {
+        let Ok(entry) = measurer.shaped.kept(job.text, job.style, |_| runs) else {
             continue;
         };
         if let Some((room, laid)) = lines {
@@ -133,7 +133,7 @@ fn measure<'a>(
     jobs.iter()
         .map(|job| {
             let style = job.style;
-            let runs = inuit_text::shape(face, fallbacks, job.text, style.font_size);
+            let runs = job.wrapping.shape(face, fallbacks, job.text, style, None);
             // Unresolved widths and scratch exhaustion leave line breaking to
             // layout, which can still reuse the shaping.
             let lines = job.room.and_then(|room| {
