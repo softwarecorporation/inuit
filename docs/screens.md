@@ -500,6 +500,8 @@ modifiers, that it is given, with its key code and modifiers, to its error
 output.
 Call `handle.set_data(bytes)` with a replacement JSON object. Identical
 bytes return `Ok(false)` without parsing the data or requesting a frame.
+Send the whole object even when editing one label. If several valid updates
+arrive before the next frame, the last one wins.
 For new data or typing, `ScreenFrames` resolves bindings again, then reuses
 rectangles, text and records where the subtree and its placement still match.
 A wider label can move its neighbours. A new node count, size or scale starts

@@ -1924,10 +1924,17 @@ mod live {
         }
     }
 
+    enum Data {
+        Object(Value, Option<usize>),
+        StringEdit(String),
+    }
+
     #[derive(Default)]
     struct Updates {
         bytes: Vec<u8>,
-        data: Option<Value>,
+        data: Option<Data>,
+        slot: Option<bindings::StringSlot>,
+        last_diff: Option<usize>,
         reveal: Option<String>,
         has_controls: bool,
         focus: Vec<Input>,
@@ -1980,7 +1987,24 @@ mod live {
                 return Ok(false);
             }
             let pending = updates.data.is_some();
-            updates.data = Some(parse(data)?);
+            // Learn one location only after two edits at the same byte. A
+            // second queued update must not depend on an unapplied change.
+            let binding = inuit_inaug::binding().filter(|_| !pending && data.len() <= 256 * 1024);
+            let diff = binding.map(|b| b.prefix(&updates.bytes, data));
+            let Updates { bytes, slot, .. } = &mut *updates;
+            if let (Some(b), Some(at), Some(slot)) = (binding, diff, slot)
+                && at >= slot.range.start && at <= slot.range.end
+                && let Some(text) = b.replacement(&bytes[slot.range.end..], &data[slot.range.start..])
+                && let Ok(text) = std::str::from_utf8(text)
+            {
+                slot.range.end = slot.range.start + text.len();
+                updates.data = Some(Data::StringEdit(text.to_owned()));
+            } else {
+                let learn = diff.filter(|_| diff == updates.last_diff);
+                updates.data = Some(Data::Object(parse(data)?, learn));
+                updates.slot = None;
+                updates.last_diff = if learn.is_some() { None } else { diff };
+            }
             if pending {
                 // Reusing the buffer slowed repeated replacements before a frame.
                 updates.bytes = data.to_vec();
@@ -2322,9 +2346,28 @@ mod live {
             let mut refocus = None;
             let mut focused_row = None;
             let mut refresh_focus = self.retained.as_ref().is_none_or(|r| r.viewport.0 != width);
-            if let Some(data) = self.handle.0.borrow_mut().data.take() {
-                refresh_focus |= self.context["inuit"]["appearance"] != data["inuit"]["appearance"];
-                if self.context != data {
+            let mut updates = self.handle.0.borrow_mut();
+            if let Some(data) = updates.data.take() {
+                let changed = match data {
+                    Data::StringEdit(text) => {
+                        if let Some(slot) = &updates.slot && let Some(value) = self.context.pointer_mut(&slot.pointer) {
+                            *value = Value::String(text);
+                        } else {
+                            self.context = parse(&updates.bytes)?;
+                        }
+                        true
+                    }
+                    Data::Object(value, learn) => {
+                        if let Some(diff) = learn && self.retained.as_ref().is_some_and(|r| r.bindings.is_some()) {
+                            updates.slot = bindings::StringSlot::locate(&updates.bytes, diff, &mut self.host.arena);
+                        }
+                        refresh_focus |= self.context["inuit"]["appearance"] != value["inuit"]["appearance"];
+                        let changed = self.context != value;
+                        self.context = value;
+                        changed
+                    }
+                };
+                if changed {
                     // Loop paths name positions, so follow the published action instead.
                     if let Some(path) = self.fields.keyboard_focus() {
                         focused_row = self.controls.iter().zip(&self.row_ids)
@@ -2333,12 +2376,12 @@ mod live {
                     }
                     self.readers.changed();
                 }
-                self.context = data;
                 // The field that had the focus is found again by its path,
                 // because two inputs can share a key.
                 refocus = self.fields.focused_path().map(str::to_owned);
             }
-            let mut reveal = self.handle.0.borrow_mut().reveal.take();
+            let mut reveal = updates.reveal.take();
+            drop(updates);
             let mut edited = self.handle.0.borrow().edited;
             let focus = std::mem::take(&mut self.handle.0.borrow_mut().focus);
             let activations = std::mem::take(&mut self.handle.0.borrow_mut().activations);
@@ -2357,6 +2400,9 @@ mod live {
                         return Err(error.to_string());
                     }
                 };
+                // Only direct frames exclude fields, whose confirmations can
+                // modify context independently of set_data.
+                if frame.rebound.is_empty() { self.handle.0.borrow_mut().slot = None; }
                 if let Some(program) = &mut self.handlers { program.bind(&frame.screen)?; }
                 let mut deliver = |target: Option<Press<'_>>, event: &mut dyn FnMut(&str)| -> Result<(), String> {
                     if let (Some(program), Some(target)) = (&mut self.handlers, &target) {
@@ -2753,6 +2799,31 @@ mod live {
             let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
             ScreenFrames::new(Host::new(font.to_vec(), 0).unwrap(), template, data)
                 .unwrap().on_event(|_| {})
+        }
+
+        #[test]
+        fn repeated_string_edits_validate_the_whole_update_and_keep_the_last_pending_object() {
+            let template = "span\n  \"{label}\"\n";
+            let data = |label: &str| serde_json::to_vec(&json!({"label": label, "other": "same"})).unwrap();
+            let mut view = screen(template, &data("a"));
+            let handle = view.handle();
+            let draw = |view: &mut ScreenFrames| view.show(&[], 200., 100., 1., &mut |_| {}).unwrap();
+            draw(&mut view);
+            for label in ["ab", "a", "猫", "a/b~c"] {
+                handle.set_data(&data(label)).unwrap();
+                draw(&mut view);
+                assert_eq!(view.context, parse(&data(label)).unwrap());
+            }
+            handle.set_data(&data("pending")).unwrap();
+            assert!(handle.set_data(b"{\"label\":\"\xff\",\"other\":\"same\"}").is_err());
+            draw(&mut view);
+            assert_eq!(view.context["label"], "pending");
+            assert!(handle.set_data(br#"{"label":"bad"quote","other":"same"}"#).is_err());
+            handle.set_data(&data("skipped")).unwrap();
+            let last = br#"{"label":"escaped\nline","other":"different"}"#;
+            handle.set_data(last).unwrap();
+            draw(&mut view);
+            assert_eq!(view.context, parse(last).unwrap());
         }
 
         #[test]

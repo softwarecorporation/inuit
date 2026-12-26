@@ -582,6 +582,12 @@ update reuses its byte buffer and requests only the space needed for growth.
 Like the tree buffers, it trims capacity at 16 KiB or more when less than a
 quarter is in use. Replacing a still-pending object takes a fresh buffer.
 
+With Inauguration and retained bindings, two edits at the same byte can
+identify a plain string in an object of up to 256 KiB. On later edits the
+host checks the unchanged prefix and suffix and validates the replacement
+before updating that string by JSON pointer. Escapes, changes outside the
+string and a second update before the frame require a full parse.
+
 ### What a live screen keeps
 
 `ScreenFrames` owns one previous frame's layout inputs, glyph positions and

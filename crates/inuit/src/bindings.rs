@@ -4,6 +4,44 @@ use super::{Full, Kind, Saved, Scratch, Screen};
 use inuit_core::{Node, json::Json, tree::Row};
 use std::{collections::BTreeMap, ops::Range};
 
+// Track only the most recently edited plain string in the caller's JSON.
+// Its order and whitespace need not match the serialized frame context.
+pub(super) struct StringSlot {
+    pub range: Range<usize>,
+    pub pointer: String,
+}
+
+impl StringSlot {
+    pub fn locate(data: &[u8], diff: usize, arena: &mut [u8]) -> Option<Self> {
+        fn find(value: Json<'_>, data: &[u8], diff: usize) -> Option<StringSlot> {
+            match value {
+                Json::Str(s) if data.as_ptr_range().contains(&s.as_ptr()) => {
+                    let start = s.as_ptr() as usize - data.as_ptr() as usize;
+                    let range = start..start + s.len();
+                    (start <= diff && diff <= range.end).then(|| StringSlot { range, pointer: String::new() })
+                }
+                Json::Arr(items) => items.iter().enumerate().find_map(|(i, &item)| {
+                    let mut slot = find(item, data, diff)?;
+                    slot.pointer.insert_str(0, &format!("/{i}"));
+                    Some(slot)
+                }),
+                Json::Obj(fields) => fields.iter().enumerate().find_map(|(i, field)| {
+                    let mut slot = find(field.value, data, diff)?;
+                    // serde_json uses the last occurrence of a key.
+                    if fields[i + 1..].iter().any(|other| other.key == field.key) { return None; }
+                    let key = field.key.replace('~', "~0").replace('/', "~1");
+                    slot.pointer.insert_str(0, &format!("/{key}"));
+                    Some(slot)
+                }),
+                _ => None,
+            }
+        }
+        let root = inuit_core::json::parse(data, &mut Scratch::new(arena)).ok()?;
+        let slot = find(root, data, diff)?;
+        (slot.pointer.len() <= 1024 && !slot.pointer.starts_with("/inuit")).then_some(slot)
+    }
+}
+
 // Inspect decoded IR, including escaped bindings, conditions and handlers.
 // The producer lives outside root. Reject even literal mentions conservatively.
 pub(super) fn independent(ir: &[u8], arena: &mut [u8]) -> bool {
