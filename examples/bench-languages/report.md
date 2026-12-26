@@ -25,6 +25,9 @@ median elapsed time, its ratio to Rust’s median for that workload and the
   all 780 × 1688 pixels after each batch. Glyphs change {ink} pixels.
   The records and masks come from `CompanionScreen.inui`, `context.json`
   and Geist Regular at scale 2. No font work runs inside the paint timer.
+  Inauguration copies opaque spans from earlier rows of the same rectangle.
+  At rounded corners it extends a span toward the inner arc only where the
+  exact coverage of the new endpoint after clipping is 255.
 - **Changed companion (full repaint).** Each cycle tints the first panel,
   moves the last label 17 pixels right, clips the third panel at x = 530,
   then restores the original. Each edit starts from the original records.

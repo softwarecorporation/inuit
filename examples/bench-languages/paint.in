@@ -49,11 +49,15 @@ fn paint_mask(r: Int, pixels: Int, page: Int, side: Int, x0: Int, y0: Int, x1: I
   return;
 }
 
+fn paint_distance(x: Int, cy: f32, shape: Int) -> f32 {
+  let cx: f32 = x;
+  return inuit-edge-distance(cx + 0.5, cy, shape, shape + 32);
+}
+
 fn paint_edges(r: Int, row: Int, cy: f32, lo: Int, hi: Int, inset: f32, color: Int, shape: Int) -> void {
   let x = lo;
   while x < hi {
-    let cx: f32 = x;
-    let d = inuit-edge-distance(cx + 0.5, cy, shape, shape + 32);
+    let d = paint_distance(x, cy, shape);
     let fill = inuit-edge-coverage(d);
     if fill > 0 {
       let inner = fill;
@@ -97,6 +101,22 @@ fn paint_rect(r: Int, pixels: Int, x0: Int, y0: Int, x1: Int, y1: Int, shape: In
       let right = (x + w - pad).floor().to_int();
       if left < x0 { left = x0; }
       if right > x1 { right = x1; }
+      // The widest corner gives a conservative inner arc. Its intersection
+      // only proposes a span: both clipped ends must have full coverage.
+      if pad > inset && right > left {
+        let away = (cy - (y + h * 0.5)).abs() - (h * 0.5 - radius);
+        let inner = radius - inset - 0.5;
+        let reach = inner * inner - away * away;
+        if inner > 0.0 && reach > 0.0 {
+          let margin = radius - inuit-math-sqrt(reach);
+          let lo = (x + margin).ceil().to_int();
+          let hi = (x + w - margin).floor().to_int();
+          if lo < x0 { lo = x0; }
+          if hi > x1 { hi = x1; }
+          if lo < left && inuit-edge-coverage(paint_distance(lo, cy, shape) + inset) == 255 { left = lo; }
+          if hi > right && inuit-edge-coverage(paint_distance(hi - 1, cy, shape) + inset) == 255 { right = hi; }
+        }
+      }
       if right > left {
         start = left;
         end = right;
