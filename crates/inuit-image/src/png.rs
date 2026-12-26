@@ -314,6 +314,7 @@ fn unfilter(filter: u8, line: &mut [u8], above: &[u8], bpp: usize) -> Result<(),
     if filter == 0
         || (filter == 1 && bpp == 8 && inuit_inaug::png_add(line, None))
         || (filter == 2 && (above.is_empty() || inuit_inaug::png_add(line, Some(above))))
+        || (filter == 3 && bpp == 8 && inuit_inaug::png_average16(line, above))
     {
         return Ok(());
     }
@@ -363,6 +364,41 @@ mod tests {
     #[test]
     fn paeth_takes_the_upper_sample_when_it_is_nearest() {
         assert_eq!(paeth(20, 100, 30), 100);
+    }
+
+    #[test]
+    fn rgba16_average_rounds_each_byte_down_and_restarts_each_pass() {
+        let pixels: [u8; 133] = core::array::from_fn(|i| (i * 59 + 231) as u8);
+        let above: [u8; 133] = core::array::from_fn(|i| (i * 37 + 247) as u8);
+        let linked = inuit_inaug::png_average16(&mut [0; 8], &above[..8]);
+        match option_env!("INUIT_INAUGURATION") {
+            Some("required") => assert!(linked),
+            Some("off") => assert!(!linked),
+            _ => {}
+        }
+        for len in 0..=130 {
+            for previous in [&[][..], &above[2..len + 2]] {
+                let mut filtered = pixels;
+                for x in 0..len {
+                    let left = if x < 8 { 0 } else { pixels[1 + x - 8] };
+                    let up = previous.get(x).copied().unwrap_or(0);
+                    filtered[x + 1] = pixels[x + 1].wrapping_sub(left.midpoint(up));
+                }
+                unfilter(3, &mut filtered[1..1 + len], previous, 8).unwrap();
+                assert_eq!(filtered, pixels, "length {len}");
+            }
+        }
+    }
+
+    #[test]
+    fn paeth_prefers_left_then_up_over_an_equidistant_corner() {
+        // The second pixel has left = [0, 0, 3, 3], up = [3, 3, 0, 0].
+        let mut header = RGB;
+        header[7] = 2;
+        header[9] = 6;
+        let rows = [0, 2, 1, 1, 2, 3, 3, 0, 0, 4, 254, 255, 2, 1, 255, 255, 255, 255];
+        let image = decode(&picture(header, &[], &rows)).unwrap();
+        assert_eq!(&image.pixels[8..], &[0, 0, 3, 3, 255, 2, 2, 255]);
     }
 
     #[test]
@@ -658,16 +694,16 @@ mod tests {
         // 511 rows of (32832 * 8 + 1) bytes plus the inflater's spare byte
         // exactly fill 128 MiB. Stop at IEND so the test never allocates it.
         let mut header = RGB;
-        header[..4].copy_from_slice(&32832u32.to_be_bytes());
         header[4..8].copy_from_slice(&511u32.to_be_bytes());
         header[9] = 6;
-        for interlace in [0, 1] {
+        let end = ImageError::Damaged("invalid PNG ending or data length");
+        for (width, interlace, error) in [(32832u32, 0, end), (32832, 1, TOO_LARGE), (32833, 0, TOO_LARGE)] {
+            header[..4].copy_from_slice(&width.to_be_bytes());
             header[12] = interlace;
             let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
             append(&mut bytes, b"IHDR", &header);
             append(&mut bytes, b"IEND", &[]);
-            let end = ImageError::Damaged("invalid PNG ending or data length");
-            assert_eq!(decode(&bytes), Err(if interlace == 0 { end } else { TOO_LARGE }));
+            assert_eq!(decode(&bytes), Err(error));
         }
     }
 
@@ -698,6 +734,25 @@ mod tests {
     }
 
     #[test]
+    fn rgba_compaction_checks_all_filters_before_overwriting_any_row() {
+        let rows = [
+            3, 255, 2, 3, 240, 1, 255, 4, 30,
+            4, 1, 10, 20, 30, 5, 6, 7, 8,
+            5, 5, 6, 7, 8, 1, 2, 3, 4,
+        ];
+        let mut raw = rows;
+        assert!(!inuit_inaug::png_compact(&mut raw, 2, 3));
+        assert_eq!(raw, rows);
+        if inuit_inaug::png_compact(&mut raw[..18], 2, 2) {
+            assert_eq!(&raw[..16], &[255, 2, 3, 240, 128, 0, 5, 150, 0, 12, 23, 14, 5, 18, 30, 22]);
+            assert_eq!(&raw[18..], &rows[18..]);
+        } else {
+            assert_ne!(option_env!("INUIT_INAUGURATION"), Some("required"));
+            assert_eq!(raw, rows);
+        }
+    }
+
+    #[test]
     fn rgba_up_reads_wrapped_sub_channels_even_before_a_late_filter() {
         let mut header = RGB;
         header[7] = 3;
@@ -719,6 +774,33 @@ mod tests {
                 [5, 18, 30, 22, 6, 14, 26, 26],
             ];
             assert_eq!(&image.pixels[16..], &expected[last as usize]);
+        }
+    }
+
+    #[test]
+    fn mixed_rgba_filters_preserve_straight_alpha_and_require_whole_rows() {
+        let mut header = RGB;
+        header[7] = 5;
+        header[9] = 6;
+        let mut rows = vec![
+            0, 213, 2, 3, 0, 1, 80, 200, 255,
+            1, 3, 240, 254, 1, 250, 41, 229, 127,
+            2, 210, 33, 0, 253, 1, 219, 32, 127,
+            3, 144, 21, 13, 1, 6, 220, 59, 192,
+            4, 7, 57, 9, 127, 249, 156, 92, 1,
+        ];
+        let image = decode(&picture(header, &[], &rows)).unwrap();
+        assert_eq!(image.pixels, [
+            213, 2, 3, 0, 1, 80, 200, 255,
+            3, 240, 254, 1, 253, 25, 227, 128,
+            213, 17, 254, 254, 254, 244, 3, 255,
+            250, 29, 140, 128, 2, 100, 130, 127,
+            1, 86, 149, 255, 250, 0, 232, 0,
+        ]);
+        // The inflater's spare byte is not another sample.
+        rows.push(0);
+        for len in [rows.len() - 2, rows.len()] {
+            assert!(matches!(decode(&picture(header, &[], &rows[..len])), Err(ImageError::Damaged(_))));
         }
     }
 }

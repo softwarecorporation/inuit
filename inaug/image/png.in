@@ -55,6 +55,24 @@ fn inuit-png-add(line: Int, above: Int, count: Int) -> Int {
   return 1;
 }
 
+// Restore an RGBA16 pass row. Average each byte without rounding up: keep
+// the common bits and halve the differing bits. Mask off bits shifted in
+// from the next byte, then add the deltas without carries, as in Up.
+fn inuit-png-average(line: Int, above: Int, count: Int) -> void {
+  let low = 0x7f7f7f7f7f7f7f7f;
+  let high = -1 ^ low;
+  let left = 0;
+  let x = 0;
+  while x < count {
+    let up = load64(above + x);
+    let delta = load64(line + x);
+    let mean = (left & up) + (((left ^ up) >> 1) & low);
+    left = ((delta & low) + (mean & low)) ^ ((delta ^ mean) & high);
+    store64(line + x, left);
+    x = x + 8;
+  }
+}
+
 // Grey and RGB have no alpha channel. Match the whole tRNS sample before
 // discarding the low bytes. The key has one pixel's worth of sample bytes.
 fn inuit-png-keyed(line: Int, bytes: Int, key: Int, count: Int, out: Int, step: Int) -> Int {
@@ -165,26 +183,59 @@ fn inuit-png-alpha(line: Int, depth: Int, colour: Int, count: Int, out: Int, ste
   return 1;
 }
 
-// Compact ordinary RGBA8 in the inflater's own storage. Check every filter
-// before writing: another filter needs the original rows intact.
-fn inuit-png-compact(raw: Int, width: Int, height: Int) -> Int {
-  // Without a row above, Paeth predicts the left byte exactly. A single
-  // row has no later filter that could require the original input.
-  if height == 1 {
-    if load8(raw) == 4 { store8(raw, 1); }
+// Restore one RGBA8 Paeth row at its compacted position. Use the same
+// four independent lanes as Sub. The previous output row is intact.
+fn png-paeth(line: Int, out: Int, stride: Int) -> void {
+  let bytes = 0x00ff00ff00ff00ff;
+  let bias = 0x0400040004000400;
+  let limit = 0x03ff03ff03ff03ff;
+  let end = out + stride;
+  let offset = line - out;
+  let left = 0;
+  let corner = 0;
+  while out < end {
+    let previous = load32(out - stride);
+    let delta = load32(out + offset);
+    let up = (previous | (previous << 24)) & bytes;
+    // If one neighbour equals the corner, the other is the estimate.
+    if left == corner {
+      left = up;
+    } else if up != corner {
+      // The corner wins only when 3 * corner - left - up lies strictly
+      // between left and up. Outside that interval, take the far endpoint.
+      // Differences are at most 765. Adding 1024 tests >= 0 in bit 10;
+      // adding another 1023 reverses the test to <= 0, preserving ties.
+      let pivot = bias + 3 * corner - (left + up);
+      let descending = (bias + left - up) & bias;
+      let reverse = descending - (descending >> 10);
+      let from-left = (((pivot - up + reverse) & bias) >> 10) * 255;
+      let from-up = (((pivot - left + (limit ^ reverse)) & bias) >> 10) * 255;
+      left = corner ^ ((left ^ corner) & from-left) ^ ((up ^ corner) & from-up);
+    }
+    let lanes = (delta | (delta << 24)) & bytes;
+    left = (lanes + left) & bytes;
+    store32(out, left | (left >> 24));
+    corner = up;
+    out = out + 4;
   }
+}
+
+// Compact ordinary RGBA8 in the inflater's own storage. Check every filter
+// before writing so an invalid filter leaves all the original rows intact.
+fn inuit-png-compact(raw: Int, width: Int, height: Int) -> Int {
   let stride = width * 4;
   let end = raw + height * (stride + 1);
   let row = raw;
   while row < end {
-    if load8(row) > 2 { return 0; }
+    if load8(row) > 4 { return 0; }
     row = row + stride + 1;
   }
   row = raw;
   let out = raw;
   while row < end {
     let filter = load8(row);
-    if filter == 1 {
+    // Without an upper row Paeth reduces to Sub.
+    if filter == 1 || (filter == 4 && row == raw) {
       // Sub accumulates four channels independently. Spread R,B,G,A
       // into 16-bit lanes so a carry cannot enter the next channel.
       let pixel = 0;
@@ -196,12 +247,43 @@ fn inuit-png-compact(raw: Int, width: Int, height: Int) -> Int {
         store32(out + x, pixel | (pixel >> 24));
         x = x + 4;
       }
+    } else if filter == 3 {
+      // At either edge Average predicts half the one neighbour present.
+      let low = 0x7f7f7f7f;
+      let high = 0x80808080;
+      let line = row + 1;
+      let left = 0;
+      let x = 0;
+      if row == raw {
+        while x < stride {
+          let delta = load32(line + x);
+          left = ((delta & low) + ((left >> 1) & low)) ^ (delta & high);
+          store32(out + x, left);
+          x = x + 4;
+        }
+      } else if stride > 0 {
+        let above = out - stride;
+        let first = load32(line);
+        left = ((first & low) + ((load32(above) >> 1) & low)) ^ (first & high);
+        store32(out, left);
+        x = 4;
+        while x < stride {
+          let up = load32(above + x);
+          let delta = load32(line + x);
+          let mean = (left & up) + (((left ^ up) >> 1) & low);
+          left = ((delta & low) + (mean & low)) ^ ((delta ^ mean) & high);
+          store32(out + x, left);
+          x = x + 4;
+        }
+      }
+    } else if filter == 4 {
+      png-paeth(row + 1, out, stride);
     } else {
       if filter == 2 && row != raw {
         inuit-png-add(row + 1, out - stride, stride);
       }
       // Forward loads precede the overlapping stores. The preceding row
-      // is already compacted when the next Up filter reads it.
+      // is already compacted when the next filter reads it.
       inuit-png-alpha(row + 1, 8, 6, width, out, 4);
     }
     out = out + stride;

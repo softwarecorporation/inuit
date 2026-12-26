@@ -2043,29 +2043,40 @@ passes, rounds each packed row separately and charges one filter byte per
 row. The 128 MiB budget includes straight RGBA output and a spare byte for
 the end of the compressed stream. The seven Adam7 records occupy 28 bytes
 instead of 224 on 64-bit targets. This saves static table space, not pixel
-memory. The [boundary test](../../crates/inuit-image/src/png.rs#L650) fits
+memory. The [boundary test](../../crates/inuit-image/src/png.rs#L693) fits
 32,832 × 511 RGBA8 exactly in ordinary order and rejects the extra filter
 bytes in interlaced order without allocating the image.
 
 ### Reuse the inflated RGBA8 image
 
 For non-interlaced RGBA8, [`inuit-png-compact`](../../inaug/image/png.in)
-checks every filter before changing a byte. If all rows use None, Sub or Up,
-it writes the restored pixels over the filter bytes. Up reads the preceding
-output row. Sub starts each row at zero and adds the four channel deltas in
-separate 16-bit lanes, discarding carries after each pixel. A
-[late Average or Paeth filter](../../crates/inuit-image/src/png.rs#L701)
-leaves the whole input intact for the ordinary decoder. The 128 MiB limit
-still applies before inflation, regardless of the filters.
+restores all five filters in the inflater's buffer. It checks every row
+before writing. Even an [unknown filter on the last row](../../crates/inuit-image/src/png.rs#L737)
+leaves the whole input intact for Rust to report the error. The 128 MiB
+limit still applies before inflation. The [decoder](../../crates/inuit-image/src/png.rs#L140)
+shortens the vector without shrinking its capacity. It keeps one byte per
+row and the inflater's spare byte beyond the pixels.
 
-A single RGBA8 scanline can also use Paeth: both upper neighbours are
-zero, so the prediction is exactly the left byte. Reusing Sub reduced
-allocation requests from 32,770 to 16,386 bytes for a 4,096 × 1 strip on
-Apple Silicon. The returned buffer keeps two extra bytes. Twelve samples
-of 30 decodes gave overlapping CPU ranges (32–44 versus 30–37 µs).
-Multi-row images stay on the ordinary Paeth path: changing their first row
-also selected a slower restoration loop for some later rows on Linux.
+Each row reads its deltas before the output can overwrite them. None copies
+the bytes. Up reads the preceding output row. Sub starts each row at zero
+and adds the four channel deltas in separate 16-bit lanes. Average rounds
+the mean of the left and upper bytes down. Missing bytes count as zero.
+On the first row, Paeth reduces to Sub. On later rows it predicts each byte
+from the left, upper and upper-left bytes,
+[in that order on ties](../../crates/inuit-image/src/png.rs#L394).
+If the left or upper pixel equals the upper-left pixel, the other wins
+without a per-channel comparison.
 
+Outside this path, [`inuit-png-average`](../../inaug/image/png.in#L61)
+restores RGBA16 Average rows with a predecessor in the same pass, including
+Adam7. [Rust](../../crates/inuit-image/src/png.rs#L313) handles Average
+when the pass has no preceding row. All remaining Average and Paeth cases
+also stay in Rust. In separate row tests, the native predictors took longer
+than Rust for RGB8 and grey-alpha 8.
+
+In an earlier Apple Silicon comparison, reusing Sub for a 4,096 × 1 Paeth
+strip reduced allocation requests from 32,770 to 16,386 bytes. Twelve
+samples of 30 decodes gave overlapping CPU ranges (32–44 versus 30–37 µs).
 The 780 × 1,688 companion PNG requested 5,268,249 bytes instead of
 10,534,809 for the two buffers. The returned vector retains 1,689 extra
 bytes of capacity (one per row and one spare). With eight adjacent pixels
@@ -2073,6 +2084,52 @@ copied per loop, Mac median decode CPU time fell from 4.25 to 3.72 ms
 across ten alternating pairs after two warmups, 120 decodes per sample.
 This compares the combined change with `76daea5b`. Reusing storage alone
 did not reliably speed up decoding.
+
+### PNG Average and Paeth costs
+
+Against `08735427` with `INUIT_INAUGURATION=required` on both sides,
+the 513 × 256 RGBA8 mixed ramp went from two allocations to one. Peak live
+heap fell from 1,050,881 to 525,569 bytes on Linux and in the guest. A
+491 × 311 image with a filter chosen per row fell from 1,221,920 to
+611,116 bytes. These counts exclude the input and allocator overhead.
+None, Sub and Up already shared one buffer. Adam7 still needs two.
+
+| Synthetic RGBA8, 513 × 256 | Linux x86-64 CPU change | Guest ticks before | Guest ticks after |
+| --- | ---: | ---: | ---: |
+| Ramp, cycle through filters 0 to 4 | −6.84% | 21,791,806 | 23,280,411 |
+| Ramp, Paeth only | −3.85% | 36,554,427 | 40,932,764 |
+| Noise, Average only | +2.10% | 32,267,769 | 34,471,517 |
+
+Each Linux sample decoded from memory, checked every byte and freed the
+image after four warmups. The table gives the median paired change over
+24 blocks, summing CPU time across four link addresses 16 bytes apart.
+The noisy Average result varied: the middle 12 changes spanned −1.67% to
++3.37%. At the default address the main run took 3.19% longer.
+QEMU 10.0.13 ran the checked `x86_64-unknown-none` decode twice with
+`-icount shift=0,sleep=off` and allocation counters. Both runs gave the same
+virtual ticks. Paeth cost 11.98% more ticks on the ramp, where 130,560
+pixels needed the full predictor. Ticks count emulated work, not host time.
+
+To recreate the ramp, start at `(x, y) = (0, 0)` and take the low byte of
+each Python expression `(3*x + 5*y, x + 2*y, (13*x) ^ (7*y), 255 - x//13 - y//17)`.
+For noise, start `s = 0x13572468`. Before each pixel in row order, set
+`s = (1664525*s + 1013904223) & 0xffffffff` and emit its four bytes least
+significant first. Subtract the row's predictions modulo 256, prefix the
+filter byte and compress the rows together with zlib 1.3.1 at level 6.
+
+Put `in` from Inauguration `f65ca486` on `PATH` and install the Rust target
+`x86_64-unknown-none`. From the repository root, run the host tests and
+build the guest library with and without the native bindings. These checks
+do not time the decoder or boot QEMU.
+
+```sh
+set -e
+for mode in required off; do
+    INUIT_INAUGURATION=$mode cargo test --locked --release -j 4 -p inuit-image
+    INUIT_INAUGURATION=$mode cargo build --locked --release -j 4 \
+        -p inuit-image --lib --target x86_64-unknown-none
+done
+```
 
 ### PNG Up and Sub rows
 
@@ -2108,7 +2165,7 @@ Combining restoration and compaction reduced buffer requests on a 513 × 256
 RGBA8 Sub image from 1,050,881 to 525,569 bytes. Against `0f938295`, median
 Mac CPU time fell from 776 to 748 µs across 14 alternating pairs of 30
 decodes after two warmups. Mixed None, Sub and Up rows saved the same space
-without a clear speed gain. Smaller pixels, Average and Paeth stay in Rust.
+without a clear speed gain.
 
 ### PNG transparency keys
 

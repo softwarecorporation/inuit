@@ -19,7 +19,7 @@ pub fn png_size(width: usize, height: usize, bits: usize, passes: &[[u8; 4]]) ->
     }
 }
 
-/// Restore non-interlaced RGBA8 in place, leaving unsupported rows untouched.
+/// Restore non-interlaced RGBA8 in place. An unknown filter leaves every row intact.
 pub fn png_compact(raw: &mut [u8], width: usize, height: usize) -> bool {
     #[cfg(inauguration_png)]
     {
@@ -53,6 +53,29 @@ pub fn png_add(line: &mut [u8], above: Option<&[u8]>) -> bool {
         // SAFETY: the source spans the entire row or is null, in which case
         // the decoder reads only bytes already restored within line.
         unsafe { restore(line.as_mut_ptr(), above.map_or(core::ptr::null(), <[u8]>::as_ptr), line.len()) };
+        true
+    }
+    #[cfg(not(inauguration_png))]
+    {
+        let _ = (line, above);
+        false
+    }
+}
+
+/// Restore a complete RGBA16 Average row after the first row of a pass.
+pub fn png_average16(line: &mut [u8], above: &[u8]) -> bool {
+    #[cfg(inauguration_png)]
+    {
+        unsafe extern "C" {
+            #[link_name = "inuit-png-average"]
+            fn average(line: *mut u8, above: *const u8, count: usize);
+        }
+        let Some(restore) = crate::given(&average) else { return false };
+        if above.is_empty() || !line.len().is_multiple_of(8) { return false; }
+        assert_eq!(line.len(), above.len());
+        // SAFETY: both rows contain the same number of whole eight-byte
+        // pixels. The current row is read and written one pixel at a time.
+        unsafe { restore(line.as_mut_ptr(), above.as_ptr(), line.len()) };
         true
     }
     #[cfg(not(inauguration_png))]
