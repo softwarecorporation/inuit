@@ -228,6 +228,8 @@ struct Buffer {
     file: File,
     id: u32,
     size: (u32, u32),
+    // Bounds missed since this file was last written, even while busy.
+    repair: [u32; 4],
 }
 
 impl Buffer {
@@ -268,7 +270,33 @@ impl Buffer {
         c.socket.write_all(&request[n as usize..])?;
         let id = c.create(pool, 0, &[0, w, h, w * 4, 1])?; // WL_SHM_FORMAT_XRGB8888
         c.send(pool, 1, &[])?; // the buffer retains its pool
-        Ok(Self { file, id, size: (w, h) })
+        Ok(Self { file, id, size: (w, h), repair: [0, 0, w, h] })
+    }
+
+    fn invalidate(&mut self, damage: [u32; 4]) {
+        if self.repair == [0; 4] {
+            self.repair = damage;
+        } else if damage != [0; 4] {
+            let [l, t, r, b] = self.repair;
+            self.repair = [l.min(damage[0]), t.min(damage[1]), r.max(damage[2]), b.max(damage[3])];
+        }
+    }
+
+    fn update(&mut self, pixels: &[u8]) -> io::Result<()> {
+        let [l, t, r, b] = self.repair.map(|n| n as usize);
+        let width = self.size.0 as usize;
+        // A wide band costs less as one write than a syscall per scanline.
+        if r - l > width / 2 {
+            let start = t * width * 4;
+            self.file.write_all_at(&pixels[start..b * width * 4], start as u64)?;
+        } else {
+            for y in t..b {
+                let start = (y * width + l) * 4;
+                self.file.write_all_at(&pixels[start..(y * width + r) * 4], start as u64)?;
+            }
+        }
+        self.repair = [0; 4];
+        Ok(())
     }
 }
 
@@ -348,16 +376,25 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
             if slot.is_none() {
                 *slot = Some(Buffer::new(&mut c, shm, size)?);
             }
-            let buffer = slot.as_ref().unwrap();
             super::pointer_pixels(&mut host.input, scale);
-            let (pixels, _) = host.draw(scale)?;
+            let (pixels, damage) = host.draw(scale)?;
             press_pending = false;
-            buffer.file.write_all_at(pixels, 0)?;
+            for buffer in slots.iter_mut().flatten() {
+                if buffer.size == size {
+                    buffer.invalidate(damage);
+                }
+            }
+            let buffer = slots[index].as_mut().unwrap();
+            buffer.update(pixels)?;
             if viewport != 0 {
                 c.send(viewport, 2, &[host.size.0, host.size.1])?;
             }
             c.send(surface, 1, &[buffer.id, 0, 0])?;
-            c.send(surface, 9, &[0, 0, size.0, size.1])?;
+            // The surface is relative to the last commit, not this slot.
+            let [l, t, r, b] = damage;
+            if damage != [0; 4] {
+                c.send(surface, 9, &[l, t, r - l, b - t])?;
+            }
             if pace.callback.is_none() {
                 pace.callback = Some(c.create(surface, 3, &[])?);
             }

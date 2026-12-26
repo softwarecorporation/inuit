@@ -128,7 +128,7 @@ mod tests {
             globals: HashMap::from([(INTERFACE.into(), (17, 2))]),
             next: 10, recycled: vec![],
         };
-        Ok((c, peer, Buffer { file: File::open("/dev/null")?, id: 9, size: (20, 30) }))
+        Ok((c, peer, Buffer { file: File::open("/dev/null")?, id: 9, size: (20, 30), repair: [0; 4] }))
     }
 
     #[test]

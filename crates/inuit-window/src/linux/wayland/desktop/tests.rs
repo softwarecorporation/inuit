@@ -60,6 +60,14 @@ fn session(seats: VecDeque<(u32, u32)>) -> io::Result<Session> {
 }
 
 fn session_with_files(seats: VecDeque<(u32, u32)>, files: VecDeque<File>) -> io::Result<Session> {
+    session_with(seats, files, |animated| Box::new(animated))
+}
+
+fn session_with(
+    seats: VecDeque<(u32, u32)>,
+    files: VecDeque<File>,
+    frames: impl FnOnce(Animated) -> Box<dyn crate::Frames> + Send + 'static,
+) -> io::Result<Session> {
     let (socket, mut peer) = UnixStream::pair()?;
     let (tx, rx) = std::sync::mpsc::channel();
     let (indices, repeats) = std::sync::mpsc::channel();
@@ -80,7 +88,7 @@ fn session_with_files(seats: VecDeque<(u32, u32)>, files: VecDeque<File>) -> io:
             next: 4,
             recycled: vec![],
         };
-        let host: Host = Host::software(Box::new(Animated(tx, indices)));
+        let host: Host = Host::software(frames(Animated(tx, indices)));
         run_connected(host, c)
     });
     let mut wm = 0;
@@ -431,7 +439,7 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
     assert!(step(message(new, 0, &[9, surface, 12 * 256, 20 * 256]))?.is_empty());
     assert!(step(message(new, 3, &[10, 11, 272, 0]))?.is_empty());
     let animation = step(message(callback, 0, &[123]))?;
-    let [Attach(right), Damage(64, 80), Frame(next), Commit] = animation[..] else { panic!("{animation:?}") };
+    let [Attach(right), Frame(next), Commit] = animation[..] else { panic!("{animation:?}") };
     assert_eq!(
         rx.try_recv().unwrap(),
         [Input::PressDown(15., 25.), Input::Hover(None), Input::Hover(Some((15., 25.)))]
@@ -445,7 +453,106 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
     assert_eq!(step(message(left, 0, &[]))?, [Destroy(left)]);
     assert!(step(message(current, 0, &[]))?.is_empty());
     let resumed = step(message(next, 0, &[124]))?;
-    assert!(matches!(resumed[..], [Attach(id), Damage(100, 110), Frame(_), Commit] if id == current), "{resumed:?}");
+    assert!(matches!(resumed[..], [Attach(id), Frame(_), Commit] if id == current), "{resumed:?}");
     peer.write_all(&message(top, 1, &[]))?;
     client.join().unwrap()
+}
+
+#[test]
+fn returned_buffer_repairs_missed_frames_without_redamaging_the_surface() -> io::Result<()> {
+    use inuit_scene::DrawRecord;
+    const MASKS: &[inuit_text::MaskPage<'_>] = &[
+        inuit_text::MaskPage { width: 3, height: 3, pixels: &[255, 255, 255, 0, 255, 0, 0, 255, 0] },
+    ];
+    fn scene(i: usize) -> [DrawRecord; 3] {
+        let background = [0., 0., 24., 12.];
+        let a = [if i == 0 { 2. } else { 4. }, 1., 3., 3.];
+        let b = [if i < 2 { 14. } else { 17. }, 7., 2., 3.];
+        [
+            DrawRecord::fill(background, background, 0x123456ff),
+            DrawRecord { op: inuit_scene::op::BLIT, detail: [0., 0., 3., 3.], ..DrawRecord::fill(a, a, 0xff000080) },
+            DrawRecord::fill(b, b, 0x00ff0080),
+        ]
+    }
+    struct Moving(usize);
+    impl crate::Frames for Moving {
+        fn needs_frame(&self) -> bool { true }
+        fn frame(&mut self, _: f32, _: f32, _: f32, _: &[Input], draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String> {
+            if self.0 == 4 {
+                draw(inuit_gpu::Source { records: &scene(0), masks: MASKS, pictures: &[], marks: &[1] });
+            }
+            draw(inuit_gpu::Source { records: &scene(self.0), masks: MASKS, pictures: &[], marks: &[1] });
+            self.0 += 1;
+            Ok(())
+        }
+    }
+    let Session { peer, client, surface, top, xdg, .. } = session_with(VecDeque::new(), VecDeque::new(), |_| Box::new(Moving(0)))?;
+    // Receive the actual pool descriptors rather than inspecting the client's target.
+    let mut c = Connection {
+        socket: peer, files: VecDeque::new(), globals: HashMap::new(), seats: VecDeque::new(), next: 0, recycled: vec![],
+    };
+    c.send(top, 0, &[24, 12, 0])?;
+    c.send(xdg, 0, &[1])?;
+    let mut buffers = HashMap::new();
+    let mut ids = vec![];
+    let mut callback = 0;
+    // A, B, B, A, B. A stays busy across two disjoint moves and returns
+    // for a no-op. The final double draw must invalidate the entire surface.
+    let trace = [
+        (None, Some([0, 0, 24, 12])),
+        (None, Some([2, 1, 5, 3])),
+        (Some(1), Some([14, 7, 5, 3])),
+        (Some(0), None),
+        (Some(1), Some([0, 0, 24, 12])),
+    ];
+    for (i, (release, damage)) in trace.into_iter().enumerate() {
+        if let Some(slot) = release { c.send(ids[slot], 0, &[])?; }
+        if i != 0 { c.send(callback, 0, &[1])?; }
+        let mut actual = vec![];
+        callback = 0;
+        loop {
+            let e = Event::read(&mut c)?;
+            if e.id != surface { continue; }
+            match e.op {
+                1 => ids.push(e.arg(0)?),
+                3 => callback = e.arg(0)?,
+                9 => actual.push(e.words),
+                6 => break,
+                _ => unreachable!(),
+            }
+        }
+        assert_ne!(callback, 0);
+        assert_eq!(actual, damage.as_slice());
+        if i < 2 {
+            assert!(buffers.insert(ids[i], (c.files.pop_front().unwrap(), vec![])).is_none());
+        }
+        let mut expected = vec![0; 24 * 12 * 4];
+        inuit_soft::paint(&scene(i), MASKS, &[], &mut inuit_soft::Target { width: 24, height: 12, stride: 96, pixels: &mut expected });
+        buffers.get_mut(&ids[i]).unwrap().1 = expected;
+        for (file, image) in buffers.values() {
+            let mut pixels = vec![0; image.len()];
+            file.read_exact_at(&mut pixels, 0)?;
+            assert_eq!(&pixels, image, "frame {i}");
+        }
+    }
+    assert_eq!(ids, [ids[0], ids[1], ids[1], ids[0], ids[1]]);
+    c.send(top, 1, &[])?;
+    client.join().unwrap()
+}
+
+#[test]
+fn narrow_repair_preserves_other_bytes_and_survives_a_failed_write() -> io::Result<()> {
+    let mut buffer = Buffer { file: File::open("/dev/null")?, id: 1, size: (5, 4), repair: [1, 1, 3, 3] };
+    let pixels = [42; 80];
+    assert!(buffer.update(&pixels).is_err()); // read-only descriptor
+    buffer.file = map_file(&[0; 80])?;
+    buffer.update(&pixels)?;
+    buffer.update(&[99; 80])?; // nothing pending
+    let mut bytes = [0; 80];
+    buffer.file.read_exact_at(&mut bytes, 0)?;
+    let mut expected = [0; 80];
+    expected[24..32].fill(42);
+    expected[44..52].fill(42);
+    assert_eq!(bytes, expected);
+    Ok(())
 }

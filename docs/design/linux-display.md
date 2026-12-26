@@ -232,9 +232,7 @@ bounds because their bytes can change in place. An empty scene clears old
 ink. Invalid effect records leave a blank target and invalidate history.
 
 Software damage limits which pixels the painter replays, including any blur
-expansion. X11 can upload a larger region from the completed target. Wayland
-still copies the whole frame into a free shared-memory slot. Retaining the
-target does not grant permission to overwrite a busy Wayland slot.
+expansion. Both presenters can copy a larger region from the completed target.
 
 ### Wayland window
 
@@ -244,6 +242,40 @@ allocating an empty slot. If both are busy it keeps dispatching events.
 On resize it destroys obsolete free buffers immediately. A busy buffer survives
 until release, even if the next frame callback arrives first. Once released,
 an obsolete buffer needs no further draw or callback to free its shared memory.
+
+Surface damage describes the change since the last commit. Each shared file
+instead needs every change since its own last update. A new slot starts with
+the full frame pending. Each draw expands the pending rectangle of both
+matching slots, but writes only to the selected free file. For a rectangle
+wider than half the buffer, one write covers the affected rows. Otherwise
+each write covers just the changed span of a row. `write_all_at` retries
+interruptions and short writes. An error stops the window before attachment.
+GPU frames, changed pixel size or scale, and multiple draws in one frame
+use the full buffer. An unchanged frame can still repair a stale slot. It
+attaches and commits as usual, without a `damage_buffer` request. The
+[socket test](../../crates/inuit-window/src/linux/wayland/desktop/tests.rs)
+checks both files against full paints as slots return out of order.
+
+On headless Sway 1.10.1 with Pixman, five alternating release pairs compared
+full writes with slot repair using the [320-row inputs](../benchmarks/renderers.md#repeat-the-320-row-trace),
+`ScreenFrames`, Geist at 2× and Inauguration 0.9.322. These are medians of
+per-run median client CPU times, from frame work to the next callback entry,
+and successful shared-file bytes per frame. They exclude compositor CPU and
+do not measure display latency. Peak client RSS was 69.94 versus 69.88 MiB.
+
+| Frames | CPU ms, full → repair | Bytes, full → repair |
+| --- | ---: | ---: |
+| First 2× draw including screen construction | 21.14 → 25.10 | 5,266,560 both |
+| Unchanged, 21–140 | 1.845 → 0.118 | 5,266,560 → 0 |
+| Alternating label edit, 161–280 | 3.296 → 1.838 | 5,266,560 → 468,000 |
+| Scroll ±12 points, 302–421 | 12.63 → 12.43 | 5,266,560 both |
+| Alternate 800 × 1600 and 780 × 1688, 422–453 | 16.92 → 16.11 | 5,120,000 or 5,266,560 both |
+
+Scroll began with 400 points at frame 281, then alternated +12 and −12.
+Cold, scroll, resize and peak memory ranges overlapped. Only unchanged frames
+and edits consistently saved CPU. A separate run compared 11 Sway captures
+with fresh paints, including the edited label, scroll and return from resize.
+
 The compositor may withhold frame callbacks while the window is hidden.
 A configure or scale change can therefore use a free slot immediately,
 keeping the outstanding callback to pace the next ordinary redraw.
@@ -262,9 +294,9 @@ only a fresh press can start a drag or activate a control on release.
    [xdg-shell protocol](https://wayland.app/protocols/xdg-shell)
 2. Size one `memfd_create` file per slot and pass it with `SCM_RIGHTS` in
    `wl_shm.create_pool`. Create an `XRGB8888` buffer at offset zero with
-   pitch four times its pixel width. `write_all_at` copies the frame into
-   the shared file without a client mapping. Issue `wl_surface.attach(buffer,0,0)`,
-   `damage_buffer` in pixels, `frame` and `commit`. Dispatch `wl_callback.done`
+   pitch four times its pixel width. Repair the shared file without a client
+   mapping. Issue `wl_surface.attach(buffer,0,0)`, `damage_buffer` in pixels
+   for nonempty changes, `frame` if none is pending and `commit`. Dispatch `wl_callback.done`
    to pace redraws. Only `wl_buffer.release` frees a shared-memory slot.
    [Shared files](https://man7.org/linux/man-pages/man2/memfd_create.2.html) ·
    [Wayland core](https://wayland.app/protocols/wayland)
