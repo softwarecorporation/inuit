@@ -227,7 +227,8 @@ local clips from the clipping boxes, not an intersection already made across
 coordinate systems. Cull only after mapping bounds to the screen: a child
 outside the original viewport can turn into view. Isolate in screen pixels,
 then apply any blur and opacity once as below. Repaint the full viewport
-when a transformed scene changes until damage accounts for both mappings.
+when a group marker changes or damage falls inside a transform. An unchanged
+transform elsewhere does not enlarge the damage of a sibling.
 
 ### A stretched edge still fades over one device pixel
 

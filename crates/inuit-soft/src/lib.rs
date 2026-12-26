@@ -208,14 +208,22 @@ pub fn repaint_region_with_scratch(previous: Option<&[DrawRecord]>, records: &[D
     let mut region = screen;
     if let Some((old, _)) = previous.map(split_effects).filter(|(_, table)| same_effects(table, effects)) {
         region = (screen.2, screen.3, 0, 0);
-        let transformed = records.iter().any(|draw| draw.operation() == op::BEGIN && draw.color == 2);
+        // Count all groups from the outermost transform through its matching end.
+        let mut transformed = 0usize;
         'damage: for i in 0..old.len().max(records.len()) {
             let (before, after) = (old.get(i), records.get(i));
-            if before == after && after.is_some_and(|r| r.operation() != op::IMAGE) { continue; }
+            if before == after && let Some(draw) = after && draw.operation() != op::IMAGE {
+                match draw.operation() {
+                    op::BEGIN if transformed != 0 || draw.color == 2 => transformed += 1,
+                    op::END if transformed != 0 => transformed -= 1,
+                    _ => {}
+                }
+                continue;
+            }
             for r in [before, after].into_iter().flatten() {
                 // A moved end can change membership even for unchanged draws.
-                // Even unchanged markers can move damaged ink outside its local bounds.
-                if transformed || matches!(r.operation(), op::BEGIN | op::END) {
+                // Inside a transform, local bounds need not contain the damaged ink.
+                if transformed != 0 || matches!(r.operation(), op::BEGIN | op::END) {
                     region = screen;
                     break 'damage;
                 }

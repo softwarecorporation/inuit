@@ -149,7 +149,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L377
 
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| <a id="D1"></a>D1 · Solid fill, including rounded boxes | [S](../../crates/inuit-soft/src/lib.rs#L608-L645) | [S](../research/rune.md?plain=1#L58) | [S](../research/masonry.md?plain=1#L24) | [S](../research/gpui.md?plain=1#L41) | ? | ? | [S](../research/halcyon.md?plain=1#L126) | [S](../research/vercel-native.md?plain=1#L47) | ? |
+| <a id="D1"></a>D1 · Solid fill, including rounded boxes | [S](../../crates/inuit-soft/src/lib.rs#L616-L653) | [S](../research/rune.md?plain=1#L58) | [S](../research/masonry.md?plain=1#L24) | [S](../research/gpui.md?plain=1#L41) | ? | ? | [S](../research/halcyon.md?plain=1#L126) | [S](../research/vercel-native.md?plain=1#L47) | ? |
 | <a id="D2"></a>D2 · Border on a filled box | [S](../../crates/inuit-scene/src/lib.rs#L202) | [S](../research/rune.md?plain=1#L58) | [S](../research/masonry.md?plain=1#L24) | [S](../research/gpui.md?plain=1#L41) | ? | ? | [S](../research/halcyon.md?plain=1#L126) | [S](../research/vercel-native.md?plain=1#L47) | ? |
 | <a id="D3"></a>D3 · Author-defined vector paths and strokes | [S](inauguration.md#path-masks) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-vector/src/item.rs#L123-L213) | ? | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/path.rs#L127-L146) | ? | ? | [P](../research/halcyon.md?plain=1#L162) | [S](../research/vercel-native.md?plain=1#L47) | ? |
 | <a id="D4"></a>D4 · Gradient paint | [S](../../crates/inuit-gpu/tests/parity.rs#L204) | [S](../research/rune.md?plain=1#L58) | ? | [S](../research/gpui.md?plain=1#L72) | ? | ? | [S](../research/halcyon.md?plain=1#L139) | ? | ? |
@@ -173,7 +173,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L377
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [D1](#D1) · Solid fill, including rounded boxes | [S](../../crates/inuit-soft/src/lib.rs#L608-L645) | [P](../research/clay.md?plain=1#L40) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | [P](../research/supporting-crates-toolkits.md?plain=1#L389) | ? | ? |
+| [D1](#D1) · Solid fill, including rounded boxes | [S](../../crates/inuit-soft/src/lib.rs#L616-L653) | [P](../research/clay.md?plain=1#L40) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | [P](../research/supporting-crates-toolkits.md?plain=1#L389) | ? | ? |
 | [D2](#D2) · Border on a filled box | [S](../../crates/inuit-scene/src/lib.rs#L202) | [P](../research/clay.md?plain=1#L40) | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | ? | ? | ? |
 | [D3](#D3) · Author-defined vector paths and strokes | [S](inauguration.md#path-masks) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L309) | ? | ? | ? |
 | [D5](#D5) · Shadows | [S](../../crates/inuit-abi/tests/scene.rs#L478) | ? | ? | [S](../research/supporting-crates-toolkits.md?plain=1#L309) | ? | ? | ? |
@@ -229,7 +229,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L377
 
 | Capability | Inuit | X11 | Android / SurfaceFlinger | Windows / DXGI | Embedded GPU stack | LVGL | embedded-graphics | U8g2 |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [D1](#D1) · Solid fill, including rounded boxes | [S](../../crates/inuit-soft/src/lib.rs#L608-L645) | ? | ? | ? | ? | [P](../research/embedded-gpus.md?plain=1#L171) | ? | ? |
+| [D1](#D1) · Solid fill, including rounded boxes | [S](../../crates/inuit-soft/src/lib.rs#L616-L653) | ? | ? | ? | ? | [P](../research/embedded-gpus.md?plain=1#L171) | ? | ? |
 | [D6](#D6) · Bitmap pictures | [S](../../crates/inuit-scene/src/lib.rs#L214) | ? | ? | ? | ? | ? | [S](../research/guest-memory.md?plain=1#L44) | ? |
 | [D8](#D8) · Glyph rasterization | [S](../../crates/inuit-text/src/lib.rs#L806) | ? | ? | [S](../research/windows-graphics.md?plain=1#L178) | ? | [P](../research/embedded-gpus.md?plain=1#L213) | ? | ? |
 | [D9](#D9) · Script shaping (HarfRust on hosts; Space needs caller-owned shaping memory for joined Arabic) | [P](../../crates/inuit-text/src/shaping.rs#L86) | ? | [S](../research/android-graphics.md?plain=1#L269) | [S](../research/windows-graphics.md?plain=1#L178) | ? | ? | ? | ? |

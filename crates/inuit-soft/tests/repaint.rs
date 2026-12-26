@@ -105,3 +105,38 @@ fn unknown_clip_shape_prevents_drawing_and_damage_clear() {
     assert_eq!(repaint(None, &records, &pages, &mut target), 0);
     assert_eq!(pixels, [42; 8 * 8 * 4]);
 }
+
+#[test]
+fn only_damage_inside_a_transform_needs_the_whole_viewport() {
+    let screen = [0., 0., 64., 32.];
+    let alpha = DrawRecord { op: op::BEGIN, border: 0.6, ..DrawRecord::fill(screen, screen, 1) };
+    let map = DrawRecord { color: 2, rect: [1., 0., 0., 1.], detail: [-20., 0., 0., 0.], ..alpha };
+    let ink = DrawRecord::fill([8., 6., 5., 7.], screen, 0x112233ff);
+    let end = DrawRecord::end();
+    let check = |old: &[DrawRecord], new: &[DrawRecord], full: bool| {
+        let mut pixels = [0; 64 * 32 * 4];
+        let mut target = Target { width: 64, height: 32, stride: 256, pixels: &mut pixels };
+        let mut rgba = [255, 0, 0, 255];
+        paint(old, &[], &[RgbaPage { width: 1, height: 1, pixels: &rgba }], &mut target);
+        rgba[1] = 255;
+        let images = [RgbaPage { width: 1, height: 1, pixels: &rgba }];
+        let pages: (&[MaskPage], &[RgbaPage]) = (&[], &images);
+        let mut fresh = [0; 64 * 32 * 4];
+        paint_from(new, &pages, &mut Target { width: 64, height: 32, stride: 256, pixels: &mut fresh });
+        assert!(target.pixels != fresh);
+        assert_eq!(repaint(Some(old), new, &pages, &mut target), if full { 64 * 32 } else { 7 * 9 });
+        assert!(target.pixels == fresh);
+    };
+    for (outer, inner) in [(alpha, map), (map, alpha)] {
+        let old = [outer, inner, ink, end, ink, end];
+        let mut edited = old;
+        edited[4].color = 0xff2233ff;
+        check(&old, &edited, outer == map);
+        let mut moved = old;
+        moved.swap(3, 4);
+        check(&old, &moved, true);
+        let picture = DrawRecord { op: op::IMAGE, color: 0, detail: [0., 0., 1., 1.], ..ink };
+        let scene = [outer, inner, picture, end, end];
+        check(&scene, &scene, true);
+    }
+}
