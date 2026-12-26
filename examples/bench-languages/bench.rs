@@ -198,6 +198,109 @@ fn checked<T: Copy + Eq>(
     })
 }
 
+// The ports replay whole record lists. Reuse the original companion picture
+// as the fourth reference and the rectangle-only buffer as the destination.
+fn changed_paint(
+    n: usize,
+    cycles: usize,
+    records: &[DrawRecord],
+    pages: &[MaskPage],
+    original: &[u32],
+    pixels: &mut [u32],
+) -> String {
+    let mut tint = records.to_vec();
+    let mut shift = records.to_vec();
+    let mut clip = records.to_vec();
+    // The frozen stream has five panels followed by glyphs in reverse row order.
+    assert!(records[130..135].iter().all(|r| r.op == 1));
+    tint[130].color = 0x96d6caff;
+    for glyph in &mut shift[135..153] {
+        assert_eq!(glyph.op, 2);
+        glyph.rect[0] += 17.;
+    }
+    clip[132].clip[2] = 530.;
+    // Save only the changed rows. The full scan proves every other row
+    // can come from the original when comparing subsequent draws.
+    let mut picture = |name: &str, scene: &[DrawRecord], [left, top, right, bottom]: [usize; 4]| {
+        pixels.fill(0);
+        draw(0, scene, pages, pixels);
+        let mut changed = 0;
+        for (i, (&a, &b)) in original.iter().zip(&*pixels).enumerate() {
+            if a != b {
+                assert!(
+                    (left..right).contains(&(i % 780)) && (top..bottom).contains(&(i / 780)),
+                    "{name}: unexpected change at pixel {i}"
+                );
+                changed += 1;
+            }
+        }
+        assert!(changed > 0, "{name}: unchanged picture");
+        println!("fresh paint {name}: pixels changed from original={changed}");
+        (top * 780, pixels[top * 780..bottom * 780].to_vec())
+    };
+    let tinted = picture("tint", &tint, [40, 262, 740, 371]);
+    let shifted = picture("shift", &shift, [73, 801, 437, 827]);
+    let clipped = picture("clip", &clip, [530, 511, 740, 620]);
+    assert_eq!(tinted.1[315 * 780 + 450 - tinted.0], 0xff96d6ca);
+    for y in 801..827 {
+        let i = y * 780;
+        let j = i - shifted.0;
+        assert!(
+            shifted.1[j + 73..j + 437] == original[i + 56..i + 420],
+            "shift: expected 17px translation at row {y}"
+        );
+    }
+    assert_eq!(clipped.1[560 * 780 + 550 - clipped.0], 0xffffffff);
+    println!(
+        "fresh paint bytes: records/state={} original and destination={} each, reference bands={}, shared masks={}",
+        size_of_val(records),
+        size_of_val(original),
+        (tinted.1.len() + shifted.1.len() + clipped.1.len()) * size_of::<u32>(),
+        MASKS.len()
+    );
+    let frames = [
+        ("tint", tint.as_slice(), tinted),
+        ("shift", shift.as_slice(), shifted),
+        ("clip", clip.as_slice(), clipped),
+        ("restore", records, (0, Vec::new())),
+    ];
+    let mut replay = |lang: usize, repeats| {
+        let mut elapsed = std::time::Duration::ZERO;
+        let mut differences = 0;
+        for _ in 0..repeats {
+            for &(name, scene, (offset, ref band)) in &frames {
+                pixels.fill(0);
+                let start = Instant::now();
+                draw(lang, black_box(scene), pages, black_box(&mut *pixels));
+                elapsed += start.elapsed();
+                let wrong = original[..offset]
+                    .iter()
+                    .chain(band)
+                    .chain(&original[offset + band.len()..])
+                    .zip(&*pixels)
+                    .filter(|(a, b)| a != b)
+                    .count();
+                if wrong != 0 {
+                    eprintln!("{} {name}: {wrong} wrong pixels", LANGS[lang]);
+                }
+                differences += wrong;
+            }
+        }
+        (elapsed.as_secs_f64() * 1000., differences)
+    };
+    for lang in 0..LANGS.len() {
+        assert_eq!(replay(lang, 1).1, 0, "changed paint preflight");
+    }
+    rounds(
+        n,
+        &format!(
+            "Changed companion (full repaint) × {}",
+            cycles * frames.len()
+        ),
+        |lang| replay(lang, cycles),
+    )
+}
+
 fn layout(n: usize, frames: usize) -> String {
     let mut arena = vec![0; 4 << 20];
     let screen = inuit_core::read_view_ir(
@@ -322,6 +425,7 @@ fn main() {
         points_row,
         paint_row("Six rectangles", &rects),
         paint_row("Whole companion", &records),
+        changed_paint(n, percent, &records, &pages, &full, &mut plain),
         layout(n, percent),
     ]
     .join("\n");

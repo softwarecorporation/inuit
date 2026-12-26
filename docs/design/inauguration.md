@@ -3916,8 +3916,10 @@ part has passed:
 Run `sh examples/bench-languages/run.sh 3 1` for three rounds at 1% of the
 shared workloads. The benchmark keeps the Rust layout as a baseline and
 compares whole pictures as well as distances, coverages, byte traces and springs.
+The eight workloads include full companion repaints after changing a panel
+color, moving a label, clipping a panel and restoring the original records.
 Linux CI runs `sh examples/bench-languages/run.sh --compile-in` to catch stale
-engine imports in all five workloads without linking, timing or writing a report.
+engine imports in all five Inauguration libraries without linking, timing or writing a report.
 
 After all checks pass, Apple Silicon runs write medians, ratios to Rust’s
 median and ranges to `docs/benchmarks/languages-median.md`. The

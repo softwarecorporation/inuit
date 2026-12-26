@@ -79,7 +79,10 @@ sh examples/bench-languages/run.sh
 
 Below a one-minute load average of 10 the default is 12 rounds at 100%:
 10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
-100 frames per paint or layout. Under load the script limits the run to
+100 frames per static paint or layout and 100 four-frame changed cycles.
+The changed cycles repaint the whole companion after a tint, a label shift,
+a clip and a restore. The historical table above predates these cycles.
+Under load the script limits the run to
 three rounds at 1%. To repeat this size append `3 1` (rounds and percent).
 
 On an Apple Silicon Mac with the Cargo dependencies cached, use an `in`

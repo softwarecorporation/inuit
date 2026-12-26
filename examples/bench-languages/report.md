@@ -25,6 +25,15 @@ median elapsed time, its ratio to Rust’s median for that workload and the
   all 780 × 1688 pixels after each batch. Glyphs change {ink} pixels.
   The records and masks come from `CompanionScreen.inui`, `context.json`
   and Geist Regular at scale 2. No font work runs inside the paint timer.
+- **Changed companion (full repaint).** Each cycle tints the first panel,
+  moves the last label 17 pixels right, clips the third panel at x = 530,
+  then restores the original. Each edit starts from the original records.
+  Before timing, the driver checks where pixels changed and compares all four
+  pictures with Rust. Each timed call repaints the entire opaque scene. The
+  driver sums draw time only, clearing before and comparing every pixel after
+  each call. This measures neither retained damage nor partial presentation.
+  The checker saves only the affected rows and uses the original picture
+  elsewhere. The driver reports record, mask, picture and saved row bytes.
 - **Data.** Each call parses the companion JSON, looks up four headings,
   the five `choose:` actions, labels and tags, then the log caption and text.
   The check compares 300 bytes per call. Rust and Inauguration each call
@@ -66,7 +75,7 @@ median elapsed time, its ratio to Rust’s median for that workload and the
 
 ## How floats cross the boundary
 
-Inauguration uses `f32` for points, both paints and layout. The C calls
+Inauguration uses `f32` for points, all three paints and layout. The C calls
 pass pointers and integers. The ports read and write 32-bit float bits in
 memory, so the comparison does not test passing floats in C registers.
 See [Inuit in Inauguration](../design/inauguration.md).
@@ -79,7 +88,8 @@ sh examples/bench-languages/run.sh
 
 Below a one-minute load average of 10 the default is 12 rounds at 100%:
 10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
-100 frames per paint or layout. Under load the script limits the run to
+100 frames per static paint or layout and 100 four-frame changed cycles.
+Under load the script limits the run to
 three rounds at 1%. To repeat this size append `{rounds} {percent}` (rounds and percent).
 
 On an Apple Silicon Mac with the Cargo dependencies cached, use an `in`
