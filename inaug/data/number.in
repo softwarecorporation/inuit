@@ -23,16 +23,18 @@
 // multiplied by 2^32, which is exact. The sum of the two is rounded once, to
 // the nearest and, halfway between two, to the one whose last bit is 0. The
 // upper half is masked, since a shift moves the sign of a word down.
-// At 2^52 the spacing is one, so placing a half in the low bits adds
-// exactly that integer. Subtracting the bias recovers it without rounding.
 fn inuit-number-of-word(word: Int) -> Int {
-  let bias: Float = 4503599627370496.0;
-  if (word >> 52) == 0 {
-    return (f64_from_bits(bias.to_bits() | word) - bias).to_bits();
-  }
-  let upper: Float = f64_from_bits(bias.to_bits() | ((word >> 32) & 0xffffffff)) - bias;
-  let lower: Float = f64_from_bits(bias.to_bits() | (word & 0xffffffff)) - bias;
+  if (word >> 52) == 0 { return number-small(word).to_bits(); }
+  let upper = number-small((word >> 32) & 0xffffffff);
+  let lower = number-small(word & 0xffffffff);
   return (upper * 4294967296.0 + lower).to_bits();
+}
+
+// Below 2^52 the whole value fits in the fraction bits. The spacing at
+// 2^52 is one, so subtracting that bias recovers the value exactly.
+fn number-small(word: Int) -> Float {
+  let bias: Float = 4503599627370496.0;
+  return f64_from_bits(bias.to_bits() | word) - bias;
 }
 
 // Gives in `out[0]` the bits of the number that `mantissa` times ten to the
@@ -48,22 +50,26 @@ fn inuit-number-make(mantissa: Int, scale: Int, negative: Int, out: Int) -> Int 
     return 1;
   }
   if scale > 308 { return 0; }
-  let value = f64_from_bits(inuit-number-of-word(mantissa));
-  let remaining = scale;
-  while remaining > 0 {
-    value = value * 10.0;
-    remaining = remaining - 1;
+  let value = 0.0;
+  if (mantissa >> 52) == 0 {
+    value = number-small(mantissa);
+  } else {
+    value = f64_from_bits(inuit-number-of-word(mantissa));
   }
-  while remaining < 0 {
-    value = value / 10.0;
-    remaining = remaining + 1;
+  if scale > 0 {
+    while scale > 0 {
+      value = value * 10.0;
+      scale = scale - 1;
+    }
+    // Only multiplication can overflow and set every exponent bit.
+    if (value.to_bits() & 0x7ff0000000000000) == 0x7ff0000000000000 { return 0; }
+  } else {
+    while scale < 0 {
+      value = value / 10.0;
+      scale = scale + 1;
+    }
   }
-  let bits = value.to_bits();
-  // An infinity or a NaN has every bit of its exponent set.
-  if (bits & 0x7ff0000000000000) == 0x7ff0000000000000 {
-    return 0;
-  }
-  out[0] = bits | sign;
+  out[0] = value.to_bits() | sign;
   return 1;
 }
 
@@ -71,6 +77,32 @@ fn inuit-number-make(mantissa: Int, scale: Int, negative: Int, out: Int) -> Int 
 // Success writes the bits to out and returns the byte count. Failure returns
 // the complement of the offending offset without changing out.
 fn inuit-number-read(source: Int, len: Int, out: Int) -> Int {
+  return inuit-number-scan(source, len, out, false);
+}
+
+// Keep the original token from 2^53 in magnitude through i64::MIN and
+// u64::MAX. Only a twentieth digit falls outside the saved mantissa.
+fn number-wide(digits: Int, first: Int, last: Int, negative: Bool) -> Bool {
+  if digits < 19 { return first >= 9007199254740992; }
+  if digits == 19 {
+    return !negative || first >= 0 || first == -9223372036854775808;
+  }
+  if digits != 20 || negative || first < 0 { return false; }
+  return first < 1844674407370955161 || (first == 1844674407370955161 && last <= 5);
+}
+
+// Combine eight validated digits in pairs, then groups of four. Shift
+// each product up by one lane and add its neighbour in one multiplication.
+fn number-group(digits: Int) -> Int {
+  digits = ((digits * ((10 << 8) + 1)) >> 8) & 0x00ff00ff00ff00ff;
+  digits = ((digits * ((100 << 16) + 1)) >> 16) & 0x0000ffff0000ffff;
+  return (digits * ((10000 << 32) + 1)) >> 32;
+}
+
+// A model lends a second, initially zero word. Keep a signed prefix there
+// for wide integers. Its magnitude is one plus the digits preceding the
+// last sixteen, so zero still means Float, even for a sixteen-digit ID.
+fn inuit-number-scan(source: Int, len: Int, out: Int, model: Bool) -> Int {
   let at = 0;
   let negative = 0;
   if len > 0 && load8(source) == 45 {
@@ -78,33 +110,49 @@ fn inuit-number-read(source: Int, len: Int, out: Int) -> Int {
     at = 1;
   }
   let start = at;
+  if at == len { return -1 - at; }
+  let first = load8(source + at) - 48;
+  // A digit and its distance from nine must both be nonnegative.
+  if (first | (9 - first)) < 0 { return -1 - at; }
   let mantissa = 0;
-  if at < len && load8(source + at) == 48 {
+  let suffix = 0;
+  if first == 0 {
     at = at + 1;
     if at < len {
-      let next = load8(source + at) - 48;
+      suffix = load8(source + at);
+      let next = suffix - 48;
       if (next | (9 - next)) >= 0 { return -1 - at; }
     }
     start = at;
   } else {
+    // Two groups fit in the 19-digit mantissa. After removing the ASCII
+    // prefix, a byte and that byte plus six fit in four bits for 0..9 only.
+    while at - start < 16 && len - at >= 8 {
+      let digits = load64(source + at) ^ 0x3030303030303030;
+      if ((digits | (digits + 0x0606060606060606)) & (0x0f0f0f0f0f0f0f0f << 4)) != 0 { break; }
+      mantissa = mantissa * 100000000 + number-group(digits);
+      at = at + 8;
+    }
+    if at == start {
+      mantissa = first;
+      at = at + 1;
+    }
     while at < len {
       let digit = load8(source + at) - 48;
-      // A digit and its distance from nine must both be nonnegative.
-      if (digit | (9 - digit)) < 0 { break; }
+      if (digit | (9 - digit)) < 0 { suffix = digit + 48; break; }
       if at - start < 19 { mantissa = mantissa * 10 + digit; }
       at = at + 1;
     }
-    if at == start { return -1 - at; }
   }
   let kept = at - start;
   let scale = 0;
   if kept > 19 { scale = kept - 19; }
-  if at < len && load8(source + at) == 46 {
+  if suffix == 46 {
     at = at + 1;
     let point = at;
     while at < len {
       let digit = load8(source + at) - 48;
-      if (digit | (9 - digit)) < 0 { break; }
+      if (digit | (9 - digit)) < 0 { suffix = digit + 48; break; }
       if kept < 19 {
         mantissa = mantissa * 10 + digit;
         if mantissa != 0 { kept = kept + 1; }
@@ -113,8 +161,26 @@ fn inuit-number-read(source: Int, len: Int, out: Int) -> Int {
       at = at + 1;
     }
     if at == point { return -1 - at; }
+  } else if (suffix | 32) != 101 {
+    if kept < 16 {
+      out[0] = number-small(mantissa).to_bits() | (negative << 63);
+      return at;
+    }
+    if model && number-wide(kept, mantissa, load8(source + at - 1) - 48, negative != 0) {
+      // Drop the low bit before signed division to cover a full unsigned
+      // word. For twenty digits the last digit is already absent.
+      let prefix = 1;
+      if kept == 20 {
+        prefix = 1 + mantissa / 1000000000000000;
+      } else if kept > 16 {
+        prefix = 1 + ((mantissa >> 1) & 0x7fffffffffffffff) / 5000000000000000;
+      }
+      if negative != 0 { prefix = 0 - prefix; }
+      out[1] = prefix;
+      return at;
+    }
   }
-  if at < len && (load8(source + at) | 32) == 101 {
+  if (suffix | 32) == 101 {
     at = at + 1;
     let sign = 1;
     if at < len {
@@ -140,4 +206,40 @@ fn inuit-number-read(source: Int, len: Int, out: Int) -> Int {
     return -1 - at;
   }
   return at;
+}
+
+extern c fn memcmp(left: Int, right: Int, count: Int) -> Int;
+
+// Once the signed prefixes match, only the last sixteen digits can differ.
+// Sign-extend the C int before reversing the order for negative numbers.
+fn inuit-number-order(left: Int, a: Int, right: Int, b: Int) -> Int {
+  if a != b { return a - b; }
+  let difference = (memcmp(left, right, 16) << 32) >> 32;
+  if a < 0 { return 0 - difference; }
+  return difference;
+}
+
+// A wide integer has 16 to 20 digits. A Float in the same range has no
+// fraction: its leading one is at a position from 53 to 63. Recover the
+// whole magnitude instead of rounding the integer to a Float.
+fn inuit-number-order-float(tail: Int, prefix: Int, bits: Int) -> Int {
+  let direction = 1;
+  if prefix < 0 {
+    prefix = 0 - prefix;
+    direction = -1;
+    bits = bits ^ (1 << 63);
+  }
+  // A signed shift also puts every opposite-sign Float below this range.
+  let exponent = (bits >> 52) - 1023;
+  if exponent < 53 { return direction; }
+  if exponent >= 64 { return 0 - direction; }
+  let other = ((bits & 0xfffffffffffff) | (1 << 52)) << (exponent - 52);
+  let upper = load64(tail) ^ 0x3030303030303030;
+  let lower = load64(tail + 8) ^ 0x3030303030303030;
+  let value = ((prefix - 1) * 100000000 + number-group(upper)) * 100000000 + number-group(lower);
+  if value == other { return 0; }
+  // Flip the top bit so that signed comparison orders unsigned magnitudes.
+  let top = 1 << 63;
+  if (value ^ top) < (other ^ top) { return 0 - direction; }
+  return direction;
 }

@@ -827,13 +827,14 @@ in groups of four and emits pairs from the right. For each pair from 0 to
 One suffix writer then supplies the punctuation for `rows[1]`, `rows[1].2`,
 `#0` and `rows[1].#0`.
 
-Labels and actions reuse this writer when the integer magnitude fits an
-unsigned native word and is at most 2⁵³. For negative values the reader
+For a floating-point value, labels and actions reuse this writer when its
+magnitude is a whole number that fits an unsigned native word and is at
+most 2⁵³. For negative values the reader
 stages up to 16 digits on the stack, then joins the minus and digits in one
 arena allocation. `-0` needs two bytes and `-12345` needs six. A short
 arena keeps its original position and reports the full length including
-the sign. Larger values keep the floating-point formatter because its
-shortest decimal can differ from the exact integer. See
+the sign. Larger floating-point values keep the shortest decimal formatter.
+For a wide model integer the reader copies the original digits instead. See
 [`a_number_that_does_not_fit_reports_the_room_it_needed`](../../crates/inuit-core/src/lower.rs).
 
 **How it is checked.** The test compares 334,656 cases and finds no difference:
@@ -2989,24 +2990,45 @@ set around the place where the rounding decides. Whether a number can be kept
 and every bit of it, and every bit of every number made of a whole number, are
 the same as the Rust gives: 402,026 numbers on this Mac.
 
-In the code of the guest the compiler computes a number of 64 bits in software,
-and the object it writes for `x86_64-unknown-none` uses no vector register and
-no symbol from outside.
+The guest computes floating-point values in software. The number library
+for `x86_64-unknown-none` uses no vector registers. Its only external symbol
+is `memcmp`, which the guest already uses to compare borrowed text.
 [`inauguration-number-guest.rs`](../../crates/inuit-abi/tests/inauguration-number-guest.rs)
 runs the same cases of `inuit-number-make` there, one case in forty of those
 drawn from the seed and every other case. Both tests also call the raw
 binding at the minimum scale and check the bits of positive and negative
 zero, bringing the guest total to 12,028 cases.
 
-When linked, `inuit-number-read` scans the sign, integer, fraction and exponent
-directly from the borrowed bytes. It stops before the delimiter. The caller
-lends one word for the result and advances by the returned byte count. On
+When linked, `inuit-number-scan` reads the sign, integer, fraction and exponent
+directly from the borrowed bytes. It stops before the delimiter. The original
+`inuit-number-read` entry still takes one word for the floating-point result.
+The caller advances by the returned byte count. On
 failure the reader leaves that word untouched and returns the complement of
 the error offset. Rust adds the document position to that offset. It only
 runs its own scanner when the native library is unavailable or disabled.
 Live numeric conditions use the same reader but require a complete operand.
 The guest test above also checks 75 text cases, including truncated spans,
 signed zero, discarded digits, delimiters, error offsets and output guards.
+
+The live model lends a second word, initially zero. In the same pass the
+reader identifies plain integers from −2⁶³ through 2⁶⁴ − 1 with magnitude
+at least 2⁵³. For one of these it returns a signed prefix in the second
+word and the model borrows the original digits for labels and actions.
+Fractions, exponents and out-of-range integers keep the floating-point
+result. Geometry and public `Json` still use that result even for a wide
+integer, including the reader's 19-digit rounding rule.
+
+Every wide integer has at least sixteen digits. The prefix holds one plus
+the digits before those sixteen, with the original sign. This distinguishes
+the two signs even when all the digits fit in the last sixteen and leaves
+zero for a float. It fits beside the model tag without growing the arena.
+`inuit-number-order` compares the prefixes first, then the last sixteen
+digits in decimal order, reversed for two negatives. For a mixed comparison,
+`inuit-number-order-float` first checks the sign and exponent. Every float
+in the overlapping range is a whole number. The reader recovers its exact
+magnitude from the significand and compares it to the decimal magnitude
+without rounding the integer. The [live condition tests](../../crates/inuit/tests/condition_methods.rs)
+cover adjacent IDs, mixed operands and both ends of the range.
 
 ### The shrinking of the children of a stack moved
 

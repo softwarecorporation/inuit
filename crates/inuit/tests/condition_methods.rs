@@ -142,11 +142,15 @@ fn quoted_operators_select_the_same_live_and_snapshot_branch() {
 fn adjacent_integers_stay_distinct_in_live_conditions() {
     for (left, right) in [
         ("9007199254740992", "9007199254740993"),
+        ("-10000000000000000", "-9999999999999999"),
         ("-9223372036854775808", "-9223372036854775807"),
         ("9223372036854775806", "9223372036854775807"),
+        ("9999999999999999999", "10000000000000000000"),
         ("18446744073709551614", "18446744073709551615"),
         ("9007199254740992.0", "9007199254740993"),
         ("-9007199254740993", "-9007199254740992e0"),
+        ("9223372036854775807", "9223372036854775808e0"),
+        ("18446744073709551615", "18446744073709551616"),
     ] {
         let condition = format!("a != b && a < {right} && {left} < b && b > a && {left} == a && b == {right}");
         let data = format!(r#"{{"a":{left},"b":{right}}}"#);
@@ -156,6 +160,21 @@ fn adjacent_integers_stay_distinct_in_live_conditions() {
         ] {
             assert_texts(&lower_for_inuit(&source).unwrap(), data.as_bytes(), &["distinct"]);
         }
+    }
+}
+
+#[test]
+fn only_plain_in_range_integers_keep_their_original_digits() {
+    let ir = lower_for_inuit(r#"<if condition={id == peer}><span>{id}</span></if>"#).unwrap();
+    for (id, peer, label) in [
+        ("-9223372036854775808", "-9223372036854775808e0", "-9223372036854775808"),
+        ("-9223372036854775809", "-9223372036854775808", "-9223372036854776000"),
+        ("18446744073709551616", "18446744073709551616e0", "18446744073709552000"),
+        ("9007199254740993e0", "9007199254740992", "9007199254740992"),
+        ("9007199254740993.0", "9007199254740994", "9007199254740994"),
+    ] {
+        let data = format!(r#"{{"id":{id},"peer":{peer}}}"#);
+        assert_texts(&ir, data.as_bytes(), &[label]);
     }
 }
 

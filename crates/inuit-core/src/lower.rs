@@ -1313,7 +1313,7 @@ impl<'a> Lower<'a, '_> {
                 // keep their typed equality and collections never equal a string.
                 let equal = match (a, b) {
                     (Model::Arr(_) | Model::Obj(_), _) | (_, Model::Arr(_) | Model::Obj(_)) => a == b,
-                    (Model::Num(_) | Model::Integer(_), _) | (_, Model::Num(_) | Model::Integer(_)) if quoted => {
+                    (Model::Num(_) | Model::Integer(..), _) | (_, Model::Num(_) | Model::Integer(..)) if quoted => {
                         return Err(unsupported_expression(at, condition));
                     }
                     _ if quoted => self.value_text(a, scratch)? == self.value_text(b, scratch)?,
@@ -1343,7 +1343,7 @@ impl<'a> Lower<'a, '_> {
                     Model::Num(number) => number != 0.0,
                     Model::Str(text) => !text.is_empty(),
                     Model::Arr(items) => !items.is_empty(),
-                    Model::Integer(_) | Model::Obj(_) => true,
+                    Model::Integer(..) | Model::Obj(_) => true,
                 };
                 result &= truth != term.starts_with('!');
             }
@@ -1417,7 +1417,7 @@ impl<'a> Lower<'a, '_> {
                     }
                     Model::Str(core::str::from_utf8(bytes.into_slice()).map_err(|_| refused())?)
                 }
-                ("to_string()", Some(v @ (Model::Str(_) | Model::Num(_) | Model::Integer(_) | Model::Bool(_)))) => {
+                ("to_string()", Some(v @ (Model::Str(_) | Model::Num(_) | Model::Integer(..) | Model::Bool(_)))) => {
                     Model::Str(self.value_text(v, scratch)?)
                 }
                 ("is_empty()" | "len()" | "iter()" | "enumerate()" | "lines()" | "to_lowercase()" | "to_string()", None) => continue,
@@ -1740,7 +1740,7 @@ impl<'a> Lower<'a, '_> {
             Model::Bool(false) => Ok("false"),
             // Retained frames treat any text borrowed from the model as a
             // rebindable JSON string. Integer digits are not a string slot.
-            Model::Integer(digits) => Ok(scratch.put_str(digits)?),
+            Model::Integer(digits, _) => Ok(scratch.put_str(digits)?),
             Model::Num(number) => {
                 // Above 2^53 the shortest decimal can differ from the exact
                 // integer. Test the sign separately so -0 retains its minus.

@@ -8,6 +8,7 @@
 
 use crate::scratch::{Full, Scratch, ScratchVec};
 use core::cmp::Ordering;
+use inuit_inaug::{IntegerPrefix, ModelNumber};
 
 /// The deepest nesting of arrays and objects that is read.
 pub const MAX_DEPTH: u8 = 48;
@@ -85,7 +86,7 @@ pub(crate) enum Model<'a> {
     Null,
     Bool(bool),
     Num(f64),
-    Integer(&'a str),
+    Integer(&'a str, IntegerPrefix),
     Str(&'a str),
     Arr(&'a [Self]),
     Obj(&'a [(&'a str, Self)]),
@@ -117,7 +118,7 @@ impl<'a> Model<'a> {
     pub(crate) fn num(self) -> Option<f64> {
         match self {
             Self::Num(value) => Some(value),
-            Self::Integer(text) => Reader { source: text.as_bytes(), pos: 0, escaped: None }.number().ok(),
+            Self::Integer(text, _) => Reader { source: text.as_bytes(), pos: 0, escaped: None }.number().ok(),
             _ => None,
         }
     }
@@ -132,18 +133,12 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn compare(self, other: Self) -> Option<Ordering> {
-        if let (Self::Num(a), Self::Num(b)) = (self, other) {
-            return a.partial_cmp(&b);
-        }
-        // At least one integer has magnitude >= 2^53. A float that large
-        // has no fractional bits. Truncating a smaller float cannot cross
-        // that integer, and i128 saturation is outside the whole u64 range.
-        let whole = |v| match v {
-            Self::Integer(text) => text.parse::<i128>().ok(),
-            Self::Num(n) => Some(n as i128),
+        let number = |v| match v {
+            Self::Integer(text, prefix) => Some(ModelNumber::Integer(text, prefix)),
+            Self::Num(n) => Some(ModelNumber::Float(n)),
             _ => None,
         };
-        Some(whole(self)?.cmp(&whole(other)?))
+        number(self)?.compare(number(other)?)
     }
 }
 
@@ -166,6 +161,7 @@ trait Value<'a>: Copy + 'a {
     const NULL: Self;
     fn boolean(flag: bool) -> Self;
     fn string(text: &'a str) -> Self;
+    fn scan_model(_: &'a [u8]) -> Option<Result<(Self, usize), usize>> { None }
     fn number(raw: &'a [u8], value: f64) -> Self;
     fn array(items: &'a [Self]) -> Self;
     fn entry(key: &'a str, value: Self) -> Self::Entry;
@@ -188,6 +184,15 @@ impl<'a> Value<'a> for Model<'a> {
     const NULL: Self = Self::Null;
     fn boolean(flag: bool) -> Self { Self::Bool(flag) }
     fn string(text: &'a str) -> Self { Self::Str(text) }
+    fn scan_model(source: &'a [u8]) -> Option<Result<(Self, usize), usize>> {
+        Some(inuit_inaug::read_model_number(source)?.map(|(number, len)| {
+            let value = match number {
+                ModelNumber::Integer(text, prefix) => Self::Integer(text, prefix),
+                ModelNumber::Float(n) => Self::Num(n),
+            };
+            (value, len)
+        }))
+    }
     fn number(raw: &'a [u8], value: f64) -> Self {
         // Test the original token, not whether the rounded result has a
         // fractional part. This also leaves exponents and -0 on the old path.
@@ -196,7 +201,7 @@ impl<'a> Value<'a> for Model<'a> {
             && let Ok(n) = text.parse::<i128>()
             && (i64::MIN as i128..=u64::MAX as i128).contains(&n)
         {
-            return Self::Integer(text);
+            return Self::Integer(text, IntegerPrefix::from_integer(n));
         }
         Self::Num(value)
     }
@@ -321,6 +326,11 @@ impl<'a> Reader<'a, '_> {
 
     fn numeric<V: Value<'a>>(&mut self) -> Result<V, JsonError> {
         let start = self.pos;
+        if let Some(result) = V::scan_model(&self.source[start..]) {
+            let (value, len) = result.map_err(|offset| JsonError::Syntax(start + offset))?;
+            self.pos += len;
+            return Ok(value);
+        }
         let value = self.number()?;
         Ok(V::number(&self.source[start..self.pos], value))
     }
@@ -627,6 +637,15 @@ mod tests {
         assert_eq!(err("[7, -01]"), JsonError::Syntax(6));
         assert_eq!(err("[7, -1.2E-]"), JsonError::Syntax(10));
         assert_eq!(err("[7, 1e309]"), JsonError::Syntax(9));
+        for (source, at) in [
+            ("[7, 1234567:]", 11),
+            ("[7, 900719925474099/]", 19),
+            ("[7, 9007199254740993e+]", 22),
+        ] {
+            let expected = JsonError::Syntax(at);
+            assert_eq!(err(source), expected);
+            assert_eq!(model(source.as_bytes(), &mut Scratch::new(&mut [0; 256])).unwrap_err(), expected);
+        }
     }
 
     #[test]
