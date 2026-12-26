@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 
-#[derive(Hash)]
+#[derive(Clone, Hash)]
 enum Item<T> {
     Key(&'static str, T),
     Position(usize),
@@ -22,13 +22,14 @@ impl PartialEq<Item<&Value>> for Item<Value> {
     }
 }
 
-#[derive(Hash, Eq, PartialEq)]
+#[derive(Clone, Hash, Eq, PartialEq)]
 enum Part {
     Link(Box<str>),
     RepeatedLink(usize),
     Position(usize),
 }
 
+#[derive(Clone)]
 struct Identity {
     template: Box<[u32]>,
     items: Box<[Item<Value>]>,
@@ -54,6 +55,7 @@ impl Identity {
     }
 }
 
+#[derive(Clone)]
 struct Entry {
     index: usize,
     identity: Identity,
@@ -66,7 +68,7 @@ struct Entry {
 struct Slot {
     head: usize,
     next: usize,
-    action: Option<(Identity, u64)>,
+    action: Option<Entry>,
 }
 
 struct Suffix {
@@ -83,7 +85,7 @@ impl Suffix {
             let Identity { template, items, part, name, event } = &entry.identity;
             let bucket = hash.hash_one(Key { template, items, part, name, event }) as usize % slots.len();
             slots[i].next = std::mem::replace(&mut slots[bucket].head, i);
-            slots[i].action = Some((entry.identity, entry.id));
+            slots[i].action = Some(entry);
         }
         Self { hash, slots }
     }
@@ -92,10 +94,11 @@ impl Suffix {
         let bucket = self.hash.hash_one(key) as usize % self.slots.len();
         let mut i = self.slots[bucket].head;
         while let Some(slot) = self.slots.get_mut(i) {
-            if slot.action.as_ref().is_some_and(|(old, _)| {
+            if slot.action.as_ref().is_some_and(|entry| {
+                let old = &entry.identity;
                 old.same_target(key) && old.name == key.name && old.event.as_ref() == key.event
             }) {
-                return slot.action.take();
+                return slot.action.take().map(|entry| (entry.identity, entry.id));
             }
             i = slot.next;
         }
@@ -109,6 +112,41 @@ pub(super) struct Readers {
     last: Vec<Entry>,
     first: Vec<usize>,
     next: u64,
+}
+
+// A hit pass may change the reader before a later pass fails. Remember
+// the original order only on divergence. Moving an action need not copy it.
+pub(super) struct Published {
+    len: usize,
+    nodes: usize,
+    next: u64,
+    changed: bool,
+    order: Vec<(usize, u64)>,
+    edits: Vec<(usize, Entry)>,
+    retired: Vec<Entry>,
+}
+
+impl Published {
+    fn remember(&mut self, entries: &[Entry]) {
+        if self.len != 0 && self.order.is_empty() {
+            self.order = entries[..self.len].iter().map(|e| (e.index, e.id)).collect();
+            // Earlier edits still occupied their published slots before this move.
+            for (at, old) in self.edits.drain(..) {
+                self.order[at] = (old.index, old.id);
+                self.retired.push(old);
+            }
+        }
+    }
+
+    fn retire(&mut self, entries: &[Entry], at: usize) {
+        if entries[at].id <= self.next {
+            if self.order.is_empty() {
+                self.edits.push((at, entries[at].clone()));
+            } else {
+                self.retired.push(entries[at].clone());
+            }
+        }
+    }
 }
 
 fn keys<'a>(data: &'a Value, list: &str) -> Option<Vec<Option<(&'static str, &'a Value)>>> {
@@ -136,6 +174,33 @@ fn keys<'a>(data: &'a Value, list: &str) -> Option<Vec<Option<(&'static str, &'a
 impl Readers {
     pub fn changed(&mut self) { self.changed = true; }
 
+    pub fn published(&self) -> Published {
+        Published { len: self.last.len(), nodes: self.first.len(), next: self.next,
+            changed: self.changed, order: Vec::new(), edits: Vec::new(), retired: Vec::new() }
+    }
+
+    pub fn restore(&mut self, published: Published) {
+        // Never recycle a number seen by an in-flight press. The application
+        // data can still be pending, so retry the original retention policy.
+        self.changed |= published.changed;
+        if published.order.is_empty() {
+            self.last.truncate(published.len);
+            for (at, old) in published.edits { self.last[at] = old; }
+        } else {
+            self.last.retain(|e| e.id <= published.next);
+            self.last.extend(published.retired);
+            // Index numbers, not whole identities, while recovering from a full arena.
+            let positions: HashMap<_, _> = published.order.iter().enumerate().map(|(i, &(_, id))| (id, i)).collect();
+            self.last.sort_unstable_by_key(|e| positions[&e.id]);
+            for (entry, (index, _)) in self.last.iter_mut().zip(published.order) { entry.index = index; }
+        }
+        self.first.clear();
+        self.first.resize(published.nodes, usize::MAX);
+        for (at, entry) in self.last.iter().enumerate().rev() { self.first[entry.index] = at; }
+        super::trim_tree_buffer(&mut self.last);
+        super::trim_tree_buffer(&mut self.first);
+    }
+
     pub fn id(&self, index: usize, part: usize) -> Option<u64> {
         let start = *self.first.get(index)?;
         self.last.get(start.checked_add(part)?).map(|entry| entry.id)
@@ -147,19 +212,20 @@ impl Readers {
         Some((index, offset - self.first[index]))
     }
 
-    pub fn frame(&mut self, data: &Value, frame: &super::Frame<'_>) -> &Self {
+    pub fn frame(&mut self, data: &Value, frame: &super::Frame<'_>, published: &mut Published) -> &Self {
         let changed = std::mem::take(&mut self.changed);
+        published.changed |= changed;
         // Direct binding excludes inline runs, event edits and structural
         // changes. Layout invalidates every ancestor of edited text.
         let Some(rows) = frame.rows else {
-            for entry in &mut self.last {
-                let mut retire = !inuit_inaug::reader_keep(changed, entry.identity.items.len(), entry.keyed);
-                if !frame.rebound[entry.index].reused() {
-                    let name = super::label_of(&frame.screen, entry.index);
-                    retire |= entry.identity.name != name;
-                    entry.identity.name = name;
-                }
-                if retire {
+            for at in 0..self.last.len() {
+                let entry = &self.last[at];
+                let name = (!frame.rebound[entry.index].reused()).then(|| super::label_of(&frame.screen, entry.index));
+                if !inuit_inaug::reader_keep(changed, entry.identity.items.len(), entry.keyed)
+                    || name.as_ref().is_some_and(|s| s != &entry.identity.name) {
+                    published.retire(&self.last, at);
+                    let entry = &mut self.last[at];
+                    if let Some(name) = name { entry.identity.name = name; }
                     self.next += 1;
                     entry.id = self.next;
                 }
@@ -196,27 +262,33 @@ impl Readers {
                 let at = offset;
                 offset += 1;
                 let key = Key { template, items: &scope, part: &target, name: &name, event };
-                if let [old, rest @ ..] = &mut self.last[at..] {
-                    let prior = &mut old.identity;
+                if let [old, rest @ ..] = &self.last[at..] {
+                    let prior = &old.identity;
                     if prior.same_target(&key) {
                         let same_event = prior.event.as_ref() == event;
                         if keep && same_event && prior.name == name {
-                            old.index = index;
+                            if old.index != index {
+                                published.remember(&self.last);
+                                self.last[at].index = index;
+                            }
                             return;
                         }
                         // Links sharing a key can trade places within a node.
                         // Only retire in place if neither side can still move.
                         if !matches!(target, Part::Link(_)) || (node.inline.len() == 1
                             && rest.first().is_none_or(|next| next.index != old.index)) {
+                            published.retire(&self.last, at);
+                            let old = &mut self.last[at];
                             old.index = index;
-                            prior.name = name;
-                            if !same_event { prior.event = event.into(); }
+                            old.identity.name = name;
+                            if !same_event { old.identity.event = event.into(); }
                             self.next += 1;
                             old.id = self.next;
                             return;
                         }
                     }
                     // Only the unmatched suffix can still lend an action.
+                    published.remember(&self.last);
                     previous = Some(Suffix::new(self.last.drain(at..)));
                 }
                 let (identity, id) = if keep && let Some(action) = previous.as_mut().and_then(|old| old.take(&key)) {
@@ -258,7 +330,12 @@ impl Readers {
                 add(Part::Position(0), super::label_of(&frame.screen, index), node.event);
             }
         }
-        self.last.truncate(offset);
+        if let Some(suffix) = previous {
+            published.retired.extend(suffix.slots.into_iter().filter_map(|s| s.action).filter(|e| e.id <= published.next));
+        } else if offset < self.last.len() {
+            published.remember(&self.last);
+            published.retired.extend(self.last.drain(offset..).filter(|e| e.id <= published.next));
+        }
         super::trim_tree_buffer(&mut self.last);
         super::trim_tree_buffer(&mut self.first);
         self

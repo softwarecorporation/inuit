@@ -2411,6 +2411,23 @@ mod live {
             scale: f32,
             draw: &mut dyn FnMut(&Frame<'_>),
         ) -> Result<(), String> {
+            let mut published = self.readers.published();
+            let result = self.try_show(input, width, height, scale, draw, &mut published);
+            if result.is_err() {
+                self.readers.restore(published);
+            }
+            result
+        }
+
+        fn try_show(
+            &mut self,
+            input: &[Input],
+            width: f32,
+            height: f32,
+            scale: f32,
+            draw: &mut dyn FnMut(&Frame<'_>),
+            published: &mut reader::Published,
+        ) -> Result<(), String> {
             self.redraw.clear();
             let mut refocus = None;
             let mut focused_row = None;
@@ -2514,7 +2531,7 @@ mod live {
                 {
                     continue;
                 }
-                let ids = if same_controls { &self.readers } else { self.readers.frame(&self.context, &frame) };
+                let ids = if same_controls { &self.readers } else { self.readers.frame(&self.context, &frame, published) };
                 if let Some(id) = focused_row.take() {
                     let path = ids.target(id).and_then(|(index, part)| {
                         let node = &frame.screen.nodes[index];

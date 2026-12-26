@@ -57,7 +57,11 @@ position gets a fresh number in place. When links might trade places or a
 row moves, the reader indexes the remaining actions with one slot per action.
 A match takes the old identity and number once. The reader writes both
 matches and new entries directly into the original list in reading order.
-Removed actions expire even if the same item returns later.
+Removed actions expire when the replacement is published, even if the same
+item returns later. If a hit pass changes the reader and a later pass fails,
+the host restores the last published actions from their order and the entries
+the pass retired. An unchanged scroll needs neither. Events already delivered
+are not replayed.
 With no pending data update, the host keeps published reader keys and actions
 and updates their bounds if every pass rebinds only scroll offsets. A final
 scroll pass alone cannot rule out a row reorder earlier in the same frame.
