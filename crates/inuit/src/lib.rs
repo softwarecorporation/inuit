@@ -1446,7 +1446,10 @@ impl<'f> BorrowedHost<'f> {
         let scroll = cache.as_deref_mut().and_then(|cache| cache.scroll.take());
         if let Some(cache) = cache.as_deref_mut() {
             cache.install();
-            if std::mem::take(&mut cache.presented) && cache.viewport == viewport && let Some(bindings) = &mut cache.bindings {
+            // A scroll rebind restores every row and checks all non-scroll data,
+            // so it can use the hit-test pass before controls have been published.
+            let presented = std::mem::take(&mut cache.presented);
+            if (presented || scroll.is_some()) && cache.viewport == viewport && let Some(bindings) = &mut cache.bindings {
                 rebound = bindings.rebind(&cache.nodes, context, scale, scratch, scroll.as_ref())?;
             }
         }

@@ -602,8 +602,9 @@ string and a second update before the frame require a full parse.
 ### What a live screen keeps
 
 `ScreenFrames` owns one previous frame's layout inputs, glyph positions and
-record runs. Each pass still reads View IR and resolves bindings, including
-events and paths. It compares the resolved nodes by position, including their
+record runs. When only scroll offsets change, the host can reuse bindings
+from the hit test before it publishes the controls. Direct text edits still
+require a presented frame. The host compares resolved nodes by position, including their
 child ranges, styles, scroll offsets and text. A changed node invalidates its
 ancestors so they can redistribute space. An image always takes this path:
 its dimensions and page can change under the same name. A change in node
