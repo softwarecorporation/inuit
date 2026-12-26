@@ -493,7 +493,8 @@ fn check_rows(ir: &[u8], contexts: &[&[u8]], sentinels: bool) -> Vec<u64> {
             assert!(pixels.iter().all(|&b| b == 0));
             req.scratch_len = scratch.len() as u32;
         }
-        assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
+        assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK,
+            "frame {i}: cache needs {}, report needs {}", cache.needed, report.needed);
         areas.push(cache.repainted);
         let summary = (report.records, report.warnings);
         expected.fill(0);
@@ -532,6 +533,23 @@ fn removing_a_row_clears_the_old_tail() {
 #[test]
 fn removing_a_row_leaves_pixels_outside_damage_untouched() {
     check_rows(ROWS, &[BEFORE, br#"{}"#], true);
+}
+
+#[test]
+fn leaving_tree_order_restores_independent_sibling_draws() {
+    // Neither a collapsed group nor an overlay emits a group marker. Both
+    // make the previous record list indivisible, even for unchanged rows.
+    let ir = br##"{"version":7,"root":[
+        {"kind":"if","condition":"collapsed",
+         "thenChildren":[{"kind":"stack","axis":"row","style":{"scaleX":0,"width":20,"height":6,"backgroundColor":"#ff0000"}}],
+         "elseChildren":[{"kind":"if","condition":"overlay",
+            "thenChildren":[{"kind":"stack","axis":"overlay","style":{"width":20,"height":6,"backgroundColor":"#ff0000"}}],
+            "elseChildren":[{"kind":"stack","axis":"row","style":{"width":20,"height":6,"backgroundColor":"#ff0000"}}]}]},
+        {"kind":"stack","axis":"row","style":{"width":16,"height":6,"backgroundColor":"#00ff00"}},
+        {"kind":"stack","axis":"row","style":{"width":12,"height":6,"backgroundColor":"#0000ff"}},
+        {"kind":"stack","axis":"row","style":{"width":8,"height":6,"backgroundColor":"#aaaaaa"}}
+    ]}"##;
+    check_rows(ir, &[br#"{"overlay":true}"#, b"{}", br#"{"collapsed":true}"#, b"{}"], false);
 }
 
 #[test]

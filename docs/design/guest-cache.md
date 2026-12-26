@@ -56,10 +56,15 @@ records. The cache copies text and glyphs, never pointers into scratch.
 Changing a node invalidates its measurements and its ancestors'. A caret
 move can keep the field's measurements. The layout engine checks the room,
 position and clip before restoring a subtree, so a taller row moves the
-rows below it. Only restored placements can reuse records. Both render paths
-use the current bound picture's pixel dimensions for any unspecified width
-or height. The cache remeasures pictures and their ancestors even when the
-binding name stays the same. Pictures and inline text rebuild their records.
+rows below it. Only restored placements can reuse records. If either frame
+uses tree order, the cache rebuilds the draw list. An [overlay or a collapsed
+group](../../crates/inuit-abi/tests/cache.rs) can leave no group markers, yet
+the list still lacks independent ranges for siblings.
+
+Both render paths use the current bound picture's pixel dimensions for any
+unspecified width or height. The cache remeasures pictures and their
+ancestors even when the binding name stays the same. Pictures and inline
+text rebuild their records.
 Moving the boundary between two bindings
 can change a glyph's colour without changing the paragraph or its layout.
 Without cells, the scene skips spaces, tabs, newlines and directional controls

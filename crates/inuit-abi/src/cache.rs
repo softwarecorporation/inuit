@@ -74,8 +74,9 @@ struct Header {
     size: [u32; 3],
     lengths: [u32; 3],
     nodes: u32,
-    shared: u32,
-    direct: u32,
+    shared: u8,
+    direct: u8,
+    grouped: u8,
     records: u32,
     warnings: u32,
     entries: u32,
@@ -198,8 +199,8 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     } else {
         shared_bucket(&screen, scratch).map_err(|e| no_room(e, report))?
     };
-    let reuse_runs = reuse && !shared && header.shared == 0;
-    header.shared = shared as u32;
+    let reuse_runs = reuse && !shared && header.shared == 0 && header.grouped == 0;
+    header.shared = shared as u8;
     let mut store = Store { header, slots, data, stats: cache };
     if shared {
         for slot in store.slots.iter_mut().take(store.header.entries as usize) {
@@ -213,9 +214,11 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     let laid = layout_cached(&view, req.width * req.scale, req.height * req.scale, &mut measure, scratch, memo, prior)
         .map_err(|e| no_room(e, report))?;
     let out = record_buffer(&screen, &laid, scratch).map_err(|e| no_room(e, report))?;
-    let starts = scratch.filled(count, 0usize).map_err(|e| no_room(e, report))?;
-    // Sizes sharing a mask bucket must be visited in drawing order.
-    let runs = if reuse_runs {
+    // Overlays and collapsed groups can produce no markers but still have
+    // no per-node record ranges. Both frames need independent runs.
+    let grouped = !laid.paint_indices.is_empty();
+    let starts = scratch.filled(if grouped { 0 } else { count }, 0usize).map_err(|e| no_room(e, report))?;
+    let runs = if reuse_runs && !grouped {
         let runs = copies(scratch, count, None).map_err(|e| no_room(e, report))?;
         let mut start = 0;
         for (i, was) in last.iter().enumerate() {
@@ -312,7 +315,8 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     cache.repainted = area;
     report.records = n as u32;
     header.nodes = count as u32;
-    header.direct = direct as u32;
+    header.direct = direct as u8;
+    header.grouped = grouped as u8;
     if !same_view { old_ir.copy_from_slice(ir); }
     saved_context.copy_from_slice(context);
     header.pixels = req.pixels as usize;
