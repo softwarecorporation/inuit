@@ -44,6 +44,15 @@ fn ordinary_field_attributes_match_crepus_in_all_readers() {
 }
 
 #[test]
+fn inline_bounds_follow_spread_order_and_match_crepus() {
+    let body = "<div style={{minWidth: 9, ...p.bounds, maxHeight: 37}}/>";
+    let data = json!({"bounds":{"minWidth":0, "maxWidth":83.0, "minHeight":19, "maxHeight":99}});
+    let expected =
+        lower_for_inuit("div max-h-[37px] max-w-[83px] min-h-[19px] min-w-[0px]\n").unwrap();
+    assert_eq!(snapshots(body, &data), expected);
+}
+
+#[test]
 fn whole_style_values_do_not_depend_on_json_spelling() {
     let body = "<span style={p.style}>Title</span>";
     let expected = snapshots(
@@ -63,6 +72,10 @@ fn whole_style_values_do_not_depend_on_json_spelling() {
         json!({"width":-1.0}),
         json!({"width":12.5}),
         json!({"width":1e21}),
+        json!({"minWidth":-1}),
+        json!({"maxWidth":"50%"}),
+        json!({"minHeight":1.5}),
+        json!({"maxHeight":"auto"}),
     ] {
         assert!(lower_react(&source, &json!({"style":style})).is_err());
     }

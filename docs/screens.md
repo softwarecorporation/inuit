@@ -230,7 +230,10 @@ shows `children`, `className` with Crepus utilities and `style`. [Groups](../exa
 spreads props over and inside `React.Fragment`, in both orders, and leaves out
 `null` and `false` spreads. Styles accept
 `#RRGGBB` for `color` and `backgroundColor`, and nonnegative integer points
-for `width`, `height`, `padding`, `borderRadius` and `fontSize`.
+for `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`,
+`padding`, `borderRadius` and `fontSize`. For example, `style={{minWidth: 0,
+maxHeight: 48}}` sets the same bounds as `min-w-[0px] max-h-[48px]`.
+Percentage strings are not accepted for these bounds.
 The reader accepts whole numbers in decimal and exponent notation: `12`,
 `12.0` and `1.2e1` set the same radius. `fontWeight` takes an integer from
 1 to 1000. See the [style tests](../crates/inuit-crepus/tests/web_hosts.rs).

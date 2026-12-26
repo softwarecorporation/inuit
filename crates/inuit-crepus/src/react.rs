@@ -533,10 +533,17 @@ fn host(
                 "letterSpacing" if value.is_number() => format!("tracking-[{value}px]"),
                 "fontStyle" if value == "italic" => "italic".into(),
                 "fontStyle" if value == "normal" => "not-italic".into(),
-                "width" | "height" | "padding" | "borderRadius" | "fontSize" if value.is_u64() => {
+                "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "maxHeight"
+                | "padding" | "borderRadius" | "fontSize"
+                    if value.is_u64() =>
+                {
                     let prefix = match name.as_str() {
                         "width" => "w",
                         "height" => "h",
+                        "minWidth" => "min-w",
+                        "maxWidth" => "max-w",
+                        "minHeight" => "min-h",
+                        "maxHeight" => "max-h",
                         "padding" => "p",
                         "borderRadius" => "rounded",
                         _ => "text",
