@@ -2,21 +2,130 @@
 //! program data. Do not freeze editable paths or handlers into a snapshot.
 use crate::{LowerError, inuit, template_context};
 use crepuscularity_core::{
-    ast::{Node, TextPart},
+    ast::{Binding, BindingOrigin, Element, Node, TextPart},
     context::{TemplateContext, TemplateValue, value_to_str},
     eval::{eval_condition, eval_expr},
     parser::{parse_template, unescape_crepus_text_literal},
 };
 use serde_json::Value;
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
+};
 
 /// Lower text, containers and scoped branches to one self-contained frame.
 /// Call again with new data for the next frame. For live bindings use
 /// [`crate::lower_for_inuit`] instead.
 pub fn lower_snapshot(source: &str, data: &Value) -> Result<String, LowerError> {
+    inuit::lower_nodes(&snapshot_nodes(source, data)?, None)
+}
+
+fn snapshot_nodes(source: &str, data: &Value) -> Result<Vec<Node>, LowerError> {
     let nodes = parse_template(source).map_err(template_error)?;
-    let resolved = resolve(&nodes, &template_context(data)?)?;
-    inuit::lower_nodes(&resolved, None)
+    resolve(&nodes, &template_context(data)?)
+}
+
+/// A still image supplied by the caller for one exact Crepus source name.
+/// The rows contain straight RGBA bytes, one pixel per layout point.
+#[derive(serde::Serialize)]
+pub struct OfflineSurface<'a> {
+    #[serde(skip)]
+    pub src: &'a str,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: &'a [u8],
+}
+
+/// Like [`lower_snapshot`], but a `webview` embed or island without extra
+/// props may show caller-provided pixels. Each selected source needs one
+/// exact match. No source is opened, and the picture has no actions or focus.
+/// Pass both returned JSON strings (View IR, picture context) to the renderer
+/// instead of the original data. Lower again to change the pixels.
+pub fn lower_snapshot_with_surfaces(
+    source: &str,
+    data: &Value,
+    surfaces: &[OfflineSurface<'_>],
+) -> Result<(String, String), LowerError> {
+    let mut nodes = snapshot_nodes(source, data)?;
+    let mut by_name = HashMap::new();
+    for (index, surface) in surfaces.iter().enumerate() {
+        if by_name.insert(surface.src, (index, surface)).is_some() {
+            return Err(LowerError::Context(format!(
+                "duplicate surface {}",
+                surface.src
+            )));
+        }
+    }
+
+    // All loops and bindings have already resolved. Only the chosen branches
+    // need pixels, and no model field or loop variable can shadow a picture.
+    let mut pictures = BTreeMap::new();
+    let mut pending: Vec<_> = nodes.iter_mut().rev().collect();
+    while let Some(node) = pending.pop() {
+        let embed = match node {
+            Node::Element(element) => {
+                // These leaves drop their children during ordinary lowering.
+                if matches!(element.tag.as_str(), "spacer" | "divider")
+                    && !element.children.is_empty()
+                {
+                    return Err(LowerError::Unsupported(format!(
+                        "children of {}",
+                        element.tag
+                    )));
+                }
+                pending.extend(element.children.iter_mut().rev());
+                continue;
+            }
+            Node::Embed(embed) if embed.adapter.as_deref() == Some("webview") => embed,
+            _ => continue,
+        };
+        if !embed.props.is_empty() {
+            return Err(LowerError::Unsupported(format!(
+                "props on embed {}",
+                embed.src
+            )));
+        }
+        let Some(&(index, surface)) = by_name.get(embed.src.as_str()) else {
+            return Err(LowerError::Context(format!(
+                "no offline pixels for webview {}",
+                embed.src
+            )));
+        };
+        let (width, height) = (surface.width, surface.height);
+        let size = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4));
+        if width == 0 || height == 0 || size != Some(surface.rgba.len()) {
+            return Err(LowerError::Context(format!(
+                "invalid RGBA for {}",
+                embed.src
+            )));
+        }
+        let name = format!("surface{index}");
+        pictures.insert(name.clone(), surface);
+        *node = Node::Element(Element {
+            tag: "image".into(),
+            id: None,
+            classes: vec![
+                format!("w-[{width}px]"),
+                format!("h-[{height}px]"),
+                "shrink-0".into(),
+            ],
+            bindings: vec![Binding {
+                origin: BindingOrigin::Expression,
+                prop: "src".into(),
+                value: name,
+            }],
+            conditional_classes: vec![],
+            event_handlers: vec![],
+            animations: vec![],
+            children: vec![],
+        });
+    }
+    let ir = inuit::lower_nodes(&nodes, None)?;
+    let context =
+        serde_json::to_string(&pictures).map_err(|e| LowerError::Context(e.to_string()))?;
+    Ok((ir, context))
 }
 
 fn template_error(error: crepuscularity_core::CrepusError) -> LowerError {

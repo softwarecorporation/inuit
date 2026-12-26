@@ -105,6 +105,30 @@ including text, scripts, filters, and external images.
   stop, its original gradient, its `defs` or the root `svg`, defaulting to
   black. Borrowing stops does not recolor them.
 
+### Offline pictures for embeds
+
+`lower_for_inuit` and `lower_snapshot` refuse embeds that need a host
+surface. To show a still picture instead, call
+`inuit_crepus::lower_snapshot_with_surfaces(source, &data, &surfaces)`.
+The [indented embed](../examples/template-content/embed.crepus) and
+[markup island](../examples/template-content/island.crepus) both use
+`card.html` with `adapter="webview"`.
+
+Supply one `OfflineSurface` per distinct source on the selected branches.
+Its `src` must match exactly. Inuit never opens the name as a file or URL.
+Only `webview` without extra props qualifies. A missing or duplicate source
+is an error.
+
+Set `width` and `height` to positive pixel counts and `rgba` to tightly
+packed rows of straight RGBA bytes. Pass the returned View IR and picture
+context together to `Host::frame` in place of the original data. Inline
+pixels take space in the JSON reader's arena. Use `Host::with_room` for
+larger pictures.
+
+Each pixel occupies one layout point. A smaller parent can clip the picture
+with `overflow-hidden`. The picture has no actions, focus or live web content.
+Lower a new snapshot to change the pixels.
+
 ## React input
 
 Give `inuit ir`, `render` or `window` a `.jsx` file and the default component's

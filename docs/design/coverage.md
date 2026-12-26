@@ -6,7 +6,7 @@
 
 | Renderer or study subject | Supported | Partial | Missing | Unknown |
 |---|---:|---:|---:|---:|
-| Inuit | 100 | 39 | 3 | 0 |
+| Inuit | 100 | 40 | 2 | 0 |
 | [Rune](../research/rune.md?plain=1#L1) | 42 | 61 | 5 | 34 |
 | [Masonry](../research/masonry.md?plain=1#L3) | 15 | 10 | 2 | 115 |
 | [GPUI](../research/gpui.md?plain=1#L3) | 33 | 55 | 9 | 45 |
@@ -553,7 +553,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | <a id="F14"></a>F14 · Nested inline elements and styled runs (guest changes colour, size and letter spacing) | [P](../../crates/inuit/tests/inline.rs) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-text/src/core_text_tests.rs#L236-L257) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/text_layout.rs#L80-L85) | [P](../research/gpui.md?plain=1#L210) | [S](../research/fabric.md?plain=1#L60) | ? | ? | ? |
 | <a id="F15"></a>F15 · Component tags match inline controls; unused props refused | [P](../../crates/inuit-crepus/tests/components.rs) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-kit-core/src/controls/link.rs#L163-L216) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/text.rs#L254-L269) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
 | <a id="F16"></a>F16 · `include` and default slots keep caller scope; cycles, unknown props and children without a slot refused | [P](../../crates/inuit-crepus/tests/components.rs) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
-| <a id="F17"></a>F17 · `embed` and `<island>` name the missing host surface; no webview | [M](../../crates/inuit-crepus/tests/content.rs) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/native_view/macos_tests.rs#L102-L128) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/native_view.rs#L149-L168) | ? | ? | ? | ? | ? |
+| <a id="F17"></a>F17 · `embed` and `<island>` (caller-supplied still pictures in snapshots; no live webview) | [P](../../crates/inuit/tests/image_href.rs) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/native_view/macos_tests.rs#L102-L128) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/native_view.rs#L149-L168) | ? | ? | ? | ? | ? |
 | <a id="F18"></a>F18 · Literal raw text and paths; raw HTML refused as in Native | [P](../../crates/inuit-crepus/tests/content.rs) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-edit/src/document.rs#L127-L140) | ? | ? | ? | ? | ? | ? | ? |
 
 | Capability | Inuit | Clay | Ghostty | Slint | Iced | Makepad | Xilem |

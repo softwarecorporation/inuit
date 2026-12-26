@@ -1,7 +1,7 @@
 # Third-party code
 
 Every crate that Cargo builds with Inuit is listed here with the licence its
-manifest declares, as read from `cargo metadata` on 2026-12-25. `scripts/third_party.py`
+manifest declares, as read from `cargo metadata` on 2026-12-26. `scripts/third_party.py`
 rewrites this file when a dependency changes. Inuit's own crates (`inuit`, `inuit-abi`, `inuit-android`, `inuit-anim`, `inuit-core`, `inuit-crepus`, `inuit-gpu`, `inuit-host`, `inuit-image`, `inuit-inaug`, `inuit-ios`, `inuit-layout`, `inuit-scene`, `inuit-soft`, `inuit-text`, `inuit-window`)
 are under the ISC licence, as `LICENSE` in the root of the repository says.
 
@@ -88,7 +88,7 @@ whose licence is none of the four would be listed at the end.
 | `rustc_version` | 0.4.1 | MIT OR Apache-2.0 | through jni-macros |
 | `rustversion` | 1.0.23 | MIT OR Apache-2.0 | through bytemuck |
 | `semver` | 1.0.28 | MIT OR Apache-2.0 | through rustc_version |
-| `serde` | 1.0.230 | MIT OR Apache-2.0 | through miniz_oxide |
+| `serde` | 1.0.230 | MIT OR Apache-2.0 | inuit-crepus |
 | `serde_core` | 1.0.230 | MIT OR Apache-2.0 | through serde_json |
 | `serde_derive` | 1.0.230 | MIT OR Apache-2.0 | through serde |
 | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | inuit |

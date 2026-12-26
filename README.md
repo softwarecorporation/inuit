@@ -64,6 +64,7 @@ freestanding renderer produces.
 ## Documentation
 
 - [Write a screen](docs/screens.md) or [browse the examples](examples/).
+- [Show caller-supplied pixels for a Crepus embed or island](docs/screens.md#offline-pictures-for-embeds) in a Rust snapshot.
 - [Run General from Inauguration](examples/settings/README.md#run-general-from-inauguration) with a native settings model and tap handlers.
 - [Use HTML, JSX, TSX, or Svelte](docs/design/frontends.md).
 - [Register a custom path control](docs/design/inauguration.md#custom-path-controls) with caller-owned state.

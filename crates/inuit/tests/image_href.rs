@@ -1,5 +1,5 @@
 use inuit::{Host, software};
-use inuit_crepus::lower_for_inuit;
+use inuit_crepus::{OfflineSurface, lower_for_inuit, lower_snapshot_with_surfaces};
 
 fn host() -> Host {
     let mut host = Host::new(
@@ -12,6 +12,59 @@ fn host() -> Host {
         "/../../examples/pictures"
     ));
     host
+}
+
+#[test]
+fn offline_surfaces_keep_the_full_image_but_clip_paint_and_hits() {
+    let rgba = [236, 35, 19, 255].repeat(12 * 8);
+    let surfaces = [OfflineSurface {
+        src: "card.html",
+        width: 12,
+        height: 8,
+        rgba: &rgba,
+    }];
+    for source in [
+        "vstack p-[2px]\n  vstack w-[8px] h-[6px] overflow-hidden\n    embed card.html adapter=\"webview\"",
+        r#"<vstack class="p-[2px]"><vstack class="w-[8px] h-[6px] overflow-hidden"><island src="card.html" adapter="webview"/></vstack></vstack>"#,
+    ] {
+        let (ir, data) =
+            lower_snapshot_with_surfaces(source, &serde_json::json!({}), &surfaces).unwrap();
+        let mut host = host();
+        for scale in [1., 1.5, 2.] {
+            let frame = host
+                .frame(ir.as_bytes(), data.as_bytes(), 18., 14., scale)
+                .unwrap();
+            assert!(frame.warnings().is_empty());
+            let image = frame
+                .screen
+                .nodes
+                .iter()
+                .position(|n| n.kind == inuit_core::Kind::Image)
+                .unwrap();
+            let rect = frame.layout.nodes[image].rect;
+            assert_eq!(
+                [rect.x, rect.y, rect.w, rect.h],
+                [2., 2., 12., 8.].map(|n| n * scale)
+            );
+            let pixels = software(&frame);
+            let width = frame.layout.width as usize;
+            for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+                let (x, y) = ((i % width) as f32 + 0.5, (i / width) as f32 + 0.5);
+                let visible =
+                    (2. * scale..10. * scale).contains(&x) && (2. * scale..8. * scale).contains(&y);
+                assert_eq!(pixel[..3] == [19, 35, 236], visible, "{x},{y} at {scale}x");
+                assert_eq!(frame.hit(x, y) == Some(image as u32), visible);
+            }
+            assert_eq!(
+                inuit::tap_line(&frame, 3. * scale, 3. * scale, serde_json::Value::Null)["hit"],
+                false
+            );
+            assert_eq!(
+                inuit::tree_json(&frame)["accessibility"],
+                serde_json::json!([])
+            );
+        }
+    }
 }
 
 #[test]

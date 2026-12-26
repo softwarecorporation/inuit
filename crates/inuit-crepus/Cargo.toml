@@ -8,4 +8,5 @@ license.workspace = true
 [dependencies]
 crepuscularity-core.workspace = true
 crepuscularity-native.workspace = true
+serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true

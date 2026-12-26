@@ -1,4 +1,6 @@
-use inuit_crepus::{lower, lower_for_inuit};
+use inuit_crepus::{
+    OfflineSurface, lower, lower_for_inuit, lower_snapshot, lower_snapshot_with_surfaces,
+};
 use serde_json::{Value, json};
 
 fn texts(node: &Value) -> Vec<&str> {
@@ -75,4 +77,119 @@ fn names_the_missing_host_surface_or_native_refusal() {
                 .contains("embedded island")
         );
     }
+}
+
+const CARD: OfflineSurface<'static> = OfflineSurface {
+    src: "card.html",
+    width: 2,
+    height: 1,
+    rgba: &[240, 30, 0, 255, 0, 40, 210, 128],
+};
+
+#[test]
+fn offline_pixels_require_an_explicit_match_in_both_forms() {
+    let data = json!({"card.html": "photo.png", "surface0": "file.svg"});
+    for source in [
+        include_str!("../../../examples/template-content/embed.crepus"),
+        include_str!("../../../examples/template-content/island.crepus"),
+    ] {
+        assert!(lower_snapshot(source, &data).is_err());
+        let err = lower_snapshot_with_surfaces(source, &data, &[]).unwrap_err();
+        assert!(err.to_string().contains("card.html"));
+        let (ir, context) = lower_snapshot_with_surfaces(source, &data, &[CARD]).unwrap();
+        let ir: Value = serde_json::from_str(&ir).unwrap();
+        let context: Value = serde_json::from_str(&context).unwrap();
+        let image = &ir["root"][0];
+        assert_eq!(ir["version"], 7);
+        assert_eq!(image["kind"], "image");
+        assert!(image.get("src").is_none());
+        assert_eq!(context.as_object().unwrap().len(), 1);
+        assert_eq!(
+            context[image["srcBind"].as_str().unwrap()],
+            json!({"width": 2, "height": 1, "rgba": CARD.rgba})
+        );
+    }
+}
+
+#[test]
+fn only_selected_sources_need_pixels_and_repeated_sources_share_them() {
+    let source = r#"if {open}
+  embed missing.html adapter="webview"
+for surface0 in {rows}
+  embed card.html adapter="webview"
+embed map.html adapter="webview"
+"#;
+    let mut data = json!({"open": false, "rows": [{}, {}]});
+    let map = OfflineSurface {
+        src: "map.html",
+        width: 1,
+        height: 1,
+        rgba: &[4, 2, 1, 255],
+    };
+    let surfaces = [map, CARD];
+    let (ir, context) = lower_snapshot_with_surfaces(source, &data, &surfaces).unwrap();
+    let ir: Value = serde_json::from_str(&ir).unwrap();
+    let context: Value = serde_json::from_str(&context).unwrap();
+    let roots = ir["root"].as_array().unwrap();
+    assert_eq!(roots.len(), 3);
+    assert_eq!(roots[0]["srcBind"], roots[1]["srcBind"]);
+    assert_eq!(context.as_object().unwrap().len(), 2);
+    assert_eq!(
+        context[roots[0]["srcBind"].as_str().unwrap()]["rgba"],
+        json!(CARD.rgba)
+    );
+    assert_eq!(
+        context[roots[2]["srcBind"].as_str().unwrap()]["rgba"],
+        json!([4, 2, 1, 255])
+    );
+    data["open"] = json!(true);
+    let err = lower_snapshot_with_surfaces(source, &data, &surfaces).unwrap_err();
+    assert!(err.to_string().contains("missing.html"));
+}
+
+#[test]
+fn a_snapshot_never_guesses_an_adapter_source_or_pixel_buffer() {
+    for source in [
+        "embed card.html",
+        "embed card.html adapter=\"module\"",
+        "embed ./card.html adapter=\"webview\"",
+        "embed card.html adapter=\"webview\" title={name}",
+        r#"<island src="card.html" adapter="unknown"/>"#,
+        r#"<island src={name} adapter="webview"/>"#,
+        r#"<island src="https://example.invalid/card.html" adapter="webview"/>"#,
+        r#"<button><island src="card.html" adapter="webview"/></button>"#,
+        r#"<spacer><island src="card.html" adapter="webview"/></spacer>"#,
+        r#"<divider><island src="card.html" adapter="webview"/></divider>"#,
+        r#"<span>{=body}</span>"#,
+    ] {
+        let data = json!({"name": "card.html"});
+        assert!(
+            lower_snapshot_with_surfaces(source, &data, &[CARD]).is_err(),
+            "{source}"
+        );
+    }
+    let source = include_str!("../../../examples/template-content/embed.crepus");
+    for bad in [
+        OfflineSurface {
+            width: 0,
+            rgba: &[],
+            ..CARD
+        },
+        OfflineSurface {
+            width: u32::MAX,
+            height: u32::MAX,
+            ..CARD
+        },
+        OfflineSurface {
+            rgba: &[0; 7],
+            ..CARD
+        },
+        OfflineSurface {
+            rgba: &[0; 9],
+            ..CARD
+        },
+    ] {
+        assert!(lower_snapshot_with_surfaces(source, &json!({}), &[bad]).is_err());
+    }
+    assert!(lower_snapshot_with_surfaces(source, &json!({}), &[CARD, CARD]).is_err());
 }
