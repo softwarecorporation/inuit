@@ -231,10 +231,10 @@ the current and next frames repaint in full. Pictures always damage their
 bounds because their bytes can change in place. An empty scene clears old
 ink. Invalid effect records leave a blank target and invalidate history.
 
-This saves painting, not transport. X11 and Wayland borrow the completed
-pixels and copy the whole frame into the socket or a free shared-memory slot
-before the next draw. Retaining the target does not grant permission to
-overwrite a busy Wayland slot.
+Software damage limits which pixels the painter replays, including any blur
+expansion. X11 can upload a larger region from the completed target. Wayland
+still copies the whole frame into a free shared-memory slot. Retaining the
+target does not grant permission to overwrite a busy Wayland slot.
 
 ### Wayland window
 
@@ -297,8 +297,18 @@ request length. Use BGRX unchanged only for matching little-endian, depth-24,
 32-bit TrueColor with RGB masks `0xff0000`, `0xff00`, `0xff`. Reject
 other layouts. Send `CreateWindow` with `Exposure` and `StructureNotify`,
 `CreateGC`, then `MapWindow`. Redraw on `Expose` and resize on `ConfigureNotify`.
-Send `PutImage(ZPixmap)` in tiles that fit the request limit. Once the transport
-has copied the bytes, the source is reusable. This says nothing about vblank.
+Send `PutImage(ZPixmap)` in tiles that fit the request limit. For a single
+software draw, start with the replay bounds. If damage spans more than half
+the width and at least two damaged rows fit in one request, send whole rows
+instead of packing the narrower spans. Keep a single row at its exact width.
+
+Upload the full image on first use, invalid history or GPU output. Exposure
+and resize also require a full upload, even if the painter had no work.
+Multiple draws in one frame require the full image because the server never
+received the intermediate draws. Otherwise, empty damage sends no `PutImage`
+and emits no submission trace. If a write or flush fails, the host returns
+the error without reporting that frame as submitted, even if it sent earlier
+tiles.
 [X11 setup, requests and events](https://www.x.org/releases/current/doc/xproto/x11protocol.html)
 
 With `INUIT_TRACE_PRESENTATION=1`, stderr reports `submitted` after the last

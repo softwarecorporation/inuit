@@ -190,8 +190,15 @@ pub fn repaint(previous: Option<&[DrawRecord]>, records: &[DrawRecord], pages: &
 /// A change to the shared effect and clip table invalidates the whole frame.
 /// Returns the number of pixels in the region replayed.
 pub fn repaint_with_scratch(previous: Option<&[DrawRecord]>, records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>, scratch: &mut [u8]) -> Result<u64, Full> {
+    let [l, t, r, b] = repaint_region_with_scratch(previous, records, pages, target, scratch)?;
+    Ok(u64::from(r - l) * u64::from(b - t))
+}
+
+/// Like [`repaint_with_scratch`], returning the replayed pixel bounds
+/// `[left, top, right, bottom]` (exclusive ends), or all zeros if untouched.
+pub fn repaint_region_with_scratch(previous: Option<&[DrawRecord]>, records: &[DrawRecord], pages: &impl PageSource, target: &mut Target<'_>, scratch: &mut [u8]) -> Result<[u32; 4], Full> {
     if inuit_scene::validate_effects(records).is_err() {
-        return Ok(0);
+        return Ok([0; 4]);
     }
     let radius = blur::radius(records);
     let needed = blur::bytes(records, radius);
@@ -219,7 +226,7 @@ pub fn repaint_with_scratch(previous: Option<&[DrawRecord]>, records: &[DrawReco
             }
         }
     }
-    if region.0 >= region.2 || region.1 >= region.3 { return Ok(0); }
+    if region.0 >= region.2 || region.1 >= region.3 { return Ok([0; 4]); }
     // A changed group marker already invalidated the screen. Otherwise the
     // largest current filter also bounds the old ink's influence.
     let region = blur::expand(region, radius, screen);
@@ -231,7 +238,7 @@ pub fn repaint_with_scratch(previous: Option<&[DrawRecord]>, records: &[DrawReco
         }
     }
     paint_region((records, effects), pages, target, region, scratch);
-    Ok((r - l) as u64 * (b - t) as u64)
+    Ok([l as u32, t as u32, r as u32, b as u32])
 }
 
 fn paint_region((records, effects): (&[DrawRecord], &[DrawRecord]), pages: &impl PageSource, target: &mut Target<'_>, clip: Region, scratch: &mut [u8]) {

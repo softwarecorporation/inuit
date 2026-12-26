@@ -350,7 +350,7 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
             }
             let buffer = slot.as_ref().unwrap();
             super::pointer_pixels(&mut host.input, scale);
-            let pixels = host.draw(scale)?;
+            let (pixels, _) = host.draw(scale)?;
             press_pending = false;
             buffer.file.write_all_at(pixels, 0)?;
             if viewport != 0 {

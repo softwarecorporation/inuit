@@ -260,21 +260,31 @@ impl Setup {
         Ok((Close { window, protocols, delete }, xkb))
     }
 
-    fn present(&self, out: &mut impl Write, size: (u32, u32), pixels: &[u8]) -> io::Result<()> {
+    fn present(&self, out: &mut impl Write, size: (u32, u32), pixels: &[u8], region: [u32; 4]) -> io::Result<()> {
         dimensions(size)?;
         let (width, height) = (size.0 as usize, size.1 as usize);
         if pixels.len() != width * height * 4 {
             return Err(invalid("wrong X11 BGRX frame size"));
         }
-        // A tile is either complete rows or one part of a single wide row.
-        // Both are contiguous in the frame, so no repacking is needed.
+        let [left, top, right, bottom] = region.map(|v| v as usize);
+        if left >= right || top >= bottom || right > width || bottom > height {
+            return Err(invalid("invalid X11 upload bounds"));
+        }
         let capacity = usize::from(self.limit) - 6;
-        let cols = width.min(capacity);
+        // On Xvfb, packing strided rows broke even with sending whole rows
+        // near half width. Keep exact bounds when no request packs two rows.
+        let span = right - left;
+        let (left, right) = if span * 2 > width && bottom - top > 1 && span * 2 <= capacity {
+            (0, width)
+        } else {
+            (left, right)
+        };
+        let cols = (right - left).min(capacity);
         let rows = capacity / cols;
-        for y in (0..height).step_by(rows) {
-            for x in (0..width).step_by(cols) {
-                let w = cols.min(width - x);
-                let h = rows.min(height - y);
+        for y in (top..bottom).step_by(rows) {
+            for x in (left..right).step_by(cols) {
+                let w = cols.min(right - x);
+                let h = rows.min(bottom - y);
                 let offset = 4 * (y * width + x);
                 let header = [
                     72 | 2 << 8 | ((6 + w * h) as u32) << 16,
@@ -285,7 +295,14 @@ impl Setup {
                     24 << 8,
                 ];
                 out.write_all(header.map(u32::to_le_bytes).as_flattened())?;
-                out.write_all(&pixels[offset..offset + 4 * w * h])?;
+                if w == width || h == 1 {
+                    out.write_all(&pixels[offset..offset + 4 * w * h])?;
+                } else {
+                    // Pack the request directly into the socket's BufWriter.
+                    for row in pixels[offset..].chunks(width * 4).take(h) {
+                        out.write_all(&row[..w * 4])?;
+                    }
+                }
             }
         }
         out.flush()
@@ -392,9 +409,13 @@ pub(super) fn run<F: super::host::WindowFrames + ?Sized>(mut host: super::Host<F
     loop {
         if dirty || host.needs_frame() {
             let size = host.size;
-            let pixels = host.draw(1.0)?;
-            server.present(&mut out, size, pixels)?;
-            if let Some(frame) = &mut trace {
+            let (pixels, damage) = host.draw(1.0)?;
+            // Expose and resize invalidate the server copy, not our pixels.
+            let region = if dirty { [0, 0, size.0, size.1] } else { damage };
+            if region != [0; 4] {
+                server.present(&mut out, size, pixels, region)?;
+            }
+            if region != [0; 4] && let Some(frame) = &mut trace {
                 *frame += 1;
                 // A successful flush establishes both local facts. PutImage
                 // copies the bytes and has no server reply or display event.

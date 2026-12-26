@@ -34,6 +34,9 @@ fn repair_at_a_tile_corner_reads_clean_pixels_outside_the_damage() {
     let area = repaint_with_scratch(Some(&old), &new, &PAGES, &mut target(&mut pixels), &mut scratch).unwrap();
     // Three pixels, one antialias margin and six pixels of influence each side.
     assert_eq!(area, 17 * 17);
+    let bounds = inuit_soft::repaint_region_with_scratch(Some(&new), &old, &PAGES, &mut target(&mut pixels), &mut scratch).unwrap();
+    assert_eq!(bounds, [56, 56, 73, 73]);
+    assert_eq!(inuit_soft::repaint_region_with_scratch(Some(&old), &new, &PAGES, &mut target(&mut pixels), &mut scratch).unwrap(), bounds);
     let mut fresh = vec![0; W * H * 4];
     paint_with_scratch(&new, &PAGES, &mut target(&mut fresh), &mut scratch).unwrap();
     assert!(pixels == fresh);

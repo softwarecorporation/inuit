@@ -111,7 +111,7 @@ struct Paint {
 }
 
 impl Paint {
-    fn software(&mut self, source: &inuit_gpu::Source<'_>, width: u32, height: u32, scale: f32) -> io::Result<()> {
+    fn software(&mut self, source: &inuit_gpu::Source<'_>, width: u32, height: u32, scale: f32) -> io::Result<[u32; 4]> {
         let geometry = (width, height, scale);
         let old = self.geometry.take();
         let stride = width as usize * 4;
@@ -125,7 +125,7 @@ impl Paint {
         // Preserve the blank result of painting into a fresh zeroed target.
         if inuit_scene::validate_effects(source.records).is_err() {
             self.pixels.fill(0);
-            return Ok(());
+            return Ok([0, 0, width, height]);
         }
         // Bound history to 1 MiB of records and 4 KiB of page identities.
         // Unmarked masks may change in place. Pictures always damage their
@@ -135,7 +135,7 @@ impl Paint {
             && masks.len() == source.masks.len() && masks.clone().all(|(mark, _, _)| mark != 0);
         let reuse = keep && old == Some(geometry) && masks.clone().eq(self.masks.iter().copied());
         let mut scratch = vec![0; inuit_soft::scratch_bytes(source.records)];
-        inuit_soft::repaint_with_scratch(
+        let region = inuit_soft::repaint_region_with_scratch(
             reuse.then_some(&self.records), source.records, &(source.masks, source.pictures),
             &mut inuit_soft::Target { width, height, stride, pixels: &mut self.pixels }, &mut scratch,
         ).map_err(|_| io::Error::other("cannot paint screen"))?;
@@ -148,7 +148,7 @@ impl Paint {
             self.masks.extend(masks);
             self.geometry = Some(geometry);
         }
-        Ok(())
+        Ok(region)
     }
 }
 
@@ -283,17 +283,20 @@ impl<F: WindowFrames + ?Sized> Host<F> {
         !self.input.is_empty() || (F::ORIGIN && self.origin_pending) || self.frames.needs_frame()
     }
 
-    pub fn draw(&mut self, scale: f32) -> io::Result<&[u8]> {
+    pub fn draw(&mut self, scale: f32) -> io::Result<(&[u8], [u32; 4])> {
         let (width, height) = extent(self.size, scale)?;
+        let full = [0, 0, width, height];
+        let mut draws = 0;
         let mut result = Err(io::Error::other("screen gave no drawing records"));
         self.frames
             .frame_with_repeats(self.size.0 as f32, self.size.1 as f32, scale, &self.input, &self.repeats, &mut |source| {
+                draws += 1;
                 if let Some(gpu) = &mut self.gpu {
                     self.paint.pixels = Vec::new();
                     match gpu.render(&source, width, height) {
                         Ok(picture) => {
                             self.paint.pixels = picture.pixels;
-                            result = Ok(());
+                            result = Ok(full);
                             return;
                         }
                         Err(_) => self.gpu = None,
@@ -305,8 +308,9 @@ impl<F: WindowFrames + ?Sized> Host<F> {
         self.input.clear();
         self.repeats.clear();
         self.origin_pending = false;
-        result?;
-        Ok(&self.paint.pixels)
+        let region = result?;
+        // A second draw is relative to an intermediate image never sent.
+        Ok((&self.paint.pixels, if draws == 1 { region } else { full }))
     }
 }
 

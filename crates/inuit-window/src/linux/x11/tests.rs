@@ -121,23 +121,33 @@ fn rejecting_xkb_falls_back_to_core_but_declining_detectable_repeat_keeps_xkb() 
 fn put_image_preserves_each_pixel_across_partial_rows_and_full_row_bands() {
     let mut server = setup(&mut &reply()[..], 0).unwrap();
     let pixels: Vec<u8> = (0..60).collect();
-    for limit in [9, 11, 17, 64] {
+    for (limit, region) in [9, 11, 17, 64].into_iter().flat_map(|limit| {
+        [[0, 0, 5, 3], [1, 1, 5, 3], [1, 0, 4, 3], [1, 0, 3, 3], [1, 2, 4, 3], [4, 2, 5, 3]].map(|region| (limit, region))
+    }) {
         server.limit = limit;
         let mut wire = Vec::new();
         let mut source = pixels.clone();
         let mut out = io::BufWriter::new(&mut wire);
-        server.present(&mut out, (5, 3), &source).unwrap();
+        server.present(&mut out, (5, 3), &source, region).unwrap();
         source.fill(0xff);
         // Inspect the transport without letting BufWriter's drop flush it.
         let (_, pending) = out.into_parts();
         assert!(pending.unwrap().is_empty());
-        let mut image = [0; 60];
+        let uploaded = match (limit, region) {
+            (17 | 64, [1, 1, 5, 3]) => [0, 1, 5, 3],
+            (17 | 64, [1, 0, 4, 3]) => [0, 0, 5, 3],
+            _ => region,
+        };
+        let [l, t, r, b] = uploaded.map(|v| v as usize);
+        let mut image = [0xff; 60];
+        let mut count = 0;
         for tile in requests(&wire) {
             assert!(tile.len() <= 4 * usize::from(limit));
             assert_eq!(&tile[..2], &[72, 2]);
             assert_eq!(tile[21], 24);
             let [w, h, x, y] = [12, 14, 16, 18].map(|pos| usize::from(half(tile, pos)));
-            assert!(x + w <= 5 && y + h <= 3);
+            assert!(x >= l && y >= t && x + w <= r && y + h <= b);
+            count += w * h;
             assert_eq!(tile.len(), 24 + 4 * w * h);
             for row in 0..h {
                 let dest = 4 * ((y + row) * 5 + x);
@@ -145,9 +155,14 @@ fn put_image_preserves_each_pixel_across_partial_rows_and_full_row_bands() {
                 image[dest..dest + 4 * w].copy_from_slice(&tile[src..src + 4 * w]);
             }
         }
-        assert_eq!(image.as_slice(), pixels.as_slice());
+        assert_eq!(count, (r - l) * (b - t));
+        for y in t..b {
+            let span = 4 * (y * 5 + l)..4 * (y * 5 + r);
+            assert_eq!(image[span.clone()], pixels[span]);
+        }
     }
-    assert!(server.present(&mut Vec::new(), (5, 3), &pixels[..59]).is_err());
+    assert!(server.present(&mut Vec::new(), (5, 3), &pixels[..59], [0, 0, 5, 3]).is_err());
+    assert!(server.present(&mut Vec::new(), (5, 3), &pixels, [1, 1, 6, 3]).is_err());
 }
 
 #[test]
