@@ -704,14 +704,17 @@ and events remain separate for every row. The full reader's scratch use
 limits the scratch required to rebind, not the host's heap. If the saved
 data would need more scratch, the next edit uses the full reader.
 
-For a numeric `inuit.scroll` map, the live host can reuse lowering while
-still comparing every layout input. It checks the decoded template root
+For a numeric `inuit.scroll` map, the live host can reuse lowering.
+It checks the decoded template root
 once for any mention of `inuit`, and rejects other interaction state except
 an empty fields map. The host records the byte range of that top-level
 state while writing the context once. The viewport and the bytes on both
 sides of the range must match. The host restores every row scope and applies
-the new offsets at the current scale. Each changed scroll or list invalidates
-its ancestors, and previously clipped rows can draw again.
+the new offsets at the current scale. Only after a successful scroll rebind
+with the same node count can the host skip the other layout input checks
+for nodes whose scroll offset is unchanged. A changed offset invalidates
+the scroll or list node and its ancestors. Placement still checks each
+moved row’s origin and clip before reusing absolute draw records.
 Only direct text edits keep a table of source offsets. Both caches store
 node names and class spans as [32-bit ranges](../../crates/inuit/src/bindings.rs)
 and skip capture if the reader used more than 4,294,967,295 scratch bytes.

@@ -1110,7 +1110,7 @@ impl Retained {
         }
     }
 
-    fn prepare(&mut self, screen: &Screen<'_>, width: f32, height: f32, first: Option<usize>, shaped: &mut Shapings) {
+    fn prepare(&mut self, screen: &Screen<'_>, width: f32, height: f32, first: Option<usize>, scroll_rebound: bool, shaped: &mut Shapings) {
         let viewport = (width, height, screen.scale);
         let count = screen.nodes.len();
         if self.viewport != viewport || self.nodes.len() != count {
@@ -1141,6 +1141,9 @@ impl Retained {
         let edit = first.zip(self.bindings.as_ref());
         // Parents precede children. Invalidate the path, not sibling rows.
         for (i, (node, old)) in screen.nodes.iter().zip(&self.nodes).enumerate().skip(first.unwrap_or(0)) {
+            // A scroll rebind restores every other input, including classes.
+            // Placement still checks the new origin and clip of each moved row.
+            if scroll_rebound && node.scroll == old.input.scroll { continue; }
             if let Some((start, bindings)) = edit && bindings.text[i][0] != bindings.text[start][0] { continue; }
             let same_text = node.text == old.text;
             // Only a direct edit proves the omitted classes stayed the same.
@@ -1543,7 +1546,7 @@ impl<'f> BorrowedHost<'f> {
         let view = Screen { images: &[], ..screen };
         let saved_pages = measurer.pictures.len();
         let layout = if let Some(cache) = cache {
-            cache.prepare(&screen, width, height, first, measurer.shaped);
+            cache.prepare(&screen, width, height, first, scroll_rebound, measurer.shaped);
             let previous: Vec<_> = cache.nodes.iter().map(|old| LayoutNode {
                 text: old.layout.text.map(|t| TextLayout { glyphs: &old.glyphs, cells: &old.cells, ..t }),
                 plain_cells: &old.plain_cells,
