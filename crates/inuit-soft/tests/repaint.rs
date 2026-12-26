@@ -3,6 +3,32 @@ use inuit_soft::{Target, paint, paint_from, repaint};
 use inuit_text::{MaskPage, RgbaPage};
 
 #[test]
+fn removing_a_mark_rebuilds_even_an_almost_opaque_background_from_zero() {
+    let screen = [0., 0., 12., 5.];
+    let fill = DrawRecord::fill(screen, screen, 0x1234_56ff);
+    let mark = DrawRecord::fill([9., 0., 3., 2.], screen, 0xffff_ffff);
+    let pages: (&[MaskPage], &[RgbaPage]) = (&[], &[]);
+    for background in [
+        fill,
+        DrawRecord { color: 0x1234_56fe, ..fill },
+        DrawRecord { rect: [0., 0., 11.75, 5.], ..fill },
+        DrawRecord { clip: [0., 0., 11.5, 5.], ..fill },
+        DrawRecord { detail: [2.; 4], ..fill },
+        DrawRecord { border: 1., ..fill },
+    ] {
+        let old = [background, mark];
+        let mut bytes = [0xa5; 51 * 5];
+        for row in bytes.chunks_exact_mut(51) { row[..48].fill(0); }
+        let mut fresh = bytes;
+        let mut target = Target { pixels: &mut bytes, stride: 51, width: 12, height: 5 };
+        paint_from(&old, &pages, &mut target);
+        assert_eq!(repaint(Some(&old), &[background], &pages, &mut target), 4 * 3);
+        paint_from(&[background], &pages, &mut Target { pixels: &mut fresh, stride: 51, width: 12, height: 5 });
+        assert_eq!(bytes, fresh, "{background:?}");
+    }
+}
+
+#[test]
 fn movement_removal_overlap_and_new_image_bytes_match_full_replay() {
     let clip = [0.25, 1.5, 77.75, 36.25];
     let background = DrawRecord::fill([0., 0., 80., 40.], clip, 0xabcdefff);

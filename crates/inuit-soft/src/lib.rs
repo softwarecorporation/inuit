@@ -239,10 +239,20 @@ pub fn repaint_region_with_scratch(previous: Option<&[DrawRecord]>, records: &[D
     // largest current filter also bounds the old ink's influence.
     let region = blur::expand(region, radius, screen);
     let (l, t, r, b) = region;
-    for y in t..b {
-        let row = y as usize * target.stride;
-        if let Some(span) = target.pixels.get_mut(row + l as usize * 4..row + r as usize * 4) {
-            span.fill(0);
+    // An opaque viewport fill replaces every damaged byte. Keep half-pixel
+    // centres exact in f32 and leave short or overlapping rows on the old path.
+    let viewport = [0., 0., target.width as f32, target.height as f32];
+    let covered = records.first().is_some_and(|first| {
+        alpha(first.color) == 255 && *first == DrawRecord::fill(viewport, viewport, first.color)
+    }) && target.width.max(target.height) <= 1 << 23
+        && target.stride >= target.width as usize * 4
+        && target.pixels.len() >= target.stride.saturating_mul(target.height as usize);
+    if !covered {
+        for y in t..b {
+            let row = y as usize * target.stride;
+            if let Some(span) = target.pixels.get_mut(row + l as usize * 4..row + r as usize * 4) {
+                span.fill(0);
+            }
         }
     }
     paint_region((records, effects), pages, target, region, scratch);
