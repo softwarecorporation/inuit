@@ -35,6 +35,13 @@ existing result into a fresh picture without uploading or dispatching again.
 Larger inputs and failed dispatches drop the saved input. The worker keeps
 no CPU copy of the returned pixels.
 
+For [perspective meshes](architecture.md#perspective-inside-one-box),
+the [GLES binding](../../crates/inuit-gpu/src/gles.in) requires either
+`GL_EXT_gpu_shader5` or `GL_OES_gpu_shader5`. The `precise` qualifier keeps
+transformed triangle edges aligned with the software sampler. Without either
+extension, [dispatch refuses a mesh](../../crates/inuit-gpu/tests/gles/parity.rs)
+with status 17 before writing pixels. Ordinary 2D draws need neither extension.
+
 A refused context, a packed frame above
 32 MiB or a dispatch failure selects software for that frame and the rest
 of the window session. Headless PNG output stays on the processor.

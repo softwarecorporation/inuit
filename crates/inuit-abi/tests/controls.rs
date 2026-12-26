@@ -340,6 +340,40 @@ fn accessibility<const N: usize>(req: &RenderRequest) -> (ControlExport, [Contro
 }
 
 #[test]
+fn mesh_controls_follow_visible_pixels_and_skip_a_fully_covered_object() {
+    use inuit_window::{Frames, Input, Key};
+    let mesh = include_str!("../../../examples/effects/mesh.v7.json");
+    let rotated = mesh.replace("\"cornerRadius\":16", "\"cornerRadius\":16,\"rotate\":90");
+    let tied = mesh.replace("-6,4,4,3,2,2,0,-5,4", "-3,-2,2,6,-4,4,0,5,4");
+    let mut scratch = vec![0; 128 * 1024];
+    // Tight device-pixel bounds of the two colours in the rendered fixture.
+    for (ir, scale, expected) in [
+        (mesh, 1., [[16., 22., 128., 77.], [16., 41., 128., 77.]]),
+        (mesh, 2., [[33., 44., 254., 155.], [33., 81., 254., 155.]]),
+        (rotated.as_str(), 1., [[51., 6., 77., 128.], [32., 6., 77., 128.]]),
+        (tied.as_str(), 1., [[16., 22., 128., 96.], [0.; 4]]),
+    ] {
+        let mut req = request(ir, &mut scratch);
+        (req.width, req.height, req.scale) = (160., 140., scale);
+        let (_, records) = accessibility::<2>(&req);
+        let [first, last] = records.map(|r| r.base);
+        let mut live = inuit::ScreenFrames::from_ir(inuit::Host::new(FONT.to_vec(), 0).unwrap(), ir.as_bytes().to_vec(), CONTEXT).unwrap();
+        live.frame(req.width, req.height, scale, &[], &mut |_| {}).unwrap();
+        for (i, rect) in expected.into_iter().enumerate() {
+            let c = records[i].base;
+            assert_eq!([c.x, c.y, c.w, c.h], rect, "guest object {i} at {scale}x");
+            assert_eq!(c.flags & 8 != 0, rect[2] != 0.);
+            assert_eq!(live.accessibility()[i].rect, rect.map(|v| v / scale), "host object {i}");
+        }
+        let covered = expected[1] == [0.; 4];
+        assert_eq!(step(&req, 0, 1, 0), if covered { first.id } else { last.id });
+        assert_eq!(step(&req, first.id, 0, 0), if covered { 0 } else { last.id });
+        live.frame(req.width, req.height, scale, &[Input::Key(Key::BackTab)], &mut |_| {}).unwrap();
+        assert!(live.accessibility()[usize::from(!covered)].focused);
+    }
+}
+
+#[test]
 fn accessibility_includes_labels_and_named_images_without_extra_focus_stops() {
     let ir = r#"{"version":7,"root":[
         {"kind":"text","content":"Quantity","style":{"htmlTag":"label","htmlFor":"qty"}},

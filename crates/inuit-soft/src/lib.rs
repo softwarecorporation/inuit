@@ -18,7 +18,7 @@
 use inuit_core::color::alpha;
 use inuit_core::math::{Rect, ceil, floor, sqrt};
 use inuit_core::scratch::Full;
-use inuit_scene::{op, same_effects, split_effects, DrawRecord, Map};
+use inuit_scene::{mesh, op, same_effects, split_effects, DrawRecord, Map};
 use inuit_text::{MaskPage, RgbaPage};
 
 mod blur;
@@ -342,6 +342,11 @@ fn paint_into(mut records: &[DrawRecord], effects: &[DrawRecord], pages: &impl P
                         let stride = pages.picture_stride(record.extra).unwrap_or((image.width as usize).saturating_mul(4));
                         paint_image(record, effects, image, stride, clip, target);
                     }
+                    op::MESH => mesh::pixels(
+                        record, effects, draw_bounds(record, clip, target.map), target.map,
+                        |_, _, u, v| inside(record, effects, u, v),
+                        |x, y, _, color| blend(target, x, y, color, 255),
+                    ),
                     _ => {}
                 });
             }

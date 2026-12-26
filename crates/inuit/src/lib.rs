@@ -651,8 +651,9 @@ fn crc32(bytes: &[u8]) -> u32 {
     !sum
 }
 
-fn control_rect(frame: &Frame<'_>, index: usize) -> Rect {
-    reader_rect(frame, index, frame.layout.nodes[index].rect)
+fn control_rect<'a>(frame: &'a Frame<'_>) -> impl FnMut(usize) -> Rect + 'a {
+    let mut objects = inuit_scene::mesh::object_bounds(&frame.screen, &frame.layout);
+    move |index| objects(index).unwrap_or_else(|| reader_rect(frame, index, frame.layout.nodes[index].rect))
 }
 
 fn reader_rect(frame: &Frame<'_>, index: usize, rect: Rect) -> Rect {
@@ -775,6 +776,7 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
         .collect();
     let mut accessibility = Vec::new();
     let mut bounds = links::Bounds::default();
+    let mut control_rect = control_rect(frame);
     visit(&frame.screen, 0, &mut |index, node| {
         if let Some(parts) = frame.visible_parts(index, &mut bounds) {
             for part in parts {
@@ -794,7 +796,7 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
         let name = label_of(&frame.screen, index);
         let mut entry = json!({
             "path": node.path, "key": node.key, "role": role_name(node.role),
-            "name": name, "label": name, "rect": points(control_rect(frame, index)),
+            "name": name, "label": name, "rect": points(control_rect(index)),
             "focused": node.focused, "disabled": node.disabled, "pressed": node.pressed,
         });
         if node.role == Role::Input {
@@ -836,9 +838,10 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
 ///
 /// `None` when the control that has the focus is not a button that can be
 /// pressed: a disabled one is pressed nowhere. The line is the event of that
-/// button alone, whoever lies over its middle.
+/// button alone, whoever lies over its middle. A mesh object must still
+/// own a visible sample, even if it held focus before a resize.
 pub fn focused_press(frame: &Frame<'_>, fields: &Fields) -> Option<Value> {
-    focused_target(frame, fields).map(Press::line)
+    focused_target(frame, fields, &mut control_rect(frame)).map(Press::line)
 }
 
 enum Press<'a> {
@@ -855,11 +858,12 @@ impl Press<'_> {
     }
 }
 
-fn focused_target<'a>(frame: &'a Frame<'_>, fields: &Fields) -> Option<Press<'a>> {
+fn focused_target<'a>(frame: &'a Frame<'_>, fields: &Fields, rect: &mut impl FnMut(usize) -> Rect) -> Option<Press<'a>> {
     let path = fields.keyboard_focus()?;
     if let Some(link) = frame.link_by_path(path, None) { return Some(Press::Link(link)); }
-    let node = frame.screen.nodes.iter().find(|node| node.path == path)?;
-    (node.role == Role::Button && !node.disabled && !boxed(&frame.screen, node.parent) && node.is_pressable())
+    let (index, node) = frame.screen.nodes.iter().enumerate().find(|(_, node)| node.path == path)?;
+    (node.role == Role::Button && !node.disabled && !boxed(&frame.screen, node.parent) && node.is_pressable()
+        && (!node.is_mesh_object() || !rect(index).is_empty()))
         .then_some(Press::Node(node))
 }
 
@@ -1070,6 +1074,9 @@ impl Retained {
                 pending.reserve_exact(capacity - pending.len());
             }
             let end = starts.get(i + 1).copied().unwrap_or(records.len());
+            // The mesh paints its children's fills. Their empty runs would
+            // hide ordinary boxes if a branch later drops the triangles.
+            let mesh_fill = starts[i] == end && node.style.background.is_some() && node.is_mesh_object();
             let saved = Saved {
                 index: i as u32,
                 input: inputs(node),
@@ -1080,7 +1087,7 @@ impl Retained {
                 plain_cells: laid.plain_cells.to_vec(),
                 layout: LayoutNode { plain_cells: &[], text: laid.text.map(|t| TextLayout { glyphs: &[], cells: &[], ..t }), ..laid },
                 glyphs: laid.text.map_or_else(Vec::new, |t| t.glyphs.to_vec()),
-                records: layout.paint_indices.is_empty().then(|| records[starts[i]..end].to_vec()),
+                records: (layout.paint_indices.is_empty() && !mesh_fill).then(|| records[starts[i]..end].to_vec()),
             };
             pending.push(saved);
         }
@@ -1848,14 +1855,13 @@ mod live {
     }
 
     impl Activation {
-        fn target<'s, 'a>(&self, screen: &'s Screen<'a>, ids: &reader::Readers) -> Option<&'s inuit_core::Node<'a>> {
-            let controls = screen.nodes.iter().enumerate().filter(|(_, n)| matches!(n.role, Role::Button | Role::Input));
+        fn target<'s, 'a>(&self, screen: &'s Screen<'a>, ids: &reader::Readers) -> Option<(usize, &'s inuit_core::Node<'a>)> {
+            let mut controls = screen.nodes.iter().enumerate().filter(|(_, n)| matches!(n.role, Role::Button | Role::Input));
             match self {
                 Self::Keyboard | Self::Link { .. } | Self::Row(_) => None,
-                Self::Key(key) => controls.map(|(_, n)| n).find(|n| n.path == key || n.key == key),
+                Self::Key(key) => controls.find(|(_, n)| n.path == key || n.key == key),
                 Self::Reader { path, name, event, role } => controls.filter(|(i, _)| ids.id(*i, 0).is_none())
-                    .find(|(i, n)| n.path == path && n.role == *role && n.event == event && label_of(screen, *i) == *name)
-                    .map(|(_, n)| n),
+                    .find(|(i, n)| n.path == path && n.role == *role && n.event == event && label_of(screen, *i) == *name),
             }
         }
     }
@@ -2347,9 +2353,10 @@ mod live {
                 if std::mem::take(&mut refresh_focus) && self.fields.refresh_focus(&frame)? {
                     continue;
                 }
+                let mut control_rect = control_rect(&frame);
                 for activation in activations.by_ref() {
                     if let Activation::Keyboard = activation {
-                        if let Some(target) = focused_target(&frame, &self.fields) {
+                        if let Some(target) = focused_target(&frame, &self.fields, &mut control_rect) {
                             deliver(Some(target), &mut self.event)?;
                         }
                         continue;
@@ -2364,7 +2371,7 @@ mod live {
                         deliver(Some(Press::Link(link)), &mut self.event)?;
                         continue;
                     }
-                    let node = if let Activation::Row(id) = activation {
+                    let (index, node) = if let Activation::Row(id) = activation {
                         let Some((index, part)) = ids.target(*id) else { continue };
                         let node = &frame.screen.nodes[index];
                         if let Some(mut groups) = frame.reading_groups(index) {
@@ -2375,12 +2382,13 @@ mod live {
                             }
                             continue;
                         }
-                        node
+                        (index, node)
                     } else {
-                        let Some(node) = activation.target(&frame.screen, ids) else { continue };
-                        node
+                        let Some(target) = activation.target(&frame.screen, ids) else { continue };
+                        target
                     };
-                    if node.disabled || boxed(&frame.screen, node.parent) {
+                    if node.disabled || boxed(&frame.screen, node.parent)
+                        || (node.is_mesh_object() && control_rect(index).is_empty()) {
                         continue;
                     }
                     if node.is_pressable() {
@@ -2455,7 +2463,7 @@ mod live {
                             // there and is not text.
                             let press = matches!(input, Input::Key(Key::Enter))
                                 || matches!(&input, Input::Text(text) if text == " ");
-                            if press && let Some(target) = focused_target(&frame, &self.fields) {
+                            if press && let Some(target) = focused_target(&frame, &self.fields, &mut control_rect) {
                                 // The button is pressed now, on the screen that was
                                 // drawn, and the ring of the keyboard stays on it.
                                 deliver(Some(target), &mut self.event)?;
@@ -2535,13 +2543,14 @@ mod live {
                         && !(node.role == Role::Group && node.semantics.is_some_and(|s| !s.html_for.is_empty() || !s.role.is_empty())) {
                         return;
                     }
-                    let rect = control_rect(&frame, index);
+                    let rect = control_rect(index);
                     let rect = [rect.x / scale, rect.y / scale, rect.w / scale, rect.h / scale];
                     let slot = next_control;
                     next_control += 1;
                     let row_id = ids.id(index, 0);
                     self.keyboard_pressable |= node.focused && node.role == Role::Button && node.is_pressable()
-                        && self.fields.keyboard_focus() == Some(node.path) && !boxed(&frame.screen, node.parent);
+                        && self.fields.keyboard_focus() == Some(node.path) && !boxed(&frame.screen, node.parent)
+                        && (!node.is_mesh_object() || rect[2] > 0.);
                     if frame.rebound.get(index).is_some_and(Memo::reused)
                         && self.row_ids[slot] == row_id {
                         self.controls[slot].rect = rect;
@@ -2580,7 +2589,7 @@ mod live {
                         self.row_ids[slot] = row_id;
                     }
                 });
-                drop(bounds);
+                drop((bounds, control_rect));
                 if let Some(placed) = self.layout.as_mut() {
                     // Every node is given, in the order a reader meets them.
                     let mut nodes = Vec::with_capacity(frame.screen.nodes.len());
@@ -3101,6 +3110,28 @@ mod live {
                     let (_, hit) = compare_edit(&mut live, &mut full, &[], size);
                     assert_eq!(hit, direct && inuit_inaug::binding().is_some(), "step {step}");
                 }
+            }
+        }
+
+        #[test]
+        fn replacing_a_mesh_with_boxes_restores_the_child_on_later_edits() {
+            let template = r#"if {depth}
+  vstack mesh-3d w-[48px] h-[48px]
+    vstack w-[24px] h-[12px] bg-[#ec5247] triangle-[-1,-1,2,1,-1,2,0,1,2]
+else
+  vstack w-[48px] h-[48px]
+    vstack w-[24px] h-[12px] bg-[#ec5247]
+span
+  "{label}"
+"#;
+            let data = br#"{"depth":true,"label":"A"}"#;
+            let (mut live, mut full) = (screen(template, data), screen(template, data));
+            let size = (96., 96., 1.);
+            compare(&mut live, &mut full, &[], size);
+            for (depth, label) in [(false, "A"), (false, "B"), (true, "B"), (false, "C"), (false, "D")] {
+                let data = serde_json::to_vec(&json!({"depth":depth,"label":label})).unwrap();
+                for view in [&live, &full] { assert!(view.handle().set_data(&data).unwrap()); }
+                compare(&mut live, &mut full, &[], size);
             }
         }
 

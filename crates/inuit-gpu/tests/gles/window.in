@@ -11,7 +11,6 @@ extern c fn XCloseDisplay(x: Int) -> Int;
 extern c fn eglCreateWindowSurface(display: Int, config: Int, window: Int, attrs: Int) -> Int;
 extern c fn eglDestroySurface(display: Int, surface: Int) -> Int;
 extern c fn eglSwapBuffers(display: Int, surface: Int) -> Int;
-extern c fn glGetIntegerv(name: Int, value: Int) -> void;
 extern c fn glDrawArrays(mode: Int, first: Int, count: Int) -> void;
 extern c fn glFinish() -> void;
 

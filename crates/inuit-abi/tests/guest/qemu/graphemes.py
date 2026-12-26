@@ -8,7 +8,11 @@ import tempfile
 here = Path(__file__).resolve().parent
 release = Path(sys.argv[1]).resolve() / "x86_64-unknown-none/release"
 font = sys.stdin.buffer.read(int(sys.argv[2])) if len(sys.argv) >= 3 else b""
-probe = "stack.c" if sys.argv[3:] == ["--stack"] else "selection.c" if font else "graphemes.c"
+probe = "selection.c" if font else "graphemes.c"
+if sys.argv[3:] == ["--stack"]:
+    probe = "stack.c"
+elif sys.argv[3:] == ["--mesh"]:
+    probe = "mesh.c"
 lld = Path(subprocess.check_output(["rustc", "--print", "target-libdir"], text=True).strip()).parent / "bin/rust-lld"
 
 with tempfile.TemporaryDirectory() as tmp:

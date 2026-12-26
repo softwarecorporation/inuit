@@ -208,7 +208,10 @@ fn controls<'a>(
     })
 }
 
-fn control_bounds(request: &RenderRequest, screen: &Screen<'_>, layout: &Layout<'_>, id: u32) -> Option<Rect> {
+fn control_bounds(request: &RenderRequest, screen: &Screen<'_>, layout: &Layout<'_>, id: u32, objects: &mut impl FnMut(usize) -> Option<Rect>) -> Option<Rect> {
+    if let Some(rect) = objects(id as usize) {
+        return (!rect.is_empty()).then_some(rect);
+    }
     let placed = layout.nodes.get(id as usize)?;
     if inuit_scene::transformed(screen, id as usize) {
         return inuit_scene::projected_rect(screen, layout, id as usize, placed.rect);
@@ -266,8 +269,9 @@ fn export(
     out.text_offset = scratch.used() as u32;
     out.record_offset = out.text_offset - count as u32 * out.record_size;
     let slots = legacy.iter_mut().map(Slot::V1).chain(extended.iter_mut().map(Slot::V2));
+    let mut objects = inuit_scene::mesh::object_bounds(screen, layout);
     for (slot, (id, node)) in slots.zip(entries()) {
-        let rect = control_bounds(request, screen, layout, id);
+        let rect = control_bounds(request, screen, layout, id, &mut objects);
         let path_offset = scratch.used() as u32 - out.text_offset;
         scratch.put_str(node.path)?;
         let key_offset = scratch.used() as u32 - out.text_offset;
@@ -488,6 +492,7 @@ pub unsafe extern "C" fn inuit_focus_next(
         }
         let mut previous = 0;
         let mut seen = current == 0;
+        let mut objects = inuit_scene::mesh::object_bounds(screen, layout);
         for (id, node) in controls(screen, scope, false) {
             if id == current {
                 if direction == 1 {
@@ -495,7 +500,7 @@ pub unsafe extern "C" fn inuit_focus_next(
                 }
                 seen = true;
             } else if (seen || direction == 1) && !node.disabled && !boxed(screen, node.parent)
-                && control_bounds(request, screen, layout, id).is_some()
+                && control_bounds(request, screen, layout, id, &mut objects).is_some()
             {
                 if direction == 0 {
                     return Ok(id);

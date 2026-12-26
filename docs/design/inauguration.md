@@ -2376,6 +2376,24 @@ the library is absent or `Way::Rust` is selected. The linked test and guest
 kind 26 share [the same cases](../../crates/inuit-scene/tests/common/viewport.rs),
 including the bits of both intersections. A miss leaves the output untouched.
 
+### Projected triangle bounds
+
+`inuit-scene-project-faces` in [viewport.in](../../inaug/scene/viewport.in)
+loads one `MeshCamera` per batch from the box and three lens values. The
+[binding](../../crates/inuit-inaug/src/viewport.rs) lends nine packed `f32`
+coordinates and four output words per triangle. A face wholly outside the
+depth interval gets four zeros. A near-plane crossing or projection overflow
+leaves that face's unbounded edges untouched. Otherwise the function rounds
+the projected bounds out and pads each edge by one pixel.
+
+The [software path](../../crates/inuit-scene/src/mesh/raster.rs) uses these
+edges to skip empty bands, with Rust arithmetic when the library is absent.
+It packs at most 16 triangles at once, reusing 576 bytes of vertex storage.
+[Guest kind 53](../../crates/inuit-abi/tests/inauguration-viewport-guest.rs)
+checks seven projections in three vertex orders on both targets. The host
+also checks adjacent empty and unbounded faces in the same batch. The guest
+checks the words on either side of the output.
+
 ### Multiline fields compare pens on the nearest rows
 
 [Field hit testing](../../crates/inuit-layout/src/lib.rs) includes the final

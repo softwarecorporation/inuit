@@ -1,0 +1,8 @@
+{"version":7,"root":[
+  {"kind":"stack","axis":"column","style":{"width":160,"height":140,"backgroundColor":"#162c38"},"children":[
+    {"kind":"stack","axis":"column","style":{"id":"mesh","marginLeft":16,"marginTop":22,"width":128,"height":96,"cornerRadius":16,"classes":["mesh-3d","camera-[1,1,16]"]},"children":[
+      {"kind":"button","onClick":"port","style":{"id":"port","backgroundColor":"#ec5247","classes":["triangle-[-3,-2,2,6,-4,4,0,5,4]"]}},
+      {"kind":"button","onClick":"starboard","style":{"id":"starboard","backgroundColor":"#ffe8b0","classes":["triangle-[-6,4,4,3,2,2,0,-5,4]"]}}
+    ]}
+  ]}
+]}

@@ -22,6 +22,9 @@ pub const VIEW_IR_VERSION: u32 = 7;
 /// The largest scale, in device pixels per point, that is accepted.
 pub const MAX_SCALE: f32 = 8.0;
 
+/// Maximum number of faces across all objects in one mesh.
+pub const MAX_TRIANGLES: usize = 64;
+
 /// What a node is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -520,7 +523,70 @@ pub struct Node<'a> {
     pub child_count: u32,
 }
 
+fn mesh_values<const N: usize>(suffix: &str) -> Option<[f32; N]> {
+    let mut fields = suffix.strip_suffix(']')?.split(',');
+    let mut values = [0.; N];
+    for value in &mut values {
+        *value = fields.next()?.parse::<f32>().ok()?;
+        if !(-4096.0..=4096.0).contains(value) {
+            return None;
+        }
+    }
+    fields.next().is_none().then_some(values)
+}
+
 impl Node<'_> {
+    /// Only the exact opt-in class changes a stack into a mesh viewport.
+    pub fn is_mesh(&self) -> bool {
+        self.child_count != 0 && self.kind == Kind::Stack && self.classes.iter().any(|c| c.str() == Some("mesh-3d"))
+    }
+
+    /// Lowering requires triangles on every mesh child and nowhere else.
+    pub fn is_mesh_object(&self) -> bool {
+        self.triangle_classes().next().is_some()
+    }
+
+    /// Perspective focal factor, near plane and far plane of a mesh box.
+    pub fn mesh_camera(&self) -> Option<[f32; 3]> {
+        if self.child_count == 0 || self.kind != Kind::Stack { return None; }
+        self.checked_camera().ok().flatten()
+    }
+
+    pub(crate) fn checked_camera(&self) -> Result<Option<[f32; 3]>, &'static str> {
+        let mut mesh = false;
+        let mut camera = None;
+        for class in self.classes.iter().filter_map(|c| c.str()) {
+            if class == "mesh-3d" {
+                if mesh { return Err("mesh-3d"); }
+                mesh = true;
+            } else if let Some(suffix) = class.strip_prefix("camera-[") {
+                let [focal, near, far] = mesh_values::<3>(suffix).ok_or("camera")?;
+                if camera.is_some() || focal <= 0. || near <= 0. || near >= far {
+                    return Err("camera");
+                }
+                camera = Some([focal, near, far]);
+            }
+        }
+        if !mesh && camera.is_some() {
+            return Err("camera");
+        }
+        Ok(mesh.then_some(camera.unwrap_or([1., 1., 16.])))
+    }
+
+    /// Object faces in class order, each as three consecutive xyz triples.
+    pub fn triangles(&self) -> impl Iterator<Item = [f32; 9]> {
+        self.triangle_classes().filter_map(mesh_values)
+    }
+
+    pub(crate) fn triangle_classes(&self) -> impl Iterator<Item = &str> {
+        self.classes.iter().filter_map(|c| c.str()?.strip_prefix("triangle-["))
+    }
+
+    /// The reader validates the geometry once. Counting needs no float parsing.
+    pub fn triangle_count(&self) -> usize {
+        self.triangle_classes().count()
+    }
+
     /// The positions of this node's children in the screen.
     pub fn children(&self) -> core::ops::Range<u32> {
         self.first_child..self.first_child + self.child_count

@@ -81,6 +81,8 @@ pub const CLIP_SCENE_VERSION: u32 = 3;
 pub const GROUP_SCENE_VERSION: u32 = 4;
 /// Groups carrying an absolute inverse map.
 pub const TRANSFORM_SCENE_VERSION: u32 = 5;
+/// Perspective meshes with triangle slots in the shared table.
+pub const MESH_SCENE_VERSION: u32 = 6;
 /// The format of a page of glyph masks: one byte of coverage for each pixel.
 pub const MASK: u32 = 1;
 /// The format of a page of a picture: red, green, blue and alpha for each pixel.
@@ -343,7 +345,7 @@ pub struct SceneExport {
     /// The size of this structure in bytes.
     pub size: u32,
     /// [`SCENE_VERSION`], [`EFFECT_SCENE_VERSION`], [`CLIP_SCENE_VERSION`],
-    /// [`GROUP_SCENE_VERSION`] or [`TRANSFORM_SCENE_VERSION`].
+    /// [`GROUP_SCENE_VERSION`], [`TRANSFORM_SCENE_VERSION`] or [`MESH_SCENE_VERSION`].
     pub version: u32,
     /// The code of the result, as [`OK`] or one of the errors.
     pub code: u32,
@@ -699,7 +701,9 @@ fn export_scene(request: &RenderRequest, scene: Scene<'_>, scratch: &mut Scratch
         Ok(()) => {}
     }
     let (draws, table) = inuit_scene::split_effects(scene.records);
-    if draws.iter().any(|r| r.operation() == inuit_scene::op::BEGIN && r.color == 2) {
+    if draws.iter().any(|r| r.operation() == inuit_scene::op::MESH) {
+        export.version = MESH_SCENE_VERSION;
+    } else if draws.iter().any(|r| r.operation() == inuit_scene::op::BEGIN && r.color == 2) {
         export.version = TRANSFORM_SCENE_VERSION;
     } else if draws.iter().any(|r| r.operation() == inuit_scene::op::BEGIN) {
         export.version = GROUP_SCENE_VERSION;
@@ -941,6 +945,29 @@ mod tests {
     extern crate std;
     use super::*;
     use std::{format, vec};
+
+    #[test]
+    fn invalid_mesh_does_not_publish_offsets() {
+        let mesh = DrawRecord {
+            op: inuit_scene::op::MESH, color: 0, rect: [0., 0., 1., 1.], clip: [0., 0., 1., 1.],
+            detail: [1., 1., 16., 1.], extra: 1, border: 0.,
+        };
+        let face = DrawRecord {
+            op: inuit_scene::op::TRIANGLE, color: 0xff, rect: [0., 0., 2., 1.], clip: [0., 2., 0., 1.],
+            detail: [2., f32::from_bits(1), 0., 0.], extra: 1, border: 0.,
+        };
+        for (records, code, node) in [
+            ([DrawRecord { extra: 731, ..mesh }, face], UNSUPPORTED, 731),
+            ([mesh, DrawRecord { extra: 732, ..face }], UNSUPPORTED, 732),
+            ([DrawRecord { color: 1, ..mesh }, face], INVALID, 0),
+        ] {
+            let scene = Scene { records: &records, masks: &[], pictures: &[], width: 1, height: 1, scale: 1. };
+            // SAFETY: the request and descriptor contain only numbers and raw pointers.
+            let (request, mut export): (RenderRequest, SceneExport) = unsafe { core::mem::zeroed() };
+            assert_eq!(export_scene(&request, scene, &mut Scratch::new(&mut []), &mut export), Err(code));
+            assert_eq!((export.node, export.records, export.record_offset, export.page_offset, export.used), (node, 0, 0, 0, 0));
+        }
+    }
 
     #[test]
     fn unknown_kind_is_named_before_exporting_any_offsets() {

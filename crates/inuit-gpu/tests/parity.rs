@@ -253,10 +253,41 @@ fn vulkan_blends_clipped_pages_over_a_border() {
 }
 
 pub(crate) fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
+    mesh_edges(&mut render);
     translucent_effects(&mut render);
     narrow_blur(&mut render);
     turned_edges(&mut render);
     turned_picture(&mut render);
+    let mut host = host();
+    let fixture = include_str!("../../../examples/effects/mesh.v7.json");
+    let template = inuit_crepus::lower_for_inuit(include_str!("../../../examples/effects/mesh.inui")).unwrap();
+    // Keep the target across a change to just the face table, then restore
+    // the original. Neither change can be detected by comparing draws alone.
+    let moved = fixture.replace("0,5,4", "0,-2,4");
+    assert_ne!(fixture, moved);
+    for (name, ir, w, h) in [
+        ("template", template, 320, 280),
+        ("crossing", fixture.to_owned(), 160, 140),
+        ("moved", moved, 160, 140),
+        ("restored", fixture.to_owned(), 160, 140),
+        ("planes", fixture.replace("camera-[1,1,16]", "camera-[1,2.5,3.5]"), 160, 140),
+        ("turned", fixture.replace("\"cornerRadius\":16", "\"rotate\":12,\"cornerRadius\":16"), 160, 140),
+    ] {
+        let frame = host.frame(ir.as_bytes(), b"{}", w as f32, h as f32, 1.).unwrap();
+        let (draws, table) = inuit_scene::split_effects(frame.records);
+        let mesh = draws.iter().find(|r| r.operation() == inuit_scene::op::MESH).unwrap();
+        assert_eq!(table.iter().filter(|r| r.op == inuit_scene::op::TRIANGLE).count(), 2);
+        assert_eq!(mesh.detail[1..3] == [2.5, 3.5], name == "planes");
+        assert_eq!(draws.iter().any(|r| r.operation() == inuit_scene::op::BEGIN), name == "turned");
+        let expected = inuit::software(&frame);
+        assert!(expected.chunks_exact(4).any(|p| p[..3] == [71, 82, 236]));
+        assert!(expected.chunks_exact(4).any(|p| p[..3] == [176, 232, 255]));
+        let source = Source { records: frame.records, masks: &frame.pages, pictures: &frame.images, marks: &frame.marks };
+        let gpu = render(&source, w, h);
+        let (delta, count) = compare(&gpu.pixels, &expected, 0);
+        eprintln!("mesh {name}: max RGB delta {delta}, {count} different pixels");
+        assert_eq!(delta, 0);
+    }
     let mut check = |frame: &inuit::Frame<'_>, w, h| {
         assert!(!frame.records.is_empty());
         let source = Source {
@@ -270,7 +301,6 @@ pub(crate) fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu
         eprintln!("{w}x{h}: largest RGB difference {largest}, {beyond} pixels beyond tolerance");
         assert_eq!(beyond, 0);
     };
-    let mut host = host();
     for (angle, scale) in [(0, 1.), (12, 1.25)] {
         let ir = format!(r##"{{"version":7,"root":[{{"kind":"stack","axis":"column","style":{{
             "width":112,"height":76,"marginLeft":24,"marginTop":32,"rotate":{angle},"cornerRadius":10,
@@ -376,6 +406,67 @@ pub(crate) fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu
     let placeholder = br#"{"version":7,"root":[{"kind":"input","bind":"query","placeholder":"Search"}]}"#;
     let frame = host.frame(placeholder, br#"{"query":""}"#, 200.0, 40.0, 2.0).unwrap();
     check(&frame, 400, 80);
+}
+
+fn mesh_edges(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
+    use inuit_scene::{DrawRecord, op};
+    let screen = [0., 0., 13., 11.];
+    let base = DrawRecord::fill(screen, screen, 0x162c38ff);
+    let face = |id, color, [ax, ay, az, bx, by, bz, cx, cy, cz]: [f32; 9]| DrawRecord {
+        op: op::TRIANGLE, extra: 1, detail: [cz, f32::from_bits(id), 0., 0.],
+        ..DrawRecord::fill([ax, ay, az, bx], [by, bz, cx, cy], color)
+    };
+    let mut check = |name, records: &[DrawRecord]| {
+        let source = Source { records, masks: &[], pictures: &[], marks: &[] };
+        let mut cpu = [0; 13 * 11 * 4];
+        inuit_soft::paint(records, &[], &[], &mut inuit_soft::Target {
+            width: 13, height: 11, stride: 52, pixels: &mut cpu,
+        });
+        let gpu = render(&source, 13, 11);
+        assert_eq!(compare(&gpu.pixels, &cpu, 0), (0, 0), "mesh {name}");
+        move |x: usize, y: usize| {
+            let i = (y * 13 + x) * 4;
+            u32::from_le_bytes(cpu[i..i + 4].try_into().unwrap()).rotate_left(8)
+        }
+    };
+
+    // Opposite windings share the diagonal. The centre maps to (4.5, 4.5)
+    // exactly, but a fused multiply-add can move it off the edge.
+    let turn = DrawRecord { op: op::BEGIN, border: 1., detail: [-4., 4., 0., 0.],
+        ..DrawRecord::fill([0.8, 0.6, -0.6, 0.8], screen, 2) };
+    let mesh = DrawRecord { op: op::MESH | (1 << 8), extra: 1, border: 3.5, detail: [1., 1., 16., 2.],
+        ..DrawRecord::fill([0., 0., 9., 9.], [0., 0., 9., 7.], 1) };
+    let clip = DrawRecord::rounded_clip([0., 0., 8., 9.], [0., 4., 0., 0.], 0);
+    let red = face(1, 0xff0000ff, [-2., -2., 2., 2., -2., 2., 2., 2., 2.]);
+    let blue = face(2, 0x0000ffff, [-2., -2., 2., -2., 2., 2., 2., 2., 2.]);
+    for (a, b) in [(red, blue), (blue, red)] {
+        let pixel = check("shared edge", &[base, turn, mesh, DrawRecord::end(), clip, a, b]);
+        assert_eq!([pixel(5, 5), pixel(6, 5), pixel(7, 5)], [blue.color, a.color, red.color]);
+        // Respect the mesh corner, the rounded ancestor and the rectangular clip.
+        assert_eq!([pixel(5, 0), pixel(10, 4), pixel(4, 8)], [base.color; 3]);
+    }
+
+    // z = 2 + x crosses the eye. Pixel centres hit both depth planes exactly.
+    let planes = DrawRecord { op: op::MESH, extra: 1, detail: [1., 2., 4., 1.],
+        ..DrawRecord::fill([0.5, 0.5, 8., 8.], screen, 0) };
+    let sloped = face(1, red.color, [-16., -16., -14., 16., -16., 18., 0., 16., 2.]);
+    let pixel = check("depth planes", &[base, planes, sloped]);
+    assert_eq!([pixel(3, 4), pixel(4, 4), pixel(6, 4), pixel(7, 4)],
+        [base.color, red.color, red.color, base.color]);
+
+    // The scaled products can round a whole flat face to the wrong side.
+    // Check the centre independently: the software sampler can round too.
+    for (near, far, z, u, expected) in [
+        (0.1, 0.2, 0.1f32.next_down(), 0.1, base.color),
+        (0.01, 0.1, 0.1f32.next_up(), 0.1, base.color),
+        (0.1, 0.2, 0.1, 0.13, red.color),
+        (0.01, 1.3, 1.3, 1.3, red.color),
+    ] {
+        let draw = DrawRecord { rect: screen, detail: [0.7, near, far, 1.], ..planes };
+        let flat = face(1, red.color, [-u, -u, z, u, -u, z, 0., u, z]);
+        let pixel = check("flat face at depth boundary", &[base, draw, flat]);
+        assert_eq!(pixel(6, 5), expected, "z={z} in [{near}, {far}]");
+    }
 }
 
 fn translucent_effects(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {

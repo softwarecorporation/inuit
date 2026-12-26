@@ -23,6 +23,7 @@ pub struct Viewport {
     cell_at: unsafe extern "C" fn(*const u8, usize, usize, *const f32) -> usize,
     scroll_interior:
         unsafe extern "C" fn(*const f32, *const f32, isize, isize, *mut isize) -> usize,
+    project_faces: unsafe extern "C" fn(*const f32, *const f32, *const f32, usize, *mut f32),
     clip_row: unsafe extern "C" fn(*const usize, *const usize, usize, *mut usize) -> usize,
     picture_columns: unsafe extern "C" fn(*const f32, usize, usize, *mut f32),
     rounded: unsafe extern "C" fn(*const usize, *const usize, usize, usize) -> usize,
@@ -48,6 +49,8 @@ pub fn viewport() -> Option<&'static Viewport> {
             dy: isize,
             edges: *mut isize,
         ) -> usize;
+        #[link_name = "inuit-scene-project-faces"]
+        fn project_faces(rect: *const f32, lens: *const f32, vertices: *const f32, count: usize, edges: *mut f32);
         #[link_name = "inuit-scene-clip-row"]
         fn clip_row(rect: *const usize, radii: *const usize, py: usize, span: *mut usize) -> usize;
         #[link_name = "inuit-scene-picture-columns"]
@@ -77,6 +80,7 @@ pub fn viewport() -> Option<&'static Viewport> {
         field_rows,
         cell_at,
         scroll_interior,
+        project_faces,
         clip_row,
         picture_columns,
         rounded,
@@ -165,6 +169,17 @@ impl Viewport {
             )
         };
         (hit == 1).then(|| edges.map(|n| n as i32))
+    }
+
+    /// Conservative left, top, right and bottom edges for each triangle.
+    /// A near-plane crossing or overflow keeps the entire viewport eligible.
+    pub fn project_faces(&self, rect: [f32; 4], lens: [f32; 3], vertices: &[[f32; 9]], edges: &mut [[f32; 4]]) {
+        assert_eq!(vertices.len(), edges.len());
+        edges.fill([f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY]);
+        // SAFETY: each output has four floats and a corresponding nine-float input.
+        unsafe {
+            (self.project_faces)(rect.as_ptr(), lens.as_ptr(), vertices.as_ptr().cast(), edges.len(), edges.as_mut_ptr().cast())
+        };
     }
 
     /// Source positions for consecutive device columns, given destination

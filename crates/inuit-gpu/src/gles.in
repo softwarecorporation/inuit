@@ -10,6 +10,9 @@ extern c fn eglMakeCurrent(display: Int, draw: Int, read: Int, context: Int) -> 
 extern c fn eglDestroyContext(display: Int, context: Int) -> Int;
 extern c fn eglTerminate(display: Int) -> Int;
 extern c fn glGetString(name: Int) -> Int;
+extern c fn glGetStringi(name: Int, index: Int) -> Int;
+extern c fn glGetIntegerv(name: Int, value: Int) -> void;
+extern c fn strcmp(left: Int, right: Int) -> Int;
 extern c fn glGetError() -> Int;
 extern c fn glCreateShader(kind: Int) -> Int;
 extern c fn glShaderSource(shader: Int, count: Int, source: Int, lengths: Int) -> void;
@@ -92,6 +95,17 @@ fn compute-frame(request: Int, state: Int) -> Int {
 }
 
 fn paint(request: Int, state: Int) -> Int {
+  // Without precise arithmetic a transformed shared edge can change colour.
+  // Only scan on those drivers, and only the draws before the table.
+  if state[4] == 0 {
+    let frame = request[2];
+    let stop = load32(frame + 24);
+    let i = 7;
+    while i < stop {
+      if load8(frame + i * 4) == 9 { return 17; }
+      i = i + 16;
+    }
+  }
   // Only an exact repeat on the same live buffer can reuse its output.
   if request[13] == 0 || state[2] == 0 {
     let error = compute-frame(request, state);
@@ -139,6 +153,21 @@ fn open-session(request: Int, state: Int) -> Int {
   state[0] = display;
   state[1] = context;
   if (eglMakeCurrent(display, 0, 0, context) & 0xffffffff) != 1 { return 5; }
+  // GL_NUM_EXTENSIONS, then exact GL_EXTENSIONS names. Either variant of
+  // gpu_shader5 supplies the shader's precise qualifier on GLES 3.1.
+  glGetIntegerv(0x821d, state + 32);
+  let extensions = state[4];
+  state[4] = 0;
+  let i = 0;
+  while i < extensions {
+    let name = glGetStringi(0x1f03, i);
+    if name == 0 { return 12; }
+    if (strcmp(name, request[14]) & 0xffffffff) == 0 || (strcmp(name, request[15]) & 0xffffffff) == 0 {
+      state[4] = 1;
+      break;
+    }
+    i = i + 1;
+  }
   return prepare(request, state + 16);
 }
 
@@ -151,6 +180,7 @@ fn close-session(state: Int) -> Int {
   state[0] = 0;
   state[1] = 0;
   state[2] = 0;
+  state[4] = 0;
   if (clear & destroy & stop & 1) != 1 { return 14; }
   return 0;
 }

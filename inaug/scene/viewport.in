@@ -103,6 +103,64 @@ fn inuit-scene-scroll-interior(rect: Int, radii: Int, dx: Int, dy: Int, edges: I
   return 1;
 }
 
+struct MeshCamera { f32 x; f32 y; f32 scale; f32 near; f32 far }
+
+// All faces in a batch share a camera. Each input has three xyz triples,
+// and each result holds four packed binary32 edges, in the same order.
+fn inuit-scene-project-faces(rect: Int, lens: Int, vertices: Int, count: Int, edges: Int) -> void {
+  let width = f32_from_bits(load32(rect + 8));
+  let height = f32_from_bits(load32(rect + 12));
+  let camera = MeshCamera {
+    x: f32_from_bits(load32(rect)) + width * 0.5,
+    y: f32_from_bits(load32(rect + 4)) + height * 0.5,
+    scale: f32_from_bits(load32(lens)) * width.min(height) * 0.5,
+    near: f32_from_bits(load32(lens + 4)), far: f32_from_bits(load32(lens + 8))
+  };
+  let index = 0;
+  while index < count {
+    mesh-project(camera, vertices + index * 36, edges + index * 16);
+    index = index + 1;
+  }
+}
+
+// A triangle projects to the hull of its vertices only in front of the eye.
+// The caller supplies unbounded edges for crossings and overflow. A face
+// wholly beyond either depth plane instead has an empty span.
+fn mesh-project(camera: MeshCamera, vertices: Int, edges: Int) -> void {
+  let a = f32_from_bits(load32(vertices + 8));
+  let b = f32_from_bits(load32(vertices + 20));
+  let c = f32_from_bits(load32(vertices + 32));
+  if (a < camera.near && b < camera.near && c < camera.near) || (a > camera.far && b > camera.far && c > camera.far) {
+    store32(edges, 0);
+    store32(edges + 4, 0);
+    store32(edges + 8, 0);
+    store32(edges + 12, 0);
+    return;
+  }
+  if a < camera.near || b < camera.near || c < camera.near { return; }
+  let left = f32_from_bits(0x7f800000);
+  let top = left;
+  let right = f32_from_bits(0xff800000);
+  let bottom = right;
+  let i = 0;
+  while i < 3 {
+    let point = vertices + i * 12;
+    let k = camera.scale / f32_from_bits(load32(point + 8));
+    let x = camera.x + f32_from_bits(load32(point)) * k;
+    let y = camera.y + f32_from_bits(load32(point + 4)) * k;
+    if (x.to_bits() & 0x7fffffff) >= 0x7f800000 || (y.to_bits() & 0x7fffffff) >= 0x7f800000 { return; }
+    left = left.min(x);
+    top = top.min(y);
+    right = right.max(x);
+    bottom = bottom.max(y);
+    i = i + 1;
+  }
+  store32(edges, (inuit-math-floor(left) - 1.0).to_bits());
+  store32(edges + 4, (inuit-math-floor(top) - 1.0).to_bits());
+  store32(edges + 8, (inuit-math-ceil(right) + 1.0).to_bits());
+  store32(edges + 12, (inuit-math-ceil(bottom) + 1.0).to_bits());
+}
+
 fn inuit-scene-rounded(rect: Int, radii: Int, px: Int, py: Int) -> Int {
   let left-bits = rect[0];
   let top-bits = rect[1];

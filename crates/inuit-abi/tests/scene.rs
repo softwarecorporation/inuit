@@ -505,6 +505,94 @@ fn excessive_or_nested_blur_keeps_the_child_and_its_opacity() {
 }
 
 #[test]
+fn perspective_mesh_replays_and_rejects_bad_faces_before_the_background() {
+    let ir = include_bytes!("../../../examples/effects/mesh.v7.json");
+    let mut fixture = Fixture::new(512 * 1024);
+    let mut request = fixture.request();
+    request.view_ir = ir.as_ptr();
+    request.view_ir_len = ir.len() as u32;
+    let mut report = RenderReport { code: 0, node: 0, needed: 0, records: 0, warnings: 0 };
+    let mut export = empty();
+    // SAFETY: the fixture owns the live buffers through both calls.
+    unsafe {
+        assert_eq!(inuit_render(&request, &mut report), OK);
+        assert_eq!(inuit_export_scene(&request, &mut export), OK);
+    }
+    assert_eq!((export.version, export.record_size, export.warnings), (6, 64, 0));
+    assert_eq!(pixel(&fixture.pixels, 0, 0), [56, 44, 22, 255]);
+    assert_eq!(pixel(&fixture.pixels, 60, 70), [71, 82, 236, 255]);
+    assert_eq!(pixel(&fixture.pixels, 100, 70), [176, 232, 255, 255]);
+
+    let start = export.record_offset as usize;
+    let end = start + export.records as usize * 64;
+    let mut words: Vec<u32> = fixture.scratch[start..end].chunks_exact(4)
+        .map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    let mesh = words.chunks_exact(16).position(|r| r[0] & 255 == 9).unwrap() * 16;
+    assert_eq!(words[mesh + 2..mesh + 6], [16., 22., 128., 96.].map(f32::to_bits));
+    assert_eq!(words[mesh + 10..mesh + 14], [1., 1., 16., 2.].map(f32::to_bits));
+    assert_eq!(words[mesh + 14], 1);
+    assert_eq!(words[mesh + 15], 16f32.to_bits());
+    let table = words.chunks_exact(16).position(|r| matches!(r[0], 5 | 6 | 10)).unwrap();
+    let first = (table + words[mesh + 1] as usize) * 16;
+    let last = first + 16;
+    assert_eq!(last + 16, words.len());
+    for face in [first, last] {
+        assert_eq!((words[face], words[face + 14]), (10, 1));
+        assert_ne!(words[face + 11], 0);
+    }
+    assert_ne!(words[first + 11], words[last + 11]);
+
+    let replay = |words: &[u32], pixels: &mut [u8]| {
+        let mut count = 0;
+        let paint = PaintRequest {
+            records: words.as_ptr().cast(), records_len: core::mem::size_of_val(words) as u32,
+            pages: core::ptr::null(), masks: 0, pictures: 0, base: core::ptr::null(), base_len: 0,
+            pixels: pixels.as_mut_ptr(), stride: 640, width: 160, height: 140,
+        };
+        // SAFETY: the slices hold aligned records and the full target.
+        (unsafe { inuit_paint(&paint, &mut count) }, count)
+    };
+    let mut pixels = vec![0; fixture.pixels.len()];
+    assert_eq!(replay(&words, &mut pixels), (OK, export.records));
+    assert!(pixels == fixture.pixels);
+    pixels.fill(37);
+    assert_eq!(replay(&words[..last], &mut pixels), (INVALID, 0));
+    for (at, bits, expected) in [
+        (mesh + 14, 701, (inuit_abi::UNSUPPORTED, 701)),
+        (last + 14, 702, (inuit_abi::UNSUPPORTED, 702)),
+        (mesh + 1, u32::MAX, (INVALID, 0)),
+        (mesh + 11, 16f32.to_bits(), (INVALID, 0)),
+        (mesh + 13, 0, (INVALID, 0)),
+        (mesh + 13, 1.5f32.to_bits(), (INVALID, 0)),
+        (mesh + 13, 65f32.to_bits(), (INVALID, 0)),
+        (last + 1, 0xec52_47fe, (INVALID, 0)),
+        (last + 2, 4097f32.to_bits(), (INVALID, 0)),
+        (last + 10, f32::NAN.to_bits(), (INVALID, 0)),
+        (last + 11, 0, (INVALID, 0)),
+        (last + 12, 1, (INVALID, 0)),
+    ] {
+        let old = core::mem::replace(&mut words[at], bits);
+        assert_eq!(replay(&words, &mut pixels), expected, "word {at} = {bits}");
+        words[at] = old;
+    }
+    words[mesh + 13] = 1f32.to_bits();
+    words[last + 11] = 0; // Even an unreferenced slot must be valid.
+    assert_eq!(replay(&words, &mut pixels), (INVALID, 0));
+    assert!(pixels.iter().all(|p| *p == 37));
+
+    fixture.pixels.fill(37);
+    request.scratch_len = end as u32 - 1;
+    // SAFETY: only the advertised length of the live scratch buffer shrank.
+    unsafe {
+        assert_eq!(inuit_export_scene(&request, &mut export), inuit_abi::NO_ROOM);
+        assert_eq!(inuit_render(&request, &mut report), inuit_abi::NO_ROOM);
+    }
+    assert!(export.needed > request.scratch_len && report.needed > request.scratch_len);
+    assert_eq!((export.records, export.record_offset, export.page_offset, export.used), (0, 0, 0, 0));
+    assert!(fixture.pixels.iter().all(|p| *p == 37));
+}
+
+#[test]
 fn turned_card_replays_and_rejects_malformed_inverse_maps() {
     let ir = include_bytes!("../../../examples/effects/turned.v7.json");
     let mut fixture = Fixture::new(512 * 1024);

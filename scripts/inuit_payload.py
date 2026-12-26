@@ -254,6 +254,8 @@ def check(image, flat, manifest, compiler, out_dir):
     description = {
         "format": "inuit payload 1",
         "scene": {"plain": 1, "with_effects": 2, "with_clips": 3, "with_groups": 4, "with_transforms": 5,
+                  "with_meshes": 6, "mesh_draw": 9, "triangle_table_suffix": 10,
+                  "perspective": 1, "triangle": 1, "triangle_limit": 64,
                   "transformed": 2, "record_bytes": 64,
                   "begin_group": 7, "end_group": 8, "isolated": 1, "group_depth": 8,
                   "blur_radius_limit": 64, "blur_tile": 64, "blur_box_pairs": 3,

@@ -129,6 +129,36 @@ Each pixel occupies one layout point. A smaller parent can clip the picture
 with `overflow-hidden`. The picture has no actions, focus or live web content.
 Lower a new snapshot to change the pixels.
 
+## Perspective meshes
+
+Open [mesh.inui](../examples/effects/mesh.inui) to try two buttons that cross
+in depth. Click left of the crossing for `port` and right for `starboard`.
+Reversing the children changes only exact depth ties.
+
+```sh
+cargo run -p inuit --bin inuit -- window examples/effects/mesh.inui \
+  --font examples/fonts/Geist-Regular.ttf
+```
+
+Give a stack `mesh-3d`, a width and a height. Use a uniform corner radius
+to round the viewport. Each direct child is a leaf button, stack or spacer
+with an opaque background and one or more `triangle-[ax,ay,az,bx,by,bz,cx,cy,cz]`
+classes. The box holds up to 64 triangles across all children. Put transforms
+and opacity on the stack that owns the camera. Give buttons a label for screen
+readers. Children supply the geometry, colour and action, without a 2D face.
+
+The camera sits at the origin and looks along positive z. Positive x goes
+right and positive y goes down. The default `camera-[1,1,16]` sets the focal
+factor, near plane and far plane. At z = 1 with this camera, one unit spans
+half the shorter side. Doubling z halves the size. The focal factor and near
+plane must be positive, and the far plane must exceed the near plane.
+Each coordinate and camera value must be finite and between −4096 and 4096.
+
+Both sides of each triangle draw. The nearest face between the two planes
+owns the pixel and receives its tap. A button with no winning pixels in the
+clipped mesh drops out of Tab order. A later 2D sibling still paints and
+receives pointer input in the usual order. See [how the camera works](design/architecture.md#perspective-inside-one-box).
+
 ## React input
 
 Give `inuit ir`, `render` or `window` a `.jsx` file and the default component's

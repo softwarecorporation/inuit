@@ -65,7 +65,7 @@ at 8, `records` at 12 and `warnings` at 16, each a `uint32_t`.
 | Offset | Field | Type |
 | --- | --- | --- |
 | 0 | `size` | `uint32_t`, 68 |
-| 4 | `version` | `uint32_t`, 1 for draws alone, 2 with effects only, 3 with rounded clips, 4 with isolated groups, 5 with transforms |
+| 4 | `version` | `uint32_t`, 1 for draws alone, 2 with effects only, 3 with rounded clips, 4 with isolated groups, 5 with transforms, 6 with meshes |
 | 8 | `code` | `uint32_t` |
 | 12 | `node` | `uint32_t`, the position of the node that was refused |
 | 16 | `needed` | `uint32_t`, the working memory needed when the code is `NO_ROOM` |
@@ -121,6 +121,44 @@ are equal, one adjacent grapheme. If an edit joins clusters across the edit
 point, deletion leaves the caret before the joined cluster and insertion
 leaves it after. Neither operation normalizes the UTF-8 bytes.
 
+## Perspective meshes
+
+A MESH draw selects version 6, even inside a transformed group. A scene
+without one keeps its version from 1 through 5. The descriptor stays 68 bytes.
+Walk backwards over 64-byte slots starting with 5 (effect), 6 (clip) or 10
+(triangle) to find the shared table. Count those slots in `records` but never
+draw them. Each record contains sixteen 32-bit words:
+
+| Words | MESH draw | TRIANGLE table slot |
+| --- | --- | --- |
+| 0 | 9 plus the one-based clip index shifted left eight bits | 10 with no high bits |
+| 1 | First zero-based slot in the shared table | Opaque `0xRRGGBBAA` |
+| 2–5 | Box x, y, width, height | Ax, Ay, Az, Bx |
+| 6–9 | Rectangular clip x, y, width, height | By, Bz, Cx, Cy |
+| 10–13 | Focal factor, near, far, count | Cz, object ID bits, zero, zero |
+| 14 | Camera kind 1, perspective | Shape kind 1, triangle |
+| 15 | Uniform corner radius | Zero |
+
+Coordinates, camera parameters, count and radius are finite binary32 values.
+Box dimensions and focal factor must be positive. Clip dimensions and
+radius must be nonnegative. The planes satisfy `0 < near < far`. Vertex
+coordinates and camera parameters have magnitude at most 4096. The count
+is an integer from 1 through 64 naming consecutive triangle slots wholly
+inside the table. The object ID is a nonzero `uint32_t`. Reserved words
+have all bits clear.
+
+The [validator](../../crates/inuit-scene/src/lib.rs) checks even unreferenced
+slots. Unknown camera or shape kinds return `UNSUPPORTED` with the kind in
+`SceneExport.node` or the paint count output. Bad fields or ranges return
+`INVALID`. Both errors precede any offsets or pixels. The mesh needs 64
+bytes for its draw plus 64 per triangle. Short space returns `NO_ROOM`.
+
+At each pixel centre, apply the enclosing inverse map and test the rounded
+box and clip chain. Keep the nearest two-sided face between the inclusive
+planes. Earlier slots win ties. Leave uncovered pixels alone. Depth does
+not carry over to the next draw. [Replay and picking](architecture.md#perspective-inside-one-box)
+use the same ray and depth test.
+
 ## Transformed groups
 
 Version 5 adds BEGIN kind 2. The descriptor and record sizes do not change.
@@ -150,7 +188,7 @@ with their number before publishing offsets or writing pixels.
 
 ## Isolated groups
 
-Scenes with groups but no transforms use version 4. Keep the 68-byte descriptor, 64-byte
+Scenes with groups but no transforms or meshes use version 4. Keep the 68-byte descriptor, 64-byte
 records and optional version 3 table suffix. Read the low byte of word 0
 before culling a draw. Operation 7 pushes a transparent premultiplied BGRA8
 layer. Operation 8 pops it; its other words and high bits are zero.
@@ -217,7 +255,7 @@ from the end of the record span over slots whose first word is 5 (effect) or
 low eight bits of word 0 as the operation. Shift word 0 right by eight for a
 **one-based** clip index into the table, zero for none. Operation 4 still
 indexes the same table from zero in word 1. Without rounded clips the format
-remains version 1 or 2 when there are no groups, with unchanged operation words.
+remains version 1 or 2 when there are no groups or meshes, with unchanged operation words.
 
 | Clip words | Meaning |
 | --- | --- |
@@ -390,6 +428,13 @@ Each string starts at `scratch + text_offset + field_offset` and holds UTF-8
 without a terminator. A label takes precedence over the joined, trimmed text
 inside a button or the placeholder of an input. The key is the fallback.
 An action is the resolved event string. Disabled buttons expose no event.
+
+For a [mesh button](../../crates/inuit-abi/tests/controls.rs), both control
+versions report the enclosing whole pixels the button wins after projection,
+ancestor clipping and depth testing within the mesh. If no pixels remain,
+the bounds and visible bit are zero and focus traversal skips the button.
+As with other controls, a later sibling outside the mesh does not change
+these bounds.
 
 ### Reading accessibility records on a phone or in a guest
 

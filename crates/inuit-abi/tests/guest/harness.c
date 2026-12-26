@@ -171,7 +171,8 @@ static const char *functions[] = {
     "inuit-scene-scroll-interior", "inuit-scroll-clip", "inuit-number-read", "inuit-svg-view",
     "inuit-svg-compose", "inuit-svg-gradient", "inuit-svg-spread", "inuit-svg-inherit",
     "inuit-svg-stop", "inuit-svg-row", "inuit-base64", "inuit-svg-color", "inuit-svg-columns",
-    "inuit-svg-edges", "inuit-svg-visible", "inuit-svg-properties", "inuit-svg-ink"
+    "inuit-svg-edges", "inuit-svg-visible", "inuit-svg-properties", "inuit-svg-ink",
+    "inuit-scene-project-faces"
 };
 
 // Kind 7 reads one string of JSON in an arena that the harness lends. Its case
@@ -2129,6 +2130,33 @@ static int viewport_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+enum { PROJECT_FACE = 53 };
+static int project_cases(Span object, Span cases, uint32_t count) {
+    void (*project)(const uint32_t *, const uint32_t *, const uint32_t *, Word, uint32_t *) = load(object, functions[PROJECT_FACE]);
+    uint32_t differed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t data[4 + 3 + 9 + 4];
+        memcpy(data, take(&cases, sizeof data), sizeof data);
+        // Put the test face between a culled face and a near-plane crossing.
+        uint32_t vertices[3][9] = {0};
+        memcpy(vertices[1], data + 7, sizeof vertices[1]);
+        vertices[2][8] = data[5];
+        uint32_t full[] = {0xff800000, 0xff800000, 0x7f800000, 0x7f800000};
+        uint32_t edges[14] = {UINT32_MAX, [13] = UINT32_MAX};
+        for (int j = 1; j < 13; j += 4) memcpy(edges + j, full, sizeof full);
+        project(data, data + 4, vertices[0], 3, edges + 1);
+        if (edges[0] != UINT32_MAX || edges[13] != UINT32_MAX) fail("projection overrun");
+        for (size_t j = 0; j < 4; ++j) {
+            if (edges[j + 1] == 0 && edges[j + 5] == data[16 + j] && edges[j + 9] == full[j]) continue;
+            if (++differed <= 4) fprintf(stderr, "projection case %u differed\n", i + 1);
+            break;
+        }
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, PROJECT_FACE, differed);
+    return differed ? 1 : 0;
+}
+
 enum { ROUNDED = 30 };
 static int rounded_cases(Span object, Span cases, uint32_t count) {
     Word (*rounded)(const Word *, const Word *, Word, Word) = load(object, functions[ROUNDED]);
@@ -2568,6 +2596,7 @@ int main(int argc, char **argv) {
     if (kind == SHRINK || kind == GROW) return shrink_cases(read_file(argv[1]), cases, count, kind);
     if (kind == SPRING) return spring_cases(read_file(argv[1]), cases, count);
     if (kind == VIEWPORT) return viewport_cases(read_file(argv[1]), cases, count);
+    if (kind == PROJECT_FACE) return project_cases(read_file(argv[1]), cases, count);
     if (kind == ROUNDED) return rounded_cases(read_file(argv[1]), cases, count);
     if (kind == CLIP_ROW || kind == SCROLL_INTERIOR) return clip_cases(read_file(argv[1]), cases, count, kind);
     if (kind == PATH_MASK) return path_cases(read_file(argv[1]), cases, count);

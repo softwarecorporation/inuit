@@ -6,7 +6,7 @@
 
 | Renderer or study subject | Supported | Partial | Missing | Unknown |
 |---|---:|---:|---:|---:|
-| Inuit | 100 | 40 | 2 | 0 |
+| Inuit | 101 | 40 | 1 | 0 |
 | [Rune](../research/rune.md?plain=1#L1) | 42 | 61 | 5 | 34 |
 | [Masonry](../research/masonry.md?plain=1#L3) | 15 | 10 | 2 | 115 |
 | [GPUI](../research/gpui.md?plain=1#L3) | 33 | 55 | 9 | 45 |
@@ -165,7 +165,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | <a id="D13"></a>D13 · Group transform beyond layout translation | [S](../../crates/inuit/tests/transforms.rs) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/web_image_tests.rs#L120-L155) | [S](../research/masonry.md?plain=1#L31) | [M](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/scene.rs#L702-L714) | ? | ? | ? | [S](../research/vercel-native.md?plain=1#L47) | ? |
 | <a id="D14"></a>D14 · Custom drawable element type | [S](../../crates/inuit-scene/src/control.rs) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-el/src/el.rs#L529-L545) | [S](../research/masonry.md?plain=1#L24) | [S](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/element.rs#L53-L122) | ? | ? | [S](../research/halcyon.md?plain=1#L258) | ? | ? |
 | <a id="D15"></a>D15 · User shader per element | [P](architecture.md#bounded-effects) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-el/src/el/shader.rs#L510-L529) | ? | [M](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/scene.rs#L660-L685) | ? | ? | [P](../research/halcyon.md?plain=1#L168) | ? | ? |
-| <a id="D16"></a>D16 · 3D object geometry and depth | [M](../../crates/inuit-scene/src/lib.rs#L39-L58) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/paint/build/perspective_3d_tests.rs#L133-L171) | ? | [M](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/scene.rs#L660-L685) | ? | ? | [P](../research/halcyon.md?plain=1#L171) | ? | ? |
+| <a id="D16"></a>D16 · 3D object geometry and depth | [S](architecture.md#perspective-inside-one-box) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/paint/build/perspective_3d_tests.rs#L133-L171) | ? | [M](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/src/scene.rs#L660-L685) | ? | ? | [P](../research/halcyon.md?plain=1#L171) | ? | ? |
 | <a id="D17"></a>D17 · Damage repaint (processor and retained Metal texture) | [P](../../crates/inuit-gpu/src/metal.rs#L242-L263) | [S](../research/rune.md?plain=1#L71) | [M](../research/masonry.md?plain=1#L70) | ? | ? | ? | ? | ? | ? |
 | <a id="D18"></a>D18 · Reuse painted tiles while scrolling | [P](../../crates/inuit-soft/tests/scroll.rs) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/render/layers/tiles_tests.rs#L393-L514) | ? | ? | ? | ? | ? | ? | ? |
 | <a id="D19"></a>D19 · Cull fully occluded draws (opaque covers, conservative at edges) | [P](../../crates/inuit-scene/tests/hidden.rs#L117-L123) | [S](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/render/upload/occlude_tests.rs#L92-L134) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui_renderer_metal/src/metal_renderer.rs#L887-L919) | ? | ? | ? | ? | ? |
@@ -222,7 +222,7 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L185
 | [D9](#D9) · Script shaping (HarfRust on hosts; Space needs caller-owned shaping memory for joined Arabic) | [P](../../crates/inuit-text/src/shaping.rs#L86) | ? | [M](../research/fuchsia-flatland.md?plain=1#L100) | [M](../research/chromium-viz.md?plain=1#L113) | [M](../research/linux-drm-compositors.md?plain=1#L133) | [M](../research/linux-drm-compositors.md?plain=1#L133) | [M](../research/linux-drm-compositors.md?plain=1#L133) | ? |
 | [D12](#D12) · Group opacity | [S](../../crates/inuit-soft/tests/groups.rs) | ? | [M](../research/fuchsia-flatland.md?plain=1#L38) | ? | ? | ? | ? | ? |
 | [D13](#D13) · Group transform beyond layout translation | [S](../../crates/inuit/tests/transforms.rs) | ? | [S](../research/fuchsia-flatland.md?plain=1#L37) | [S](../research/chromium-viz.md?plain=1#L43) | ? | ? | ? | ? |
-| [D16](#D16) · 3D object geometry and depth | [M](../../crates/inuit-scene/src/lib.rs#L39-L58) | ? | [M](../research/fuchsia-flatland.md?plain=1#L39) | ? | ? | ? | ? | ? |
+| [D16](#D16) · 3D object geometry and depth | [S](architecture.md#perspective-inside-one-box) | ? | [M](../research/fuchsia-flatland.md?plain=1#L39) | ? | ? | ? | ? | ? |
 | [D17](#D17) · Damage repaint (processor and retained Metal texture) | [P](../../crates/inuit-gpu/src/metal.rs#L242-L263) | [S](../research/core-animation.md?plain=1#L51) | ? | [S](../research/chromium-viz.md?plain=1#L77) | ? | ? | ? | ? |
 | [D18](#D18) · Reuse painted tiles while scrolling | [P](../../crates/inuit-soft/tests/scroll.rs) | ? | ? | [S](../research/chromium-viz.md?plain=1#L83) | ? | ? | ? | ? |
 | [D19](#D19) · Cull fully occluded draws (opaque covers, conservative at edges) | [P](../../crates/inuit-scene/tests/hidden.rs#L117-L123) | ? | ? | [S](../research/chromium-viz.md?plain=1#L70) | ? | ? | ? | ? |
@@ -676,7 +676,7 @@ This list orders open rows by consumer impact. The numbered cases below are acce
 | P1 Drawing and motion | `D15` `N3` `W12` | Replay a custom stroked control, retarget it during movement and tie hit testing to confirmed presentation. |
 | P1 Images and repaint | `D11` `D17` `D18` `D19` `D20` `D21` | Compare clipped, filtered and scrolled output with a full repaint, including translucent edges. |
 | P1 Screen input | `F3` `F15` `F16` `F17` `F18` `F25` `F26` `F29` `F30` `F31` `R1` `R2` `R3` `R4` `R5` | Replay the same keyed state change through each grammar. Compare diagnostics as well as pixels and actions. |
-| P2 Additional targets | `W7` `W8` `B3` `B4` `D16` | Check scanout and board limits on hardware. Separate backend parity from the Windows window milestone. |
+| P2 Additional targets | `W7` `W8` `B3` `B4` | Check scanout and board limits on hardware. Separate backend parity from the Windows window milestone. |
 
 Items 1–6 address the [desktop, phone and guest milestones](architecture.md#the-milestones). Each ID links to the existing implementation or its limit. References supply behavior to compare, not dependencies to add. For every new draw operation compare the same fixture on [both GPU paths](../../crates/inuit-gpu/tests/parity.rs#L48-L82) and [guest replay](../../crates/inuit-abi/tests/scene.rs#L137), including a [short buffer](../../crates/inuit-abi/tests/scene.rs#L192).
 

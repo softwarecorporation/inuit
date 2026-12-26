@@ -113,6 +113,45 @@ and serial misses key the mask by that phase, bypassing the scene's whole-pixel
 shortcut. Colour strikes, default hosts and the freestanding guest keep whole
 pixel placement. Shaping and line breaks do not change.
 
+## Perspective inside one box
+
+The two buttons in [mesh.inui](../../examples/effects/mesh.inui) cross in
+depth. Neither child can paint last across the whole box. Instead, one
+[mesh draw](abi.md#perspective-meshes) resolves the nearest opaque face at
+each pixel after the stack's fill and before its border. A miss preserves
+the background. No other draw shares this depth test.
+
+The [sampler](../../crates/inuit-scene/src/mesh.rs) applies the inverse group
+map and clips before casting a ray from the origin. In local coordinates
+the ray points along `(2(x − cx), 2(y − cy), focal × min(width, height))`,
+where `(cx, cy)` is the centre of the box. The signed determinant gives
+the winding. Both windings count, including the edges. Skip zero-area hits
+and faces wholly outside the inclusive depth interval. Compare the ray
+intersection with a plane only when the face crosses it. Reconstructing
+the depth of a flat face can round it onto the wrong side of a plane.
+Compare depths by cross multiplication, keeping the first face on a tie.
+[Metal](../../crates/inuit-gpu/src/paint.metal) and [Vulkan and GLES](../../crates/inuit-gpu/src/paint.comp)
+keep the order of the binary32 operations so a shared edge stays put.
+
+The [software rasterizer](../../crates/inuit-scene/src/mesh/raster.rs) keeps
+up to 64 projected rectangles on the stack (1,024 bytes). Between successive
+rows and columns of their edges, one 64-bit mask names the candidate faces
+in table order. It skips empty bands. A transformed box tests the bounds
+after mapping each pixel. A full set of overlapping bounds tests every
+face directly. No path needs a depth texture or per-pixel allocation.
+
+The host and guest use the same ray for a tap. [Reader bounds](../../crates/inuit-abi/tests/controls.rs)
+enclose the device pixels each object wins after clipping and depth testing.
+One walk computes the bounds of all children of a mesh. Keyboard traversal
+skips objects with empty bounds. A [pending press](../../crates/inuit/tests/mesh.rs)
+checks them again after resize. As for ordinary controls, reader visibility
+does not subtract later 2D siblings. Pointer hits still follow paint order.
+
+The [GPU comparisons](../../crates/inuit-gpu/tests/parity.rs) cover shared
+edges, camera planes, motion and a rotated mesh. The [freestanding test](../../crates/inuit-abi/tests/selection_qemu.rs)
+uses an independent integer projection to check all 22,400 pixels of a
+fixed camera, both directly and after scene replay, plus 16 tap results.
+
 ## Turning and scaling a group
 
 Layout stays in device pixels before transformation. A turn moves the box,
@@ -128,7 +167,7 @@ and restore the point. Apply the innermost transform first. Snap quarter
 turns to exact axes. Negative factors reflect; a zero factor collapses the
 subtree, leaving its layout space but no ink or hit area.
 
-Only a scene with a transformed group needs **scene version 5**. Keep the
+Transformed groups without a mesh use **scene version 5**. Keep the
 68-byte descriptor, the table suffix, 64-byte records and version 4 nesting
 limit. Identity transforms add nothing. Reuse begin (7) and end (8) so the
 existing hidden-draw rule still applies. Kind 1 keeps its version 4 meaning.

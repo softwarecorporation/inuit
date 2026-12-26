@@ -130,7 +130,12 @@ impl Fields {
         let path = self.keyboard_focus().or_else(|| self.focused_path());
         let mut take_next = path.is_none();
         let mut next = None;
-        Self::controls(frame, 0, backward, &mut |control @ (_, target)| {
+        let mut objects = inuit_scene::mesh::object_bounds(&frame.screen, &frame.layout);
+        Self::controls(frame, 0, backward, &mut |control @ (index, target)| {
+            if objects(index as usize).is_some_and(|rect| rect.is_empty()) {
+                take_next |= Some(target) == path;
+                return false;
+            }
             if take_next {
                 next = Some(control);
                 return true;

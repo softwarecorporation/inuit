@@ -44,6 +44,27 @@ impl Frame<'_> {
     /// The centre used by a scripted press, in screen pixels.
     pub fn key_center(&self, key: &str) -> Result<[f32; 2], String> {
         let index = self.screen.find(key).ok_or_else(|| format!("no node has the key `{key}`"))? as usize;
+        let parent = self.screen.nodes[index].parent as usize;
+        if self.screen.nodes[parent].is_mesh() {
+            // A projected centroid can lie behind another face. Only a visible
+            // pixel that still reaches the requested object can receive a tap.
+            let (draws, table) = inuit_scene::split_effects(self.records);
+            let first = self.screen.nodes[parent].first_child;
+            if let Some(draw) = draws.iter().find(|d| d.operation() == inuit_scene::op::MESH
+                && table[d.color as usize].detail[1].to_bits() == first)
+                && let Some(map) = inuit_scene::mapping(&self.screen, &self.layout, parent)
+                && let Some(r) = inuit_scene::projected_rect(&self.screen, &self.layout, parent, self.layout.nodes[parent].rect) {
+                for y in r.y as u32..r.bottom().ceil() as u32 {
+                    for x in r.x as u32..r.right().ceil() as u32 {
+                        let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+                        let [u, v] = map.point(x, y);
+                        if inuit_scene::mesh::sample(draw, table, u, v).is_some_and(|(id, _)| id == index as u32)
+                            && self.hit(x, y) == Some(index as u32) { return Ok([x, y]); }
+                    }
+                }
+            }
+            return Err(format!("the object `{key}` has no visible sample"));
+        }
         let rect = self.layout.nodes[index].rect;
         let forward = inuit_scene::mapping(&self.screen, &self.layout, index)
             .and_then(|map| map.inverse()).ok_or_else(|| format!("the node `{key}` is collapsed"))?;

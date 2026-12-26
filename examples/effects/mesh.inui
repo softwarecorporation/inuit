@@ -1,0 +1,4 @@
+vstack w-[320px] h-[280px] items-center justify-center bg-[#162c38]
+  vstack mesh-3d camera-[1,1,16] w-[256px] h-[192px] rounded-[32px] bg-[#254455]
+    button #port label="Port" triangle-[-3,-2,2,6,-4,4,0,5,4] bg-[#ec5247] @click="port"
+    button #starboard label="Starboard" triangle-[-6,4,4,3,2,2,0,-5,4] bg-[#ffe8b0] @click="starboard"

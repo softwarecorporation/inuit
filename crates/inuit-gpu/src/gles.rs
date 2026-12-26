@@ -65,9 +65,9 @@ impl Worker {
             static DISPLAY: Mutex<()> = Mutex::new(());
             let Ok(_display) = DISPLAY.try_lock() else { return };
             let shader = CString::new(include_str!("paint.comp")
-                .replacen("#version 450", "#version 310 es\nprecision highp float;\nprecision highp int;", 1)
+                .replacen("#version 450", "#version 310 es", 1)
                 .replacen("set = 0, ", "", 1)).unwrap();
-            let mut state = [0usize; 4];
+            let mut state = [0usize; 5];
             let mut previous = Vec::new();
             while let Ok(Some((frame, output, reply))) = receive.recv() {
                 // The prefix includes extent, addressing, records and all used page bytes.
@@ -93,7 +93,7 @@ impl Drop for Worker {
     }
 }
 
-fn paint(frame: &Frame, output: Output, shader: &CString, state: &mut [usize; 4], repeat: bool) -> Result<Picture, String> {
+fn paint(frame: &Frame, output: Output, shader: &CString, state: &mut [usize; 5], repeat: bool) -> Result<Picture, String> {
     let Output { width, height, .. } = output;
     let attrs = [0x3098i32, 3, 0x30fb, 1, 0x3038];
     let format = [0x3033i32, 1, 0x3040, 0x40, 0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8, 0x3038];
@@ -103,6 +103,7 @@ fn paint(frame: &Frame, output: Output, shader: &CString, state: &mut [usize; 4]
         frame.bytes as usize, width.div_ceil(8) as usize, height.div_ceil(8) as usize,
         frame.words.len() * 4, pixels.len(), frame.passes.as_ptr() as usize, frame.passes.len(), 0, format.as_ptr() as usize,
         pixels.as_mut_ptr() as usize, repeat as usize,
+        c"GL_EXT_gpu_shader5".as_ptr() as usize, c"GL_OES_gpu_shader5".as_ptr() as usize,
     ];
     // SAFETY: the input slices and separate writable pixel buffer outlive dispatch.
     let status = unsafe { dispatch(request.as_ptr(), state.as_mut_ptr()) };

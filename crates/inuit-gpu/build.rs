@@ -103,7 +103,7 @@ fn compile() {
     options.flags.remove(spv::WriterFlags::DEBUG);
     let mut words = spv::write_vec(&module, &info, &options, None).unwrap();
     // Naga 24 lacks GLSL `precise`. Decorate the SPIR-V arithmetic at build
-    // time so a fused multiply-add cannot move a mapped texel boundary.
+    // time so contraction cannot move a mapped texel or a triangle edge.
     const OP_DECORATE: u32 = 71;
     const NO_CONTRACTION: u32 = 42;
     let mut annotations = None;
@@ -112,7 +112,7 @@ fn compile() {
     while at < words.len() {
         match words[at] & 0xffff {
             OP_DECORATE => { annotations.get_or_insert(at); }
-            129 | 133 | 142 => { // OpFAdd, OpFMul, OpVectorTimesScalar
+            129 | 131 | 133 | 142 => { // OpFAdd, OpFSub, OpFMul, OpVectorTimesScalar
                 decorations.extend([(3 << 16) | OP_DECORATE, words[at + 2], NO_CONTRACTION]);
             }
             _ => {}

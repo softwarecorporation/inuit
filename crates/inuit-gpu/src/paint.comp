@@ -1,4 +1,19 @@
 #version 450
+#ifdef GL_ES
+#if defined(GL_EXT_gpu_shader5)
+#extension GL_EXT_gpu_shader5 : enable
+#define PRECISE precise
+#elif defined(GL_OES_gpu_shader5)
+#extension GL_OES_gpu_shader5 : enable
+#define PRECISE precise
+#endif
+precision highp float;
+precision highp int;
+#endif
+#ifndef PRECISE
+#define PRECISE
+#endif
+
 layout(local_size_x = 8, local_size_y = 8) in;
 // Word offsets, not vec4 fields: rect starts eight bytes into a DrawRecord.
 layout(std430, set = 0, binding = 0) buffer Frame { uint frame[]; };
@@ -7,23 +22,80 @@ vec4 floats(uint i) {
     return uintBitsToFloat(uvec4(frame[i], frame[i+1u], frame[i+2u], frame[i+3u]));
 }
 
+bool insideRounded(vec2 p, vec4 rect, vec4 radii) {
+    vec2 end = rect.xy + rect.zw;
+    if (any(lessThan(p, rect.xy)) || any(greaterThanEqual(p, end))) return false;
+    vec2 half_size = rect.zw * 0.5;
+    PRECISE vec2 middle = rect.xy + half_size;
+    vec2 pair = p.y < middle.y ? radii.xy : radii.wz;
+    float r = clamp(p.x < middle.x ? pair.x : pair.y, 0.0, min(half_size.x, half_size.y));
+    vec2 delta = p - min(max(p, rect.xy + r), end - r);
+    PRECISE float distance2 = delta.x * delta.x + delta.y * delta.y;
+    return distance2 <= r * r;
+}
+
 bool insideClips(vec2 p, uint index) {
     while (index != 0u) {
         uint slot = frame[6] + (index - 1u) * 16u;
-        vec4 rect = floats(slot + 2u);
-        vec2 end = rect.xy + rect.zw;
-        if (any(lessThan(p, rect.xy)) || any(greaterThanEqual(p, end))) return false;
-        vec4 radii = floats(slot + 6u);
-        vec2 half_size = rect.zw * 0.5;
-        vec2 middle = rect.xy + half_size;
-        vec2 pair = p.y < middle.y ? radii.xy : radii.wz;
-        float r = clamp(p.x < middle.x ? pair.x : pair.y, 0.0, min(half_size.x, half_size.y));
-        vec2 centre = clamp(p, rect.xy + r, end - r);
-        vec2 delta = p - centre;
-        if (dot(delta, delta) > r * r) return false;
+        if (!insideRounded(p, floats(slot + 2u), floats(slot + 6u))) return false;
         index = frame[slot + 14u];
     }
     return true;
+}
+
+// Match the software sampler's operations, including their rounding. GLES
+// precise does not propagate from the caller into a helper's return value.
+vec3 faceCross(vec3 a, vec3 b) {
+    PRECISE vec3 result = a.yzx * b.zxy - a.zxy * b.yzx;
+    return result;
+}
+
+float faceDot(vec3 a, vec3 b) {
+    PRECISE float result = (a.x * b.x + a.y * b.y) + a.z * b.z;
+    return result;
+}
+
+// Zero is a miss: every face has opaque RRGGBBAA colour.
+uint meshColor(vec2 p, vec4 rect, float radius, vec4 camera, uint first) {
+    if (!insideRounded(p, rect, vec4(radius))) return 0u;
+    vec2 centre = rect.xy + rect.zw * 0.5;
+    PRECISE vec3 d = vec3(2.0 * (p - centre), camera.x * min(rect.z, rect.w));
+    uint winner = 0u;
+    float bestT = 0.0, bestDet = 0.0;
+    for (uint i = 0u; i < uint(camera.w); ++i) {
+        uint slot = frame[6] + (first + i) * 16u;
+        vec3 a = floats(slot + 2u).xyz;
+        vec3 b = floats(slot + 5u).xyz;
+        vec3 c = floats(slot + 8u).xyz;
+        float minZ = min(min(a.z, b.z), c.z);
+        float maxZ = max(max(a.z, b.z), c.z);
+        if (maxZ < camera.y || minZ > camera.z) continue;
+        vec3 e = b - a;
+        vec3 f = c - a;
+        vec3 h = faceCross(d, f);
+        float det = faceDot(e, h);
+        if (det == 0.0) continue;
+        vec3 q = faceCross(-a, e);
+        float side = det < 0.0 ? -1.0 : 1.0;
+        det = abs(det);
+        float u = faceDot(-a, h) * side;
+        float v = faceDot(d, q) * side;
+        PRECISE float edge = u + v;
+        if (u < 0.0 || v < 0.0 || edge > det) continue;
+        float t = faceDot(f, q) * side;
+        // Only a face straddling a plane needs a rounded ray test there.
+        PRECISE float z = t * d.z;
+        PRECISE vec2 planes = camera.yz * det;
+        if ((minZ < camera.y && z < planes.x) || (maxZ > camera.z && z > planes.y)) continue;
+        // Equal depths retain the earlier face, without rounding a quotient.
+        PRECISE vec2 depths = vec2(t, bestT) * vec2(bestDet, det);
+        if (winner == 0u || depths.x < depths.y) {
+            winner = frame[slot + 1u];
+            bestT = t;
+            bestDet = det;
+        }
+    }
+    return winner;
 }
 
 // Local distance and its change per device pixel along the screen normal.
@@ -115,7 +187,7 @@ void main() {
     uvec2 id = gl_GlobalInvocationID.xy;
     if (id.x >= frame[0] || id.y >= frame[1]) return;
     vec2 screen = vec2(id) + 0.5;
-    vec2 p = screen;
+    PRECISE vec2 p = screen;
     vec4 j = vec4(1, 0, 0, 1);
     uint mapping = 0u;
     uint cached = 0u;
@@ -224,6 +296,9 @@ void main() {
             uint fill = coverage(edge.x / edge.y);
             uint inner = coverage((edge.x + max(border, 0.0)) / edge.y);
             pixel = blend(blend(pixel, color, inner), extra, fill - inner);
+        } else if (op == 9u) {
+            uint face = meshColor(p, rect, border, detail, color);
+            if (face != 0u) pixel = (face >> 8u) | 0xff000000u;
         } else if (op == 2u || op == 3u) {
             bool mask = op == 2u;
             if (extra >= (mask ? frame[3] : frame[4])) continue;

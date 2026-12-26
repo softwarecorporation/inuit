@@ -31,6 +31,7 @@ pub mod control;
 mod dash;
 pub use dash::dash_strip;
 mod hidden;
+pub mod mesh;
 pub mod path;
 mod transform;
 mod viewport;
@@ -56,6 +57,10 @@ pub mod op {
     pub const CLIP_DATA: u32 = 6;
     pub const BEGIN: u32 = 7;
     pub const END: u32 = 8;
+    /// An opaque, depth-tested group of triangles within one rectangle.
+    pub const MESH: u32 = 9;
+    /// One triangle in the table following the draws.
+    pub const TRIANGLE: u32 = 10;
 }
 
 pub const LINEAR_GRADIENT: u32 = 1;
@@ -78,7 +83,7 @@ const _: () = assert!(core::mem::size_of::<Effect>() == 64);
 
 /// Draws and their table travel in one allocation, including in retained frames.
 pub fn split_effects(records: &[DrawRecord]) -> (&[DrawRecord], &[DrawRecord]) {
-    let count = records.iter().rev().take_while(|r| matches!(r.op, op::EFFECT_DATA | op::CLIP_DATA)).count();
+    let count = records.iter().rev().take_while(|r| matches!(r.op, op::EFFECT_DATA | op::CLIP_DATA | op::TRIANGLE)).count();
     records.split_at(records.len() - count)
 }
 
@@ -98,6 +103,16 @@ pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
     let (draws, effects) = split_effects(records);
     let valid_clip = |index: u32| index == 0 || effects.get(index as usize - 1).is_some_and(|s| s.op == op::CLIP_DATA);
     for (i, slot) in effects.iter().enumerate() {
+        if slot.op == op::TRIANGLE {
+            if slot.extra != 1 { return Err(EffectError::Unknown(slot.extra)); }
+            let [cz, id, reserved, padding] = slot.detail;
+            if alpha(slot.color) != 255 || id.to_bits() == 0
+                || [reserved, padding, slot.border].map(f32::to_bits) != [0; 3]
+                || !slot.rect.iter().chain(&slot.clip).chain([&cz]).all(|n| n.abs() <= 4096.) {
+                return Err(EffectError::Invalid);
+            }
+            continue;
+        }
         if slot.op == op::CLIP_DATA {
             if slot.color != 1 { return Err(EffectError::Unknown(slot.color)); }
             if slot.extra as usize > i || !valid_clip(slot.extra)
@@ -132,6 +147,19 @@ pub fn validate_effects(records: &[DrawRecord]) -> Result<(), EffectError> {
         match r.operation() {
             op::RECT | op::BLIT | op::IMAGE => {}
             op::EFFECT if effects.get(r.color as usize).is_some_and(|s| s.op == op::EFFECT_DATA) => {}
+            op::MESH => {
+                if r.extra != 1 { return Err(EffectError::Unknown(r.extra)); }
+                let [focal, near, far, count] = r.detail;
+                let n = count as usize;
+                if !(1..=inuit_core::tree::MAX_TRIANGLES).contains(&n) || n as f32 != count
+                    || !(focal > 0. && focal <= 4096. && near > 0. && near < far && far <= 4096.)
+                    || !r.rect.iter().chain(&r.clip).chain([&r.border]).all(|v| v.is_finite())
+                    || r.rect[2] <= 0. || r.rect[3] <= 0. || r.border < 0. || r.clip[2] < 0. || r.clip[3] < 0.
+                    || !effects.get(r.color as usize..).and_then(|tail| tail.get(..n))
+                        .is_some_and(|faces| faces.iter().all(|s| s.op == op::TRIANGLE)) {
+                    return Err(EffectError::Invalid);
+                }
+            }
             op::BEGIN => {
                 let valid = match r.color {
                     1 => r.detail.map(f32::to_bits) == [0; 4],
@@ -553,13 +581,15 @@ pub fn record_buffer<'a>(
 ) -> Result<&'a mut [DrawRecord], Full> {
     let transformed = screen.nodes.iter().any(|n| n.style.transformed());
     let whole = [0., 0., layout.width, layout.height];
+    let mut is_object = mesh::object_filter(screen);
     let count = screen.nodes.iter().zip(layout.nodes).try_fold(0usize, |total, (node, laid)| {
+        if is_object(node) { return Some(total); }
         let markers = 2 * usize::from(node.style.isolated()) + usize::from(clips_children(node));
         let total = total.checked_add(markers)?;
         if !transformed && offscreen(node, laid.rect, screen.scale, whole) {
             return Some(total);
         }
-        record_count(total, node, laid, screen.scale, true, true)
+        record_count(total, node, laid, screen, true, true)
     }).ok_or(Full { needed: usize::MAX })?;
     scratch.filled(count, DrawRecord::fill([0.0; 4], [0.0; 4], 0))
 }
@@ -580,6 +610,7 @@ fn viewport_run<'a>(
     previous: &[Option<&'a [DrawRecord]>], index: usize,
 ) -> Option<&'a [DrawRecord]> {
     let run = (*previous.get(index)?)?;
+    if node.is_mesh() { return None; }
     if run.is_empty() { return Some(run); }
     // Leave offscreen boxes with overhanging ink to the regular visibility pass.
     let [x, y, w, h] = view;
@@ -602,6 +633,7 @@ pub fn viewport_record_buffer_cached<'a>(
     let mut layer = None;
     let mut collapsed = None;
     let mut visible = clip_intersections();
+    let mut is_object = mesh::object_filter(screen);
     let mut visits = inuit_layout::paint_order(screen.nodes, !layout.paint_indices.is_empty());
     let count = visits.try_fold(0usize, |total, (index, leaving)| {
         if leaving {
@@ -611,6 +643,7 @@ pub fn viewport_record_buffer_cached<'a>(
         }
         let node = screen.nodes.get(index)?;
         let laid = layout.nodes.get(index)?;
+        if is_object(node) { return Some(total); }
         let total = total.checked_add(usize::from(clips_children(node)))?;
         if layout.paint_indices.is_empty() && let Some(run) = viewport_run(node, laid, whole, previous, index) {
             return total.checked_add(run.len());
@@ -628,7 +661,7 @@ pub fn viewport_record_buffer_cached<'a>(
         }
         let has_box = layer.is_some() || outer.is_some_and(|v| box_visible(node, laid.rect, screen.scale, v));
         let has_ink = (laid.text.is_some() || laid.caret.is_some()) && (layer.is_some() || visible(whole, laid.clip).is_some());
-        record_count(total, node, laid, screen.scale, has_box, has_ink)
+        record_count(total, node, laid, screen, has_box, has_ink)
     }).ok_or(Full { needed: usize::MAX })?;
     scratch.filled(count, DrawRecord::fill([0.0; 4], [0.0; 4], 0))
 }
@@ -669,8 +702,13 @@ fn glyph_spans<'a>(node: &Node<'a>, laid: &inuit_layout::LayoutNode<'a>, text: i
     })
 }
 
-fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, scale: f32, has_box: bool, has_ink: bool) -> Option<usize> {
+fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, screen: &Screen<'_>, has_box: bool, has_ink: bool) -> Option<usize> {
     let total = if has_box {
+        // Faces belong to the viewport, even when an object's own box is empty.
+        let mesh = node.is_mesh();
+        let total = if mesh {
+            node.children().try_fold(total.checked_add(1)?, |n, id| n.checked_add(screen.node(id)?.triangle_count()))?
+        } else { total };
         let sides = node.style.borders();
         let rings = if alpha(node.style.border_color) == 0 { 0 }
             else if node.style.border_dashed { 4 } else { ring_count_through(sides) };
@@ -678,7 +716,7 @@ fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'
         // translucent or that has a width of its own on a side. A border that
         // is as wide and opaque on every side is drawn with the fill, as one.
         let filled = node.style.background.is_some_and(|color| alpha(color) != 0) || node.style.gradient.is_some();
-        let merged = !node.style.border_dashed && filled && rings > 0 && even_through(sides) && alpha(node.style.border_color) == 255;
+        let merged = !mesh && !node.style.border_dashed && filled && rings > 0 && even_through(sides) && alpha(node.style.border_color) == 255;
         let box_records = usize::from(node.kind == Kind::Divider)
             + 2 * usize::from(node.style.shadow.is_some())
             + usize::from(filled && !merged) + usize::from(node.style.gradient.is_some())
@@ -688,7 +726,7 @@ fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'
     if !has_ink { return Some(total); }
     let extras = 3 * usize::from(laid.caret.is_some());
     let mut highlights = if laid.caret.is_some() { selections(node, laid, false).count().saturating_sub(1) } else { 0 };
-    highlights += link_lines(node, laid, scale).count();
+    highlights += link_lines(node, laid, screen.scale).count();
     if !laid.cells().is_empty() && node.caret.is_some_and(|c| c.marked.is_some()) {
         highlights += selections(node, laid, true).count().saturating_sub(1);
     }
@@ -821,6 +859,7 @@ fn emit<'a, const VIEWPORT: bool>(
     let quarter_pixels = masks.quarter_pixels();
     let mut recent = [None; 32];
     let mut recent_paths = [None; 2];
+    let mut is_object = mesh::object_filter(screen);
     for (index, leaving) in inuit_layout::paint_order(screen.nodes, grouped) {
         if let Some(skip) = collapsed {
             if leaving && index == skip { collapsed = None; }
@@ -830,6 +869,7 @@ fn emit<'a, const VIEWPORT: bool>(
         let Some(laid) = layout.nodes.get(index) else { continue };
         let mut inherited = clips.get(node.parent as usize).copied().unwrap_or(0);
         if !grouped && let Some(start) = starts.get_mut(index) { *start = written; }
+        if is_object(node) { continue; }
         if VIEWPORT && !grouped && let Some(run) = viewport_run(node, laid, whole, previous, index) {
             written = copy_run(out, written, run, inherited)?;
             continue;
@@ -902,10 +942,11 @@ fn emit<'a, const VIEWPORT: bool>(
         // A cover that moved may reveal a whole node or just a few glyphs.
         // The last cached run can include the previous frame's table. Indices
         // depend on which boxes survive compaction, so rebuild effect draws.
-        if !VIEWPORT && !grouped && node.kind != Kind::Image && !node.style.border_dashed && let Some(Some(run)) = previous.get(index)
+        let camera = node.mesh_camera();
+        if !VIEWPORT && !grouped && camera.is_none() && node.kind != Kind::Image && !node.style.border_dashed && let Some(Some(run)) = previous.get(index)
             && let (run, _) = split_effects(run) && !run.is_empty() && node.style.gradient.is_none()
             && node.style.shadow.is_none()
-            && !run.iter().any(|r| matches!(r.operation(), op::EFFECT | op::BEGIN))
+            && !run.iter().any(|r| matches!(r.operation(), op::EFFECT | op::BEGIN | op::MESH))
             && laid.text.is_none_or(|text| run.iter().filter(|r| r.operation() == op::BLIT).count() == text.glyphs.len())
         {
             written = copy_run(out, written, run, inherited)?;
@@ -968,7 +1009,7 @@ fn emit<'a, const VIEWPORT: bool>(
                 over.intersect(Rect::new(clip[0], clip[1], clip[2], clip[3])).filter(|part| !part.is_empty()).map(|part| [part.x, part.y, part.w, part.h])
             };
             // A border as wide and opaque on every side is drawn with the fill, as one.
-            let merged = !style.border_dashed && visible_border && even_through(sides) && style.border_color & 0xff == 255
+            let merged = camera.is_none() && !style.border_dashed && visible_border && even_through(sides) && style.border_color & 0xff == 255
                 && (style.background.is_some() || style.gradient.is_some());
             if let Some(background) = style.gradient.map(|_| index as u32).or(style.background) {
                 if node.focus_ring {
@@ -997,6 +1038,9 @@ fn emit<'a, const VIEWPORT: bool>(
                     extra: if merged { style.border_color } else { 0 },
                     border: if merged { sides[0] } else { 0.0 },
                 })?;
+            }
+            if let Some(camera) = camera {
+                push(mesh::draw(index, drawn, clip, radii[0], camera))?;
             }
             if visible_border && !merged {
                 // A box without a fill still draws its border, over a fill that shows nothing.
@@ -1147,8 +1191,20 @@ fn emit<'a, const VIEWPORT: bool>(
             entries += 1;
         }
     }
-    for draw in draws.iter_mut().filter(|r| r.operation() == op::EFFECT) {
-        let style = screen.nodes.get(draw.color as usize).expect("effect names its node").style;
+    for draw in draws.iter_mut().filter(|r| matches!(r.operation(), op::EFFECT | op::MESH)) {
+        let node = screen.nodes.get(draw.color as usize).expect("effect or mesh names its node");
+        if draw.operation() == op::MESH {
+            let first = entries;
+            for face in mesh::faces(screen, node) {
+                let slot = table.get_mut(entries).ok_or(Full { needed: (count + entries + 1) * 64 })?;
+                *slot = face;
+                entries += 1;
+            }
+            draw.color = first as u32;
+            draw.detail[3] = (entries - first) as f32;
+            continue;
+        }
+        let style = node.style;
         let slot = table.get_mut(entries).ok_or(Full { needed: (count + entries + 1) * 64 })?;
         *slot = if draw.extra == SHADOW {
             draw.extra = 0;

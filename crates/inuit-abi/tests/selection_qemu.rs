@@ -7,6 +7,55 @@ mod subset;
 
 #[test]
 #[ignore = "requires the freestanding release library and QEMU"]
+fn mesh_pixels_and_taps_follow_the_nearest_face() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut input = include_bytes!("../../../examples/effects/mesh.v7.json").to_vec();
+    input.push(0);
+    // Both faces cover the first eight samples. The crossing changes rows with x.
+    let taps = [
+        (60, 70, "port"), (100, 70, "starboard"), (79, 70, "port"), (80, 69, "starboard"),
+        (84, 62, "port"), (84, 63, "starboard"), (75, 76, "port"), (75, 77, "starboard"),
+        (16, 22, ""), (25, 23, "port"), (143, 117, ""), (18, 70, ""),
+        (8, 22, ""), (122, 29, "port"), (37, 110, "starboard"), (0, 0, ""),
+    ];
+    for (x, y, _) in taps { input.extend([x, y]); }
+    let output = guest(font, &input, &["--mesh"]);
+    let (direct, rest) = output.split_at(160 * 140 * 4);
+    let (replay, rest) = rest.split_at(direct.len());
+
+    // At focal length 48 the port triangle projects to (8,22), (152,22),
+    // (80,130); starboard reflects it about y=70. Use twice the pixel-centre
+    // displacement from (80,70) so all edge tests are integer comparisons.
+    for y in 0i32..140 {
+        for x in 0i32..160 {
+            let (u, v) = (2 * x + 1 - 160, 2 * y + 1 - 140);
+            let inside = (u.abs() - 96).max(0).pow(2) + (v.abs() - 64).max(0).pow(2) <= 32 * 32;
+            let port = inside && 3 * u.abs() + 2 * v <= 240;
+            let starboard = inside && 3 * u.abs() - 2 * v <= 240;
+            // In the overlap, subtracting the two interpolated reciprocal
+            // depths gives -(3u + 2v) / 1728. The larger reciprocal wins.
+            let bgra = if port && (!starboard || 3 * u + 2 * v <= 0) {
+                [71, 82, 236, 255]
+            } else if starboard {
+                [176, 232, 255, 255]
+            } else {
+                [56, 44, 22, 255]
+            };
+            let at = (y * 160 + x) as usize * 4;
+            assert_eq!(direct[at..at + 4], bgra, "render at ({x},{y})");
+            assert_eq!(replay[at..at + 4], bgra, "paint at ({x},{y})");
+        }
+    }
+    let mut actions = std::str::from_utf8(&rest[4..]).unwrap().split_terminator('\0');
+    for (x, y, expected) in taps {
+        assert_eq!(actions.next(), Some(expected), "tap at ({x}.5,{y}.5)");
+    }
+    assert_eq!(actions.next(), None);
+    assert_eq!(u32::from_le_bytes(rest[..4].try_into().unwrap()), 6);
+}
+
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
 fn dashed_masks_match_host_pixels() {
     let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();

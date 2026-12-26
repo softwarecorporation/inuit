@@ -37,7 +37,7 @@ fn missing_format() {
 fn compute_shader() -> CString {
     CString::new(
         include_str!("../../src/paint.comp")
-            .replacen("#version 450", "#version 310 es\nprecision highp float;\nprecision highp int;", 1)
+            .replacen("#version 450", "#version 310 es", 1)
             .replacen("set = 0, ", "", 1),
     )
     .unwrap()
@@ -50,7 +50,8 @@ fn scenes(bits: i32, expected_status: usize) {
     let attrs = [0x3098i32, 3, 0x30fb, 1, 0x3038];
     // EGL_PBUFFER_BIT, EGL_OPENGL_ES3_BIT, then minimum R, G, B, A sizes.
     let format = [0x3033, 1, 0x3040, 0x40, 0x3024, bits, 0x3023, bits, 0x3022, bits, 0x3021, bits, 0x3038];
-    let mut state = [0usize; 4]; // display, context, allocated bytes, dispatch count
+    let mut state = [0usize; 5]; // display, context, allocated bytes, dispatch count, precise
+    let mut probe_precision = true;
     let mut render = |source: &Source<'_>, width: u32, height: u32, retry: bool| {
         let bytes = (width * height * 4) as usize;
         let output = Output { width, height, transform: vk::SurfaceTransformFlagsKHR::IDENTITY };
@@ -73,14 +74,28 @@ fn scenes(bits: i32, expected_status: usize) {
             format.as_ptr() as usize,
             pixels.as_mut_ptr() as usize,
             0,
+            c"GL_EXT_gpu_shader5".as_ptr() as usize,
+            c"GL_OES_gpu_shader5".as_ptr() as usize,
         ];
         // SAFETY: shader, attributes, input/output and passes stay live and unmoved
-        // through both synchronous calls. The same thread owns the four state words.
+        // through synchronous calls. The same thread owns all five state words.
+        if probe_precision && draws.iter().any(|r| r.operation() == op::MESH) {
+            // Simulate a context without either precise extension, then retry
+            // on a fresh context with the actual extension names.
+            probe_precision = false;
+            let dispatched = state[3];
+            assert_eq!(unsafe { dispatch(std::ptr::null(), state.as_mut_ptr()) }, 0);
+            let mut unsupported = request;
+            unsupported[14..].fill(c"GL_MISSING_gpu_shader5".as_ptr() as usize);
+            assert_eq!(unsafe { dispatch(unsupported.as_ptr(), state.as_mut_ptr()) }, 17);
+            assert_eq!(state, [0, 0, 0, dispatched, 0]);
+            assert!(pixels.iter().all(|&byte| byte == 0xa5));
+        }
         if retry {
             let dispatched = state[3];
             request[10] = usize::MAX; // negative glBufferSubData offset
             assert_eq!(unsafe { dispatch(request.as_ptr(), state.as_mut_ptr()) }, 0x501);
-            assert_eq!(state, [0, 0, 0, dispatched]);
+            assert_eq!(state, [0, 0, 0, dispatched, 0]);
             assert!(pixels.iter().all(|&byte| byte == 0xa5));
             request[10] = 0;
             request[13] = 1; // A lost context must still repaint.
@@ -89,12 +104,12 @@ fn scenes(bits: i32, expected_status: usize) {
         let status = unsafe { dispatch(request.as_ptr(), state.as_mut_ptr()) };
         assert_eq!(status, expected_status, "{width}x{height}");
         if expect_refusal {
-            assert_eq!(state, [0; 4]);
+            assert_eq!(state, [0; 5]);
             assert!(pixels.iter().all(|&byte| byte == 0xa5));
             return None;
         }
         assert_eq!(state[3] - before[3], frame.passes.len().max(1));
-        assert!(state.iter().all(|&word| word != 0));
+        assert!(state[..4].iter().all(|&word| word != 0));
         if before[0] != 0 {
             assert_eq!(state[..2], before[..2]);
         }
@@ -175,6 +190,7 @@ fn scenes(bits: i32, expected_status: usize) {
     if !expect_refusal {
         mask_replay(|source, w, h, retry| render(source, w, h, retry).unwrap());
         shared::screens(|source, w, h| render(source, w, h, false).unwrap());
+        assert!(!probe_precision);
     }
     // SAFETY: a null request releases the session on the owning thread.
     assert_eq!(unsafe { dispatch(std::ptr::null(), state.as_mut_ptr()) }, 0);

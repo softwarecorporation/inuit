@@ -26,8 +26,58 @@ fn guest_viewport_matches_rust() {
         })
         .chain(std::iter::once_with(rounded_samples))
         .chain(std::iter::once_with(rounded_rows))
-        .chain(std::iter::once_with(scroll_interiors)),
+        .chain(std::iter::once_with(scroll_interiors))
+        .chain(std::iter::once_with(projected_faces)),
     );
+}
+
+fn projected_faces() -> Vec<u8> {
+    let mut bytes = b"INUITCG1".to_vec();
+    bytes.extend(53u32.to_le_bytes());
+    let rect = [2.25f32, -3.75, 16., 8.];
+    let lens = [1.5, 1., 4.];
+    let full = [
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+        f32::INFINITY,
+    ];
+    // The three projected points are (4.25,-2.75), (19.25,-8.75) and
+    // (10.625,4.75). Round outwards and leave one pixel on every edge.
+    let padded = [3., -10., 21., 6.];
+    let tiny = f32::MIN_POSITIVE;
+    let cases = [
+        (lens, [1., 2., 4.], padded),
+        ([1.5, 1., 3.], [1., 2., 4.], padded),
+        (lens, [1.0f32.next_down(), 2., 4.], full),
+        (lens, [-2., 0., 1.], full),
+        (lens, [-2., 0., 1.0f32.next_down()], [0.; 4]),
+        (lens, [5., 4.0f32.next_up(), 8.], [0.; 4]),
+        ([1.5, tiny, 4.], [1., 2., tiny], full),
+    ];
+    bytes.extend((cases.len() as u32 * 3).to_le_bytes());
+    for (camera, [a, b, c], expected) in cases {
+        let mut vertices = [-1., -0.5, a, 3., -3., b, 0.25, 3., c];
+        for _ in 0..3 {
+            if let Some(native) = inuit_inaug::viewport() {
+                let mut batch = [[0.; 9], vertices, [0.; 9]];
+                batch[2][8] = camera[1];
+                let mut edges = [[0.; 4]; 3];
+                native.project_faces(rect, camera, &batch, &mut edges);
+                assert_eq!(edges, [[0.; 4], expected, full]);
+            }
+            for n in rect
+                .into_iter()
+                .chain(camera)
+                .chain(vertices)
+                .chain(expected)
+            {
+                bytes.extend(n.to_le_bytes());
+            }
+            vertices.rotate_left(3);
+        }
+    }
+    bytes
 }
 
 fn scroll_interiors() -> Vec<u8> {

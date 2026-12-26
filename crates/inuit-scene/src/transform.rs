@@ -1,4 +1,5 @@
-use super::{DrawRecord, Layout, Rect, Screen, clip_radii, inside_rounded, round};
+use super::{DrawRecord, Layout, Rect, Screen, bounds, clip_radii, inside_rounded, mesh, round};
+use inuit_core::math::floor;
 
 /// Affine map, stored by rows. A group carries the absolute screen-to-local map.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,13 +138,28 @@ pub fn mapping(screen: &Screen<'_>, layout: &Layout<'_>, mut index: usize) -> Op
 /// The frontmost node under a device-pixel point, after transforms and clips.
 pub fn hit(screen: &Screen<'_>, layout: &Layout<'_>, x: f32, y: f32) -> Option<u32> {
     if !Rect::new(0., 0., layout.width, layout.height).contains(x, y) { return None; }
-    layout.topmost(|i| {
+    let mut object = None;
+    let mut is_object = mesh::object_filter(screen);
+    let index = layout.topmost(|i| {
+        let Some(node) = screen.nodes.get(i) else { return false };
+        if is_object(node) { return false; }
+        let Some(laid) = layout.nodes.get(i) else { return false };
+        let r = laid.rect;
+        if node.is_mesh() {
+            // Sample exactly the ray used for painting, including the ancestor clips.
+            let Some([u, v]) = local_hit(screen, layout, i, floor(x) + 0.5, floor(y) + 0.5) else { return false };
+            let Some(camera) = node.mesh_camera() else { return false };
+            let draw = mesh::draw(i, bounds(r), bounds(r), node.style.corner_radius, camera);
+            if !inside_rounded(draw.rect, [draw.border; 4], u, v) { return false; }
+            object = mesh::sample_faces(&draw, mesh::faces(screen, node), u, v).map(|(id, _)| id);
+            return true;
+        }
         let Some([x, y]) = local_hit(screen, layout, i, x, y) else { return false };
-        let r = layout.nodes[i].rect;
-        r.contains(x, y) && clip_radii(&screen.nodes[i]).is_none_or(|radii| {
+        r.contains(x, y) && clip_radii(node).is_none_or(|radii| {
             inside_rounded([r.x, r.y, r.w, r.h], radii, x, y)
         })
-    }).map(|i| i as u32)
+    })?;
+    Some(object.unwrap_or(index as u32))
 }
 
 /// Resolve a link on the node returned by `hit`. Add the origin before
@@ -200,7 +216,7 @@ pub fn local_hit(
     Some(mapping(screen, layout, index)?.point(x, y))
 }
 
-fn inside_ancestors(
+pub(super) fn inside_ancestors(
     screen: &Screen<'_>,
     layout: &Layout<'_>,
     index: usize,

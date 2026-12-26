@@ -89,9 +89,9 @@ vertex VertexOut inuit_vertex(
         // fragment, not the rasterizer's top-left rule, owns their edges.
         float fringe = 0.5 * length(float4(mapping.toLocal.rowX, mapping.toLocal.rowY));
         point = mapped(mapping.toScreen, record.rect.xy - fringe + edge * (record.rect.zw + 2.0 * fringe));
-    } else if (op == 1u || op == 4u) {
+    } else if (op == 1u || op == 4u || op == 9u) {
         // A rectangle is drawn half a pixel larger on every side, so that its
-        // antialiased edge is not cut off.
+        // antialiased edge or a mesh's half-open boundary is not cut off.
         point = record.rect.xy - 0.5 + edge * (record.rect.zw + 1.0);
     } else {
         point = record.rect.xy + edge * record.rect.zw;
@@ -133,6 +133,70 @@ bool insideClips(float2 pixel, uint index, const device Clip* clips) {
         index = clip.parent;
     }
     return true;
+}
+
+struct Triangle {
+    uint tag;
+    uint color;
+    packed_float3 a;
+    packed_float3 b;
+    packed_float3 c;
+    uint objectID;
+    uint reserved[4];
+};
+
+float3 faceCross(float3 a, float3 b) {
+    #pragma clang fp contract(off) reassociate(off)
+    return a.yzx * b.zxy - a.zxy * b.yzx;
+}
+
+float faceDot(float3 a, float3 b) {
+    #pragma clang fp contract(off) reassociate(off)
+    return (a.x * b.x + a.y * b.y) + a.z * b.z;
+}
+
+// Zero is a miss: every face has opaque RRGGBBAA colour.
+uint meshColor(float2 p, float4 rect, float radius, float4 camera, const device Triangle* faces) {
+    #pragma clang fp contract(off) reassociate(off)
+    float2 end = rect.xy + rect.zw;
+    if (any(p < rect.xy) || any(p >= end)) return 0u;
+    float size = min(rect.z, rect.w);
+    float r = min(radius, size * 0.5);
+    float2 delta = p - clamp(p, rect.xy + r, end - r);
+    if (delta.x * delta.x + delta.y * delta.y > r * r) return 0u;
+    float2 centre = rect.xy + rect.zw * 0.5;
+    float3 d = float3(2.0 * (p - centre), camera.x * size);
+    uint winner = 0u;
+    float bestT = 0.0, bestDet = 0.0;
+    for (uint i = 0u; i < uint(camera.w); ++i) {
+        const device Triangle& face = faces[i];
+        float3 a = float3(face.a);
+        float3 b = float3(face.b);
+        float3 c = float3(face.c);
+        float low = min(min(a.z, b.z), c.z);
+        float high = max(max(a.z, b.z), c.z);
+        if (high < camera.y || low > camera.z) continue;
+        float3 e = b - a;
+        float3 f = c - a;
+        float3 h = faceCross(d, f);
+        float det = faceDot(e, h);
+        if (det == 0.0) continue;
+        float3 q = faceCross(-a, e);
+        float side = det < 0.0 ? -1.0 : 1.0;
+        det = abs(det);
+        float u = faceDot(-a, h) * side;
+        float v = faceDot(d, q) * side;
+        if (u < 0.0 || v < 0.0 || u + v > det) continue;
+        float t = faceDot(f, q) * side;
+        float z = t * d.z;
+        if ((low < camera.y && z < camera.y * det) || (high > camera.z && z > camera.z * det)) continue;
+        if (winner == 0u || t * bestDet < bestT * det) {
+            winner = face.color;
+            bestT = t;
+            bestDet = det;
+        }
+    }
+    return winner;
 }
 
 // Local signed distance and its rate of change per device pixel.
@@ -232,6 +296,12 @@ inline float4 paint(VertexOut in, const device Clip* clips, constant Mapping& ma
         // The begin quad composites the finished layer. Its RGB is already
         // premultiplied, so opacity scales all four channels exactly once.
         return pictures.read(uint2(in.position.xy)) * in.border;
+    }
+    if (!plain && in.op == 9u) {
+        const device Triangle* faces = reinterpret_cast<const device Triangle*>(clips);
+        uint color = meshColor(pixel, in.rect, in.border, in.detail, faces + in.color);
+        if (color == 0u) discard_fragment();
+        return rgba(color);
     }
     if (!plain && in.kind == 2u) {
         float blur = in.segment.z;

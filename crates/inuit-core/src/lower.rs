@@ -14,7 +14,7 @@ use crate::edit;
 use crate::theme;
 use crate::tree::{
     unknown_kind, unsupported_expression, Align, Axis, Caret, Edges, Family, Fit, FontAxes, Justify, Kind, Node, ReadError,
-    Role, Row, Screen, Selection, Semantics, Size, Style, Warning, MAX_SCALE, ROOT, VIEW_IR_VERSION,
+    Role, Row, Screen, Selection, Semantics, Size, Style, Warning, MAX_SCALE, MAX_TRIANGLES, ROOT, VIEW_IR_VERSION,
 };
 
 fn pressed_fill(base: Json<'_>, hover: Option<Json<'_>>) -> color::Color {
@@ -54,6 +54,7 @@ pub fn read_view_ir<'a>(
 /// Also report whether replacing a nonempty string with another nonempty
 /// string can affect drawing only through directly bound text. Conditions
 /// see the same truth value and events do not participate in drawing.
+/// Meshes always return false because snapshots omit their geometry classes.
 pub fn read_for_cache<'a>(
     ir: &'a [u8],
     context: Option<&'a [u8]>,
@@ -145,6 +146,7 @@ fn read<'a>(
         tier: inuit_inaug::viewport_tier(width) as u8,
         dark: context.field("inuit").and_then(|v| v.field("appearance")).and_then(Json::str) == Some("dark"),
         template: ir.field("producer").and_then(Json::str) == Some("inuit-crepus"),
+        mesh_classes: false,
         #[cfg(not(target_os = "none"))]
         location: rows.is_some().then_some([0; json::MAX_DEPTH as usize]),
         rows: ScratchVec::with_capacity(scratch, 0)?,
@@ -170,7 +172,47 @@ fn read<'a>(
     for (index, _) in paths.iter_mut() { *index = map[*index as usize]; }
     paths.sort_unstable_by_key(|p| p.0);
     let screen = Screen { nodes, images: lower.pictures.into_slice(), paths: lower.paths.into_slice(), warnings: lower.warnings.into_slice(), scale };
-    Ok((screen, lower.direct))
+    let has_mesh = lower.mesh_classes && validate_meshes(nodes)?;
+    Ok((screen, lower.direct && !has_mesh))
+}
+
+fn validate_meshes(nodes: &[Node<'_>]) -> Result<bool, ReadError> {
+    let mut has_mesh = false;
+    for (index, node) in nodes.iter().enumerate() {
+        let at = index as u32;
+        if node.classes.is_empty() { continue; }
+        if node.is_mesh_object() && !nodes.get(node.parent as usize).is_some_and(Node::is_mesh) {
+            return Err(ReadError::BadField { at, field: "triangle" });
+        }
+        if node.checked_camera().map_err(|field| ReadError::BadField { at, field })?.is_none() {
+            continue;
+        }
+        has_mesh = true;
+        if node.kind != Kind::Stack || node.child_count == 0 || node.style.corners.is_some() {
+            return Err(ReadError::BadField { at, field: "mesh-3d" });
+        }
+        let mut count = 0;
+        for at in node.children() {
+            let object = nodes.get(at as usize).ok_or(ReadError::BadField { at, field: "mesh object" })?;
+            let faces = object.triangle_count();
+            if faces == 0 || faces > MAX_TRIANGLES - count || object.triangles().count() != faces {
+                return Err(ReadError::BadField { at, field: "triangle" });
+            }
+            count += faces;
+            if object.child_count != 0 || !matches!(object.kind, Kind::Stack | Kind::Button | Kind::Spacer)
+                || object.style.isolated() || object.style.gradient.is_some()
+                || object.style.background.map(color::alpha) != Some(255) {
+                return Err(ReadError::BadField { at, field: "mesh object" });
+            }
+            for class in object.classes {
+                let class = class.str().ok_or(ReadError::BadField { at, field: "classes" })?;
+                if let Some((name, values)) = class.split_once("-[") && name != "triangle" && values.contains(',') {
+                    return Err(ReadError::BadField { at, field: "mesh shape" });
+                }
+            }
+        }
+    }
+    Ok(has_mesh)
 }
 
 /// Puts the children of every node next to each other.
@@ -313,6 +355,7 @@ struct Lower<'a, 'f> {
     tier: u8,
     dark: bool,
     template: bool,
+    mesh_classes: bool,
     #[cfg(not(target_os = "none"))]
     location: Option<[u32; json::MAX_DEPTH as usize]>,
     rows: ScratchVec<'a, Row<'a>>,
@@ -1039,6 +1082,14 @@ impl<'a> Lower<'a, '_> {
         scratch: &mut Scratch<'a>,
     ) -> Result<(), ReadError> {
         let children = node.field("children").map(Json::arr).unwrap_or(&[]);
+        // Crepus gives a childless button an empty text node with its classes.
+        // The label still names the object, but that node is not another face.
+        if self.template && let [child] = children
+            && child.field("kind").and_then(Json::str) == Some("text")
+            && child.field("content").and_then(Json::str) == Some("")
+            && self.nodes.as_slice().get(at as usize).is_some_and(Node::is_mesh_object) {
+            return Ok(());
+        }
         let first = self.nodes.len() as u32;
         if !children.is_empty() {
             for (index, child) in children.iter().enumerate() {
@@ -1742,18 +1793,26 @@ impl<'a> Lower<'a, '_> {
             }
             let mut height = None;
             for class in source.field("classes").map(Json::arr).unwrap_or(&[]).iter().filter_map(|c| c.str()) {
-                match class.as_bytes() {
-                    [b'r', b'o', ..] => if let Some((mask, points)) = rounding_through(class) {
+                // Dispatch once on the utility prefix. In particular, text-*
+                // needs neither the triangle reader nor a native line-limit call.
+                let Some(prefix) = class.as_bytes().first_chunk::<2>() else { continue };
+                match prefix {
+                    b"ro" => if let Some((mask, points)) = rounding_through(class) {
                         Self::apply_edges(&mut style.corner_radius, &mut style.corners, mask, self.pixels(points, at)?);
                         rounded = true;
                     },
-                    b"border-dashed" => style.border_dashed = true,
-                    b"border-solid" => style.border_dashed = false,
-                    [b'b', b'o', ..] => if let Some((mask, points)) = border_through(class) {
+                    b"bo" if class == "border-dashed" => style.border_dashed = true,
+                    b"bo" if class == "border-solid" => style.border_dashed = false,
+                    b"bo" => if let Some((mask, points)) = border_through(class) {
                         Self::apply_edges(&mut style.border_width, &mut style.border_sides, mask, self.pixels(points, at)?);
                     },
-                    [b'l', b'e', ..] => height = leading_through(class).or(height),
-                    [b'l' | b't', ..] => match inuit_inaug::line_limit_of(class) {
+                    // Notice orphan declarations too. Only then must the grouped
+                    // tree check each camera against its resolved children.
+                    b"me" if class == "mesh-3d" => self.mesh_classes = true,
+                    b"ca" if class.starts_with("camera-[") => self.mesh_classes = true,
+                    b"tr" if class.starts_with("triangle-[") => self.mesh_classes = true,
+                    b"le" => height = leading_through(class).or(height),
+                    b"li" | b"tr" => match inuit_inaug::line_limit_of(class) {
                         Some(0) => truncate = true,
                         Some(n) => style.line_clamp = n,
                         None => {}
@@ -2594,6 +2653,70 @@ mod tests {
         }
     }
 
+    const MESH: &str = r##"{"version":7,"root":[{"kind":"stack","axis":"row",
+        "style":{"classes":["mesh-3d"]},"children":[
+        {"kind":"button","style":{"backgroundColor":"#abc","classes":["triangle-[-4096,0,1,1,0,2,0,1,3]"]}},
+        {"kind":"stack","axis":"row","style":{"backgroundColor":"#def","classes":["triangle-[0,0,1,1,0,2,0,1,4096]"]}}
+    ]}]}"##;
+
+    #[test]
+    fn mesh_classes_survive_lowering_unscaled_and_prevent_direct_snapshots() {
+        let (screen, direct) = read_for_cache(MESH.as_bytes(), None, 2., &mut Scratch::new(arena(65536))).unwrap();
+        assert!(!direct);
+        assert_eq!(screen.nodes[1].mesh_camera(), Some([1., 1., 16.]));
+        assert_eq!(screen.nodes[2].mesh_camera(), None);
+        assert_eq!(screen.nodes[2].triangles().next(), Some([-4096., 0., 1., 1., 0., 2., 0., 1., 3.]));
+        let ir = MESH.replace("mesh-3d", r#"camera-[2,0.5,4096]","mesh-3d"#);
+        assert_eq!(read(&ir, "{}", 2.).nodes[1].mesh_camera(), Some([2., 0.5, 4096.]));
+    }
+
+    fn bad_mesh(ir: &str) {
+        let result = read_view_ir(ir.as_bytes(), None, 1., &mut Scratch::new(arena(65536)));
+        assert!(matches!(result, Err(ReadError::BadField { .. })), "{ir}: {result:?}");
+    }
+
+    #[test]
+    fn mesh_limit_counts_faces_across_objects() {
+        let face = r#""triangle-[0,0,1,1,0,2,0,1,3]","#;
+        let with_extra = |n| MESH.replace(r#""triangle-[-4096"#, &format!(r#"{}"triangle-[-4096"#, face.repeat(n)));
+        let screen = read(&with_extra(62), "{}", 1.);
+        assert_eq!(screen.nodes[2].triangles().count(), 63);
+        assert_eq!(screen.nodes[2].triangles().last().unwrap()[0], -4096.);
+        bad_mesh(&with_extra(63));
+    }
+
+    #[test]
+    fn ordinary_class_names_do_not_opt_in_to_meshes() {
+        let ir = r#"{"version":7,"root":[{"kind":"button","style":{"classes":["camera-icon","triangle-up","mesh-3d-preview"]}}]}"#;
+        let (screen, direct) = read_for_cache(ir.as_bytes(), None, 1., &mut Scratch::new(arena(65536))).unwrap();
+        assert!(direct);
+        assert_eq!(screen.nodes[1].mesh_camera(), None);
+        assert_eq!(screen.nodes[1].triangle_count(), 0);
+    }
+
+    #[test]
+    fn malformed_meshes_and_orphan_classes_are_bad_fields() {
+        for class in ["camera-[]", "camera-[0,1,2]", "camera-[1,0,2]", "camera-[1,2,2]",
+            "camera-[NaN,1,2]", "camera-[1,2,4097]", r#"camera-[1,1,2]","camera-[1,1,2]"#,
+            "triangle-[]", "triangle-[0,0,1,1,0,2,0,1,3]"] {
+            bad_mesh(&MESH.replace("mesh-3d", &format!(r#"mesh-3d","{class}"#)));
+        }
+        for (from, to) in [
+            ("mesh-3d", "plain"), ("mesh-3d", r#"mesh-3d","rounded-t-lg"#),
+            ("triangle-", "sphere-"), ("-4096", "-4097"), ("-4096", "inf"), ("-4096", "0,1"),
+            ("triangle-", r#"sphere-[0,0,1,1]","triangle-"#),
+            ("-4096,", ""), ("#abc", "#abc8"), (r##""backgroundColor":"#def","##, ""),
+            (r##""backgroundColor":"#abc""##, r##""opacity":0.5,"backgroundColor":"#abc""##),
+            (r#""kind":"button""#, r#""kind":"button","label":"child""#),
+        ] {
+            bad_mesh(&MESH.replace(from, to));
+        }
+        bad_mesh(&MESH.replacen("stack", "button", 1));
+        bad_mesh(r#"{"version":7,"root":[{"kind":"stack","axis":"row","style":{"classes":["mesh-3d"]}}]}"#);
+        bad_mesh(r#"{"version":7,"root":[{"kind":"button","style":{"classes":["camera-[1,1,2]"]}}]}"#);
+        bad_mesh(r#"{"version":7,"root":[{"kind":"button","style":{"classes":["triang\u006ce-[0,0,1,1,0,2,0,1,3]"]}}]}"#);
+    }
+
     #[test]
     fn inline_parts_resolve_before_counting_bytes_and_keep_one_caret() {
         let ir = r##"{"version":7,"root":[
@@ -2872,6 +2995,7 @@ mod tests {
             tier: 0,
             dark: false,
             template: false,
+            mesh_classes: false,
             #[cfg(not(target_os = "none"))]
             location: None,
             rows: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
