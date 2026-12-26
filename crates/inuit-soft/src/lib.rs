@@ -678,8 +678,10 @@ fn paint_rect(record: &DrawRecord, table: &[DrawRecord], region: Region, target:
             if r == s && a.max(b) <= down.min(0.0) && inside(record, table, first, cy) && inside(record, table, last, cy) {
                 middle = left..right;
                 let fill = edge(first, cy, record.rect, record.detail, 0.0);
-                for px in middle.clone() {
-                    blend(target, px, py, record.color, fill);
+                if fill != 0 {
+                    for px in middle.clone() {
+                        blend(target, px, py, record.color, fill);
+                    }
                 }
             }
         }
