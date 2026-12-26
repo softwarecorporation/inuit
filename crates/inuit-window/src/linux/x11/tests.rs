@@ -124,7 +124,13 @@ fn put_image_preserves_each_pixel_across_partial_rows_and_full_row_bands() {
     for limit in [9, 11, 17, 64] {
         server.limit = limit;
         let mut wire = Vec::new();
-        server.present(&mut wire, (5, 3), &pixels).unwrap();
+        let mut source = pixels.clone();
+        let mut out = io::BufWriter::new(&mut wire);
+        server.present(&mut out, (5, 3), &source).unwrap();
+        source.fill(0xff);
+        // Inspect the transport without letting BufWriter's drop flush it.
+        let (_, pending) = out.into_parts();
+        assert!(pending.unwrap().is_empty());
         let mut image = [0; 60];
         for tile in requests(&wire) {
             assert!(tile.len() <= 4 * usize::from(limit));

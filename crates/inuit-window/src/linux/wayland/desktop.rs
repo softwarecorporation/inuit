@@ -10,6 +10,7 @@ use std::os::unix::{fs::FileExt, net::UnixStream};
 use std::path::PathBuf;
 use std::time::Instant;
 
+mod presentation;
 mod repeat;
 #[cfg(test)]
 mod tests;
@@ -95,6 +96,7 @@ impl Connection {
                 (REGISTRY, 1) => {
                     let removed = e.arg(0)?;
                     c.seats.retain(|&(name, _)| name != removed);
+                    c.globals.retain(|_, (name, _)| *name != removed);
                 }
                 (SYNC, 0) => return Ok(c),
                 _ => {}
@@ -291,6 +293,9 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
             (0, 0)
         };
     let mut seat = c.bind_seat()?;
+    let mut stderr = io::stderr();
+    let mut trace = std::env::var_os("INUIT_TRACE_PRESENTATION")
+        .map(|_| presentation::Trace::bind(&mut c, &mut stderr)).transpose()?;
     c.send(surface, 6, &[])?; // initial empty commit
 
     let mut slots: [Option<Buffer>; 2] = [None, None];
@@ -357,7 +362,11 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
                 pace.callback = Some(c.create(surface, 3, &[])?);
             }
             pace.busy[index] = Some(buffer.id);
-            c.send(surface, 6, &[])?;
+            if let Some(trace) = &mut trace {
+                trace.commit(&mut c, surface, index, buffer)?;
+            } else {
+                c.send(surface, 6, &[])?;
+            }
             reconfigure = false;
             continue;
         }
@@ -365,6 +374,9 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
             continue;
         }
         let e = Event::read(&mut c)?;
+        if let Some(trace) = &mut trace {
+            trace.observe(&mut c, &e)?;
+        }
         match (e.id, e.op) {
             (DISPLAY, 1) => c.recycled.push(e.arg(0)?),
             (id, 0) if id == wm => c.send(wm, 3, &[e.arg(0)?])?,

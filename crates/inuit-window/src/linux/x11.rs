@@ -387,12 +387,23 @@ pub(super) fn run<F: super::host::WindowFrames + ?Sized>(mut host: super::Host<F
     // wire order, including focus loss and pointer input interleaved with keys.
     let mut waiting_for_map = true;
     let mut deferred = std::collections::VecDeque::new();
+    let mut trace = std::env::var_os("INUIT_TRACE_PRESENTATION").map(|_| 0u64);
     let mut dirty = true;
     loop {
         if dirty || host.needs_frame() {
             let size = host.size;
             let pixels = host.draw(1.0)?;
             server.present(&mut out, size, pixels)?;
+            if let Some(frame) = &mut trace {
+                *frame += 1;
+                // A successful flush establishes both local facts. PutImage
+                // copies the bytes and has no server reply or display event.
+                let ns = super::monotonic_ns();
+                let (w, h) = size;
+                let _ = writeln!(io::stderr(), "x11 frame={frame} submitted size={w}x{h} monotonic_ns={ns}\n\
+                    x11 frame={frame} released storage=client_copy monotonic_ns={ns}\n\
+                    x11 frame={frame} unknown reason=put_image");
+            }
             dirty = false;
         }
         // Drain one buffered batch, without starving frames during motion.

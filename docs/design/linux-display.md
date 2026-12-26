@@ -274,6 +274,19 @@ only a fresh press can start a drag or activate a control on release.
    the host uses one pixel per point.
    [Scale and viewport rules](../research/linux-drm-compositors.md#fractional-scaling)
 
+Set `INUIT_TRACE_PRESENTATION=1` to trace Wayland pixel commits to stderr.
+Match lines by `frame`, not by reusable `buffer` ID. `submitted` records the
+local commit write and `released` records receipt of `wl_buffer.release`,
+both in `CLOCK_MONOTONIC` nanoseconds. Neither proves display.
+`wp_presentation` v1 reports `discarded` or `presented` with seconds and
+nanoseconds in the compositor's `clock_id` domain. Compare with the local
+clock only when the domains agree. Check `flags` before treating the time as
+hardware measured (bit 1) or hardware confirmed (bit 2). Zero `refresh_ns`
+or `sequence` means unavailable. The host never waits for feedback: it logs
+`unknown` when the extension is absent, eight feedback IDs are still in use,
+or a result is invalid or lost, including at shutdown.
+[Presentation time](../research/presentation.md#wayland)
+
 ### X11 window
 
 The [X11 host](../../crates/inuit-window/src/linux/x11.rs) uses a local Unix
@@ -287,6 +300,15 @@ other layouts. Send `CreateWindow` with `Exposure` and `StructureNotify`,
 Send `PutImage(ZPixmap)` in tiles that fit the request limit. Once the transport
 has copied the bytes, the source is reusable. This says nothing about vblank.
 [X11 setup, requests and events](https://www.x.org/releases/current/doc/xproto/x11protocol.html)
+
+With `INUIT_TRACE_PRESENTATION=1`, stderr reports `submitted` after the last
+tile flushes to the local socket. At that same `CLOCK_MONOTONIC` sample
+(`monotonic_ns`), `released storage=client_copy` means the caller can reuse
+the source pixels. There is no shared buffer or server release event.
+`PutImage` has no reply. Even a later server round trip would establish
+processing order only. No pixmap is submitted through
+[X11 Present](../research/presentation.md#x11-present), so every submitted
+frame reports `unknown reason=put_image` for display.
 
 For future shared GPU storage, require [DRI3](https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/blob/master/dri3proto.txt)
 and [Present](https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/blob/master/presentproto.txt)
