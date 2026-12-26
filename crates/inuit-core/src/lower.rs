@@ -8,7 +8,7 @@
 use core::fmt::Write as _;
 
 use crate::color;
-use crate::json::{self, Json, JsonError};
+use crate::json::{self, Json, JsonError, Model};
 use crate::scratch::{Full, Scratch, ScratchVec};
 use crate::edit;
 use crate::theme;
@@ -17,12 +17,54 @@ use crate::tree::{
     Role, Row, Screen, Selection, Semantics, Size, Style, Warning, MAX_SCALE, MAX_TRIANGLES, ROOT, VIEW_IR_VERSION,
 };
 
-fn pressed_fill(base: Json<'_>, hover: Option<Json<'_>>) -> color::Color {
-    #[inline(never)]
-    fn background(style: Json<'_>) -> Option<color::Color> {
-        color_through(style.field("backgroundColor")?.str()?).filter(|&c| color::alpha(c) != 0)
+// A style can come from View IR or from the model's interaction state. Read
+// either in place: copying the overrides would grow the frame's arena.
+#[derive(Clone, Copy)]
+enum StyleSource<'a> {
+    View(Json<'a>),
+    State(Model<'a>),
+}
+
+impl<'a> StyleSource<'a> {
+    fn field(self, key: &str) -> Option<Self> {
+        match self {
+            Self::View(v) => v.field(key).map(Self::View),
+            Self::State(v) => v.field(key).map(Self::State),
+        }
     }
-    let fill = background(base).or_else(|| hover.and_then(background));
+
+    fn fields(self) -> impl Iterator<Item = (&'a str, Self)> {
+        let (ir, model) = match self {
+            Self::View(v) => (v.fields(), &[][..]),
+            Self::State(Model::Obj(fields)) => (&[][..], fields),
+            _ => (&[][..], &[][..]),
+        };
+        ir.iter().map(|f| (f.key, Self::View(f.value)))
+            .chain(model.iter().map(|&(key, v)| (key, Self::State(v))))
+    }
+
+    fn classes(self) -> impl Iterator<Item = &'a str> {
+        let (ir, model) = match self {
+            Self::View(v) => (v.arr(), &[][..]),
+            Self::State(v) => (&[][..], v.arr()),
+        };
+        ir.iter().filter_map(|c| c.str()).chain(model.iter().filter_map(|c| c.str()))
+    }
+
+    fn scalar(self) -> Json<'a> {
+        match self {
+            Self::View(v) => v,
+            Self::State(v) => v.scalar(),
+        }
+    }
+}
+
+fn pressed_fill(base: Json<'_>, hover: Option<StyleSource<'_>>) -> color::Color {
+    #[inline(never)]
+    fn background(style: StyleSource<'_>) -> Option<color::Color> {
+        color_through(style.field("backgroundColor")?.scalar().str()?).filter(|&c| color::alpha(c) != 0)
+    }
+    let fill = background(StyleSource::View(base)).or_else(|| hover.and_then(background));
     inuit_inaug::pressed_ink(fill.unwrap_or(0))
 }
 
@@ -133,13 +175,13 @@ fn read<'a>(
     };
     let context = match context {
         Some(bytes) if bytes.iter().any(|byte| !byte.is_ascii_whitespace()) => {
-            json::parse(bytes, scratch)?
+            json::model(bytes, scratch)?
         }
-        _ => Json::Null,
+        _ => Model::Null,
     };
     // The data of a screen is one JSON object. A screen is refused for
     // anything else; a binding it lacks only draws nothing.
-    if !matches!(context, Json::Obj(_) | Json::Null) {
+    if !matches!(context, Model::Obj(_) | Model::Null) {
         return Err(ReadError::NotAnObject);
     }
 
@@ -154,7 +196,7 @@ fn read<'a>(
         context,
         scale,
         tier: inuit_inaug::viewport_tier(width) as u8,
-        dark: context.field("inuit").and_then(|v| v.field("appearance")).and_then(Json::str) == Some("dark"),
+        dark: context.field("inuit").and_then(|v| v.field("appearance")).and_then(Model::str) == Some("dark"),
         template: ir.field("producer").and_then(Json::str) == Some("inuit-crepus"),
         mesh_classes: false,
         #[cfg(not(target_os = "none"))]
@@ -163,8 +205,8 @@ fn read<'a>(
         inherited: Inherited::default(),
         // Live frames insert empty interaction maps even before any input.
         live,
-        direct: context.field("inuit").is_none_or(|state| live && matches!(state, Json::Obj([])
-            | Json::Obj([json::Field { key: "fields", value: Json::Obj([]) }]))),
+        direct: context.field("inuit").is_none_or(|state| live && matches!(state,
+            Model::Obj([] | [("fields", Model::Obj([]))]))),
     };
     lower.nodes.push(scratch, root_node(scale))?;
     for (index, node) in root.iter().enumerate() {
@@ -366,7 +408,7 @@ struct Lower<'a, 'f> {
     warnings: ScratchVec<'a, Warning<'a>>,
     pictures: ScratchVec<'a, crate::tree::Image<'a>>,
     paths: ScratchVec<'a, (u32, &'a [inuit_inaug::PathCommand])>,
-    context: Json<'a>,
+    context: Model<'a>,
     scale: f32,
     tier: u8,
     dark: bool,
@@ -475,7 +517,7 @@ struct Scope<'a, 'p> {
     name: &'a str,
     #[cfg(not(target_os = "none"))]
     items: &'a [(&'a str, usize)],
-    value: Json<'a>,
+    value: Model<'a>,
     path: &'a str,
     enumerations: usize,
     parent: Option<&'p Scope<'a, 'p>>,
@@ -491,14 +533,14 @@ impl<'a, 'p> Scope<'a, 'p> {
         }
     }
 
-    fn find(&self, name: &str) -> Option<Json<'a>> {
+    fn find(&self, name: &str) -> Option<Model<'a>> {
         self.holding(name).map(|scope| scope.value)
     }
 }
 
 impl<'a> Lower<'a, '_> {
     /// Keeps the pixels of a picture the context holds.
-    fn picture(&mut self, name: &'a str, from: Json<'a>, scratch: &mut Scratch<'a>) -> Result<(), ReadError> {
+    fn picture(&mut self, name: &'a str, from: Model<'a>, scratch: &mut Scratch<'a>) -> Result<(), ReadError> {
         let bad = || ReadError::BadField { at: 1, field: "rgba" };
         let dimension = |key| {
             let value = from.field(key)?.num()?;
@@ -507,7 +549,7 @@ impl<'a> Lower<'a, '_> {
         };
         let width = dimension("width").ok_or_else(bad)?;
         let height = dimension("height").ok_or_else(bad)?;
-        let samples = from.field("rgba").map(Json::arr).unwrap_or(&[]);
+        let samples = from.field("rgba").map(Model::arr).unwrap_or(&[]);
         let size = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4));
         if size != Some(samples.len()) { return Err(bad()); }
         let pixels = scratch.alloc(samples.len(), 1)?;
@@ -615,7 +657,7 @@ impl<'a> Lower<'a, '_> {
             let item_name = node.field("itemName").and_then(Json::str).unwrap_or("item");
             // A loop over a list the data does not hold has no items.
             let items = match self.held(bind, scope, at, scratch)? {
-                Some(Json::Arr(items)) => items,
+                Some(Model::Arr(items)) => items,
                 Some(_) => return Err(unsupported_expression(at, bind)),
                 None => &[],
             };
@@ -759,13 +801,14 @@ impl<'a> Lower<'a, '_> {
             _ => false,
         };
         let control = matches!(kind, Kind::Input | Kind::Button);
-        let state = self.context.field("inuit").unwrap_or(Json::Null);
-        let pressed = control && !disabled && state.field("pressPath").and_then(Json::str) == Some(path);
-        let focus = if control && !disabled { self.state("focus", path) } else { None };
+        let state = self.context.field("inuit").unwrap_or(Model::Null);
+        let pressed = control && !disabled && state.field("pressPath").and_then(Model::str) == Some(path);
+        let style_for = |group| self.state(group, path).map(StyleSource::State);
+        let focus = if control && !disabled { style_for("focus") } else { None };
         let (hover, active) = if disabled {
-            (None, self.state("disabled", path).or_else(|| visual.field("disabledStyle")))
+            (None, style_for("disabled").or_else(|| visual.field("disabledStyle").map(StyleSource::View)))
         } else {
-            (self.state("hover", path), self.state("pressed", path))
+            (style_for("hover"), style_for("pressed"))
         };
         let (mut style, named) = self.style(base, [hover, focus, active], scope, at, kind, scratch)?;
         if pressed && active.is_none() {
@@ -846,7 +889,7 @@ impl<'a> Lower<'a, '_> {
             classes: base.field("classes").map(Json::arr).unwrap_or(&[]),
             disabled,
             name: "",
-            focused: control && !disabled && state.field("focusPath").and_then(Json::str) == Some(path),
+            focused: control && !disabled && state.field("focusPath").and_then(Model::str) == Some(path),
             focus_ring: focus.is_some(),
             pressed,
             scroll: 0.0,
@@ -881,7 +924,8 @@ impl<'a> Lower<'a, '_> {
                 "htmlFor" | "for" => &mut semantics.html_for,
                 "required" | "ariaRequired" | "aria-required" | "invalid" | "ariaInvalid" | "aria-invalid" => {
                     let value = self.semantic_value(field.value, scope);
-                    let yes = truth(value) || matches!(value, Json::Str("" | "true" | "required" | "invalid" | "grammar" | "spelling"));
+                    let yes = truth(value.scalar())
+                        || matches!(value, Model::Str("" | "true" | "required" | "invalid" | "grammar" | "spelling"));
                     if matches!(field.key, "required" | "ariaRequired" | "aria-required") {
                         semantics.required = yes;
                     } else { semantics.invalid = yes; }
@@ -903,7 +947,7 @@ impl<'a> Lower<'a, '_> {
                     out.style.overlay = true;
                 } else if matches!(kind, Kind::Stack | Kind::Scroll) {
                     out.axis = self.axis(visual, at)?;
-                    out.align = self.align_of(visual, "alignItems", at, Align::Stretch)?;
+                    out.align = self.align_of(StyleSource::View(visual), "alignItems", at, Align::Stretch)?;
                     out.justify = self.justify_of(visual, at)?;
                 }
                 out.spacing = match self.spacing(visual, at)? {
@@ -913,7 +957,7 @@ impl<'a> Lower<'a, '_> {
                 };
                 if matches!(kind, Kind::Scroll | Kind::List) {
                     out.style.clip = true;
-                    out.scroll = self.state("scroll", path).and_then(Json::num).unwrap_or(0.0) as f32 * self.scale;
+                    out.scroll = self.state("scroll", path).and_then(Model::num).unwrap_or(0.0) as f32 * self.scale;
                 }
             }
             Kind::Text => {
@@ -921,7 +965,7 @@ impl<'a> Lower<'a, '_> {
                 out.name = out.text;
                 #[cfg(not(target_os = "none"))]
                 if !out.inline.is_empty() && !disabled {
-                    out.focused = state.field("focusPath").and_then(Json::str) == Some(path);
+                    out.focused = state.field("focusPath").and_then(Model::str) == Some(path);
                     if out.focused || state.field("focusPath").is_none() {
                         out.caret = self.caret(key, out.text);
                         out.focused |= out.caret.is_some();
@@ -945,7 +989,7 @@ impl<'a> Lower<'a, '_> {
                     return Err(unsupported_expression(at, bind));
                 }
                 // A binding with no value yet leaves the field empty.
-                let value = self.lookup(bind, scope).unwrap_or(Json::Str(semantics.value));
+                let value = self.lookup(bind, scope).unwrap_or(Model::Str(semantics.value));
                 let text = self.value_text(value, scratch)?;
                 out.muted = text.is_empty();
                 // A field that hides its text, as one for a password does, draws
@@ -991,7 +1035,7 @@ impl<'a> Lower<'a, '_> {
                     Some("column") => Axis::Column,
                     _ => Axis::Row,
                 };
-                out.align = self.align_of(visual, "alignItems", at, Align::Center)?;
+                out.align = self.align_of(StyleSource::View(visual), "alignItems", at, Align::Center)?;
                 out.justify = self.justify_of(visual, at)?;
                 // A gap named for what the button holds, as `gap-3` is, keeps
                 // its content apart, as it does in a row.
@@ -1023,9 +1067,9 @@ impl<'a> Lower<'a, '_> {
                 }
                 // A picture the data does not hold is not drawn.
                 let from = if name.is_empty() {
-                    Json::Null
+                    Model::Null
                 } else {
-                    self.held(name, scope, at, scratch)?.unwrap_or(Json::Null)
+                    self.held(name, scope, at, scratch)?.unwrap_or(Model::Null)
                 };
                 if from.field("rgba").is_some() {
                     // The node and picture share a slice, never a filename's bytes.
@@ -1092,12 +1136,17 @@ impl<'a> Lower<'a, '_> {
         Ok(())
     }
 
-    fn semantic_value(&mut self, value: Json<'a>, scope: Option<&Scope<'a, '_>>) -> Json<'a> {
+    fn semantic_value(&mut self, value: Json<'a>, scope: Option<&Scope<'a, '_>>) -> Model<'a> {
         if let Some(path) = value.str().and_then(|v| v.strip_prefix('{')).and_then(|v| v.strip_suffix('}')) {
             self.direct = false;
-            return self.lookup(path, scope).unwrap_or(Json::Null);
+            return self.lookup(path, scope).unwrap_or(Model::Null);
         }
-        value
+        match value {
+            Json::Str(s) => Model::Str(s),
+            Json::Num(n) => Model::Num(n),
+            Json::Bool(b) => Model::Bool(b),
+            _ => Model::Null,
+        }
     }
 
     /// Lays the content of a button under it.
@@ -1224,24 +1273,23 @@ impl<'a> Lower<'a, '_> {
                             return Err(unsupported_expression(at, condition));
                         }
                     }
-                    return json::parse(name.as_bytes(), scratch).map_err(|error| match error {
+                    return json::model(name.as_bytes(), scratch).map_err(|error| match error {
                         JsonError::Full(full) => ReadError::Scratch(full),
                         _ => unsupported_expression(at, condition),
                     });
                 }
                 match name {
-                    "true" => return Ok(Json::Bool(true)),
-                    "false" => return Ok(Json::Bool(false)),
-                    "null" | "Null" | "none" | "None" => return Ok(Json::Null),
+                    "true" => return Ok(Model::Bool(true)),
+                    "false" => return Ok(Model::Bool(false)),
+                    "null" | "Null" | "none" | "None" => return Ok(Model::Null),
                     _ => {}
                 }
                 if matches!(name.as_bytes().first(), Some(b'-' | b'0'..=b'9')) {
                     return json::numeric_literal(name.as_bytes())
-                        .map(Json::Num)
                         .ok_or_else(|| unsupported_expression(at, condition));
                 }
                 self.held(name, scope, at, scratch)
-                    .map(|value| value.unwrap_or(Json::Null))
+                    .map(|value| value.unwrap_or(Model::Null))
                     .map_err(|error| match error {
                         ReadError::UnsupportedExpression { .. } => unsupported_expression(at, condition),
                         _ => error,
@@ -1252,9 +1300,8 @@ impl<'a> Lower<'a, '_> {
                 // Compare scalars as text only for quoted comparisons. Bare paths
                 // keep their typed equality and collections never equal a string.
                 let equal = match (a, b) {
-                    (Json::Arr(_) | Json::Obj(_), _) | (_, Json::Arr(_) | Json::Obj(_)) => a == b,
-                    // The live reader loses the original precision of numbers.
-                    (Json::Num(_), _) | (_, Json::Num(_)) if quoted => {
+                    (Model::Arr(_) | Model::Obj(_), _) | (_, Model::Arr(_) | Model::Obj(_)) => a == b,
+                    (Model::Num(_) | Model::Integer(_), _) | (_, Model::Num(_) | Model::Integer(_)) if quoted => {
                         return Err(unsupported_expression(at, condition));
                     }
                     _ if quoted => self.value_text(a, scratch)? == self.value_text(b, scratch)?,
@@ -1265,26 +1312,26 @@ impl<'a> Lower<'a, '_> {
             } else if !comparison.is_empty() {
                 let width = if comparison.as_bytes().get(1) == Some(&b'=') { 2 } else { 1 };
                 let (operator, right) = comparison.split_at(width);
-                let (Json::Num(a), Json::Num(b)) = (operand(left)?, operand(right)?) else {
+                let Some(order) = operand(left)?.compare(operand(right)?) else {
                     return Err(unsupported_expression(at, condition));
                 };
                 result &= match operator {
-                    "<" => a < b,
-                    "<=" => a <= b,
-                    ">" => a > b,
-                    ">=" => a >= b,
+                    "<" => order.is_lt(),
+                    "<=" => order.is_le(),
+                    ">" => order.is_gt(),
+                    ">=" => order.is_ge(),
                     _ => return Err(unsupported_expression(at, condition)),
                 };
             } else {
                 let term = left.trim();
                 let name = term.strip_prefix('!').unwrap_or(term);
                 let truth = match operand(name)? {
-                    Json::Null => false,
-                    Json::Bool(flag) => flag,
-                    Json::Num(number) => number != 0.0,
-                    Json::Str(text) => !text.is_empty(),
-                    Json::Arr(items) => !items.is_empty(),
-                    Json::Obj(_) => true,
+                    Model::Null => false,
+                    Model::Bool(flag) => flag,
+                    Model::Num(number) => number != 0.0,
+                    Model::Str(text) => !text.is_empty(),
+                    Model::Arr(items) => !items.is_empty(),
+                    Model::Integer(_) | Model::Obj(_) => true,
                 };
                 result &= truth != term.starts_with('!');
             }
@@ -1302,7 +1349,7 @@ impl<'a> Lower<'a, '_> {
         scope: Option<&Scope<'a, '_>>,
         at: u32,
         scratch: &mut Scratch<'a>,
-    ) -> Result<Option<Json<'a>>, ReadError> {
+    ) -> Result<Option<Model<'a>>, ReadError> {
         let bind = bind.trim();
         let refused = || unsupported_expression(at, bind);
         let Some((head, _)) = bind.split_once('(') else {
@@ -1317,7 +1364,7 @@ impl<'a> Lower<'a, '_> {
         // stays nonempty. The guest must resolve the screen again.
         self.direct = false;
         let mut value = if path.starts_with(['[', '"']) {
-            Some(json::parse(path.as_bytes(), scratch).map_err(|error| match error {
+            Some(json::model(path.as_bytes(), scratch).map_err(|error| match error {
                 JsonError::Full(full) => ReadError::Scratch(full),
                 _ => refused(),
             })?)
@@ -1332,34 +1379,34 @@ impl<'a> Lower<'a, '_> {
                 return Err(refused());
             }
             value = Some(match (method.trim(), value) {
-                ("is_some()", v) => Json::Bool(!matches!(v, None | Some(Json::Null))),
-                ("unwrap_or_default()", None | Some(Json::Null)) => Json::Str(""),
+                ("is_some()", v) => Model::Bool(!matches!(v, None | Some(Model::Null))),
+                ("unwrap_or_default()", None | Some(Model::Null)) => Model::Str(""),
                 ("unwrap_or_default()", Some(v)) => v,
-                ("is_empty()", Some(Json::Str(s))) => Json::Bool(s.is_empty()),
-                ("is_empty()", Some(Json::Arr(a))) => Json::Bool(a.is_empty()),
-                ("len()", Some(Json::Str(s))) => Json::Num(s.len() as f64),
-                ("len()", Some(Json::Arr(a))) => Json::Num(a.len() as f64),
-                ("iter()", Some(v @ Json::Arr(_))) => v,
-                ("enumerate()", Some(Json::Arr(items))) => {
-                    let pairs = scratch.init_with(items.len(), |i| [Json::Num(i as f64), items[i]])?;
-                    Json::Arr(scratch.init_with(items.len(), |i| Json::Arr(&pairs[i]))?)
+                ("is_empty()", Some(Model::Str(s))) => Model::Bool(s.is_empty()),
+                ("is_empty()", Some(Model::Arr(a))) => Model::Bool(a.is_empty()),
+                ("len()", Some(Model::Str(s))) => Model::Num(s.len() as f64),
+                ("len()", Some(Model::Arr(a))) => Model::Num(a.len() as f64),
+                ("iter()", Some(v @ Model::Arr(_))) => v,
+                ("enumerate()", Some(Model::Arr(items))) => {
+                    let pairs = scratch.init_with(items.len(), |i| [Model::Num(i as f64), items[i]])?;
+                    Model::Arr(scratch.init_with(items.len(), |i| Model::Arr(&pairs[i]))?)
                 }
-                ("lines()", Some(Json::Str(s))) => {
+                ("lines()", Some(Model::Str(s))) => {
                     let mut lines = ScratchVec::new(scratch)?;
                     for line in s.lines() {
-                        lines.push(scratch, Json::Str(line))?;
+                        lines.push(scratch, Model::Str(line))?;
                     }
-                    Json::Arr(lines.into_slice())
+                    Model::Arr(lines.into_slice())
                 }
-                ("to_lowercase()", Some(Json::Str(s))) => {
+                ("to_lowercase()", Some(Model::Str(s))) => {
                     let mut bytes = ScratchVec::with_capacity(scratch, s.len())?;
                     for c in s.chars().flat_map(char::to_lowercase) {
                         push(&mut bytes, c.encode_utf8(&mut [0; 4]), scratch)?;
                     }
-                    Json::Str(core::str::from_utf8(bytes.into_slice()).map_err(|_| refused())?)
+                    Model::Str(core::str::from_utf8(bytes.into_slice()).map_err(|_| refused())?)
                 }
-                ("to_string()", Some(v @ (Json::Str(_) | Json::Num(_) | Json::Bool(_)))) => {
-                    Json::Str(self.value_text(v, scratch)?)
+                ("to_string()", Some(v @ (Model::Str(_) | Model::Num(_) | Model::Integer(_) | Model::Bool(_)))) => {
+                    Model::Str(self.value_text(v, scratch)?)
                 }
                 ("is_empty()" | "len()" | "iter()" | "enumerate()" | "lines()" | "to_lowercase()" | "to_string()", None) => continue,
                 _ => return Err(refused()),
@@ -1373,7 +1420,7 @@ impl<'a> Lower<'a, '_> {
         match text.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
             Some(path) => {
                 if self.live { self.direct = false; }
-                self.lookup(path.trim(), scope).ok().and_then(Json::str).unwrap_or("")
+                self.lookup(path.trim(), scope).ok().and_then(Model::str).unwrap_or("")
             }
             None => text,
         }
@@ -1418,7 +1465,7 @@ impl<'a> Lower<'a, '_> {
         }
     }
 
-    fn state(&self, group: &str, key: &str) -> Option<Json<'a>> {
+    fn state(&self, group: &str, key: &str) -> Option<Model<'a>> {
         self.context.field("inuit")?.field(group)?.field(key)
     }
 
@@ -1440,10 +1487,10 @@ impl<'a> Lower<'a, '_> {
     /// is taken as the nearest one before it.
     fn caret(&self, key: &str, text: &str) -> Option<Caret> {
         let state = self.state("fields", key)?;
-        let position = |value: Json<'a>| value.num().map(|at| edit::boundary(text, at.max(0.0) as usize));
+        let position = |value: Model<'a>| value.num().map(|at| edit::boundary(text, at.max(0.0) as usize));
         let caret = position(state.field("caret")?)?;
         let anchor = state.field("anchor").and_then(position).unwrap_or(caret);
-        let marked = state.field("marked").map(Json::arr).and_then(|range| {
+        let marked = state.field("marked").map(Model::arr).and_then(|range| {
             let start = position(*range.first()?)?;
             let end = position(*range.get(1)?)?;
             (start < end).then_some((start, end))
@@ -1465,7 +1512,7 @@ impl<'a> Lower<'a, '_> {
     /// field of what came before. An item of a list is named by its position
     /// after the name, in brackets or after a dot, as in `items[1]` and
     /// `items.1`.
-    fn lookup(&self, binding: &str, scope: Option<&Scope<'a, '_>>) -> Result<Json<'a>, ()> {
+    fn lookup(&self, binding: &str, scope: Option<&Scope<'a, '_>>) -> Result<Model<'a>, ()> {
         let binding = binding.trim();
         let mut names = binding.split('.');
         let first = names.next().ok_or(())?;
@@ -1489,7 +1536,7 @@ impl<'a> Lower<'a, '_> {
     /// Follows one step of a binding: a field, an item of a list written as
     /// `name[position]`, or an item of a list named by its position alone, as
     /// `0` is in `items.0`.
-    fn step(&self, value: Json<'a>, step: &str) -> Result<Json<'a>, ()> {
+    fn step(&self, value: Model<'a>, step: &str) -> Result<Model<'a>, ()> {
         let (name, index) = parse_step_through(step).ok_or(())?;
         let value = if name.is_empty() { value } else { value.field(name).ok_or(())? };
         match index {
@@ -1518,8 +1565,8 @@ impl<'a> Lower<'a, '_> {
             return Ok(node.field("content").and_then(Json::str).unwrap_or(""));
         }
         // A text bound to a value the data does not hold is empty.
-        let value = self.held(bind, scope, at, scratch)?.unwrap_or(Json::Null);
-        if value == Json::Null {
+        let value = self.held(bind, scope, at, scratch)?.unwrap_or(Model::Null);
+        if matches!(value, Model::Null) {
             self.warn_around(at, "binding `", bind, "` has no value, so an empty text is drawn", scratch)?;
         }
         self.value_text(value, scratch)
@@ -1557,9 +1604,9 @@ impl<'a> Lower<'a, '_> {
             let tail = rest.get(hole.end + 1..).ok_or_else(|| unsupported_expression(at, handler))?;
             let prefix = &rest[..hole.start - 1];
             let name = &rest[hole];
-            let value = self.held(name, scope, at, scratch)?.unwrap_or(Json::Null);
+            let value = self.held(name, scope, at, scratch)?.unwrap_or(Model::Null);
             // A live frame also exposes the resolved event to its caller.
-            if self.live && matches!(value, Json::Str(_)) { self.direct = false; }
+            if self.live && matches!(value, Model::Str(_)) { self.direct = false; }
             let text = self.value_text(value, scratch)?;
             if count == 0 && prefix.is_empty() && tail.is_empty() { return Ok(text); }
             if count < PAIR_SLOTS {
@@ -1613,7 +1660,7 @@ impl<'a> Lower<'a, '_> {
             let text = match part.field("kind").and_then(Json::str) {
                 Some("literal") => value,
                 Some("expr") => {
-                    let found = self.held(value, scope, at, scratch)?.unwrap_or(Json::Null);
+                    let found = self.held(value, scope, at, scratch)?.unwrap_or(Model::Null);
                     self.value_text(found, scratch)?
                 }
                 _ => return Err(ReadError::BadField { at, field: "labelParts" }),
@@ -1674,12 +1721,15 @@ impl<'a> Lower<'a, '_> {
     }
 
     /// A value as the text that stands in its place.
-    fn value_text(&mut self, value: Json<'a>, scratch: &mut Scratch<'a>) -> Result<&'a str, ReadError> {
+    fn value_text(&mut self, value: Model<'a>, scratch: &mut Scratch<'a>) -> Result<&'a str, ReadError> {
         match value {
-            Json::Str(text) => Ok(text),
-            Json::Bool(true) => Ok("true"),
-            Json::Bool(false) => Ok("false"),
-            Json::Num(number) => {
+            Model::Str(text) => Ok(text),
+            Model::Bool(true) => Ok("true"),
+            Model::Bool(false) => Ok("false"),
+            // Retained frames treat any text borrowed from the model as a
+            // rebindable JSON string. Integer digits are not a string slot.
+            Model::Integer(digits) => Ok(scratch.put_str(digits)?),
+            Model::Num(number) => {
                 // Above 2^53 the shortest decimal can differ from the exact
                 // integer. Test the sign separately so -0 retains its minus.
                 let magnitude = number.abs();
@@ -1717,12 +1767,12 @@ impl<'a> Lower<'a, '_> {
 
     fn align_of(
         &self,
-        node: Json<'a>,
+        node: StyleSource<'a>,
         field: &'static str,
         at: u32,
         fallback: Align,
     ) -> Result<Align, ReadError> {
-        match node.field(field).and_then(Json::str) {
+        match node.field(field).and_then(|v| v.scalar().str()) {
             None => Ok(fallback),
             Some("start" | "leading") => Ok(Align::Start),
             Some("center") => Ok(Align::Center),
@@ -1797,7 +1847,7 @@ impl<'a> Lower<'a, '_> {
     fn style(
         &mut self,
         base: Json<'a>,
-        overrides: [Option<Json<'a>>; 3],
+        overrides: [Option<StyleSource<'a>>; 3],
         scope: Option<&Scope<'a, '_>>,
         at: u32,
         kind: Kind,
@@ -1812,20 +1862,20 @@ impl<'a> Lower<'a, '_> {
         let mut named = Inherited::default();
         // Apply host overrides last, before defaults and text inheritance.
         let mut padded = false;
-        let sources = core::iter::once(base).chain(overrides.into_iter().flatten());
+        let sources = core::iter::once(StyleSource::View(base)).chain(overrides.into_iter().flatten());
         let mut rounded = false;
         let mut truncate = false;
         for source in sources.clone() {
             // View IR keeps directional utilities only in the ordered class list.
-            if let Some(radius) = self.length(source.field("cornerRadius"), at)? {
+            if let Some(radius) = self.length(source.field("cornerRadius").map(StyleSource::scalar), at)? {
                 Self::apply_edges(&mut style.corner_radius, &mut style.corners, 15, radius);
                 rounded = true;
             }
-            if let Some(width) = self.length(source.field("borderWidth"), at)? {
+            if let Some(width) = self.length(source.field("borderWidth").map(StyleSource::scalar), at)? {
                 Self::apply_edges(&mut style.border_width, &mut style.border_sides, 15, width);
             }
             let mut height = None;
-            for class in source.field("classes").map(Json::arr).unwrap_or(&[]).iter().filter_map(|c| c.str()) {
+            for class in source.field("classes").into_iter().flat_map(StyleSource::classes) {
                 // Dispatch once on the utility prefix. In particular, text-*
                 // needs neither the triangle reader nor a native line-limit call.
                 let Some(prefix) = class.as_bytes().first_chunk::<2>() else { continue };
@@ -1854,18 +1904,18 @@ impl<'a> Lower<'a, '_> {
                 }
             }
             if height.is_none() && let Some(value) = source.field("lineHeight") {
-                height = Some(Leading::numeric(self.factor(value, "lineHeight", at)?));
+                height = Some(Leading::numeric(self.factor(value.scalar(), "lineHeight", at)?));
             }
             named.line_height = height.or(named.line_height);
             if let Some(value) = source.field("lineClamp") {
-                let n = value.num().ok_or(ReadError::BadField { at, field: "lineClamp" })?;
+                let n = value.scalar().num().ok_or(ReadError::BadField { at, field: "lineClamp" })?;
                 if n != n as i32 as f64 {
                     return Err(ReadError::BadField { at, field: "lineClamp" });
                 }
                 style.line_clamp = n as u32;
             }
             if let Some(value) = source.field("textOverflow") {
-                truncate = value.str() == Some("truncate");
+                truncate = value.scalar().str() == Some("truncate");
             }
         }
         if truncate {
@@ -1874,12 +1924,11 @@ impl<'a> Lower<'a, '_> {
         let (mut direction, mut from, mut to) = (None, None, None);
         let (mut blur, mut offset, mut shadow_color) = (None, [0.; 2], None);
         let mut shadow_none = false;
-        for (source, field) in sources.flat_map(|source| {
-            source.fields().iter().map(move |field| (source, field))
+        for (source, (name, field)) in sources.flat_map(|source| {
+            source.fields().map(move |field| (source, field))
         }) {
-            let name = field.key;
             padded |= name.starts_with("padding");
-            let value = field.value;
+            let value = field.scalar();
             let length = |this: &Self, value: Json<'a>| {
                 this.length(Some(value), at).map(|length| length.unwrap_or(0.0))
             };
@@ -1928,7 +1977,7 @@ impl<'a> Lower<'a, '_> {
                     if !is_path_through(path) {
                         return Err(unsupported_expression(at, path));
                     }
-                    if let Some(points) = self.lookup(path, scope).ok().and_then(Json::num) {
+                    if let Some(points) = self.lookup(path, scope).ok().and_then(Model::num) {
                         let size = Size::Points(self.pixels(points as f32, at)?);
                         if name == "widthBind" {
                             style.width = size;
@@ -2014,7 +2063,7 @@ impl<'a> Lower<'a, '_> {
                         .ok_or(ReadError::BadField { at, field: "shadow offset" })?;
                 }
                 b"classes" => {
-                    for class in value.arr().iter().filter_map(|c| c.str()) {
+                    for class in field.classes() {
                         if class.starts_with("blur") {
                             if let Some(radius) = inuit_inaug::group_blur(class) {
                                 style.blur = (radius * self.scale + 0.5) as u8;
@@ -2490,8 +2539,8 @@ fn split_index(step: &str) -> (&str, Option<usize>) {
 
 /// The item of a list at a position, or an error when the value is no list or
 /// has no such item.
-fn item_at(value: Json<'_>, position: usize) -> Result<Json<'_>, ()> {
-    let Json::Arr(items) = value else { return Err(()) };
+fn item_at(value: Model<'_>, position: usize) -> Result<Model<'_>, ()> {
+    let Model::Arr(items) = value else { return Err(()) };
     items.get(position).copied().ok_or(())
 }
 
@@ -3025,7 +3074,7 @@ mod tests {
             warnings: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             pictures: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             paths: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
-            context: Json::Null,
+            context: Model::Null,
             scale: 1.0,
             tier: 0,
             dark: false,
@@ -3041,17 +3090,17 @@ mod tests {
         for number in [0., -5., 12.5, -12.5, 4294967295., -4294967296., 4294967296.,
                        -9007199254740992., 9007199254740992., -1.2345678901234568e18, 1.2345678901234568e18] {
             let mut scratch = Scratch::new(arena(128));
-            assert_eq!(lower.value_text(Json::Num(number), &mut scratch).unwrap(), number.to_string());
+            assert_eq!(lower.value_text(Model::Num(number), &mut scratch).unwrap(), number.to_string());
         }
         for number in [12345.0_f64, -0.0, -1.0, -12.0, -1234.0, -12345.0, -4294967295.0] {
             let expected = number.to_string();
             let needed = expected.len();
             let mut scratch = Scratch::new(arena(needed - 1));
-            let text = lower.value_text(Json::Num(number), &mut scratch);
+            let text = lower.value_text(Model::Num(number), &mut scratch);
             assert_eq!(text, Err(ReadError::Scratch(Full { needed })), "{number}");
             assert_eq!(scratch.used(), 0);
             let mut scratch = Scratch::new(arena(needed));
-            assert_eq!(lower.value_text(Json::Num(number), &mut scratch), Ok(expected.as_str()));
+            assert_eq!(lower.value_text(Model::Num(number), &mut scratch), Ok(expected.as_str()));
             assert_eq!(scratch.used(), needed);
         }
     }

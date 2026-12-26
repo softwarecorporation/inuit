@@ -32,6 +32,9 @@ with the same name.
 
 Live templates can compare numeric paths with each other or with signed
 JSON numbers, as in `if {balance >= -0.25 && balance < 1.5e0}`.
+Write a 64-bit ID as a plain integer to keep every digit in labels, actions
+and comparisons. For example, `if {id > 9007199254740992}` matches
+`9007199254740993`. A decimal point or exponent selects floating point.
 Conditions treat `true`, `false`, `null`, `Null`, `none` and `None` as
 Crepus literals even when the model has fields with those names.
 

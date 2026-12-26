@@ -2,10 +2,12 @@
 //!
 //! View IR and the context that binds it are JSON. This reader keeps the
 //! document in a [`Scratch`] and borrows strings from the input when they have
-//! no escapes. It reads all of JSON, with two limits: a document may not be
-//! nested more than [`MAX_DEPTH`] deep, and a number keeps its first 19 digits.
+//! no escapes. A document may not be nested more than [`MAX_DEPTH`] deep.
+//! Floating-point numbers keep their first 19 digits. The live model also
+//! retains the digits of 64-bit integers too large for a safe `f64` round trip.
 
 use crate::scratch::{Full, Scratch, ScratchVec};
+use core::cmp::Ordering;
 
 /// The deepest nesting of arrays and objects that is read.
 pub const MAX_DEPTH: u8 = 48;
@@ -76,6 +78,133 @@ impl<'a> Json<'a> {
     }
 }
 
+/// Model data needs an exact integer for binding and comparison. Keep this
+/// separate from the public `Json` tree, including the classes in a `Node`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Model<'a> {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Integer(&'a str),
+    Str(&'a str),
+    Arr(&'a [Self]),
+    Obj(&'a [(&'a str, Self)]),
+}
+
+const _: () = {
+    assert!(size_of::<Model>() == size_of::<Json>());
+    assert!(align_of::<Model>() == align_of::<Json>());
+    assert!(size_of::<(&str, Model)>() == size_of::<Field>());
+    assert!(align_of::<(&str, Model)>() == align_of::<Field>());
+};
+
+impl<'a> Model<'a> {
+    pub(crate) fn field(self, key: &str) -> Option<Self> {
+        let Self::Obj(fields) = self else { return None };
+        fields.iter().find(|(name, _)| *name == key).map(|(_, value)| *value)
+    }
+
+    pub(crate) fn str(self) -> Option<&'a str> {
+        if let Self::Str(text) = self { Some(text) } else { None }
+    }
+
+    pub(crate) fn arr(self) -> &'a [Self] {
+        if let Self::Arr(items) = self { items } else { &[] }
+    }
+
+    /// Geometry and positions keep the reader's original rounding, even for a
+    /// 20-digit unsigned integer whose last digit the floating reader drops.
+    pub(crate) fn num(self) -> Option<f64> {
+        match self {
+            Self::Num(value) => Some(value),
+            Self::Integer(text) => Reader { source: text.as_bytes(), pos: 0 }.number().ok(),
+            _ => None,
+        }
+    }
+
+    /// Interaction and style flags read scalars like the ones in View IR.
+    pub(crate) fn scalar(self) -> Json<'a> {
+        match self {
+            Self::Str(s) => Json::Str(s),
+            Self::Bool(b) => Json::Bool(b),
+            _ => self.num().map_or(Json::Null, Json::Num),
+        }
+    }
+
+    pub(crate) fn compare(self, other: Self) -> Option<Ordering> {
+        if let (Self::Num(a), Self::Num(b)) = (self, other) {
+            return a.partial_cmp(&b);
+        }
+        // At least one integer has magnitude >= 2^53. A float that large
+        // has no fractional bits. Truncating a smaller float cannot cross
+        // that integer, and i128 saturation is outside the whole u64 range.
+        let whole = |v| match v {
+            Self::Integer(text) => text.parse::<i128>().ok(),
+            Self::Num(n) => Some(n as i128),
+            _ => None,
+        };
+        Some(whole(self)?.cmp(&whole(other)?))
+    }
+}
+
+impl PartialEq for Model<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        match (*self, *other) {
+            (Self::Null, Self::Null) => true,
+            (Self::Bool(a), Self::Bool(b)) => a == b,
+            (Self::Str(a), Self::Str(b)) => a == b,
+            (Self::Arr(a), Self::Arr(b)) => a == b,
+            (Self::Obj(a), Self::Obj(b)) => a == b,
+            _ => self.compare(*other) == Some(Ordering::Equal),
+        }
+    }
+}
+
+// Both trees use the same scanner, nesting limit and scratch allocation.
+trait Value<'a>: Copy + 'a {
+    type Entry: Copy + 'a;
+    const NULL: Self;
+    fn boolean(flag: bool) -> Self;
+    fn string(text: &'a str) -> Self;
+    fn number(raw: &'a [u8], value: f64) -> Self;
+    fn array(items: &'a [Self]) -> Self;
+    fn entry(key: &'a str, value: Self) -> Self::Entry;
+    fn object(fields: &'a [Self::Entry]) -> Self;
+}
+
+impl<'a> Value<'a> for Json<'a> {
+    type Entry = Field<'a>;
+    const NULL: Self = Self::Null;
+    fn boolean(flag: bool) -> Self { Self::Bool(flag) }
+    fn string(text: &'a str) -> Self { Self::Str(text) }
+    fn number(_: &'a [u8], value: f64) -> Self { Self::Num(value) }
+    fn array(items: &'a [Self]) -> Self { Self::Arr(items) }
+    fn entry(key: &'a str, value: Self) -> Self::Entry { Field { key, value } }
+    fn object(fields: &'a [Self::Entry]) -> Self { Self::Obj(fields) }
+}
+
+impl<'a> Value<'a> for Model<'a> {
+    type Entry = (&'a str, Self);
+    const NULL: Self = Self::Null;
+    fn boolean(flag: bool) -> Self { Self::Bool(flag) }
+    fn string(text: &'a str) -> Self { Self::Str(text) }
+    fn number(raw: &'a [u8], value: f64) -> Self {
+        // Test the original token, not whether the rounded result has a
+        // fractional part. This also leaves exponents and -0 on the old path.
+        if value.abs() >= 9_007_199_254_740_992.0 && raw.len() <= 20
+            && let Ok(text) = core::str::from_utf8(raw)
+            && let Ok(n) = text.parse::<i128>()
+            && (i64::MIN as i128..=u64::MAX as i128).contains(&n)
+        {
+            return Self::Integer(text);
+        }
+        Self::Num(value)
+    }
+    fn array(items: &'a [Self]) -> Self { Self::Arr(items) }
+    fn entry(key: &'a str, value: Self) -> Self::Entry { (key, value) }
+    fn object(fields: &'a [Self::Entry]) -> Self { Self::Obj(fields) }
+}
+
 /// Why a document could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JsonError {
@@ -99,6 +228,14 @@ impl From<Full> for JsonError {
 
 /// Reads a JSON document into `scratch`.
 pub fn parse<'a>(source: &'a [u8], scratch: &mut Scratch<'a>) -> Result<Json<'a>, JsonError> {
+    document(source, scratch)
+}
+
+pub(crate) fn model<'a>(source: &'a [u8], scratch: &mut Scratch<'a>) -> Result<Model<'a>, JsonError> {
+    document(source, scratch)
+}
+
+fn document<'a, V: Value<'a>>(source: &'a [u8], scratch: &mut Scratch<'a>) -> Result<V, JsonError> {
     let mut reader = Reader { source, pos: 0 };
     let value = reader.value(0, scratch)?;
     reader.space();
@@ -109,16 +246,16 @@ pub fn parse<'a>(source: &'a [u8], scratch: &mut Scratch<'a>) -> Result<Json<'a>
     }
 }
 
-/// Read a whole comparison operand with the same rounding as model data.
+/// Read a whole comparison operand with the same precision as model data.
 /// Live conditions also accept zero-padded unsigned integers.
-pub(crate) fn numeric_literal(source: &[u8]) -> Option<f64> {
+pub(crate) fn numeric_literal(source: &[u8]) -> Option<Model<'_>> {
     let mut reader = Reader { source, pos: 0 };
     if source.starts_with(b"0") && source.iter().all(u8::is_ascii_digit) {
         while reader.pos + 1 < source.len() && reader.peek() == Some(b'0') {
             reader.pos += 1;
         }
     }
-    let value = reader.number().ok()?;
+    let value = reader.numeric().ok()?;
     (reader.pos == source.len()).then_some(value)
 }
 
@@ -151,20 +288,26 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn value(&mut self, depth: u8, scratch: &mut Scratch<'a>) -> Result<Json<'a>, JsonError> {
+    fn value<V: Value<'a>>(&mut self, depth: u8, scratch: &mut Scratch<'a>) -> Result<V, JsonError> {
         if depth >= MAX_DEPTH {
             return Err(JsonError::TooDeep);
         }
         match self.peek() {
             Some(b'{') => self.object(depth, scratch),
             Some(b'[') => self.array(depth, scratch),
-            Some(b'"') => self.string(scratch).map(Json::Str),
-            Some(b't') => self.word(b"true").map(|_| Json::Bool(true)),
-            Some(b'f') => self.word(b"false").map(|_| Json::Bool(false)),
-            Some(b'n') => self.word(b"null").map(|_| Json::Null),
-            Some(b'-' | b'0'..=b'9') => self.number().map(Json::Num),
+            Some(b'"') => self.string(scratch).map(V::string),
+            Some(b't') => self.word(b"true").map(|_| V::boolean(true)),
+            Some(b'f') => self.word(b"false").map(|_| V::boolean(false)),
+            Some(b'n') => self.word(b"null").map(|_| V::NULL),
+            Some(b'-' | b'0'..=b'9') => self.numeric(),
             _ => Err(JsonError::Syntax(self.pos)),
         }
+    }
+
+    fn numeric<V: Value<'a>>(&mut self) -> Result<V, JsonError> {
+        let start = self.pos;
+        let value = self.number()?;
+        Ok(V::number(&self.source[start..self.pos], value))
     }
 
     fn word(&mut self, word: &[u8]) -> Result<(), JsonError> {
@@ -176,13 +319,13 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn object(&mut self, depth: u8, scratch: &mut Scratch<'a>) -> Result<Json<'a>, JsonError> {
+    fn object<V: Value<'a>>(&mut self, depth: u8, scratch: &mut Scratch<'a>) -> Result<V, JsonError> {
         self.expect(b'{')?;
-        let mut fields = ScratchVec::<Field<'a>>::new(scratch)?;
+        let mut fields = ScratchVec::<V::Entry>::new(scratch)?;
         self.space();
         if self.peek() == Some(b'}') {
             self.pos += 1;
-            return Ok(Json::Obj(fields.into_slice()));
+            return Ok(V::object(fields.into_slice()));
         }
         loop {
             self.space();
@@ -191,26 +334,26 @@ impl<'a> Reader<'a> {
             self.expect(b':')?;
             self.space();
             let value = self.value(depth + 1, scratch)?;
-            fields.push(scratch, Field { key, value })?;
+            fields.push(scratch, V::entry(key, value))?;
             self.space();
             match self.peek() {
                 Some(b',') => self.pos += 1,
                 Some(b'}') => {
                     self.pos += 1;
-                    return Ok(Json::Obj(fields.into_slice()));
+                    return Ok(V::object(fields.into_slice()));
                 }
                 _ => return Err(JsonError::Syntax(self.pos)),
             }
         }
     }
 
-    fn array(&mut self, depth: u8, scratch: &mut Scratch<'a>) -> Result<Json<'a>, JsonError> {
+    fn array<V: Value<'a>>(&mut self, depth: u8, scratch: &mut Scratch<'a>) -> Result<V, JsonError> {
         self.expect(b'[')?;
-        let mut items = ScratchVec::<Json<'a>>::new(scratch)?;
+        let mut items = ScratchVec::<V>::new(scratch)?;
         self.space();
         if self.peek() == Some(b']') {
             self.pos += 1;
-            return Ok(Json::Arr(items.into_slice()));
+            return Ok(V::array(items.into_slice()));
         }
         loop {
             self.space();
@@ -221,7 +364,7 @@ impl<'a> Reader<'a> {
                 Some(b',') => self.pos += 1,
                 Some(b']') => {
                     self.pos += 1;
-                    return Ok(Json::Arr(items.into_slice()));
+                    return Ok(V::array(items.into_slice()));
                 }
                 _ => return Err(JsonError::Syntax(self.pos)),
             }

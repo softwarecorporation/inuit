@@ -253,6 +253,28 @@ fn all_declarations_are_checked_before_any_action() {
 }
 
 #[test]
+fn a_tap_sends_the_integer_shown_on_the_button() {
+    for source in [
+        "button #pick w-full h-14 @click=\"pick:{id}\"\n  \"{id}\"",
+        r#"<button id="pick" class="w-full h-14" onClick="pick:{id}">{id}</button>"#,
+    ] {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        let mut view = screen(source, b"{}").on_event(move |line| {
+            log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap());
+        });
+        for id in [9_007_199_254_740_992_u64, 9_007_199_254_740_993, 100_000_000_000_000_016, u64::MAX] {
+            view.handle().set_data(format!(r#"{{"id":{id}}}"#).as_bytes()).unwrap();
+            view.show(&[Input::Tap(12., 12.)], 320., 56., 1., &mut |_| {}).unwrap();
+            let received = events.take();
+            assert_eq!(received.len(), 1);
+            assert_eq!((&view.accessibility()[0].name, &received[0]["event"]),
+                       (&id.to_string(), &json!(format!("pick:{id}"))));
+        }
+    }
+}
+
+#[test]
 fn both_template_forms_cancel_a_press_when_its_action_changes() {
     for source in [
         "button #save bg-[#4297ce] w-full h-14 @click=\"{save}\"\n  \"Save\"",

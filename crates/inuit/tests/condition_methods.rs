@@ -139,6 +139,27 @@ fn quoted_operators_select_the_same_live_and_snapshot_branch() {
 }
 
 #[test]
+fn adjacent_integers_stay_distinct_in_live_conditions() {
+    for (left, right) in [
+        ("9007199254740992", "9007199254740993"),
+        ("-9223372036854775808", "-9223372036854775807"),
+        ("9223372036854775806", "9223372036854775807"),
+        ("18446744073709551614", "18446744073709551615"),
+        ("9007199254740992.0", "9007199254740993"),
+        ("-9007199254740993", "-9007199254740992e0"),
+    ] {
+        let condition = format!("a != b && a < {right} && {left} < b && b > a && {left} == a && b == {right}");
+        let data = format!(r#"{{"a":{left},"b":{right}}}"#);
+        for source in [
+            format!("if {{{condition}}}\n  span \"distinct\"\n"),
+            format!("<if condition={{{condition}}}><span>distinct</span></if>"),
+        ] {
+            assert_texts(&lower_for_inuit(&source).unwrap(), data.as_bytes(), &["distinct"]);
+        }
+    }
+}
+
+#[test]
 fn boolean_and_null_literals_select_the_same_live_and_snapshot_branch() {
     for source in [
         r#"div
