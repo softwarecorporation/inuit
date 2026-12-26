@@ -6,9 +6,9 @@ use inuit::{Frame, Host, Input};
 use inuit_core::edit::Move;
 use std::fs;
 
-// Linux sends the unshifted US key name, not a text commit, for shortcuts.
+// The chord names the US position. Live Control presses also carry the XKB symbol.
 #[cfg(target_os = "linux")]
-fn linux_shortcut(mut name: &str) -> Option<KeyEvent> {
+fn linux_shortcut(mut name: &str, symbol: Option<char>) -> Option<KeyEvent> {
     let mut mods = Mods::NONE;
     while let Some((prefix, rest)) = name.split_once('+') {
         match prefix {
@@ -36,7 +36,12 @@ fn linux_shortcut(mut name: &str) -> Option<KeyEvent> {
         "space" => Key::Text(" ".into()),
         _ if name.len() == 1 => {
             let mut c = name.as_bytes()[0] as char;
-            if mods.shift {
+            if let Some(logical) = symbol {
+                // Non-ASCII commands use the unshifted US position, even with Shift.
+                if logical.is_ascii_graphic() {
+                    c = logical;
+                }
+            } else if mods.shift {
                 c = match "`1234567890-=[]\\;',./".find(c) {
                     Some(i) => b"~!@#$%^&*()_+{}|:\"<>?"[i] as char,
                     None => c.to_ascii_uppercase(),
@@ -97,6 +102,8 @@ pub struct Runtime<S> {
     centers: Vec<(String, (f32, f32))>,
     down: Option<(usize, f32, f32)>,
     shift: bool,
+    #[cfg(target_os = "linux")]
+    commands: Vec<(usize, char)>,
     queued: Vec<Pending>,
 }
 
@@ -123,6 +130,8 @@ impl<S: 'static> Runtime<S> {
             centers: vec![],
             down: None,
             shift: false,
+            #[cfg(target_os = "linux")]
+            commands: vec![],
             queued: vec![],
         }
     }
@@ -478,6 +487,18 @@ impl<S: 'static> Runtime<S> {
     }
 }
 
+#[cfg(target_os = "linux")]
+impl<S: 'static> inuit_window::LinuxFrames for Runtime<S> {
+    fn linux_press(&mut self, _: usize, _: u32, _: u32, _: bool, _: bool, _: bool) {}
+
+    fn linux_command(&mut self, index: usize, symbol: Option<char>) -> bool {
+        if let Some(c) = symbol {
+            self.commands.push((index, c));
+        }
+        symbol.is_none()
+    }
+}
+
 impl<S: 'static> inuit_window::Frames for Runtime<S> {
     fn frame(
         &mut self,
@@ -525,7 +546,12 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
                 Input::Key(inuit::Key::Command(ref chord))
                     if self.on_key.is_some() || self.focused.is_some() =>
                 {
-                    let Some(event) = linux_shortcut(&chord.name) else {
+                    let symbol = self
+                        .commands
+                        .binary_search_by_key(&index, |entry| entry.0)
+                        .ok()
+                        .map(|i| self.commands[i].1);
+                    let Some(event) = linux_shortcut(&chord.name, symbol) else {
                         continue;
                     };
                     self.queued.push(Pending::Key(event, tx()));
@@ -564,6 +590,8 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
             }
             self.update();
         }
+        #[cfg(target_os = "linux")]
+        self.commands.clear();
         let frame = self.draw()?;
         draw(inuit_gpu::Source {
             records: frame.records,
@@ -640,7 +668,11 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
             size: spec.size,
             title: spec.title.into_owned(),
         };
-        return inuit_window::show(options, Box::new(rt)).expect("cannot open Rune window");
+        #[cfg(not(target_os = "linux"))]
+        use inuit_window::show;
+        #[cfg(target_os = "linux")]
+        use inuit_window::show_with_origin as show;
+        return show(options, Box::new(rt)).expect("cannot open Rune window");
     }
     rt.frame(0.0);
     if let Some(path) = script {
@@ -964,6 +996,44 @@ fn linux_shortcuts_distinguish_primary_from_super_and_script_control() {
             key: Key::Delete,
             mods: Mods::ALT
         }
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn control_uses_layout_symbols_only_for_the_matching_press() {
+    use inuit_window::{Chord, Frames, LinuxFrames};
+    let mut rt = Runtime::new(Vec::new(), |_, _| crate::el(), (80., 40.), Env::default());
+    rt.on_key = Some(|keys, event, tx| {
+        keys.push((event.key.clone(), tx.key_repeat()));
+        false
+    });
+    let chord = |name| Input::Key(inuit::Key::Command(Chord::named(name)));
+    assert!(rt.linux_command(0, None));
+    rt.linux_command(0, Some('A'));
+    rt.linux_command(2, Some('/'));
+    rt.linux_command(3, Some('Ö'));
+    let batch = [
+        chord("ctrl+q"),
+        Input::Text("a".into()),
+        chord("ctrl+shift+7"),
+        chord("ctrl+shift+;"),
+    ];
+    Frames::frame(&mut rt, 80., 40., 1., &batch, &mut |_| {}).unwrap();
+    rt.linux_command(0, Some('a'));
+    rt.frame_with_repeats(80., 40., 1., &batch[..1], &[0], &mut |_| {})
+        .unwrap();
+    Frames::frame(&mut rt, 80., 40., 1., &batch[..1], &mut |_| {}).unwrap();
+    assert_eq!(
+        rt.state,
+        [
+            (Key::Command('a'), false),
+            (Key::Text("a".into()), false),
+            (Key::Command('/'), false),
+            (Key::Command(';'), false),
+            (Key::Command('a'), true),
+            (Key::Command('q'), false),
+        ]
     );
 }
 

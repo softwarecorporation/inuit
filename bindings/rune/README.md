@@ -134,11 +134,15 @@ The binding does not generate timed repeats. Physical chords, `code`, `base`,
 separate modifier steps, key-up and other key options remain unsupported.
 
 Windows forward these keys and nonempty text commits as delivered by the host.
-Linux also forwards shortcuts for the host's US key positions. Control sets
-`cmd` and `ctrl`; Super sets `logo`. Use `event.is_command(' ')` for Ctrl+Space:
+Linux forwards shortcuts for the host's supported US key positions. Control
+sets `cmd` and `ctrl` and uses the active layout with Shift and Caps Lock.
+ASCII letters fold to lowercase, non-ASCII symbols use the unshifted US
+position, and supported dead accents compose with the next text key without
+sending a command or repeating. Super sets `logo`.
+Use `event.is_command(' ')` for Ctrl+Space:
 Rune sends `Text(" ")` natively and `Command(' ')` in scripts. Unknown native
-chords are ignored. This does not implement layout or Caps Lock translation
-for shortcuts, clipboard edits, or native modifiers beyond Shift on other
+chords are ignored. Shortcuts without Control still use US positions.
+This does not implement clipboard edits or native modifiers beyond Shift on other
 platforms. The standalone macOS host reserves Escape for quitting. There is no
 IME composition or `Tx` effect support.
 

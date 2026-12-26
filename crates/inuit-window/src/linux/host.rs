@@ -16,6 +16,11 @@ pub fn show(options: Options, frames: Box<dyn Frames>) -> Result<(), String> {
 #[doc(hidden)]
 pub trait LinuxFrames: Frames {
     fn linux_press(&mut self, index: usize, code: u32, sym: u32, shift: bool, pending: bool, prefix: bool);
+
+    // None is a dead key. Return true to compose it instead of sending a chord.
+    fn linux_command(&mut self, _index: usize, _symbol: Option<char>) -> bool {
+        false
+    }
 }
 
 // Select at the window entry point, not by Cargo feature. The two trait
@@ -87,6 +92,36 @@ pub(super) fn extent((w, h): (u32, u32), scale: f32) -> io::Result<(u32, u32)> {
 impl Host {
     pub(super) fn software(frames: Box<dyn Frames>) -> Self {
         Self { size: (1, 1), title: String::new(), input: vec![], repeats: vec![], capture: None, frames, gpu: None }
+    }
+}
+
+#[cfg(feature = "linux-key-origin")]
+#[test]
+fn control_dead_keys_leave_no_repeat_target_but_compose_after_release() {
+    struct Logical;
+    impl Frames for Logical {
+        fn frame(&mut self, _: f32, _: f32, _: f32, _: &[Input], _: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+    impl LinuxFrames for Logical {
+        fn linux_press(&mut self, _: usize, _: u32, _: u32, _: bool, _: bool, _: bool) {}
+        fn linux_command(&mut self, index: usize, symbol: Option<char>) -> bool {
+            assert_eq!((index, symbol), (0, None));
+            true
+        }
+    }
+    let frames: Box<dyn LinuxFrames> = Box::new(Logical);
+    let mut host = Host { size: (1, 1), title: String::new(), input: vec![], repeats: vec![], capture: None, frames, gpu: None };
+    let mut pending = super::compose::Pending::None;
+    for (code, sym, letter, expected) in [(13, 0xfe51, 'e', "é"), (26, 0xfe52, 'e', "ê"), (13, 0xfe51, 'v', "ǘ"), (26, 0xfe52, 'v', "v")] {
+        host.input.clear();
+        pending.key(&mut host, code, true, 4, sym);
+        assert!(host.input.is_empty());
+        pending.key(&mut host, code, false, 4, sym);
+        pending.key(&mut host, 29, false, 4, 0xffe3);
+        pending.key(&mut host, if letter == 'e' { 18 } else { 47 }, true, 0, letter as u32);
+        assert_eq!(host.input.last(), Some(&Input::Text(expected.into())));
     }
 }
 

@@ -9,6 +9,7 @@ pub(super) enum Pending {
     #[default]
     None,
     Accent(char, char),
+    ControlAccent(char, char),
     Compose,
     First(char),
 }
@@ -30,8 +31,25 @@ impl Pending {
         if !pressed {
             return;
         }
-        if matches!(host.input.get(start), Some(Input::Key(Key::Command(_)))) || mods & (4 | 8 | 64) != 0 {
+        let command = matches!(host.input.get(start), Some(Input::Key(Key::Command(_))));
+        if command || mods & (4 | 8 | 64) != 0 {
             self.reset();
+            if F::ORIGIN && command && mods & 4 != 0 && sym != 0 {
+                if matches!(sym, 0xfe50..=0xfe6f | 0xfe80..=0xfe8c | 0xfe90..=0xfe93) {
+                    if !host.frames.linux_command(start, None) {
+                        return;
+                    }
+                    // Consume the prefix before either seat arms repeat. The
+                    // next text key still completes it after Control is up.
+                    host.input.truncate(start);
+                    self.feed(sym);
+                    if let Pending::Accent(mark, spacing) = *self {
+                        *self = Pending::ControlAccent(mark, spacing);
+                    }
+                } else if let Some(c) = xkb::Keysym(sym).to_char() {
+                    host.frames.linux_command(start, Some(c));
+                }
+            }
             return;
         }
         if matches!(self, Pending::None)
@@ -92,7 +110,17 @@ impl Pending {
                 let ch = xkb::Keysym(sym).to_char().filter(|c| !c.is_control())?;
                 match pending {
                     Pending::None => return Some(ch.into()),
-                    Pending::Accent(_, spacing) if ch == ' ' => return Some(spacing.into()),
+                    Pending::Accent(_, spacing) | Pending::ControlAccent(_, spacing) if ch == ' ' => return Some(spacing.into()),
+                    Pending::ControlAccent(mark, _) => {
+                        // X11 Compose uses v for ü with the four Mandarin tones.
+                        // Unmatched pairs keep the cancelling key, not a combining mark.
+                        let base = match (mark, ch) {
+                            ('\u{300}' | '\u{301}' | '\u{304}' | '\u{30c}', 'v') => 'ü',
+                            ('\u{300}' | '\u{301}' | '\u{304}' | '\u{30c}', 'V') => 'Ü',
+                            _ => ch,
+                        };
+                        return Some(compose(base, mark).unwrap_or(ch).into());
+                    }
                     Pending::Accent(mark, _) => return Some(accented(ch, mark)),
                     Pending::Compose => *self = Pending::First(ch),
                     Pending::First(first) => {
