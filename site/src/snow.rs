@@ -82,11 +82,11 @@ pub extern "C" fn snow_points() -> usize {
             for row in 0..135 {
                 let x = (8 * col + 4) as f32;
                 let y = (8 * row + 2 + (col % 2) * 4) as f32;
-                let (dx, dy) = (x - 772., y - 696.);
+                let (dx, dy) = (x - 740., y - 696.);
                 let diameter = if let Some(d) = ice(dx, dy) {
                     d.clamp(0.75, 10.2)
                 } else {
-                    let shadow = 1. - ((dx - 72.) / 656.).powi(2) - ((dy - 22.) / 182.).powi(2);
+                    let shadow = 1. - ((dx - 72.) / 592.).powi(2) - ((dy - 22.) / 182.).powi(2);
                     let door = 1. - ((dx + 410.) / 248.).powi(2) - ((dy - 137.) / 106.).powi(2);
                     let d = (shadow * 8.).max(door * 6.);
                     if d < 1. {

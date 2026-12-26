@@ -18,14 +18,21 @@ layers.forEach((button, i) => {
 const scene = location.hash.slice(1);
 if (['intro', 'wave', 'beat'].includes(scene)) location.replace('/demos/#' + scene);
 else if (['speed', 'engines'].includes(scene)) location.replace('/benchmarks/#' + scene);
-else if (window.WebAssembly?.instantiateStreaming) {
-  WebAssembly.instantiateStreaming(fetch('/field.wasm')).then(({instance}) => {
-    showSnow(instance.exports);
-  }).catch(() => {
+else {
+  const next = $('header .down');
+  try {
+    if (window.WebAssembly?.instantiateStreaming) {
+      const {instance} = await WebAssembly.instantiateStreaming(fetch('/field.wasm'));
+      showSnow(instance.exports);
+      next.href = '#motion';
+      next.firstChild.data = 'Unfold the igloo ';
+    }
+  } catch {
     // The poster and the native inspector still work without WebAssembly.
     $('.drawing img').hidden = false;
     $('canvas').hidden = $('.drawing figcaption').hidden = $('#motion').hidden = true;
-  });
+  }
+  next.style.visibility = 'visible';
 }
 
 function showSnow(inuit) {
@@ -96,8 +103,6 @@ function showSnow(inuit) {
   present(inuit.memory, inuit.snow(0, 0, 0, paused, half));
   poster.hidden = true;
   canvas.hidden = $('.drawing figcaption').hidden = $('#motion').hidden = false;
-  $('.story .down').href = '#motion';
-  $('.story .down').firstChild.data = 'Unfold the igloo ';
   if (scene === 'motion' || scene === 'layout') $('#' + scene).scrollIntoView({behavior: 'instant'});
   $('#night').onclick = event => {
     const night = document.body.classList.toggle('night');

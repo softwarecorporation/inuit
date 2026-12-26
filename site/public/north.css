@@ -88,11 +88,14 @@ html { scroll-snap-type: none }
 #layout .down { position: absolute; bottom: var(--edge); left: var(--inset); font-size: 14px; font-weight: 460 }
 #layout figure { width: min(100%, 680px); margin: 0; justify-self: center }
 #layout svg { display: block; width: 100% }
-#layout rect { pointer-events: all; cursor: pointer }
+#layout rect { pointer-events: all; cursor: pointer; vector-effect: non-scaling-stroke; stroke-width: 2px }
 #layout rect:not(:first-child) { visibility: hidden }
 #layout figcaption { display: flex; align-items: center; gap: .2em 1.2em; flex-wrap: wrap; font-size: 15px; margin-top: .75em; color: var(--quiet) }
 #layout output { width: 8.5em; text-align: right; margin-left: auto; font-variant-numeric: tabular-nums; color: var(--ink) }
 
+@media (scripting: enabled) {
+  header .down { visibility: hidden }
+}
 @media (scripting: none) {
   #layout :is(p + p, g, figcaption) { display: none }
 }
