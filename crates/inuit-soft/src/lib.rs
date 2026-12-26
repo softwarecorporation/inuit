@@ -613,9 +613,8 @@ fn paint_rect(record: &DrawRecord, table: &[DrawRecord], region: Region, target:
         if opaque && right.saturating_sub(left) >= 8 && solid(left) && solid(right - 1) {
             middle = left..right;
             if !straight {
-                // The row meets a corner. Nearer the centre than the arc of the
-                // corner the row is solid as well: the arc leaves it solid a
-                // radius in only at the row of the corner's centre.
+                // Extend the span outwards from each corner's centre towards
+                // the arc. The exact endpoint checks still decide coverage.
                 let [left_top, right_top, right_bottom, left_bottom] = record.detail;
                 let upper = cy < y + record.rect[3] * 0.5;
                 let (left_radius, right_radius) = if upper { (left_top, right_top) } else { (left_bottom, right_bottom) };
@@ -632,14 +631,14 @@ fn paint_rect(record: &DrawRecord, table: &[DrawRecord], region: Region, target:
                     // A pixel of margin keeps rounding on the side of the exact
                     // path, and the span stays inside the rows and columns
                     // the record was limited to.
-                    let at = x0.max(ceil(x + left_radius + sqrt(left_reach)) as i32 + 1);
+                    let at = x0.max(ceil(x + left_radius - sqrt(left_reach)) as i32 + 1);
                     if at < middle.start && solid(at) {
                         middle.start = at;
                     }
                 }
                 let right_reach = reach(right_radius);
                 if right_reach > 0.0 {
-                    let at = x1.min(floor(x + width - right_radius - sqrt(right_reach)) as i32 - 1);
+                    let at = x1.min(floor(x + width - right_radius + sqrt(right_reach)) as i32 - 1);
                     if at > middle.end && solid(at - 1) {
                         middle.end = at;
                     }

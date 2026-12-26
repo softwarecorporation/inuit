@@ -19,12 +19,13 @@ pictures the rules gave before they came.
    - On a row between the rounded corners of the rectangle, the edges are
      straight. The row is solid from one edge to the other, and only a border
      is decided pixel by pixel.
-   - On a row that meets a corner, the row is solid from where the arc of the
-     corner leaves it solid. The arc leaves a row solid a full radius in only
-     at the row of the corner's centre.
-   - The ends of each span are checked with the same arithmetic as the pixels
-     beside an edge, so a fractional border, a different radius on each corner
-     and a clip that cuts the rectangle are all honoured.
+   - On a corner row, the painter subtracts the arc's horizontal reach from
+     the left corner's centre and adds it to the right corner's centre.
+     It keeps a pixel of margin and stays within the damage bounds.
+   - The arc only proposes an extension. The painter tests the first pixel
+     on the left and the last pixel on the right independently. Each must
+     pass the clip and have full coverage inside the border before that end
+     moves. Otherwise the painter checks those pixels one at a time.
 3. **A pixel beside an edge is decided without a square root when it surely
    lies inside or surely outside.** The square of its distance is compared
    with a threshold. Only a pixel that the edge truly cuts is given its exact
