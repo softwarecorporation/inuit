@@ -62,10 +62,37 @@ pub(super) struct Scroll {
     pub offsets: BTreeMap<String, f32>,
 }
 
+// Borrow only the value covering the first difference in the serialized
+// model. With no comparable frame we can still learn a sole escaped value.
+#[derive(Default)]
+pub(super) struct Escaped<'a> {
+    seen: bool,
+    diff: Option<usize>,
+    source: Option<(&'a str, usize, usize)>,
+}
+
+impl<'a> Escaped<'a> {
+    pub(super) fn observe(&mut self, previous: Option<&Bindings>, context: &[u8], text: &'a str, at: usize, len: usize) {
+        if !self.seen {
+            self.diff = previous.filter(|b| !b.text.is_empty())
+                .and_then(|b| inuit_inaug::binding().map(|reader| reader.prefix(&b.context, context)));
+        }
+        if let Some(diff) = self.diff {
+            if (at..=at + len).contains(&diff) { self.source = Some((text, at, len)); }
+        } else {
+            self.source = (!self.seen).then_some((text, at, len));
+        }
+        self.seen = true;
+    }
+}
+
 pub(super) struct Bindings {
     context: Vec<u8>,
     // Only direct edits need offsets. Scroll bindings have no offset table.
     pub(super) text: Vec<[usize; 2]>,
+    // First use and encoded length. [offset, 0] follows earlier plain
+    // edits in the native table without exposing escaped bytes as text.
+    escaped: Option<(usize, usize)>,
     strings: Box<str>,
     classes: Vec<Range<usize>>,
     names: Vec<[Range<u32>; 5]>,
@@ -75,14 +102,16 @@ pub(super) struct Bindings {
 }
 
 impl Bindings {
-    pub(super) fn capture(screen: &Screen<'_>, scopes: &[Row<'_>], context: &[u8], budget: usize, scroll: Option<&Scroll>) -> Option<Self> {
+    pub(super) fn capture(screen: &Screen<'_>, scopes: &[Row<'_>], context: &[u8], budget: usize, scroll: Option<&Scroll>, observed: Escaped<'_>) -> Option<Self> {
         let binding = inuit_inaug::binding()?;
         if !screen.warnings.is_empty() || context.len() > 256 * 1024 { return None; }
         // Both string bytes and class counts are bounded by the scratch budget.
         u32::try_from(budget).ok()?;
-        // A direct rebind needs at least one nonempty string borrowed from the data.
+        // Never infer provenance from equal labels or shortcut row identity.
+        let escaped_source = observed.source.filter(|&(_, at, len)| !binding.has_key(context, &[[at, len]]));
+        let mut escaped = None;
         let is_bound = |text: &str| !text.is_empty() && context.as_ptr_range().contains(&text.as_ptr());
-        if scroll.is_none() && !screen.nodes.iter().any(|node| is_bound(node.text)) { return None; }
+        if scroll.is_none() && !observed.seen && !screen.nodes.iter().any(|node| is_bound(node.text)) { return None; }
         let mut strings = String::new();
         let mut room = budget.checked_sub(std::mem::size_of_val(screen.nodes) + 5 * align_of::<Node>())?;
         let mut store = |s: &str| {
@@ -119,10 +148,16 @@ impl Bindings {
                 if repeat { spans.insert(source, span.clone()); }
                 span
             };
-            let bound = scroll.is_none() && is_bound(n.text);
+            let decoded = escaped_source.filter(|&(s, _, _)| std::ptr::eq(s, n.text));
+            let bound = scroll.is_none() && (decoded.is_some() || is_bound(n.text));
             if scroll.is_none() {
-                let offset = (n.text.as_ptr() as usize).wrapping_sub(context.as_ptr() as usize);
-                text.push(if bound { [offset, n.text.len()] } else { [0, 0] });
+                if let Some((_, at, len)) = decoded {
+                    escaped.get_or_insert((text.len(), len));
+                    text.push([at, 0]);
+                } else {
+                    let offset = (n.text.as_ptr() as usize).wrapping_sub(context.as_ptr() as usize);
+                    text.push(if bound { [offset, n.text.len()] } else { [0, 0] });
+                }
             }
             names.push([store(n.key)?, store(n.path)?, store(n.event)?, store(if bound { "" } else { n.text })?, span]
                 .map(|r| r.start as u32..r.end as u32));
@@ -137,18 +172,21 @@ impl Bindings {
                 rows.push((row.index, start.0..templates.len(), start.1..items.len()));
             }
         }
-        if classes.len() * size_of::<Json>() + rows.len() * size_of::<Row>()
+        // The JSON reader grows a four-byte buffer by doubling, retaining
+        // each allocation. Decoded length never exceeds encoded length.
+        if escaped.map_or(0, |(_, len)| 4 * len) + classes.len() * size_of::<Json>() + rows.len() * size_of::<Row>()
             + templates.len() * size_of::<u32>() + items.len() * size_of::<(&str, usize)>() > room { return None; }
         let context = if let Some(scroll) = scroll {
             [&context[..scroll.state.start], &context[scroll.state.end..]].concat()
         } else { context.to_vec() };
-        Some(Self { context, text, strings: strings.into_boxed_str(), classes, names, rows, templates, items })
+        Some(Self { context, text, escaped, strings: strings.into_boxed_str(), classes, names, rows, templates, items })
     }
 
     pub(super) fn rebind<'a>(&mut self, saved: &[Saved], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>, scroll: Option<&Scroll>)
         -> Result<Option<(Screen<'a>, Option<&'a [Row<'a>]>, Option<usize>)>, Full>
     {
         if self.text.is_empty() != scroll.is_some() { return Ok(None); }
+        let mut replacement = None;
         // Scroll changes can move several subtrees. Restore every row scope
         // and let ordinary layout comparison invalidate each ancestor chain.
         let (first, restore_rows) = if let Some(scroll) = scroll {
@@ -160,17 +198,37 @@ impl Bindings {
             // The native matcher looks for one changed string. An identical
             // redraw already has the right offsets, including after an edit.
             if context.len() > 256 * 1024 { return Ok(None); }
-            let Some(changed) = inuit_inaug::binding().and_then(|b| b.edit(&self.context, context, &mut self.text)) else { return Ok(None) };
+            let changed = if let Some(edit) = inuit_inaug::binding().and_then(|b| b.edit(&self.context, context, &mut self.text)) {
+                edit
+            } else if let Some((index, len)) = self.escaped {
+                let at = self.text[index][0];
+                if context.len() != self.context.len() || context[..at] != self.context[..at]
+                    || context[at + len..] != self.context[at + len..] { return Ok(None); }
+                // A structural edit can fit inside the same quotes. Require
+                // one complete string before updating the cached document.
+                let mark = scratch.mark();
+                let Ok(Json::Str(s)) = inuit_core::json::parse(&context[at - 1..=at + len], scratch) else {
+                    // SAFETY: no allocation from the failed parse escaped.
+                    unsafe { scratch.reset_to(mark) };
+                    return Ok(None);
+                };
+                replacement = Some(s);
+                (index, false)
+            } else { return Ok(None) };
             self.context.clear();
             self.context.extend_from_slice(context);
             (Some(changed.0), changed.1)
         } else { (Some(self.text.len()), false) };
+        let decoded = if let Some(s) = replacement { s }
+        else if let Some((index, _)) = self.escaped {
+            scratch.put_str(&saved[index].text)?
+        } else { "" };
         let strings = scratch.put_str(&self.strings)?;
         let classes = scratch.init_with(self.classes.len(), |i| Json::Str(&strings[self.classes[i].clone()]))?;
         let nodes = scratch.init_with(saved.len(), |i| {
             let [key, path, event, literal, span] = self.names[i].clone().map(|r| r.start as usize..r.end as usize);
             let [at, len] = self.text.get(i).copied().unwrap_or_default();
-            let text = if len == 0 { &strings[literal] } else {
+            let text = if at == 0 { &strings[literal] } else if len == 0 { decoded } else {
                 std::str::from_utf8(&context[at..at + len]).expect("a complete JSON string")
             };
             let path = &strings[path];

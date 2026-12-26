@@ -1462,8 +1462,13 @@ impl<'f> BorrowedHost<'f> {
             let mut field = |path, text| secure_fields.push((path, text));
             let view = inuit_core::lower::Viewport { width, scale };
             let mut points = &[][..];
-            let (screen, direct) = inuit_core::lower::read_for_measurement(ir, Some(context), view, scratch,
-                (!headless).then_some(&mut rows), (!matches!(self.shaped.wrapping, Wrapping::Native)).then_some(&mut points), &mut field)?;
+            let mut escaped = bindings::Escaped::default();
+            let previous = cache.as_ref().and_then(|c| c.bindings.as_ref());
+            let mut observe = |s, at, len| escaped.observe(previous, context, s, at, len);
+            let track = cache.is_some() && scroll.is_none() && context.len() <= 256 * 1024 && inuit_inaug::binding().is_some();
+            let (screen, direct) = inuit_core::lower::read_with_source(ir, Some(context), view, scratch,
+                (!headless).then_some(&mut rows), (!matches!(self.shaped.wrapping, Wrapping::Native)).then_some(&mut points),
+                track.then_some(&mut observe), &mut field)?;
             // Direct rebinds preserve the tree and its font sizes. A fresh
             // read can change points without changing any device style.
             #[cfg(feature = "gpui-wrap")]
@@ -1473,7 +1478,7 @@ impl<'f> BorrowedHost<'f> {
             }
             if let Some(cache) = cache.as_deref_mut() {
                 cache.bindings = if direct || scroll.is_some() {
-                    bindings::Bindings::capture(&screen, rows, context, scratch.used(), scroll.as_ref())
+                    bindings::Bindings::capture(&screen, rows, context, scratch.used(), scroll.as_ref(), escaped)
                 } else { None };
             }
             (screen, Some(rows), None)
@@ -3311,6 +3316,21 @@ mod live {
         }
 
         #[test]
+        fn escaped_edits_update_every_use_but_not_equal_text() {
+            let template = "vstack\n  span\n    \"{before}\"\n  button @click=\"open\"\n    \"{label}\"\n  span\n    \"abcd\"\n  span\n    \"{label}\"\n";
+            let data = |before, label| serde_json::to_vec(&json!({"before": before, "label": label})).unwrap();
+            let seed = data("A", "a\"b");
+            let (mut live, mut full) = (screen(template, &seed), screen(template, &seed));
+            let size = (200., 240., 1.);
+            compare(&mut live, &mut full, &[], size);
+            for label in ["a\"b", "abcd", "c\"d"] {
+                let bytes = data("longer", label);
+                for view in [&live, &full] { view.handle().set_data(&bytes).unwrap(); }
+                assert_eq!(compare_edit(&mut live, &mut full, &[], size).1, inuit_inaug::binding().is_some());
+            }
+        }
+
+        #[test]
         fn edited_rows_match_a_rebuild_including_actions_and_viewport_changes() {
             let template = include_str!("../../../examples/companion/CompanionScreen.inui");
             let mut context: Value = serde_json::from_slice(include_bytes!("../../../examples/companion/context.json")).unwrap();
@@ -3332,6 +3352,14 @@ mod live {
                 (1, "label", "Ridge map!", 390., true), (319, "tag", "later", 390., true),
                 (0, "label", "A long row that wraps over several lines and pushes later rows out of view", 390., true),
                 (0, "label", "Lake trail", 390., true),
+                (0, "tag", "First\nA", 390., false),
+                (1, "label", "First\nA", 390., false),
+                (0, "label", "A longer preceding string", 390., true),
+                (1, "label", "First\nB", 390., true),
+                (0, "tag", "First\nB", 390., false),
+                (0, "tag", "First\nC", 390., true),
+                (1, "label", "First\nBB", 390., false),
+                (1, "label", "First\nBC", 390., true),
                 (1, "label", "Short", 360., false), (1, "id", "new", 360., false),
                 (1, "label", "Next", 360., false),
             ] {

@@ -103,7 +103,7 @@ pub fn read_for_cache<'a>(
     viewport: impl Into<Viewport>,
     scratch: &mut Scratch<'a>,
 ) -> Result<(Screen<'a>, bool), ReadError> {
-    read(ir, context, viewport.into(), scratch, false, None, None, &mut |_, _, _| Ok(()))
+    read(ir, context, viewport.into(), scratch, false, None, None, None, &mut |_, _, _| Ok(()))
 }
 
 /// Give the editor the resolved binding before masking. No clear value is
@@ -134,7 +134,18 @@ pub fn read_for_measurement<'a>(
     rows: Option<&mut &'a [Row<'a>]>, points: Option<&mut &'a [(u32, f32)]>,
     secure_field: &mut dyn FnMut(&'a str, &'a str),
 ) -> Result<(Screen<'a>, bool), ReadError> {
-    read(ir, context, viewport, scratch, true, rows, points, &mut |path, text, _| {
+    read_with_source(ir, context, viewport, scratch, rows, points, None, secure_field)
+}
+
+/// As `read_for_measurement`, optionally reporting escaped model values,
+/// their body offsets and encoded byte lengths while parsing the context.
+#[doc(hidden)]
+pub fn read_with_source<'a>(
+    ir: &'a [u8], context: Option<&'a [u8]>, viewport: Viewport, scratch: &mut Scratch<'a>,
+    rows: Option<&mut &'a [Row<'a>]>, points: Option<&mut &'a [(u32, f32)]>,
+    escaped: Option<&mut dyn FnMut(&'a str, usize, usize)>, secure_field: &mut dyn FnMut(&'a str, &'a str),
+) -> Result<(Screen<'a>, bool), ReadError> {
+    read(ir, context, viewport, scratch, true, rows, points, escaped, &mut |path, text, _| {
         secure_field(path, text);
         Ok(())
     })
@@ -146,7 +157,7 @@ pub fn read_for_edit<'a>(
     ir: &'a [u8], context: Option<&'a [u8]>, viewport: impl Into<Viewport>, scratch: &mut Scratch<'a>, focused: u32,
 ) -> Result<(Screen<'a>, Option<&'a str>), ReadError> {
     let mut fields = ScratchVec::with_capacity(scratch, 0)?;
-    let (screen, _) = read(ir, context, viewport.into(), scratch, false, None, None, &mut |path, text, arena| fields.push(arena, (path, text)))?;
+    let (screen, _) = read(ir, context, viewport.into(), scratch, false, None, None, None, &mut |path, text, arena| fields.push(arena, (path, text)))?;
     let source = screen.node(focused).and_then(|node| fields.into_slice().iter()
         .find(|(path, _)| *path == node.path).map(|(_, text)| *text));
     Ok((screen, source))
@@ -159,6 +170,7 @@ fn read<'a>(
     live: bool,
     rows: Option<&mut &'a [Row<'a>]>,
     points: Option<&mut &'a [(u32, f32)]>,
+    escaped: Option<&mut dyn FnMut(&'a str, usize, usize)>,
     secure_field: &mut SecureField<'a, '_>,
 ) -> Result<(Screen<'a>, bool), ReadError> {
     if !(scale > 0.0 && scale <= MAX_SCALE) {
@@ -175,7 +187,7 @@ fn read<'a>(
     };
     let context = match context {
         Some(bytes) if bytes.iter().any(|byte| !byte.is_ascii_whitespace()) => {
-            json::model(bytes, scratch)?
+            json::model_with_source(bytes, scratch, escaped)?
         }
         _ => Model::Null,
     };

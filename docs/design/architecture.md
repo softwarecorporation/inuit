@@ -618,6 +618,15 @@ ancestors so they can redistribute space. An image always takes this path:
 its dimensions and page can change under the same name. A change in node
 count, viewport or scale, or an error building a frame, clears the cache.
 
+On a full read the host tracks one escaped string value covering the first
+changed byte of the serialized model. Without a comparable previous model
+it learns a value only if there is just one escaped string. Capture matches
+the decoded slice by address and length, never by content. A repeated edit
+must preserve the prefix, suffix and encoded length. The JSON reader decodes
+one complete quoted string into scratch for all its uses. Switching escaped
+values, changing encoded length or editing an escaped row key needs a full
+read. The caller's JSON still goes through the ordinary update parser.
+
 A `Host` owns the arena its frames lay out in and the bytes of the fonts it is
 given, and gives both back when it is dropped. Its arena is four megabytes,
 which holds a little more than 300 rows of the companion's list;

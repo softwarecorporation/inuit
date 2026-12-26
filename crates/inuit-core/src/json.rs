@@ -117,7 +117,7 @@ impl<'a> Model<'a> {
     pub(crate) fn num(self) -> Option<f64> {
         match self {
             Self::Num(value) => Some(value),
-            Self::Integer(text) => Reader { source: text.as_bytes(), pos: 0 }.number().ok(),
+            Self::Integer(text) => Reader { source: text.as_bytes(), pos: 0, escaped: None }.number().ok(),
             _ => None,
         }
     }
@@ -228,15 +228,21 @@ impl From<Full> for JsonError {
 
 /// Reads a JSON document into `scratch`.
 pub fn parse<'a>(source: &'a [u8], scratch: &mut Scratch<'a>) -> Result<Json<'a>, JsonError> {
-    document(source, scratch)
+    document(source, scratch, None)
 }
 
 pub(crate) fn model<'a>(source: &'a [u8], scratch: &mut Scratch<'a>) -> Result<Model<'a>, JsonError> {
-    document(source, scratch)
+    document(source, scratch, None)
 }
 
-fn document<'a, V: Value<'a>>(source: &'a [u8], scratch: &mut Scratch<'a>) -> Result<V, JsonError> {
-    let mut reader = Reader { source, pos: 0 };
+pub(crate) fn model_with_source<'a>(source: &'a [u8], scratch: &mut Scratch<'a>,
+    escaped: Option<&mut dyn FnMut(&'a str, usize, usize)>) -> Result<Model<'a>, JsonError> {
+    document(source, scratch, escaped)
+}
+
+fn document<'a, V: Value<'a>>(source: &'a [u8], scratch: &mut Scratch<'a>,
+    escaped: Option<&mut dyn FnMut(&'a str, usize, usize)>) -> Result<V, JsonError> {
+    let mut reader = Reader { source, pos: 0, escaped };
     let value = reader.value(0, scratch)?;
     reader.space();
     if reader.pos == source.len() {
@@ -249,7 +255,7 @@ fn document<'a, V: Value<'a>>(source: &'a [u8], scratch: &mut Scratch<'a>) -> Re
 /// Read a whole comparison operand with the same precision as model data.
 /// Live conditions also accept zero-padded unsigned integers.
 pub(crate) fn numeric_literal(source: &[u8]) -> Option<Model<'_>> {
-    let mut reader = Reader { source, pos: 0 };
+    let mut reader = Reader { source, pos: 0, escaped: None };
     if source.starts_with(b"0") && source.iter().all(u8::is_ascii_digit) {
         while reader.pos + 1 < source.len() && reader.peek() == Some(b'0') {
             reader.pos += 1;
@@ -259,12 +265,13 @@ pub(crate) fn numeric_literal(source: &[u8]) -> Option<Model<'_>> {
     (reader.pos == source.len()).then_some(value)
 }
 
-struct Reader<'a> {
+struct Reader<'a, 'f> {
     source: &'a [u8],
     pos: usize,
+    escaped: Option<&'f mut dyn FnMut(&'a str, usize, usize)>,
 }
 
-impl<'a> Reader<'a> {
+impl<'a> Reader<'a, '_> {
     fn peek(&self) -> Option<u8> {
         self.source.get(self.pos).copied()
     }
@@ -295,7 +302,15 @@ impl<'a> Reader<'a> {
         match self.peek() {
             Some(b'{') => self.object(depth, scratch),
             Some(b'[') => self.array(depth, scratch),
-            Some(b'"') => self.string(scratch).map(V::string),
+            Some(b'"') => {
+                let start = self.pos + 1;
+                let text = self.string(scratch)?;
+                let len = self.pos - start - 1;
+                if text.len() != len && let Some(report) = &mut self.escaped {
+                    report(text, start, len);
+                }
+                Ok(V::string(text))
+            }
             Some(b't') => self.word(b"true").map(|_| V::boolean(true)),
             Some(b'f') => self.word(b"false").map(|_| V::boolean(false)),
             Some(b'n') => self.word(b"null").map(|_| V::NULL),
