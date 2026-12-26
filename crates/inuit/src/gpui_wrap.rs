@@ -29,14 +29,21 @@ fn separates(left: char, right: char) -> bool {
     }
 }
 
+#[derive(Default)]
+pub(super) struct State {
+    pub points: Box<[(u32, f32)]>,
+    pub recent: Option<Box<[u32; SHAPINGS]>>,
+}
+
 // Keep a span only after seeing it again, so a changing suffix does not
 // displace a whole label on every edit. A hit still checks the full key.
 fn repeated(cache: &mut Shapings, span: &str, style: &Style) -> bool {
-    if cache.recent.is_none() {
-        cache.recent = Some(Box::new([0; SHAPINGS]));
+    let Some(state) = &mut cache.gpui else { return false };
+    if state.recent.is_none() {
+        state.recent = Some(Box::new([0; SHAPINGS]));
         cache.grew(size_of::<[u32; SHAPINGS]>() as isize);
     }
-    let Some(recent) = &mut cache.recent else {
+    let Some(recent) = cache.gpui.as_mut().and_then(|s| s.recent.as_mut()) else {
         return false;
     };
     let hash = Shapings::hash(span, style.font_size, style.font_weight, style.family);
@@ -75,26 +82,68 @@ pub(super) fn shape(
     fallbacks: &[Face<'_>],
     text: &str,
     style: &Style,
+    points: f32,
     mut cache: Option<&mut Shapings>,
 ) -> Runs {
-    let px = style.font_size;
+    if text.contains('\t') {
+        // A tab depends on all earlier spans in the paragraph, so its
+        // advance cannot be shared through the independent span cache.
+        let mut append = inuit_text::shaping::logical_span_shaper(face, fallbacks, 1.);
+        let mut runs = Runs::default();
+        if let Some(parts) = spans(text) {
+            let mut start = 0;
+            for part in parts {
+                append(part, start, &mut runs);
+                start += part.len();
+            }
+        } else {
+            append(text, 0, &mut runs);
+        }
+        // cosmic-text finds the distance to the next stop in em units,
+        // then scales each advance separately, including that distance.
+        let mut pen = 0f32;
+        for c in &mut runs.clusters {
+            let part = &text[c.bytes.clone()];
+            if part.ends_with('\n') {
+                pen = 0.;
+            } else if part == "\t" && c.advance > 0. {
+                c.advance = ((pen / c.advance).floor() + 1.) * c.advance - pen;
+                pen += c.advance;
+                c.advance *= points;
+            } else {
+                c.advance = 0.;
+                for g in &mut runs.glyphs[c.glyphs.clone()] {
+                    pen += g.advance;
+                    g.advance *= points;
+                    g.dx *= points;
+                    g.dy *= points;
+                    c.advance += g.advance;
+                }
+            }
+        }
+        return runs;
+    }
+    let mut append = inuit_text::shaping::logical_span_shaper(face, fallbacks, points);
     let Some(parts) = spans(text) else {
-        return inuit_text::shape(face, fallbacks, text, px);
+        let mut runs = Runs::default();
+        append(text, 0, &mut runs);
+        return runs;
     };
     let count = text.chars().count();
     let mut runs = Runs {
         glyphs: Vec::with_capacity(count),
         clusters: Vec::with_capacity(count),
     };
-    let mut append = inuit_text::shaping::span_shaper(face, fallbacks, px);
     let mut start = 0;
     let mut shared = false;
     for span in parts {
         let cached = if let Some(cache) = cache.as_deref_mut()
             && repeated(cache, span, style)
         {
-            cache.kept(span, style, |_| {
-                inuit_text::shape(face, fallbacks, span, px)
+            cache.kept(span, style, points, |_| {
+                let mut runs = Runs::default();
+                append(span, 0, &mut runs);
+                runs
             })
         } else {
             append(span, start, &mut runs);
@@ -151,19 +200,12 @@ pub(super) fn layout<'a>(
     let mut min_width = 0f32;
     // Accumulate paragraph pens in logical points. Adding device pixels first
     // can change an exact fit on later rows. Tabs keep their paragraph stops.
-    let next_pen = |x: f32, c: &Cluster| {
-        let step = c.advance / scale;
-        match &text[c.bytes.clone()] {
-            "\t" if step > 0. => ((x / step).floor() + 1.) * step,
-            _ => x + step,
-        }
-    };
     let mut place = |row: &[Cluster], origin: f32| -> Result<(), Full> {
         let baseline = lines as f32 * height + ascent;
         let mut pen = origin;
         for cluster in row {
-            let mut x = (pen - origin) * scale;
-            pen = next_pen(pen, cluster);
+            let mut x = pen - origin;
+            pen += cluster.advance;
             if &text[cluster.bytes.clone()] == " " {
                 continue;
             }
@@ -173,8 +215,8 @@ pub(super) fn layout<'a>(
                     Placed {
                         glyph: g.id,
                         fallback: g.fallback,
-                        x: x + g.dx,
-                        baseline: baseline - g.dy,
+                        x: (x + g.dx) * scale,
+                        baseline: baseline - g.dy * scale,
                     },
                 )?;
                 x += g.advance;
@@ -190,6 +232,7 @@ pub(super) fn layout<'a>(
         let mut candidate = None;
         let (mut seen, mut space) = (false, false);
         let (mut x, mut piece) = (0., 0.);
+        let (mut total, mut span, mut previous) = (0., 0., ' ');
         for (i, c) in paragraph.iter().enumerate() {
             let ch = text[c.bytes.clone()].chars().next().unwrap();
             // A separate zero-width CR before LF must not add a blank line
@@ -202,7 +245,16 @@ pub(super) fn layout<'a>(
                 min_width = min_width.max(piece);
                 piece = 0.;
             }
-            let next = next_pen(x, c);
+            // Interior boundaries use the next glyph's pen. For the final
+            // boundary GPUI uses cosmic-text's line width, a sum of word
+            // widths with each blank counted as its own word.
+            if ch.is_whitespace() || previous.is_whitespace() || separates(previous, ch) {
+                total += span;
+                span = 0.;
+            }
+            previous = ch;
+            span += c.advance;
+            let next = if i + 1 == paragraph.len() { total + span } else { x + c.advance };
             space = ch == ' ';
             if !space {
                 seen = true;

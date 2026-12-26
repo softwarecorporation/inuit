@@ -174,19 +174,24 @@ impl Wrapping {
         !matches!(self, Self::Native) && style.line_clamp == 0 && style.letter_spacing == 0.
     }
 
-    fn shape(self, face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, style: &Style, _cache: Option<&mut Shapings>) -> Runs {
+    #[cfg(feature = "gpui-wrap")]
+    fn logical_scale(self, text: &str, style: &Style) -> Option<f32> {
+        let Self::Gpui { scale } = self else { return None };
+        (self.segments(style) && (text.is_ascii() || inuit_text::shaping::reordered_bytes(text).is_none())).then_some(scale)
+    }
+
+    fn shape(self, face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, _style: &Style, size: f32, _cache: Option<&mut Shapings>) -> Runs {
         #[cfg(feature = "gpui-wrap")]
-        if self.segments(style) {
-            return gpui_wrap::shape(face, fallbacks, text, style, _cache);
+        if self.logical_scale(text, _style).is_some() {
+            return gpui_wrap::shape(face, fallbacks, text, _style, size, _cache);
         }
-        inuit_text::shape(face, fallbacks, text, style.font_size)
+        inuit_text::shape(face, fallbacks, text, size)
     }
 
     fn layout<'a>(self, (face, fallbacks): (&Face<'_>, &[Face<'_>]), text: &str, style: &Style,
                   room: f32, runs: &Runs, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
         #[cfg(feature = "gpui-wrap")]
-        if let Self::Gpui { scale } = self && self.segments(style)
-            && inuit_text::shaping::reordered_bytes(text).is_none() {
+        if let Some(scale) = self.logical_scale(text, style) {
             return gpui_wrap::layout(face, text, style, room, scale, runs, scratch);
         }
         layout_runs_spaced(face, fallbacks, text, style.font_size, style.letter_spacing, room,
@@ -200,7 +205,7 @@ struct Shapings {
     wrapping: Wrapping,
     slots: Vec<Option<Shaping>>,
     #[cfg(feature = "gpui-wrap")]
-    recent: Option<Box<[u32; SHAPINGS]>>,
+    gpui: Option<Box<gpui_wrap::State>>,
     // A span can outlive the label that first used it, even after a slot collision.
     #[cfg(feature = "gpui-wrap")]
     has_spans: bool,
@@ -212,7 +217,7 @@ struct Shapings {
 /// lines the text was broken into for the rooms it was measured at.
 struct Shaping {
     text: String,
-    px: f32,
+    size: f32,
     bucket: u16,
     family: Family,
     axes: FontAxes,
@@ -249,8 +254,8 @@ fn trim_tree_buffer<T>(items: &mut Vec<T>) {
 }
 
 impl Shaping {
-    fn matches(&self, text: &str, style: &Style, wrapping: Wrapping) -> bool {
-        self.px.to_bits() == style.font_size.to_bits() && self.bucket == style.font_weight && self.family == style.family
+    fn matches(&self, text: &str, style: &Style, size: f32, wrapping: Wrapping) -> bool {
+        self.size.to_bits() == size.to_bits() && self.bucket == style.font_weight && self.family == style.family
             && self.axes == style.axes && self.spacing == style.letter_spacing && self.segmented == wrapping.segments(style)
             && self.text == text
     }
@@ -287,17 +292,31 @@ impl Shaping {
 }
 
 impl Shapings {
+    // GPUI pens are in points. Distinct point sizes can have identical
+    // device pixels, so use the same size for shaping and for its cache key.
+    fn size(&self, _index: u32, _text: &str, style: &Style) -> f32 {
+        #[cfg(feature = "gpui-wrap")]
+        if let Some(scale) = self.wrapping.logical_scale(_text, style) {
+            if let Some(state) = &self.gpui
+                && let Ok(i) = state.points.binary_search_by_key(&_index, |p| p.0) {
+                return state.points[i].1;
+            }
+            return style.font_size / scale;
+        }
+        style.font_size
+    }
+
     // The slot table and span history can survive the last label. With no
     // text or glyph buffers left, the next batch can still use the workers.
     fn is_empty(&self) -> bool {
         let tables = retained_bytes(&self.slots);
         #[cfg(feature = "gpui-wrap")]
-        let tables = tables + self.recent.as_deref().map_or(0, size_of_val);
+        let tables = tables + self.gpui.as_ref().and_then(|s| s.recent.as_deref()).map_or(0, size_of_val);
         self.bytes == tables
     }
 
     /// The place of a text's shaping: the FNV-1a hash of the font size in
-    /// device pixels, the weight, the family and the text.
+    /// shaping units, the weight, the family and the text.
     fn slot(text: &str, px: f32, bucket: u16, family: Family) -> usize {
         Self::hash(text, px, bucket, family) as usize % SHAPINGS
     }
@@ -315,18 +334,18 @@ impl Shapings {
     /// none for this text at this font size, weight and family. A shaping is
     /// right only while the fonts and the fallbacks stay what they were.
     /// Returns the runs uncached if they cannot fit even in an empty cache.
-    fn kept(&mut self, text: &str, style: &Style, shape: impl FnOnce(&mut Self) -> Runs) -> Result<&mut Shaping, Runs> {
-        let (px, bucket, family) = (style.font_size, style.font_weight, style.family);
+    fn kept(&mut self, text: &str, style: &Style, size: f32, shape: impl FnOnce(&mut Self) -> Runs) -> Result<&mut Shaping, Runs> {
+        let (bucket, family) = (style.font_weight, style.family);
         let (axes, spacing) = (style.axes, style.letter_spacing);
-        let slot = Self::slot(text, px, bucket, family);
+        let slot = Self::slot(text, size, bucket, family);
         if self.slots.is_empty() {
             self.slots.resize_with(SHAPINGS, || None);
             self.bytes = retained_bytes(&self.slots);
         }
-        let same = self.slots[slot].as_ref().is_some_and(|shaping| shaping.matches(text, style, self.wrapping));
+        let same = self.slots[slot].as_ref().is_some_and(|shaping| shaping.matches(text, style, size, self.wrapping));
         if !same {
             let segmented = self.wrapping.segments(style);
-            let made = Shaping { text: text.to_owned(), px, bucket, family, axes, spacing, segmented, runs: shape(self), lines: Vec::new() };
+            let made = Shaping { text: text.to_owned(), size, bucket, family, axes, spacing, segmented, runs: shape(self), lines: Vec::new() };
             let bytes = made.bytes();
             if bytes + retained_bytes(&self.slots) > SHAPING_ROOM {
                 return Err(made.runs);
@@ -347,7 +366,8 @@ impl Shapings {
     // immediately, without keeping a second copy of the text in a separate cache.
     fn retire(&mut self, old: &Saved, _next: Option<&inuit_core::Node<'_>>) {
         let style = &old.input.style;
-        self.forget(&old.text, style);
+        let size = self.size(old.index, &old.text, style);
+        self.forget(&old.text, style, size);
         #[cfg(feature = "gpui-wrap")]
         if self.has_spans && self.wrapping.segments(style)
             && let Some(previous) = gpui_wrap::spans(&old.text) {
@@ -355,17 +375,17 @@ impl Shapings {
                 .and_then(|node| gpui_wrap::spans(node.text)).into_iter().flatten();
             for span in previous {
                 if current.next() != Some(span) {
-                    self.forget(span, style);
+                    self.forget(span, style, size);
                 }
             }
             if self.is_empty() { self.has_spans = false; }
         }
     }
 
-    fn forget(&mut self, text: &str, style: &Style) {
-        let slot = Self::slot(text, style.font_size, style.font_weight, style.family);
+    fn forget(&mut self, text: &str, style: &Style, size: f32) {
+        let slot = Self::slot(text, size, style.font_weight, style.family);
         if let Some(entry) = self.slots.get_mut(slot)
-            && let Some(old) = entry.take_if(|s| s.matches(text, style, self.wrapping)) {
+            && let Some(old) = entry.take_if(|s| s.matches(text, style, size, self.wrapping)) {
             self.bytes -= old.bytes();
         }
     }
@@ -383,7 +403,7 @@ impl Shapings {
     fn clear(&mut self) {
         #[cfg(feature = "gpui-wrap")]
         {
-            self.recent = None;
+            if let Some(state) = &mut self.gpui { state.recent = None; }
             self.has_spans = false;
         }
         self.slots.fill_with(|| None);
@@ -396,12 +416,38 @@ mod shaping_cache {
     use super::*;
     use inuit_text::shaping::{Cluster, Glyph, Runs};
 
+    #[cfg(feature = "gpui-wrap")]
+    #[test]
+    fn gpui_colliding_device_sizes_survive_rebinding_and_cold_workers() {
+        let font = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
+        for extra in [0, 32] {
+            let mut host = Host::from_font(font, 0).unwrap().with_gpui_wrapping();
+            let mut cache = Retained::default();
+            let mut root = vec![json!({"kind":"stack","axis":"column","style":{"fontSize":13},"children":[
+                {"kind":"text","bind":"label","style":{"width":79.495}},
+                {"kind":"text","bind":"label","style":{"width":79.495,"fontSize":13.000001}}
+            ]})];
+            root.extend((0..extra).map(|i| json!({"kind":"text","content":format!("row {i}")})));
+            let ir = serde_json::to_vec(&json!({"version":7,"root":root})).unwrap();
+            for (pass, label) in ["We’ve arrived", "We’ve arrived", "short", "We’ve arrived"].iter().enumerate() {
+                let data = serde_json::to_vec(&json!({"label":label})).unwrap();
+                let frame = host.make_frame(&ir, &data, 120., 1100., 1.6, false, Some(&mut cache)).unwrap();
+                let lines: Vec<_> = frame.screen.nodes.iter().zip(frame.layout.nodes)
+                    .filter(|(node, _)| node.text == *label).map(|(_, n)| n.text.unwrap().lines).collect();
+                assert_eq!(lines, if pass == 2 { [1, 1] } else { [1, 2] });
+                assert_eq!(!frame.rebound.is_empty(), pass > 0 && inuit_inaug::binding().is_some());
+                cache.install();
+                cache.presented = true;
+            }
+        }
+    }
+
     const EMPTY: TextLayout<'static> = TextLayout { width: 0., min_width: 0., height: 0., lines: 0, glyphs: &[], cells: &[] };
 
     #[test]
     fn room_hits_do_not_change_fifo_eviction() {
         let mut cache = Shapings::default();
-        let entry = cache.kept("a", &Style::plain_text(1.), |_| Default::default()).ok().unwrap();
+        let entry = cache.kept("a", &Style::plain_text(1.), 17., |_| Default::default()).ok().unwrap();
         for room in 1..=KEPT_ROOMS {
             entry.keep_lines(room as f32, None, 0, &EMPTY);
         }
@@ -416,7 +462,7 @@ mod shaping_cache {
     #[test]
     fn charges_spare_capacity_in_every_buffer() {
         let mut cache = Shapings::default();
-        let entry = cache.kept("a", &Style::plain_text(1.), |_| Default::default()).ok().unwrap();
+        let entry = cache.kept("a", &Style::plain_text(1.), 17., |_| Default::default()).ok().unwrap();
         entry.text.reserve(20);
         entry.runs.clusters.reserve(3);
         entry.runs.glyphs.reserve(5);
@@ -433,15 +479,15 @@ mod shaping_cache {
     #[test]
     fn oversized_runs_are_usable_but_never_cached() {
         let mut cache = Shapings::default();
-        assert!(cache.kept("a", &Style::plain_text(1.), |_| Default::default()).is_ok());
+        assert!(cache.kept("a", &Style::plain_text(1.), 17., |_| Default::default()).is_ok());
         cache.clear();
         let table = cache.slots.capacity() * size_of::<Option<Shaping>>();
         let count = (SHAPING_ROOM - table) / size_of::<Glyph>() + 1;
-        let runs = cache.kept("a", &Style::plain_text(1.), |_| Runs { glyphs: Vec::with_capacity(count), clusters: Vec::new() });
+        let runs = cache.kept("a", &Style::plain_text(1.), 17., |_| Runs { glyphs: Vec::with_capacity(count), clusters: Vec::new() });
         assert!(matches!(runs, Err(runs) if runs.glyphs.capacity() >= count));
         assert_eq!(cache.bytes, table);
         assert!(cache.slots.iter().all(Option::is_none));
-        let entry = cache.kept("a", &Style::plain_text(1.), |_| Default::default()).ok().unwrap();
+        let entry = cache.kept("a", &Style::plain_text(1.), 17., |_| Default::default()).ok().unwrap();
         let more = entry.keep_lines(20., None, 0, &EMPTY);
         let expected = table + entry.text.capacity() + entry.lines.capacity() * size_of::<Lines>();
         cache.grew(more);
@@ -1348,6 +1394,7 @@ impl<'f> BorrowedHost<'f> {
     pub fn with_gpui_wrapping(mut self) -> Self {
         self.shaped.clear();
         self.shaped.wrapping = Wrapping::Gpui { scale: 1. };
+        self.shaped.gpui = Some(Box::default());
         self.replay = None;
         self
     }
@@ -1409,11 +1456,16 @@ impl<'f> BorrowedHost<'f> {
             let mut rows = &[][..];
             let mut field = |path, text| secure_fields.push((path, text));
             let view = inuit_core::lower::Viewport { width, scale };
-            let (screen, direct) = if headless {
-                inuit_core::lower::read_with_fields(ir, Some(context), view, scratch, &mut field)?
-            } else {
-                inuit_core::lower::read_with_rows(ir, Some(context), view, scratch, &mut rows, &mut field)?
-            };
+            let mut points = &[][..];
+            let (screen, direct) = inuit_core::lower::read_for_measurement(ir, Some(context), view, scratch,
+                (!headless).then_some(&mut rows), (!matches!(self.shaped.wrapping, Wrapping::Native)).then_some(&mut points), &mut field)?;
+            // Direct rebinds preserve the tree and its font sizes. A fresh
+            // read can change points without changing any device style.
+            #[cfg(feature = "gpui-wrap")]
+            if let Some(state) = &mut self.shaped.gpui && state.points.as_ref() != points {
+                state.points = points.into();
+                if let Some(cache) = cache.as_deref_mut() { cache.memo.fill_with(Memo::default); }
+            }
             if let Some(cache) = cache.as_deref_mut() {
                 cache.bindings = if direct || scroll.is_some() {
                     bindings::Bindings::capture(&screen, rows, context, scratch.used(), scroll.as_ref())
@@ -1458,15 +1510,20 @@ impl<'f> BorrowedHost<'f> {
         for (index, node) in screen.nodes.iter().enumerate() {
             if node.kind != Kind::Input || node.multiline || node.muted || node.text.is_empty() { continue; }
             let kept;
-            let field_runs = if node.text.is_ascii() && node.inline.is_empty() {
-                (_, _, kept) = measurer.shaping(node.text, &node.style);
+            let shared = node.text.is_ascii() && node.inline.is_empty();
+            let logical = shared && measurer.shaped.wrapping.segments(&node.style);
+            let field_runs = if shared {
+                (_, _, kept) = measurer.shaping(index as u32, node.text, &node.style);
                 match &kept { Ok(shaping) => &shaping.runs, Err(runs) => runs }
             } else {
                 let (face, fallbacks) = measurer.faces(node.text, node.style.family, node.style.font_weight, node.style.axes);
                 inuit_text::shaping::shape(face, fallbacks, node.text, node.style.font_size, &mut runs);
                 &runs
             };
-            let stops = inuit_text::shaping::stops_spaced(node.text, field_runs, node.style.letter_spacing);
+            let mut stops = inuit_text::shaping::stops_spaced(node.text, field_runs, node.style.letter_spacing);
+            if logical {
+                for stop in &mut stops { stop.x *= scale; }
+            }
             measurer.input_stops.push((index as u32, stops));
         }
         let mut update = None;
@@ -1827,6 +1884,13 @@ thread_local! {
 }
 
 impl TextMeasurer for Measurer<'_, '_> {
+    #[cfg(feature = "gpui-wrap")]
+    fn measure_at<'a>(&mut self, index: u32, node: &inuit_core::Node<'_>, room: f32, scratch: &mut Scratch<'a>)
+        -> Option<Result<TextLayout<'a>, Full>> {
+        self.shaped.gpui.as_ref()?;
+        Some(self.laid(index, node.text, &node.style, room, scratch))
+    }
+
     fn measure_inline<'a>(&mut self, node: &inuit_core::Node<'_>, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
         inuit_text::shaping::inline(self, node, room, scratch)
     }
@@ -1837,7 +1901,7 @@ impl TextMeasurer for Measurer<'_, '_> {
     }
 
     fn measure_styled<'a>(&mut self, text: &str, style: &inuit_core::tree::Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
-        self.laid(text, style, room, scratch)
+        self.laid(u32::MAX, text, style, room, scratch)
     }
 
     fn measure<'a>(
@@ -1852,7 +1916,7 @@ impl TextMeasurer for Measurer<'_, '_> {
         #[cfg(test)]
         MEASURED.with_borrow_mut(|calls| calls.push(text.to_owned()));
         let style = Style { family, font_weight: weight, font_size: px, ..Style::plain_text(1.) };
-        self.laid(text, &style, max_width, scratch)
+        self.laid(u32::MAX, text, &style, max_width, scratch)
     }
 
     fn image_size(&mut self, name: &str) -> Option<(f32, f32)> {
@@ -3146,7 +3210,7 @@ mod live {
                 let cache = &live.host.shaped;
                 assert_eq!(cache.is_empty(), label.is_empty());
                 let mut retained = retained_bytes(&cache.slots);
-                if let Some(recent) = &cache.recent { retained += size_of_val(recent.as_ref()); }
+                if let Some(recent) = cache.gpui.as_ref().and_then(|s| s.recent.as_deref()) { retained += size_of_val(recent); }
                 for entry in cache.slots.iter().flatten() {
                     retained += entry.bytes();
                     assert!(label.contains(&entry.text), "kept {:?} after edit to {label:?}", entry.text);
@@ -3615,16 +3679,17 @@ span
 }
 
 impl<'f> Measurer<'_, 'f> {
-    fn shaping(&mut self, text: &str, style: &Style) -> (&Face<'f>, &[Face<'f>], Result<&mut Shaping, inuit_text::shaping::Runs>) {
+    fn shaping(&mut self, index: u32, text: &str, style: &Style) -> (&Face<'f>, &[Face<'f>], Result<&mut Shaping, inuit_text::shaping::Runs>) {
         let (face, fallbacks, changed) = Self::faces(text, style.family, style.font_weight, style.axes, self.sans, self.bold.as_deref_mut(), self.mono.as_deref_mut(), self.serif.as_deref_mut(), self.serif_bold.as_deref_mut(), self.atlas, self.tried_emoji, self.owned);
         if changed {
             self.shaped.clear();
         }
         let wrapping = self.shaped.wrapping;
-        let kept = self.shaped.kept(text, style, |cache| {
+        let size = self.shaped.size(index, text, style);
+        let kept = self.shaped.kept(text, style, size, |cache| {
             #[cfg(test)]
             SHAPED.with_borrow_mut(|texts| texts.push(text.to_owned()));
-            wrapping.shape(face, fallbacks, text, style, Some(cache))
+            wrapping.shape(face, fallbacks, text, style, size, Some(cache))
         });
         (face, fallbacks, kept)
     }
@@ -3633,10 +3698,10 @@ impl<'f> Measurer<'_, 'f> {
     /// now when the host has none for this text at this size and weight, and
     /// its lines for this room, which are copied when it has them and broken
     /// now when it has none.
-    fn laid<'a>(&mut self, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+    fn laid<'a>(&mut self, index: u32, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
         let (height, clamp) = (style.line_height, style.line_clamp);
         let wrapping = self.shaped.wrapping;
-        let (face, fallbacks, kept) = self.shaping(text, style);
+        let (face, fallbacks, kept) = self.shaping(index, text, style);
         if let Some(lines) = kept.as_ref().ok().and_then(|s| s.lines(room.to_bits(), height, clamp)) {
             return Ok(TextLayout { glyphs: scratch.put_slice(&lines.glyphs)?, cells: scratch.put_slice(&lines.cells)?, ..lines.laid });
         }

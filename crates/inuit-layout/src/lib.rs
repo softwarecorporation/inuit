@@ -1906,6 +1906,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                         measure_accent(self.text, node, span, room, scratch)?
                     } else if inline || missing_mark {
                         self.text.measure_inline(&node, room, scratch)?
+                    } else if let Some(measured) = self.text.measure_at(index, node, room, scratch) {
+                        measured?
                     } else if style.line_height.is_some() || style.line_clamp != 0
                         || style.axes != Default::default() || style.letter_spacing != 0. {
                         self.text.measure_styled(node.text, &style, room, scratch)?

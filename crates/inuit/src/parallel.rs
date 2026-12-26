@@ -16,8 +16,18 @@ const WORK_ROOM: usize = 512 * 1024;
 struct Job<'a> {
     text: &'a str,
     style: &'a Style,
+    #[cfg(feature = "gpui-wrap")]
+    size: f32,
     room: Option<f32>,
-    wrapping: Wrapping,
+}
+
+impl Job<'_> {
+    fn size(&self) -> f32 {
+        #[cfg(feature = "gpui-wrap")]
+        { self.size }
+        #[cfg(not(feature = "gpui-wrap"))]
+        { self.style.font_size }
+    }
 }
 
 fn fixed_room(style: &Style) -> Option<f32> {
@@ -39,7 +49,7 @@ pub(super) fn prewarm(screen: &Screen<'_>, measurer: &mut Measurer<'_, '_>) {
     let mut jobs = Vec::new();
     let mut occupied = [false; SHAPINGS];
     let mut bytes = 0;
-    for node in screen.nodes {
+    for (index, node) in screen.nodes.iter().enumerate() {
         let text = node.text;
         if node.kind != Kind::Text
             || !node.inline.is_empty()
@@ -50,7 +60,8 @@ pub(super) fn prewarm(screen: &Screen<'_>, measurer: &mut Measurer<'_, '_>) {
             continue;
         }
         let style = &node.style;
-        let slot = Shapings::slot(text, style.font_size, style.font_weight, style.family);
+        let size = cache.size(index as u32, text, style);
+        let slot = Shapings::slot(text, size, style.font_weight, style.family);
         if occupied[slot] {
             continue;
         }
@@ -65,8 +76,9 @@ pub(super) fn prewarm(screen: &Screen<'_>, measurer: &mut Measurer<'_, '_>) {
         jobs.push(Job {
             text,
             style,
+            #[cfg(feature = "gpui-wrap")]
+            size,
             room: fixed_room(style),
-            wrapping: cache.wrapping,
         });
         if jobs.len() == MAX_TEXTS || bytes == MAX_BYTES {
             break;
@@ -83,16 +95,17 @@ pub(super) fn prewarm(screen: &Screen<'_>, measurer: &mut Measurer<'_, '_>) {
     // Do not trigger lazy emoji discovery out of layout order. Measurer::laid
     // resolves the actual text before every lookup and clears these results
     // if it adds a fallback, just as it does for serial cache entries.
+    let wrapping = cache.wrapping;
     let (face, fallbacks) = measurer.faces("", key.0, key.1, key.2);
     let mut left = vec![0; WORK_ROOM];
     let mut right = vec![0; WORK_ROOM];
-    let Some(results) = fork(&jobs, face, fallbacks, &mut left, &mut right) else {
+    let Some(results) = fork(&jobs, wrapping, face, fallbacks, &mut left, &mut right) else {
         return;
     };
     for (job, (runs, lines)) in jobs.iter().zip(results) {
         #[cfg(test)]
         super::SHAPED.with_borrow_mut(|texts| texts.push(job.text.to_owned()));
-        let Ok(entry) = measurer.shaped.kept(job.text, job.style, |_| runs) else {
+        let Ok(entry) = measurer.shaped.kept(job.text, job.style, job.size(), |_| runs) else {
             continue;
         };
         if let Some((room, laid)) = lines {
@@ -108,6 +121,7 @@ type Measured<'a> = (Runs, Option<(f32, TextLayout<'a>)>);
 
 fn fork<'a>(
     jobs: &[Job<'_>],
+    wrapping: Wrapping,
     face: &Face<'_>,
     fallbacks: &[Face<'_>],
     left: &'a mut [u8],
@@ -116,15 +130,16 @@ fn fork<'a>(
     let (a, b) = jobs.split_at(jobs.len() / 2);
     thread::scope(move |scope| {
         let worker = thread::Builder::new()
-            .spawn_scoped(scope, move || measure(a, face, fallbacks, left))
+            .spawn_scoped(scope, move || measure(a, wrapping, face, fallbacks, left))
             .ok()?;
-        let second = measure(b, face, fallbacks, right);
+        let second = measure(b, wrapping, face, fallbacks, right);
         Some(worker.join().ok()?.into_iter().chain(second))
     })
 }
 
 fn measure<'a>(
     jobs: &[Job<'_>],
+    wrapping: Wrapping,
     face: &Face<'_>,
     fallbacks: &[Face<'_>],
     storage: &'a mut [u8],
@@ -133,11 +148,11 @@ fn measure<'a>(
     jobs.iter()
         .map(|job| {
             let style = job.style;
-            let runs = job.wrapping.shape(face, fallbacks, job.text, style, None);
+            let runs = wrapping.shape(face, fallbacks, job.text, style, job.size(), None);
             // Unresolved widths and scratch exhaustion leave line breaking to
             // layout, which can still reuse the shaping.
             let lines = job.room.and_then(|room| {
-                let laid = job.wrapping.layout((face, fallbacks), job.text, style, room, &runs, &mut scratch).ok()?;
+                let laid = wrapping.layout((face, fallbacks), job.text, style, room, &runs, &mut scratch).ok()?;
                 Some((room, laid))
             });
             (runs, lines)
@@ -171,19 +186,21 @@ mod tests {
             Job {
                 text,
                 style: &style,
+                #[cfg(feature = "gpui-wrap")]
+                size: style.font_size,
                 room: fixed_room(&style),
-                wrapping: Wrapping::Native,
             },
             Job {
                 text: "Auto",
                 style: &style,
+                #[cfg(feature = "gpui-wrap")]
+                size: style.font_size,
                 room: None,
-                wrapping: Wrapping::Native,
             },
         ];
         let mut storage = vec![0; WORK_ROOM];
         let mut other = vec![0; WORK_ROOM];
-        let results: Vec<_> = fork(&jobs, &face, &[], &mut storage, &mut other)
+        let results: Vec<_> = fork(&jobs, Wrapping::Native, &face, &[], &mut storage, &mut other)
             .unwrap()
             .collect();
         let mut serial = vec![0; WORK_ROOM];
@@ -217,10 +234,11 @@ mod tests {
         let job = Job {
             text: "Label",
             style: &style,
+            #[cfg(feature = "gpui-wrap")]
+            size: style.font_size,
             room: Some(80.),
-            wrapping: Wrapping::Native,
         };
-        let short = measure(&[job], &face, &[], &mut []);
+        let short = measure(&[job], Wrapping::Native, &face, &[], &mut []);
         assert!(short[0].1.is_none());
         assert!(!short[0].0.glyphs.is_empty());
     }

@@ -61,7 +61,7 @@ pub fn read_for_cache<'a>(
     viewport: impl Into<Viewport>,
     scratch: &mut Scratch<'a>,
 ) -> Result<(Screen<'a>, bool), ReadError> {
-    read(ir, context, viewport.into(), scratch, false, None, &mut |_, _, _| Ok(()))
+    read(ir, context, viewport.into(), scratch, false, None, None, &mut |_, _, _| Ok(()))
 }
 
 /// Give the editor the resolved binding before masking. No clear value is
@@ -70,10 +70,7 @@ pub fn read_with_fields<'a>(
     ir: &'a [u8], context: Option<&'a [u8]>, viewport: impl Into<Viewport>, scratch: &mut Scratch<'a>,
     secure_field: &mut dyn FnMut(&'a str, &'a str),
 ) -> Result<(Screen<'a>, bool), ReadError> {
-    read(ir, context, viewport.into(), scratch, true, None, &mut |path, text, _| {
-        secure_field(path, text);
-        Ok(())
-    })
+    read_for_measurement(ir, context, viewport.into(), scratch, None, None, secure_field)
 }
 
 /// Live controls also need their loop scopes. Keep this metadata out of
@@ -84,7 +81,18 @@ pub fn read_with_rows<'a>(
     rows: &mut &'a [Row<'a>],
     secure_field: &mut dyn FnMut(&'a str, &'a str),
 ) -> Result<(Screen<'a>, bool), ReadError> {
-    read(ir, context, viewport.into(), scratch, true, Some(rows), &mut |path, text, _| {
+    read_for_measurement(ir, context, viewport.into(), scratch, Some(rows), None, secure_field)
+}
+
+/// Optionally report just the em sizes that cannot be recovered from device
+/// pixels. Indices refer to the grouped tree, not the order in the document.
+#[doc(hidden)]
+pub fn read_for_measurement<'a>(
+    ir: &'a [u8], context: Option<&'a [u8]>, viewport: Viewport, scratch: &mut Scratch<'a>,
+    rows: Option<&mut &'a [Row<'a>]>, points: Option<&mut &'a [(u32, f32)]>,
+    secure_field: &mut dyn FnMut(&'a str, &'a str),
+) -> Result<(Screen<'a>, bool), ReadError> {
+    read(ir, context, viewport, scratch, true, rows, points, &mut |path, text, _| {
         secure_field(path, text);
         Ok(())
     })
@@ -96,7 +104,7 @@ pub fn read_for_edit<'a>(
     ir: &'a [u8], context: Option<&'a [u8]>, viewport: impl Into<Viewport>, scratch: &mut Scratch<'a>, focused: u32,
 ) -> Result<(Screen<'a>, Option<&'a str>), ReadError> {
     let mut fields = ScratchVec::with_capacity(scratch, 0)?;
-    let (screen, _) = read(ir, context, viewport.into(), scratch, false, None, &mut |path, text, arena| fields.push(arena, (path, text)))?;
+    let (screen, _) = read(ir, context, viewport.into(), scratch, false, None, None, &mut |path, text, arena| fields.push(arena, (path, text)))?;
     let source = screen.node(focused).and_then(|node| fields.into_slice().iter()
         .find(|(path, _)| *path == node.path).map(|(_, text)| *text));
     Ok((screen, source))
@@ -108,6 +116,7 @@ fn read<'a>(
     ir: &'a [u8], context: Option<&'a [u8]>, Viewport { width, scale }: Viewport, scratch: &mut Scratch<'a>,
     live: bool,
     rows: Option<&mut &'a [Row<'a>]>,
+    points: Option<&mut &'a [(u32, f32)]>,
     secure_field: &mut SecureField<'a, '_>,
 ) -> Result<(Screen<'a>, bool), ReadError> {
     if !(scale > 0.0 && scale <= MAX_SCALE) {
@@ -136,6 +145,7 @@ fn read<'a>(
 
     let mut lower = Lower {
         secure_field,
+        points: if points.is_some() { Some(ScratchVec::with_capacity(scratch, 0)?) } else { None },
         action: Action::default(),
         nodes: ScratchVec::with_capacity(scratch, root.len().saturating_add(1))?,
         warnings: ScratchVec::new(scratch)?,
@@ -164,6 +174,11 @@ fn read<'a>(
     // children are found by their parent rather than counted.
     let source = lower.nodes.into_slice();
     let (nodes, map) = group_children(source, scratch)?;
+    if let (Some(out), Some(mut sizes)) = (points, lower.points) {
+        for (index, _) in sizes.as_mut_slice() { *index = map[*index as usize]; }
+        sizes.as_mut_slice().sort_unstable_by_key(|p| p.0);
+        *out = sizes.into_slice();
+    }
     if let Some(rows) = rows {
         for row in lower.rows.as_mut_slice() { row.index = map[row.index] as usize; }
         *rows = lower.rows.into_slice();
@@ -345,6 +360,7 @@ fn root_node(scale: f32) -> Node<'static> {
 
 struct Lower<'a, 'f> {
     secure_field: &'f mut SecureField<'a, 'f>,
+    points: Option<ScratchVec<'a, (u32, f32)>>,
     action: Action<'a>,
     nodes: ScratchVec<'a, Node<'a>>,
     warnings: ScratchVec<'a, Warning<'a>>,
@@ -371,6 +387,7 @@ struct Lower<'a, 'f> {
 /// or `text-red-500` on a box reaches the text inside the box.
 #[derive(Clone, Copy, Default)]
 struct Inherited {
+    /// Points, validated before scaling.
     font_size: Option<f32>,
     font_weight: Option<u16>,
     axes: FontAxes,
@@ -784,7 +801,9 @@ impl<'a> Lower<'a, '_> {
         style.axes = named.axes.inherit(outer.axes);
         style.letter_spacing = named.letter_spacing.or(outer.letter_spacing).unwrap_or(0.0);
         if matches!(kind, Kind::Text | Kind::Input | Kind::Button) {
-            style.font_size = named.font_size.or(outer.font_size).unwrap_or(style.font_size);
+            if let Some(points) = named.font_size.or(outer.font_size) {
+                style.font_size = points * self.scale;
+            }
             style.font_weight = named.font_weight.or(outer.font_weight).unwrap_or(style.font_weight);
             if let Some(family) = named.family.or(outer.family) {
                 style.family = family;
@@ -1056,8 +1075,21 @@ impl<'a> Lower<'a, '_> {
                 }
             }
         }
+        if matches!(kind, Kind::Input | Kind::Text) {
+            self.record_em(out.style.font_size, scratch)?;
+        }
         self.nodes.push(scratch, out)?;
         Ok(Some((semantics, spoken)))
+    }
+
+    fn record_em(&mut self, px: f32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
+        if let Some(sizes) = &mut self.points {
+            let points = self.inherited.font_size.unwrap_or(theme::FONT_SIZE);
+            if px / self.scale != points {
+                sizes.push(scratch, (self.nodes.len() as u32, points))?;
+            }
+        }
+        Ok(())
     }
 
     fn semantic_value(&mut self, value: Json<'a>, scope: Option<&Scope<'a, '_>>) -> Json<'a> {
@@ -1148,6 +1180,7 @@ impl<'a> Lower<'a, '_> {
                     first_child: 0,
                     child_count: 0,
                 };
+                self.record_em(style.font_size, scratch)?;
                 self.nodes.push(scratch, text)?;
             }
         }
@@ -1619,7 +1652,7 @@ impl<'a> Lower<'a, '_> {
                     focused: !target.disabled && link.is_some_and(|l| self.state("focus", l.path).is_some()),
                     family: named.family.unwrap_or(target.style.family),
                     font_weight: named.font_weight.unwrap_or(target.style.font_weight),
-                    font_size: named.font_size.unwrap_or(target.style.font_size),
+                    font_size: named.font_size.map_or(target.style.font_size, |points| points * self.scale),
                     axes: named.axes.inherit(target.style.axes),
                     letter_spacing: named.letter_spacing.unwrap_or(target.style.letter_spacing),
                     color: named.color.unwrap_or(target.style.color),
@@ -1915,8 +1948,9 @@ impl<'a> Lower<'a, '_> {
                 b"maxWidth" => style.max_width = self.limit(value, at)?,
                 b"maxHeight" => style.max_height = self.limit(value, at)?,
                 b"fontSize" => {
-                    style.font_size = length(self, value)?;
-                    named.font_size = Some(style.font_size);
+                    let points = self.factor(value, "a length", at)?;
+                    style.font_size = self.pixels(points, at)?;
+                    named.font_size = Some(points);
                 }
                 b"fontWeight" => {
                     style.font_weight = value.num().filter(|&n| (1.0..=1000.0).contains(&n) && n == n as u16 as f64)
@@ -2985,6 +3019,7 @@ mod tests {
         let mut storage = Scratch::new(arena(4096));
         let mut lower = Lower {
             secure_field: &mut |_, _, _| Ok(()),
+            points: None,
             action: Action::default(),
             nodes: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
             warnings: ScratchVec::with_capacity(&mut storage, 0).unwrap(),

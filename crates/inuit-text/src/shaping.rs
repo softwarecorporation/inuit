@@ -32,7 +32,8 @@ impl<'a> Font<'a> {
     }
 }
 
-/// Horizontal glyph metrics in device pixels, before adding the pen position.
+/// Horizontal glyph metrics before adding the pen position. The logical
+/// span shaper uses points; ordinary shaping uses device pixels.
 #[derive(Clone, Copy, Debug)]
 pub struct Glyph {
     pub id: u16,
@@ -90,10 +91,10 @@ pub fn shape(face: &Face<'_>, fallbacks: &[Face<'_>], text: &str, px: f32, out: 
     out.glyphs.clear();
     out.clusters.clear();
     if let Some(run) = ascii_run(fallbacks, text) {
-        out.run(face, text, 0..text.len(), px, run, None);
+        out.run::<false>(face, text, 0..text.len(), px, run, None);
         return;
     }
-    shape_paragraphs(face, fallbacks, &BidiInfo::new(text, None), px, out);
+    shape_paragraphs::<false>(face, fallbacks, &BidiInfo::new(text, None), px, out);
 }
 
 fn ascii_run(fallbacks: &[Face<'_>], part: &str) -> Option<Run> {
@@ -112,6 +113,16 @@ fn ascii_run(fallbacks: &[Face<'_>], part: &str) -> Option<Run> {
 /// never the previous span's script or context.
 #[doc(hidden)]
 pub fn span_shaper(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32) -> impl FnMut(&str, usize, &mut Runs) {
+    spans::<false>(face, fallbacks, px)
+}
+
+/// Like `span_shaper`, but normalize each adjusted advance in logical points.
+#[doc(hidden)]
+pub fn logical_span_shaper(face: &Face<'_>, fallbacks: &[Face<'_>], points: f32) -> impl FnMut(&str, usize, &mut Runs) {
+    spans::<true>(face, fallbacks, points)
+}
+
+fn spans<const LOGICAL: bool>(face: &Face<'_>, fallbacks: &[Face<'_>], size: f32) -> impl FnMut(&str, usize, &mut Runs) {
     let mut shaper = None;
     let mut scratch: Option<UnicodeBuffer> = None;
     move |part, start, out| {
@@ -120,11 +131,11 @@ pub fn span_shaper(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32) -> impl FnM
             let mut buffer = scratch.take().unwrap_or_default();
             buffer.push_str(part);
             let bytes = start..start + part.len();
-            scratch = Some(out.emit(face, bytes, px, run, shaper, buffer).clear());
+            scratch = Some(out.emit::<LOGICAL>(face, bytes, size, run, shaper, buffer).clear());
             return;
         }
         let first = out.clusters.len();
-        shape_paragraphs(face, fallbacks, &BidiInfo::new(part, None), px, out);
+        shape_paragraphs::<LOGICAL>(face, fallbacks, &BidiInfo::new(part, None), size, out);
         for c in out.clusters.iter_mut().skip(first) {
             c.bytes.start += start;
             c.bytes.end += start;
@@ -132,13 +143,13 @@ pub fn span_shaper(face: &Face<'_>, fallbacks: &[Face<'_>], px: f32) -> impl FnM
     }
 }
 
-fn shape_paragraphs(face: &Face<'_>, fallbacks: &[Face<'_>], bidi: &BidiInfo<'_>, px: f32, out: &mut Runs) {
+fn shape_paragraphs<const LOGICAL: bool>(face: &Face<'_>, fallbacks: &[Face<'_>], bidi: &BidiInfo<'_>, px: f32, out: &mut Runs) {
     for para in &bidi.paragraphs {
-        shape_range(face, fallbacks, bidi, px, para.range.clone(), para.level, None, out);
+        shape_range::<LOGICAL>(face, fallbacks, bidi, px, para.range.clone(), para.level, None, out);
     }
 }
 
-fn shape_range(
+fn shape_range<const LOGICAL: bool>(
     face: &Face<'_>,
     fallbacks: &[Face<'_>],
     bidi: &BidiInfo<'_>,
@@ -158,7 +169,7 @@ fn shape_range(
         } else {
             &fallbacks[usize::from(run.slot - 1)]
         };
-        out.run(source, text, bytes, px, run, context.as_ref());
+        out.run::<LOGICAL>(source, text, bytes, px, run, context.as_ref());
     };
     for (offset, grapheme) in text[range.clone()].grapheme_indices(true) {
         let at = range.start + offset;
@@ -210,7 +221,7 @@ fn shape_range(
 }
 
 impl Runs {
-    fn run(
+    fn run<const LOGICAL: bool>(
         &mut self,
         face: &Face<'_>,
         text: &str,
@@ -221,7 +232,10 @@ impl Runs {
     ) {
         let part = &text[bytes.clone()];
         if part.starts_with(char::is_control) {
-            let advance = if part == "\t" {
+            let advance = if LOGICAL && part == "\t" {
+                let space = face.face.glyph_hor_advance(ttf_parser::GlyphId(face.glyph(' '))).unwrap_or(0);
+                f32::from(space) / f32::from(face.face.units_per_em()) * 4. * px
+            } else if part == "\t" {
                 face.advance(face.glyph(' ')) * 4.0 * px
             } else {
                 0.0
@@ -252,10 +266,10 @@ impl Runs {
             buffer.set_pre_context(&text[line.start..bytes.start]);
             buffer.set_post_context(&text[bytes.end..line.end]);
         }
-        self.emit(face, bytes, px, run, &face.font.shaper(), buffer);
+        self.emit::<LOGICAL>(face, bytes, px, run, &face.font.shaper(), buffer);
     }
 
-    fn emit(
+    fn emit<const LOGICAL: bool>(
         &mut self,
         face: &Face<'_>,
         bytes: Range<usize>,
@@ -299,14 +313,16 @@ impl Runs {
                     unsafe_before: info.unsafe_to_break(),
                 });
             }
-            // Keep nominal width and adjustment separate when converting to
-            // pixels, as the guest and the three-dot clamp marker do.
-            let nominal = face
-                .face
-                .glyph_hor_advance(ttf_parser::GlyphId(info.glyph_id as u16))
-                .unwrap_or(0);
-            let advance = f32::from(nominal) * face.per_unit * px
-                + (pos.x_advance - i32::from(nominal)) as f32 * face.per_unit * px;
+            let advance = if LOGICAL {
+                // cosmic-text normalizes the adjusted advance before applying
+                // the logical em. A reciprocal multiply can change a line break.
+                pos.x_advance as f32 / f32::from(face.face.units_per_em()) * px
+            } else {
+                // Keep nominal width and adjustment separate as the guest and clamp do.
+                let nominal = face.face.glyph_hor_advance(ttf_parser::GlyphId(info.glyph_id as u16)).unwrap_or(0);
+                f32::from(nominal) * face.per_unit * px
+                    + (pos.x_advance - i32::from(nominal)) as f32 * face.per_unit * px
+            };
             self.glyphs.push(Glyph {
                 id: info.glyph_id as u16,
                 fallback: run.slot,
@@ -507,7 +523,7 @@ pub fn inline<'a>(
         });
         let first = bidi.paragraphs.partition_point(|p| p.range.end <= start);
         for para in bidi.paragraphs[first..].iter().take_while(|p| p.range.start < end) {
-            shape_range(
+            shape_range::<false>(
                 face,
                 fallbacks,
                 &bidi,
@@ -523,7 +539,7 @@ pub fn inline<'a>(
     let style = node.style;
     if spans.is_empty() {
         let (face, fallbacks) = fonts.faces(node.text, style.family, style.font_weight, style.axes);
-        shape_paragraphs(face, fallbacks, &bidi, style.font_size, &mut runs);
+        shape_paragraphs::<false>(face, fallbacks, &bidi, style.font_size, &mut runs);
     }
     place(
         fonts,
@@ -672,7 +688,7 @@ fn place<'a, 't>(
                     .get(span_at(&group[0]))
                     .map_or((base.0, base.1, base.2, px), |s| (s.family, s.weight, s.axes, s.px));
                 let (face, fallbacks) = fonts.faces(&text[range.clone()], family, weight, axes);
-                shape_range(
+                shape_range::<false>(
                     face,
                     fallbacks,
                     levels,

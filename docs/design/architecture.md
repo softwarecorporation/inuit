@@ -103,7 +103,18 @@ The GPUI binding's optional `gpui-wrap` feature selects a separate line breaker
 on its own host. The serial pass and cold workers shape common Latin punctuation
 in separate spans at grapheme boundaries before measuring in logical points.
 This keeps kerning within a word even when it wraps, but prevents a ligature
-across a boundary such as the hyphen and `>` in `->`. The cache distinguishes
+across a boundary such as the hyphen and `>` in `->`. Like GPUI on Linux,
+the shaper divides each adjusted glyph advance by the font's units per em
+before multiplying by the logical font size. Only a host requesting logical
+measurement tracks sizes that do not survive a round trip through device
+pixels. The reader groups those exceptions by node index. Direct edits keep
+the same indices; serial and parallel shaping use the recovered points as
+their cache key. Device styles and View IR stay unchanged. Interior breaks use glyph
+positions. The final break uses the sum of word widths, counting blanks
+separately. Both compare in points. Tabbed paragraphs resolve four-space
+stops in em units before scaling each advance. They bypass the independent
+span cache because a tab depends on the preceding text. Placement converts glyphs and input
+stops to device pixels once. The cache distinguishes
 these runs from the ordinary shaping used for a line clamp. On a serial miss,
 the host can reuse repeated spans in its existing 8 MiB shaping cache. The
 first split allocates a 4 KiB history inside that limit. It tracks hashes

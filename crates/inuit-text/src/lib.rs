@@ -2495,6 +2495,10 @@ pub trait TextMeasurer {
     /// A plain measurer can replay the pens omitted from its glyph cache.
     fn plain_face(&self) -> Option<&Face<'_>> { None }
 
+    /// Hosts with per-node metrics can measure before the plain device-size shortcut.
+    fn measure_at<'a>(&mut self, _index: u32, _node: &inuit_core::Node<'_>, _room: f32, _scratch: &mut Scratch<'a>)
+        -> Option<Result<TextLayout<'a>, Full>> { None }
+
     fn measure_inline<'a>(&mut self, node: &inuit_core::Node<'_>, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
         self.measure_styled(node.text, &node.style, room, scratch)
     }

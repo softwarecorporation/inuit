@@ -84,6 +84,72 @@ fn gpui_breaks_the_shaped_paragraph_without_splitting_clusters() {
     assert_eq!(counts, [2, 1, 2]);
 }
 
+#[cfg(feature = "gpui-wrap")]
+#[test]
+fn gpui_wraps_at_the_logical_advance_before_device_rounding() {
+    let font = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
+    let mut host = Host::from_font(font, 0).unwrap().with_gpui_wrapping();
+    // GPUI 0.2.2 on Linux. The first two offers fall on opposite sides
+    // of the shaped widths. The third needs the sum of word widths.
+    for (text, width, scale, lines) in [
+        ("trail_tip", 49.812_f32, 1.5, 1),
+        ("day_hike", 57.484, 1.25, 2),
+        ("hello world", 70.37799, 1., 1),
+        ("clock", 34.873997, 1.75, 2),
+        ("clock", 34.874, 1.75, 1),
+    ] {
+        let ir = serde_json::to_vec(&serde_json::json!({"version":7,"root":[
+            {"kind":"text","content":text,"style":{"width":width,"fontSize":14}}
+        ]})).unwrap();
+        let frame = host.frame(&ir, b"{}", 120., 100., scale).unwrap();
+        let laid = frame.layout.nodes.iter().find_map(|n| n.text).unwrap();
+        assert_eq!(laid.lines, lines, "{text} at {width}pt");
+    }
+}
+
+#[cfg(feature = "gpui-wrap")]
+#[test]
+fn gpui_tab_stops_are_resolved_before_scaling() {
+    let font = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
+    let mut host = Host::from_font(font, 0).unwrap().with_gpui_wrapping();
+    let ir = br#"{"version":7,"root":[{"kind":"text","content":"green\tlight",
+        "style":{"width":61.254,"fontSize":12.3,"fontWeight":600,"lineHeight":1.3}}]}"#;
+    for scale in [1.1, 1.] {
+        let frame = host.frame(ir, b"{}", 120., 100., scale).unwrap();
+        let laid = frame.layout.nodes.iter().find_map(|n| n.text).unwrap();
+        assert_eq!(laid.lines, 1);
+        assert_eq!(laid.glyphs[5].x, 34.8336 * scale);
+    }
+}
+
+#[cfg(feature = "gpui-wrap")]
+#[test]
+fn gpui_keeps_distinct_logical_sizes_that_scale_to_the_same_pixels() {
+    let font = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
+    let mut host = Host::from_font(font, 0).unwrap().with_gpui_wrapping();
+    let ir = r#"{"version":7,"root":[{"kind":"stack","axis":"column","style":{"fontSize":13},"children":[
+        {"kind":"text","content":"We’ve arrived","style":{"width":79.495}},
+        {"kind":"text","content":"We’ve arrived","style":{"width":79.495,"fontSize":13.000001}}
+    ]}]}"#;
+    let frame = host.frame(ir.as_bytes(), b"{}", 120., 100., 1.6).unwrap();
+    let lines: Vec<_> = frame.layout.nodes.iter().filter_map(|n| n.text.map(|t| t.lines)).collect();
+    assert_eq!(lines, [1, 2]);
+}
+
+#[cfg(feature = "gpui-wrap")]
+#[test]
+fn gpui_field_stops_follow_scaled_glyphs() {
+    let mut host = Host::from_font(MONO, 0).unwrap().with_gpui_wrapping();
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","style":{"width":120,"fontSize":14}}]}"#;
+    let data = br##"{"s":"abcd","inuit":{"fields":{"#0":{"caret":3}}}}"##;
+    for scale in [1.75, 1., 2.] {
+        let frame = host.frame(ir, data, 120., 60., scale).unwrap();
+        let node = &frame.layout.nodes[1];
+        let pen = node.text_origin.0 + node.text.unwrap().glyphs[3].x;
+        assert!((node.caret.unwrap().x - pen).abs() < 0.001);
+    }
+}
+
 // At 12 points, five Geist Mono glyphs fit in 39 points but six do not.
 fn template(classes: &str, text: &str) -> String {
     let source = format!("vstack\n  span text-[12px] w-[39px] {classes}\n    \"{text}\"\n");
