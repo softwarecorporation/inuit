@@ -60,24 +60,29 @@ impl Handlers {
         bindings: impl Iterator<Item = HandlerBinding<S>>, exports: Vec<(S, Handler)>,
     ) -> Result<Self, String> {
         static NEXT: AtomicUsize = AtomicUsize::new(1);
-        let api = inuit_inaug::handler().ok_or("Inauguration handlers unavailable")?;
+        let api = inuit_inaug::sorted_handler().ok_or("Inauguration handlers unavailable")?;
         let id = NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |id|
             (id <= isize::MAX as usize).then_some(id + 1)).map_err(|_| "handler program IDs exhausted")?;
-        // Build spans only after retaining the strings. Moving the program
-        // moves neither static bytes nor the immutable String allocations.
-        let declarations: Vec<HandlerBinding<Cow<'static, str>>> = bindings.map(|b| HandlerBinding {
+        let mut declarations: Vec<HandlerBinding<Cow<'static, str>>> = bindings.map(|b| HandlerBinding {
             event: b.event.into(), export: b.export.into(), argument: b.argument.map(Into::into),
         }).collect();
         let callbacks: Vec<(Cow<'static, str>, Handler)> = exports.into_iter()
             .map(|(name, call)| (name.into(), call)).collect();
+        // Match handler-order in handler.in. Move literals with their events,
+        // but sort only the export rows so callbacks stay in registration order.
+        fn by_name(a: &str, b: &str) -> std::cmp::Ordering {
+            (a.len(), a).cmp(&(b.len(), b))
+        }
+        declarations.sort_unstable_by(|a, b| by_name(&a.event, &b.event));
         let bindings = declarations.iter().map(|b| {
             let (text, len) = b.argument.as_ref().map_or((0, 0), |s| (s.as_ptr() as usize, s.len()));
             [b.event.as_ptr() as usize, b.event.len(), b.export.as_ptr() as usize, b.export.len(), text, len]
         }).collect();
-        let exports = callbacks.iter().enumerate().map(|(i, (name, callback))| {
+        let mut exports: Vec<_> = callbacks.iter().enumerate().map(|(i, (name, callback))| {
             let arity = usize::from(matches!(callback, Handler::Text(_)));
             [name.as_ptr() as usize, name.len(), arity, i + 1]
         }).collect();
+        exports.sort_unstable_by(|a, b| by_name(&callbacks[a[3] - 1].0, &callbacks[b[3] - 1].0));
         Ok(Self { api, state: [id, 0, 0, 0], bindings, declarations, exports, callbacks,
             rows: Vec::new(), pending: Vec::new(), deferred: None })
     }
@@ -155,7 +160,8 @@ impl Handlers {
         };
         let slot = (self.api.take)(state, &ticket.0);
         if slot < 0 { return Err("stale handler ticket".into()); }
-        match &mut self.callbacks[slot as usize / 4].1 {
+        let callback = self.exports[slot as usize / 4][3] - 1;
+        match &mut self.callbacks[callback].1 {
             Handler::Action(call) => call(handle),
             Handler::Text(call) => call(handle, self.declarations[(ticket.0[2] - 1) / 6].argument.as_deref().expect("checked text signature")),
         }

@@ -1,9 +1,15 @@
+extern c fn memcmp(left: Int, right: Int, count: Int) -> Int;
+
 // The caller lends immutable declarations for a program's lifetime. A table
 // is [bindings, count, exports, count]. A binding holds three UTF-8 spans:
 // event, export name, optional literal (null means no argument). An export
 // holds [name, len, arity, target]. Rust supplies opaque, nonzero callback
 // slots to bind and consumes tickets with take. Never pass those slots to
 // dispatch: invoke-native requires actual callable native addresses.
+struct HandlerDeclarations { Int rows; Int count; Int stride }
+struct HandlerName { Int bytes; Int len }
+
+// The direct ABI accepts rows in any order, including separated duplicates.
 fn handler-find(rows: Int, count: Int, stride: Int, name: Int, len: Int) -> Int {
   if len == 0 { return -1; }
   let found = -1;
@@ -27,6 +33,39 @@ fn handler-find(rows: Int, count: Int, stride: Int, name: Int, len: Int) -> Int 
   return found;
 }
 
+// Handlers::build sorts by byte length, then unsigned bytes. Only the low
+// 32 bits of memcmp's result hold a signed C int, even on a 64-bit host.
+fn handler-order(rows: Int, row: Int, name: HandlerName) -> Int {
+  let length = rows[row + 1] - name.len;
+  if length != 0 { return length; }
+  let order = memcmp(rows[row], name.bytes, name.len) & 0xffffffff;
+  return (order ^ 0x80000000) - 0x80000000;
+}
+
+fn handler-lookup(table: HandlerDeclarations, name: HandlerName, sorted: Bool) -> Int {
+  if !sorted { return handler-find(table.rows, table.count, table.stride, name.bytes, name.len); }
+  if name.len == 0 { return -1; }
+  // Find the first match. Only its successor can make a used name ambiguous.
+  let low = 0;
+  let high = table.count;
+  let found = -1;
+  while low < high {
+    let middle = low + ((high - low) >> 1);
+    let row = middle * table.stride;
+    let order = handler-order(table.rows, row, name);
+    if order < 0 {
+      low = middle + 1;
+    } else {
+      if order == 0 { found = row; }
+      high = middle;
+    }
+  }
+  if found >= 0 && low + 1 < table.count {
+    if handler-order(table.rows, found + table.stride, name) == 0 { return -2; }
+  }
+  return found;
+}
+
 // State starts with the unique program number and generation. The last
 // pair is [0, unused] before binding, [-2, node count] when ready,
 // [binding ID, export offset] for a pending call, or [-1, unused] when spent.
@@ -46,24 +85,33 @@ fn inuit-handler-begin(state: Int) -> Int {
 // order. Only a fully validated frame can accept input. No text survives.
 // -1 unknown, -2 duplicate, -3 signature (state[3] names the bad row), -4 stale.
 fn inuit-handler-bind(state: Int, table: Int, events: Int, count: Int) -> Int {
+  return handler-bind(state, table, events, count, false);
+}
+
+fn inuit-handler-bind-sorted(state: Int, table: Int, events: Int, count: Int) -> Int {
+  return handler-bind(state, table, events, count, true);
+}
+
+fn handler-bind(state: Int, table: Int, events: Int, count: Int, sorted: Bool) -> Int {
   if state[1] <= 0 || state[2] != 0 { return -4; }
   state[2] = -1;
-  let bindings = table[0];
-  let exports = table[2];
+  let bindings = HandlerDeclarations { rows: table[0], count: table[1], stride: 6 };
+  let exports = HandlerDeclarations { rows: table[2], count: table[3], stride: 4 };
   let i = 0;
   while i < count {
-    let len = events[i * 2 + 1];
-    if len == 0 {
+    let event = HandlerName { bytes: events[i * 2], len: events[i * 2 + 1] };
+    if event.len == 0 {
       events[i * 2] = 0;
     } else {
       state[3] = i;
-      let row = handler-find(bindings, table[1], 6, events[i * 2], len);
+      let row = handler-lookup(bindings, event, sorted);
       if row < 0 { return row; }
-      let slot = handler-find(exports, table[3], 4, bindings[row + 2], bindings[row + 3]);
+      let name = HandlerName { bytes: bindings.rows[row + 2], len: bindings.rows[row + 3] };
+      let slot = handler-lookup(exports, name, sorted);
       if slot < 0 { return slot; }
       let arity = 0;
-      if bindings[row + 4] != 0 { arity = 1; }
-      if exports[slot + 2] != arity || exports[slot + 3] == 0 { return -3; }
+      if bindings.rows[row + 4] != 0 { arity = 1; }
+      if exports.rows[slot + 2] != arity || exports.rows[slot + 3] == 0 { return -3; }
       events[i * 2] = row + 1;
       events[i * 2 + 1] = slot;
     }

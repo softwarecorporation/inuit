@@ -7,20 +7,32 @@ pub struct HandlerApi {
     pub take: extern "C" fn(&mut [usize; 4], &[usize; 3]) -> isize,
 }
 
+/// Bind declarations in any order, keeping the caller's row offsets.
+pub fn handler() -> Option<&'static HandlerApi> { handler_api(false) }
+
+/// Both tables must be sorted by name byte length, then by unsigned bytes.
+pub fn sorted_handler() -> Option<&'static HandlerApi> { handler_api(true) }
+
 #[cfg(inauguration_handler)]
-pub fn handler() -> Option<&'static HandlerApi> {
+fn handler_api(sorted: bool) -> Option<&'static HandlerApi> {
     unsafe extern "C" {
         #[link_name = "inuit-handler-begin"]
         safe fn begin(state: &mut [usize; 4]) -> isize;
         #[link_name = "inuit-handler-bind"]
         fn bind(state: &mut [usize; 4], table: &[usize; 4], events: *mut [usize; 2], count: usize) -> isize;
+        #[link_name = "inuit-handler-bind-sorted"]
+        fn bind_sorted(state: &mut [usize; 4], table: &[usize; 4], events: *mut [usize; 2], count: usize) -> isize;
         #[link_name = "inuit-handler-activate"]
         fn activate(state: &mut [usize; 4], rows: *const [usize; 2], count: usize, hit: isize, ticket: &mut [usize; 3]) -> isize;
         #[link_name = "inuit-handler-take"]
         safe fn take(state: &mut [usize; 4], ticket: &[usize; 3]) -> isize;
     }
-    Some(&HandlerApi { begin, bind, activate, take })
+    if sorted {
+        Some(&HandlerApi { begin, bind: bind_sorted, activate, take })
+    } else {
+        Some(&HandlerApi { begin, bind, activate, take })
+    }
 }
 
 #[cfg(not(inauguration_handler))]
-pub fn handler() -> Option<&'static HandlerApi> { None }
+fn handler_api(_: bool) -> Option<&'static HandlerApi> { None }

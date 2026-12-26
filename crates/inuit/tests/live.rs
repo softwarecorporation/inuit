@@ -300,6 +300,36 @@ fn a_tap_sends_the_integer_shown_on_the_button() {
 }
 
 #[test]
+fn owned_handlers_keep_their_literals_and_report_only_the_first_used_duplicate() {
+    if inuit_inaug::handler().is_none() { return; }
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let record = |name: &'static str| {
+        let log = calls.clone();
+        (name.to_owned(), Handler::Text(Box::new(move |_, arg| log.borrow_mut().push((name, arg.to_owned())))))
+    };
+    let bindings = [
+        ("twice", "absent", ""), ("é", "bb", ""), ("z", "longer", "last"),
+        ("aa", "x", "first"), ("bad", "dup", ""), ("twice", "x", ""),
+    ].map(|(event, export, arg)| HandlerBinding {
+        event: event.to_owned(), export: export.to_owned(), argument: Some(arg.to_owned()),
+    });
+    let program = Handlers::from_owned(Vec::from(bindings), vec![
+        record("dup"), record("longer"), record("x"), record("bb"), record("dup"),
+    ]).unwrap();
+    let mut view = screen("div\n  for item in {items}\n    button w-full h-14 @click=\"{item.event}\"",
+        br#"{"items":[{"event":"aa"},{"event":"\u00e9"},{"event":"z"}]}"#).with_handlers(program);
+    let taps = [10., 70., 124.].map(|y| Input::Tap(10., y));
+    view.show(&taps, 150., 168., 1., &mut |_| {}).unwrap();
+    assert_eq!(calls.take(), [("x", "first".into()), ("bb", "".into()), ("longer", "last".into())]);
+    for (first, second) in [("twice", "bad"), ("bad", "twice")] {
+        view.handle().set_data(json!({"items":[{"event":"z"},{"event":first},{"event":second}]}).to_string().as_bytes()).unwrap();
+        let error = view.show(&taps, 150., 168., 1., &mut |_| panic!("invalid frame painted")).unwrap_err();
+        assert!(error.contains("duplicate") && error.contains(&format!("`{first}`")), "{error}");
+        assert!(calls.borrow().is_empty());
+    }
+}
+
+#[test]
 fn both_template_forms_cancel_a_press_when_its_action_changes() {
     for source in [
         "button #save bg-[#4297ce] w-full h-14 @click=\"{save}\"\n  \"Save\"",

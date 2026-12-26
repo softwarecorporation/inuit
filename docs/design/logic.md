@@ -131,7 +131,14 @@ supplies code addresses and callbacks returning integers without unwinding.
 The Rust host uses `inuit-handler-take` to consume the same checked ticket
 before calling a typed closure. It never sends closure addresses to `.in`.
 
-Before hit testing, `inuit-handler-bind` replaces each borrowed event span
+`inuit-handler-bind` accepts declarations in any order and preserves the
+caller's offsets. The Rust host sorts its bindings and export rows once,
+by name length in bytes and then by unsigned bytes. Each export row keeps
+the original one-based callback index for dispatch. `inuit-handler-bind-sorted`
+searches both tables by binary search. Both paths check events in screen
+order and reject duplicates only on use.
+
+Before hit testing, the binder replaces each borrowed event span
 with a numeric binding and export offset. The caller can release the event
 text at that point. It keeps the rows and declaration table unchanged until
 dispatch. A ticket must match the program, frame generation and binding ID.
