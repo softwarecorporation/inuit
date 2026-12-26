@@ -86,6 +86,12 @@ fn passes(pixels: &mut [u8], scratch: &mut [u8], input: Region, output: Region, 
     let line = scratch.as_chunks_mut::<4>().0;
     let width = (input.2 - input.0) as usize;
     let height = (input.3 - input.1) as usize;
+    if width.max(height) <= radius as usize + 1
+        && let Some(pixel) = inuit_inaug::blur_covered(data, width, radius, scale)
+    {
+        data.fill(pixel);
+        return;
+    }
     for left in (0..PASSES).rev() {
         // Each horizontal pass still has its paired vertical pass ahead.
         let rows = inuit_inaug::blur_lines(output.1 - input.1, output.3 - input.1, height, radius, left + 1);

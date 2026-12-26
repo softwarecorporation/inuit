@@ -101,6 +101,45 @@ fn inuit-color-blur-lines(first: Int, last: Int, length: Int, radius: Int, remai
   return start | (end << 16);
 }
 
+// Every box reaches both edges. Round once per pass, even after the first
+// vertical pass has made the tile uniform. Four 16-bit lanes hold B,R,G,A.
+fn color-box-average(sum: Int, scale: Int, bias: Int) -> Int {
+  let n = sum + bias;
+  let bg = (((n & 0x0000ffff0000ffff) * scale) >> 23) & 0x000000ff000000ff;
+  let ra = ((((n >> 16) & 0x0000ffff0000ffff) * scale) >> 23) & 0x000000ff000000ff;
+  return bg | (ra << 16);
+}
+
+// The caller lends width × height packed pixels, both sides at most radius + 1.
+fn inuit-color-blur-covered(pixels: Int, width: Int, height: Int, radius: Int, scale: Int) -> Int {
+  // At most one third of each window is inside. Even an opaque channel
+  // rounds from 255 through 85, 28, 9, 3 and 1 to zero.
+  let diameter = radius * 2 + 1;
+  if width * 3 <= diameter && height * 3 <= diameter { return 0; }
+  let bias = radius * 0x0001000100010001;
+  let at = pixels;
+  let end = pixels + width * height * 4;
+  let column = 0;
+  while at < end {
+    let row = 0;
+    let stop = at + width * 4;
+    while at < stop {
+      let p = load32(at);
+      row = row + ((p | (p << 24)) & 0x00ff00ff00ff00ff);
+      at = at + 4;
+    }
+    column = column + color-box-average(row, scale, bias);
+  }
+  let value = color-box-average(column, scale, bias);
+  let pairs = 2;
+  while pairs > 0 {
+    value = color-box-average(value * width, scale, bias);
+    value = color-box-average(value * height, scale, bias);
+    pairs = pairs - 1;
+  }
+  return (value | (value >> 24)) & 0xffffffff;
+}
+
 // Reads one byte, and nothing beside it, so that a colour may end anywhere in
 // the memory its caller lends. The two libraries must name their readers
 // differently when linked together.

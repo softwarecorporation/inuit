@@ -361,6 +361,19 @@ the tile boundary never becomes a transparent edge. The [tile corner
 test](../../crates/inuit-soft/tests/blur.rs) compares a partial repair with
 six full-screen passes.
 
+When both input dimensions are at most r + 1, even the window at one
+edge reaches the opposite edge. `inuit-color-blur-covered` averages each
+row once and then averages those results down one column. The tile is now
+uniform. The last four passes scale that one pixel, still rounding after
+each pass and counting transparent samples outside the viewport.
+
+The test uses the input **including the halo**, before the output clip.
+The [scene builder](../../crates/inuit-scene/src/lib.rs) gives a blur group
+the screen viewport. A 32 × 31 screen at radius 32 qualifies, but the same
+32 × 31 child on a 320 × 320 screen does not. Both paths reserve the same
+scratch as the ordinary filter. The small screen needs 4,096 bytes for the
+filter, separate from its 3,968 output bytes.
+
 The processor reserves any descendant blur's storage first, then divides
 spare bytes by the maximum open depth in the group. Above 128 pixels per
 layer it paints as many complete rows as fit, splitting a row only if it

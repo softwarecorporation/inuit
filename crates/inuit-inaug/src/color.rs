@@ -128,6 +128,24 @@ pub fn blur_bytes(side: usize, width: usize, height: usize) -> usize {
     4 * (w * h + w.max(h))
 }
 
+/// Uniform result of all six passes when every box covers the entire input.
+pub fn blur_covered(pixels: &[[u8; 4]], width: usize, radius: u32, scale: u64) -> Option<[u8; 4]> {
+    #[cfg(all(inauguration_color, target_endian = "little", target_pointer_width = "64"))]
+    if color().is_some() && width != 0 && pixels.len().is_multiple_of(width) {
+        let height = pixels.len() / width;
+        if radius > 64 || width.max(height) > radius as usize + 1 { return None; }
+        unsafe extern "C" {
+            #[link_name = "inuit-color-blur-covered"]
+            fn covered(pixels: *const [u8; 4], width: usize, height: usize, radius: u64, scale: u64) -> u64;
+        }
+        // SAFETY: The complete packed rows are readable, including the final pixel.
+        let value = unsafe { covered(pixels.as_ptr(), width, height, radius.into(), scale) };
+        return Some((value as u32).to_le_bytes());
+    }
+    let _ = (pixels, width, radius, scale);
+    None
+}
+
 /// Lines whose filtered pixels can still reach the output of a blur tile.
 pub fn blur_lines(
     first: i32,

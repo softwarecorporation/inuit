@@ -397,6 +397,7 @@ by [`inauguration-color.rs`](../../crates/inuit-core/tests/inauguration-color.rs
 | `inuit-color-alpha` | `color` | Its alpha channel, from 0 to 255. |
 | `inuit-color-field` | text colour, selection flag | Keeps RGB and floors alpha to half for a default placeholder or a quarter for a selection, with a minimum of one. The scene resolves the placeholder once per run. An explicit placeholder colour bypasses this rule. |
 | `inuit-color-fade` | writable straight RGBA pixels, pixel count, text opacity from 0 to 255 | Pixel count. Multiplies each alpha by opacity and divides by 255, rounding to the nearest byte. RGB stays unchanged. |
+| `inuit-color-blur-covered` | packed BGRA tile, width, height, radius, fixed-point scale | One BGRA pixel for the entire tile when both sides are at most radius + 1. Each horizontal window sees the same row and each vertical window the same column. After the first pair the tile is uniform. The next two pairs still round after each pass, counting transparent pixels outside the tile. |
 | `inuit-color-svg-masks` | 256 writable 32-bit masks, bits of a double opacity from 0 to 1 | Writes one mask for each source alpha and returns 256. |
 | `inuit-color-from-hex` | `text`, `len` | The colour the text names, or `-1` when it names none. |
 

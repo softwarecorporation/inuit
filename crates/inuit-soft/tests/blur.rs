@@ -127,6 +127,35 @@ fn narrow_blur_keeps_a_column_and_rounds_out_the_viewport() {
 }
 
 #[test]
+fn whole_window_rounds_after_each_pass_and_stops_at_radius_plus_one() {
+    // Radius four sees all five columns from either edge, but not six.
+    // Three red pixels on the first row distinguish horizontal-first rounding.
+    for width in [5, 6] {
+        let screen = [0., 0., width as f32, 4.];
+        let records = [
+            DrawRecord { rect: screen, ..begin(4, 1.) },
+            DrawRecord::fill(screen, screen, 0x0083_f0ff),
+            DrawRecord::fill([0., 0., 3., 1.], screen, 0xff00_00ff),
+            DrawRecord::end(),
+        ];
+        let mut pixels = [0; 4 * 4 * 6];
+        let mut output = Target { pixels: &mut pixels, stride: 24, width, height: 4 };
+        paint_with_scratch(&records, &PAGES, &mut output, &mut vec![0; scratch_bytes(&records)]).unwrap();
+        for row in pixels.chunks_exact(24) {
+            for (x, pixel) in row.chunks_exact(4).enumerate() {
+                let expected = match (width, x) {
+                    (5, 5) => [0; 4],
+                    (5, _) => [3, 2, 0, 255],
+                    (6, 0 | 5) => [4, 2, 1, 255],
+                    _ => [5, 3, 1, 255],
+                };
+                assert_eq!(pixel, expected);
+            }
+        }
+    }
+}
+
+#[test]
 fn inherited_scale_keeps_screen_space_for_the_filter() {
     let scale = DrawRecord { color: 2, rect: [0.125, 0., 0., 0.125], ..begin(0, 1.) };
     let local = [0., 0., 17., 11.];
