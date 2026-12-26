@@ -751,3 +751,21 @@ fn a_node_inside_a_scrolled_list_is_given_as_it_is_seen_on_the_screen() {
     bar.frame(300., 300., 1., &[], &mut |_| {}).unwrap();
     assert_eq!(seen.borrow()[1], Some([16.0, 76.0, 268.0, 40.0]));
 }
+
+#[test]
+fn reader_key_follows_a_row_reordered_during_scroll() {
+    let source = "scroll #list h-[72px] w-full\n  for row in {rows}\n    button h-[40px] @click=\"open:{row.id}\"\n      \"{row.id}\"";
+    let mut app = screen(source, br#"{"rows":[{"id":7},{"id":9},{"id":11}]}"#);
+    let scroll = [Input::FingerScroll { x: 20., y: 20., dx: 0., dy: 12. }];
+    let button_key = |app: &ScreenFrames, row| {
+        let (index, _) = app.accessibility().iter().enumerate()
+            .filter(|(_, c)| c.role == inuit_core::tree::Role::Button).nth(row).unwrap();
+        app.reader_key(index).into_owned()
+    };
+    app.show(&scroll, 180., 120., 1., &mut |_| {}).unwrap();
+    let key = button_key(&app, 0);
+
+    app.handle().set_data(br#"{"rows":[{"id":9},{"id":7},{"id":11}]}"#).unwrap();
+    app.show(&scroll, 180., 120., 1., &mut |_| {}).unwrap();
+    assert_eq!(button_key(&app, 1), key);
+}

@@ -58,6 +58,9 @@ row moves, the reader indexes the remaining actions with one slot per action.
 A match takes the old identity and number once. The reader writes both
 matches and new entries directly into the original list in reading order.
 Removed actions expire even if the same item returns later.
+With no pending data update, the host keeps published reader keys and actions
+and updates their bounds if every pass rebinds only scroll offsets. A final
+scroll pass alone cannot rule out a row reorder earlier in the same frame.
 For inline links, each reader walk reuses a span map and rectangles across
 rows. It collects bounds in visual cell order and emits controls in spoken
 order. Focus and activation look up the spoken group directly.

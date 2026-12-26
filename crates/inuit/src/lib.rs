@@ -547,6 +547,7 @@ impl<'f> Font<'f> {
 /// One frame of a screen.
 pub struct Frame<'a> {
     rebound: &'a [Memo],
+    scroll_rebound: bool,
     // None only when a direct edit proves the previous row keys still apply.
     rows: Option<&'a [inuit_core::tree::Row<'a>]>,
     secure_fields: Vec<(&'a str, &'a str)>,
@@ -1453,6 +1454,7 @@ impl<'f> BorrowedHost<'f> {
                 rebound = bindings.rebind(&cache.nodes, context, scale, scratch, scroll.as_ref())?;
             }
         }
+        let scroll_rebound = scroll.is_some() && rebound.is_some();
         let (screen, rows, first) = if let Some(frame) = rebound {
             frame
         } else {
@@ -1629,7 +1631,7 @@ impl<'f> BorrowedHost<'f> {
             .map(|page| MaskPage { width: page.width, height: page.height, pixels: page.data.as_slice() })
             .collect();
         let marks = self.atlas.pages().iter().map(|page| page.mark).collect();
-        let frame = Frame { screen, layout, records, pages, marks, images, input_stops, secure_fields, rebound, rows };
+        let frame = Frame { screen, layout, records, pages, marks, images, input_stops, secure_fields, rebound, scroll_rebound, rows };
         if headless && tried_emoji == self.tried_emoji {
             self.replay = replay::Replay::capture(ir, context, viewport, &frame);
         }
@@ -2414,6 +2416,7 @@ mod live {
             let mut focused_row = None;
             let mut refresh_focus = self.retained.as_ref().is_none_or(|r| r.viewport.0 != width);
             let mut updates = self.handle.0.borrow_mut();
+            let mut same_controls = updates.data.is_none() && self.retained.as_ref().is_some_and(|r| r.presented);
             if let Some(data) = updates.data.take() {
                 let changed = match data {
                     Data::StringEdit(text) => {
@@ -2467,6 +2470,9 @@ mod live {
                         return Err(error.to_string());
                     }
                 };
+                // Each pass must match the published tree. A scroll rebind after
+                // an intermediate full read only proves a match to that read.
+                same_controls &= frame.scroll_rebound;
                 // Only direct frames exclude fields, whose confirmations can
                 // modify context independently of set_data.
                 if frame.rebound.is_empty() { self.handle.0.borrow_mut().slot = None; }
@@ -2508,7 +2514,7 @@ mod live {
                 {
                     continue;
                 }
-                let ids = self.readers.frame(&self.context, &frame);
+                let ids = if same_controls { &self.readers } else { self.readers.frame(&self.context, &frame) };
                 if let Some(id) = focused_row.take() {
                     let path = ids.target(id).and_then(|(index, part)| {
                         let node = &frame.screen.nodes[index];
@@ -2671,7 +2677,8 @@ mod live {
                 self.handle.0.borrow_mut().edited = false;
                 // Direct edits preserve control order and actions. A changed
                 // descendant invalidates its button's spoken label too.
-                if frame.rebound.is_empty() {
+                let rebuild = !same_controls && frame.rebound.is_empty();
+                if rebuild {
                     self.controls.clear();
                     self.row_ids.clear();
                 }
@@ -2722,8 +2729,8 @@ mod live {
                     self.keyboard_pressable |= node.focused && node.role == Role::Button && node.is_pressable()
                         && self.fields.keyboard_focus() == Some(node.path) && !boxed(&frame.screen, node.parent)
                         && (!node.is_mesh_object() || rect[2] > 0.);
-                    if frame.rebound.get(index).is_some_and(Memo::reused)
-                        && self.row_ids[slot] == row_id {
+                    if same_controls || (frame.rebound.get(index).is_some_and(Memo::reused)
+                        && self.row_ids[slot] == row_id) {
                         self.controls[slot].rect = rect;
                         return;
                     }
@@ -2752,7 +2759,7 @@ mod live {
                         value: (node.role == Role::Input).then(|| if node.muted { String::new() } else { node.text.to_owned() }),
                         activate,
                     };
-                    if frame.rebound.is_empty() {
+                    if rebuild {
                         self.controls.push(control);
                         self.row_ids.push(row_id);
                     } else {
