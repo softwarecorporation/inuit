@@ -9,6 +9,31 @@ fn screen(source: &str, data: &[u8]) -> ScreenFrames {
 }
 
 #[test]
+fn scrolling_from_seeded_offsets_keeps_the_other_scroller_and_the_new_zero() {
+    let source = "scroll #outer h-[80px] w-full\n  scroll #inner h-[120px] w-full\n    for row in {rows}\n      button h-[40px] w-full @click=\"row:{row}\"\n        \"{row}\"\n";
+    let data = br#"{"rows":["a","b","c","d","e"],"inuit":{"scroll":{"screen/outer":20,"screen/outer/inner":40}}}"#;
+    let mut app = screen(source, data);
+    let handle = app.handle();
+    let mut check = |input: &[Input], expected: [f32; 2]| {
+        app.show(input, 180., 160., 1.25, &mut |frame| {
+            let offsets = ["outer", "inner"].map(|key| {
+                frame.layout.nodes[frame.screen.find(key).unwrap() as usize].scroll / frame.screen.scale
+            });
+            assert_eq!(offsets, expected);
+        }).unwrap();
+    };
+    check(&[Input::Scroll { x: 20., y: 10., dx: 0., dy: 36. }], [20., 76.]);
+    // Layout alone took the inner offset to zero. Its seed still applies.
+    handle.set_data(br#"{"rows":[],"inuit":{"scroll":{"screen/outer":20,"screen/outer/inner":40}}}"#).unwrap();
+    check(&[], [20., 0.]);
+    handle.set_data(data).unwrap();
+    check(&[], [20., 40.]);
+    check(&[Input::FingerScroll { x: 20., y: 10., dx: 0., dy: -40. }], [20., 0.]);
+    check(&[], [20., 0.]);
+    check(&[Input::Scroll { x: 20., y: 10., dx: 0., dy: -10. }], [10., 0.]);
+}
+
+#[test]
 fn replacing_ir_retires_actions_but_keeps_the_window_connections() {
     let source = "button #save w-full h-14 @click=\"save\"\n  \"{label}\"";
     let ir = inuit_crepus::lower_for_inuit(source).unwrap().into_bytes();

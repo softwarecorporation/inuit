@@ -839,6 +839,12 @@ The view tracks its visible rectangle and passes pointer locations in device
 pixels and wheel motion in points. `ScreenFrames` owns offsets and hover state.
 It writes offsets in points under `inuit.scroll` and style overrides under
 `inuit.hover`, both by full path because sibling groups reuse local keys.
+Wheel and finger deltas start at the displayed, clamped offset, including
+one supplied in the context. A live offset overrides only its own path,
+and replacing the document resets it. Scrolling or revealing a row back
+to the top overrides a positive context offset until that seed goes away
+or becomes zero. If layout alone clamps a positive offset to zero, the
+context applies again when the content can scroll.
 Layout clamps each offset to the excess content size, translates children
 and keeps the clip fixed. A [grid](../../crates/inuit-layout/src/grid.rs)
 uses the scroll axis, independent of cell placement order. It subtracts

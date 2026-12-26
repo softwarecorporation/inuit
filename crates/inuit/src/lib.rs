@@ -2486,7 +2486,7 @@ mod live {
                     event(&line.to_string());
                     Ok(())
                 };
-                self.pointer.clamp(&frame, scale);
+                self.pointer.clamp(&frame, &self.context["inuit"]["scroll"]);
                 self.handle.0.borrow_mut().has_controls = frame.screen.nodes.iter()
                     .any(|node| !node.disabled && (matches!(node.kind, Kind::Button | Kind::Input) || node.inline.iter().any(|r| r.link.is_some())));
                 let mut changed = false;

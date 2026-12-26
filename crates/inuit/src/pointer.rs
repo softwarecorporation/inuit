@@ -129,7 +129,12 @@ impl Pointer {
             context["inuit"] = json!({});
         }
         if !self.offsets.is_empty() {
-            context["inuit"]["scroll"] = json!(self.offsets);
+            let scroll = &mut context["inuit"]["scroll"];
+            if let Some(map) = scroll.as_object_mut() {
+                map.extend(self.offsets.iter().map(|(path, offset)| (path.clone(), json!(offset))));
+            } else {
+                *scroll = json!(self.offsets);
+            }
         }
         if let Some((path, ..)) = &self.down {
             context["inuit"]["pressPath"] = json!(path);
@@ -193,10 +198,9 @@ impl Pointer {
         Ok(true)
     }
 
-    /// Keeps an offset while its node is in the screen and the layout leaves
-    /// it scrolled, clamped to what the layout allows. The nodes are walked
-    /// once, however many offsets there are.
-    pub fn clamp(&mut self, frame: &Frame<'_>, scale: f32) {
+    /// An explicit return to the top overrides a positive seed. A positive
+    /// offset clamped to zero by layout releases the path instead.
+    pub fn clamp(&mut self, frame: &Frame<'_>, seeds: &Value) {
         if self.offsets.is_empty() {
             return;
         }
@@ -204,9 +208,11 @@ impl Pointer {
         for (node, laid) in frame.screen.nodes.iter().zip(frame.layout.nodes.iter()) {
             #[cfg(test)]
             CLAMPED.with(|visited| visited.set(visited.get() + 1));
-            if self.offsets.contains_key(node.path) {
-                let offset = laid.scroll / scale;
-                if offset > 0.0 {
+            if matches!(node.kind, Kind::Scroll | Kind::List)
+                && let Some(&requested) = self.offsets.get(node.path)
+            {
+                let offset = laid.scroll / frame.screen.scale;
+                if offset > 0.0 || (requested == 0.0 && seeds[node.path].as_f64().is_some_and(|y| y > 0.0)) {
                     kept.insert(node.path.to_owned(), offset);
                 }
             }
@@ -270,7 +276,8 @@ impl Pointer {
             let Some(map) = inuit_scene::mapping(&frame.screen, &frame.layout, i) else { continue };
             let [a, b, c, d] = map.linear;
             let delta = if node.axis == Axis::Row { a * dx + b * dy } else { c * dx + d * dy };
-            let old = self.offsets.get(node.path).copied().unwrap_or(0.0);
+            // Earlier deltas in this batch may already have moved the viewport.
+            let old = self.offsets.get(node.path).copied().unwrap_or(laid.scroll / scale);
             let new = (old + delta).clamp(0.0, laid.scroll_max / scale);
             if new != old {
                 self.offsets.insert(node.path.to_owned(), new);
@@ -415,7 +422,7 @@ mod tests {
         pointer.offsets.insert("screen/#0/gone".to_owned(), 30.0);
         let (offsets, nodes) = (pointer.offsets.len(), frame.screen.nodes.len());
         CLAMPED.with(|visited| visited.set(0));
-        pointer.clamp(&frame, 1.0);
+        pointer.clamp(&frame, &Value::Null);
         assert!(offsets >= 4 && nodes > offsets, "{offsets} offsets among {nodes} nodes");
         let visited = CLAMPED.get();
         assert!(visited <= nodes, "{offsets} offsets looked at {visited} paths among {nodes} nodes");
@@ -425,7 +432,7 @@ mod tests {
             "an offset stays while the layout leaves its node scrolled, and the others go"
         );
         CLAMPED.with(|visited| visited.set(0));
-        pointer.clamp(&frame, 1.0);
+        pointer.clamp(&frame, &Value::Null);
         assert_eq!(CLAMPED.get(), nodes, "one offset is as cheap as many");
     }
 }
