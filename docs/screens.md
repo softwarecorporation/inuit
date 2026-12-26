@@ -417,8 +417,12 @@ strikes, plain or gzip SVG in Inuit's SVG subset, and PNG or JPEG in `sbix`.
 The font still sets the advance. Software and Metal draw the same untinted
 picture. For COLR v1 fonts such as Android's Noto Color Emoji, the atlas
 also reads transformed glyph layers with solid, linear or radial fills.
-It does not support nested glyph clips, sweep gradients, composite paint
-nodes, TIFF or PDF strikes.
+It supports `SourceIn` over an unbounded solid backdrop: the backdrop's
+alpha applies once to the combined source, including overlapping shapes.
+The atlas accepts up to eight non-nested groups and 128 painted layers per
+composite glyph. For other composites, nested glyph clips or sweep gradients,
+it skips the whole COLR drawing and tries SVG, bitmap, then outline. TIFF
+and PDF strikes remain unsupported.
 
 A program calls `host.add_fallback(bytes, index)?` in preference order. To
 use the readable fonts Inuit finds on macOS, opt in at host setup:

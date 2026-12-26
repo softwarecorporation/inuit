@@ -18,6 +18,19 @@ struct Layer {
     ink: Brush,
     paint: Transform,
     clip: Option<ClipBox>,
+    group: Option<(u8, u8)>,
+}
+
+// ttf-parser wraps both operands in SourceOver, then pushes the operator
+// around the source. Only a single, unbounded solid backdrop is supported.
+#[derive(Default)]
+enum Composite {
+    #[default]
+    Plain,
+    Backdrop,
+    Solid(u8),
+    Source(usize, u8),
+    End,
 }
 
 #[derive(Default)]
@@ -28,6 +41,8 @@ struct Layers<'a> {
     transforms: Vec<Transform>,
     clip: Option<ClipBox>,
     layers: Vec<Layer>,
+    composite: Composite,
+    groups: u8,
     unsupported: bool,
 }
 
@@ -44,7 +59,29 @@ impl Painter<'_> for Layers<'_> {
         }
     }
     fn paint(&mut self, paint: Paint<'_>) {
+        // Bound the retained masks for composites before rasterizing any
+        // outlines. Leave the existing plain-layer path unrestricted.
+        if self.unsupported || (self.groups != 0 && self.layers.len() >= 128) {
+            self.unsupported = true;
+            return;
+        }
         let outline = self.outline.take().or(self.glyph_clip);
+        let group = match self.composite {
+            Composite::Plain => None,
+            Composite::Source(_, alpha) => Some((self.groups, alpha)),
+            Composite::Backdrop if outline.is_none() => {
+                if let Paint::Solid(color) = paint {
+                    self.composite = Composite::Solid(color.alpha);
+                } else {
+                    self.unsupported = true;
+                }
+                return;
+            }
+            _ => {
+                self.unsupported = true;
+                return;
+            }
+        };
         if let (Some((glyph, shape)), Some(ink)) = (outline, Brush::new(paint, self.coords)) {
             self.layers.push(Layer {
                 glyph,
@@ -52,6 +89,7 @@ impl Painter<'_> for Layers<'_> {
                 ink,
                 paint: self.transform(),
                 clip: self.clip,
+                group,
             });
         } else {
             self.unsupported = true;
@@ -64,6 +102,7 @@ impl Painter<'_> for Layers<'_> {
         self.glyph_clip = self.outline.take();
     }
     fn push_clip_box(&mut self, bounds: ClipBox) {
+        self.unsupported |= !matches!(self.composite, Composite::Plain);
         self.unsupported |=
             self.clip.is_some() || self.glyph_clip.is_some() || !self.transform().is_default();
         self.clip = Some(bounds);
@@ -73,11 +112,31 @@ impl Painter<'_> for Layers<'_> {
             self.clip = None;
         }
     }
-    fn push_layer(&mut self, _: CompositeMode) {
-        self.unsupported = true;
+    fn push_layer(&mut self, mode: CompositeMode) {
+        match (&self.composite, mode) {
+            (Composite::Plain, CompositeMode::SourceOver)
+                if self.glyph_clip.is_none() && self.groups < 8 =>
+            {
+                self.groups += 1;
+                self.composite = Composite::Backdrop;
+            }
+            (Composite::Solid(alpha), CompositeMode::SourceIn) => {
+                self.composite = Composite::Source(self.layers.len(), *alpha);
+            }
+            _ => self.unsupported = true,
+        }
     }
-    fn pop_layer(&mut self) {}
+    fn pop_layer(&mut self) {
+        match self.composite {
+            Composite::Source(first, _) if first < self.layers.len() => {
+                self.composite = Composite::End
+            }
+            Composite::End => self.composite = Composite::Plain,
+            _ => self.unsupported = true,
+        }
+    }
     fn push_transform(&mut self, transform: Transform) {
+        self.unsupported |= matches!(self.composite, Composite::Backdrop);
         self.transforms
             .push(Transform::combine(self.transform(), transform));
     }
@@ -101,6 +160,7 @@ pub(super) fn read(
         .paint_color_glyph(id, 0, RgbaColor::new(0, 0, 0, 255), &mut paint)
         .is_none()
         || paint.unsupported
+        || !matches!(paint.composite, Composite::Plain)
     {
         return Ok(None);
     }
@@ -126,39 +186,70 @@ pub(super) fn read(
     let Some(count) = width.checked_mul(height).filter(|n| *n <= 16_777_216) else {
         return Ok(None);
     };
+    let stride = width as usize * 4;
+    let row_buffer = scratch.filled(if paint.groups != 0 { stride } else { 0 }, 0u8)?;
     let mut pixels = vec![0; count as usize * 4];
     let scale = face.scale(px);
-    for (mask, layer) in masks {
+    let draw = |mask: &raster::Mask<'_>, layer: &Layer, row: usize, dest: &mut [u8]| {
         let t = layer.paint;
         let det = t.a * t.d - t.b * t.c;
         if det == 0. || !det.is_finite() {
-            continue;
+            return;
         }
-        let offset = (top - mask.top) as usize * width as usize + (mask.left - left) as usize;
-        for (row, coverage) in mask.pixels.chunks_exact(mask.width as usize).enumerate() {
-            let start = (offset + row * width as usize) * 4;
-            let dest = &mut pixels[start..start + coverage.len() * 4];
-            let y = (mask.top as f32 - row as f32 - 0.5) / scale;
-            for (col, (pixel, &alpha)) in dest
+        let w = mask.width as usize;
+        let coverage = &mask.pixels[row * w..(row + 1) * w];
+        let start = (mask.left - left) as usize * 4;
+        let dest = &mut dest[start..start + w * 4];
+        let y = (mask.top as f32 - row as f32 - 0.5) / scale;
+        for (col, (pixel, &alpha)) in dest
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(coverage)
+            .enumerate()
+        {
+            let x = (mask.left as f32 + col as f32 + 0.5) / scale;
+            if alpha == 0
+                || layer
+                    .clip
+                    .is_some_and(|c| x < c.x_min || x > c.x_max || y < c.y_min || y > c.y_max)
+            {
+                continue;
+            }
+            let (u, v) = (x - t.e, y - t.f);
+            let ink = layer
+                .ink
+                .sample((t.d * u - t.c * v) / det, (t.a * v - t.b * u) / det);
+            over(pixel, ink, alpha);
+        }
+    };
+    for group in masks.chunk_by(|a, b| a.1.group == b.1.group) {
+        let Some((_, opacity)) = group[0].1.group else {
+            for (mask, layer) in group {
+                let start = (top - mask.top) as usize * stride;
+                for row in 0..mask.height as usize {
+                    draw(mask, layer, row, &mut pixels[start + row * stride..]);
+                }
+            }
+            continue;
+        };
+        // Apply backdrop alpha once to the combined source, not per shape.
+        // A single isolated scanline suffices even when the outlines overlap.
+        for (y, dest) in pixels.chunks_exact_mut(stride).enumerate() {
+            row_buffer.fill(0);
+            for (mask, layer) in group {
+                let row = y.wrapping_sub((top - mask.top) as usize);
+                if row < mask.height as usize {
+                    draw(mask, layer, row, row_buffer);
+                }
+            }
+            for (pixel, &[r, g, b, a]) in dest
                 .as_chunks_mut::<4>()
                 .0
                 .iter_mut()
-                .zip(coverage)
-                .enumerate()
+                .zip(row_buffer.as_chunks::<4>().0)
             {
-                let x = (mask.left as f32 + col as f32 + 0.5) / scale;
-                if alpha == 0
-                    || layer
-                        .clip
-                        .is_some_and(|c| x < c.x_min || x > c.x_max || y < c.y_min || y > c.y_max)
-                {
-                    continue;
-                }
-                let (u, v) = (x - t.e, y - t.f);
-                let ink = layer
-                    .ink
-                    .sample((t.d * u - t.c * v) / det, (t.a * v - t.b * u) / det);
-                over(pixel, ink, alpha);
+                over(pixel, RgbaColor::new(r, g, b, a), opacity);
             }
         }
     }

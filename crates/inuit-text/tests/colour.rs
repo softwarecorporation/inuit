@@ -59,6 +59,59 @@ fn colr_palette_layers() {
 }
 
 #[test]
+fn colr_source_in_applies_opacity_once_and_rejects_other_modes_as_a_unit() {
+    // Replace just the square's COLR table. Draw the left half red, then
+    // paint the right half twice (red then blue) inside one half-alpha group.
+    let mut font = include_bytes!("fixtures/colour/colr.ttf").to_vec();
+    let offset = font.len() as u32;
+    let record = font[12..]
+        .chunks_exact_mut(16)
+        .find(|r| &r[..4] == b"COLR")
+        .unwrap();
+    #[rustfmt::skip]
+    let table: &[u8] = &[
+        0,1, 0,0, 0,0,0,0, 0,0,0,0, 0,0, 0,0,0,34, 0,0,0,50, 0,0,0,0, 0,0,0,0, 0,0,0,0,
+        0,0,0,1, 0,1, 0,0,0,10, 1,2,0,0,0,0, // base glyph: layers 0 and 1
+        0,0,0,4, 0,0,0,20, 0,0,0,31, 0,0,0,50, 0,0,0,61,
+        10,0,0,6,0,2, 2,0,0,64,0,
+        32,0,0,8,5,0,0,14, 1,2,0,0,0,2, 2,0,0,32,0, // SourceIn(layers 2 and 3, solid)
+        10,0,0,6,0,3, 2,0,0,64,0,
+        10,0,0,6,0,3, 2,0,1,64,0,
+    ];
+    record[8..12].copy_from_slice(&offset.to_be_bytes());
+    record[12..].copy_from_slice(&(table.len() as u32).to_be_bytes());
+    font.extend_from_slice(table);
+    for mode in [5, 23] {
+        // SourceIn, Multiply
+        font[offset as usize + 85] = mode;
+        let mut atlas = Atlas::new(&font, 0, 16);
+        let mut bytes = [0; 16384];
+        let mask = atlas
+            .mask(1, 32., 400, Family::Sans, &mut Scratch::new(&mut bytes))
+            .unwrap();
+        if mode == 5 {
+            let image = atlas.picture(mask.page).unwrap();
+            assert_eq!((image.width, image.height), (32, 32));
+            for (i, pixel) in image.pixels.chunks_exact(4).enumerate() {
+                assert_eq!(
+                    pixel,
+                    if i % 32 < 16 {
+                        [255, 0, 0, 255]
+                    } else {
+                        [0, 0, 255, 127]
+                    }
+                );
+            }
+        } else {
+            assert!(
+                !atlas.has_pictures(),
+                "the red prefix must not leak through"
+            );
+        }
+    }
+}
+
+#[test]
 fn cbdt_png_strike() {
     square(include_bytes!("fixtures/colour/cbdt.ttf"), '\u{e002}');
 }
