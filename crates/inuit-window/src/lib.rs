@@ -202,6 +202,14 @@ pub trait Frames {
         None
     }
 
+    /// Private adapter hook. Route plain Escape through the regular keyboard
+    /// path instead of quitting a standalone AppKit window.
+    #[cfg(all(target_os = "macos", feature = "macos-escape"))]
+    #[doc(hidden)]
+    fn handles_escape(&self) -> bool {
+        false
+    }
+
     /// True when the host queued a change without a resize or input event.
     fn needs_frame(&self) -> bool {
         false

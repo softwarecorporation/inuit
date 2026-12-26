@@ -1077,6 +1077,15 @@ impl<S: 'static> inuit_window::LinuxFrames for Runtime<S> {
 }
 
 impl<S: 'static> inuit_window::Frames for Runtime<S> {
+    #[cfg(target_os = "macos")]
+    fn handles_escape(&self) -> bool {
+        self.on_key.is_some()
+            || self
+                .keys
+                .iter()
+                .any(|key| key.preview.is_some() || key.handle.is_some())
+    }
+
     fn frame(
         &mut self,
         width: f32,

@@ -67,6 +67,9 @@ freestanding renderer produces.
   Enable `gpui-wrap` to fit plain left-to-right labels like GPUI 0.2.2 on Linux. Pairs such as `->` stay separate. Clamped labels keep Inuit's usual ligatures. Inuit keeps combining marks with their base and treats CRLF as a single break.
 - [Inauguration](bindings/inauguration/) runs the [counter](examples/window/), [studio booking](examples/studio/) and [trail list](examples/trails/) in native windows or renders PNGs on x86-64 GNU/Linux. Each app keeps layout in `.inui` and state in `.in`. The trail list also [declares actions by name](examples/trails/declared.in).
 
+On macOS, plain Escape quits a standalone window by default. Rune and GPUI
+reserve it for keyboard input while the app or view has key handlers.
+
 ## Documentation
 
 - [Write a screen](docs/screens.md) or [browse the examples](examples/).

@@ -84,6 +84,10 @@ impl FrameTime {
 pub struct Shared {
     app: std::rc::Weak<RefCell<App>>,
     standalone: bool,
+    #[cfg(feature = "macos-escape")]
+    handles_escape: bool,
+    #[cfg(feature = "macos-escape")]
+    held_escape: bool,
     pointing_hand: bool,
     focused: Option<Retained<NSAccessibilityElement>>,
     capture: Option<Rc<std::cell::Cell<bool>>>,
@@ -632,8 +636,29 @@ impl InputView {
             let end = shared.input.len();
             shared.repeats.extend(start..end);
         } else {
+            // A fresh Escape starts a new sequence even if capture or a
+            // modifier takes the first key down.
+            #[cfg(feature = "macos-escape")]
+            if event.keyCode() == ESCAPE {
+                self.ivars().borrow_mut().held_escape = false;
+            }
             self.dispatch_key(event);
         }
+    }
+
+    fn escape_quits(&self, event: &NSEvent) -> bool {
+        if event.keyCode() != ESCAPE || modified(event) || !self.ivars().borrow().standalone {
+            return false;
+        }
+        #[cfg(feature = "macos-escape")]
+        if !event.modifierFlags().intersects(NSEventModifierFlags::Shift | NSEventModifierFlags::Function) {
+            // A handler can remove itself on the first press. Holding that
+            // same key must not turn its next repeat into a quit.
+            let mut shared = self.ivars().borrow_mut();
+            shared.held_escape |= shared.handles_escape;
+            return !shared.held_escape;
+        }
+        true
     }
 
     fn dispatch_key(&self, event: &NSEvent) {
@@ -647,7 +672,7 @@ impl InputView {
             self.push(Input::Key(Key::Command(chord(event))));
             return;
         }
-        if self.ivars().borrow().standalone && event.keyCode() == ESCAPE && !modified(event) {
+        if self.escape_quits(event) {
             NSApplication::sharedApplication(self.mtm()).terminate(None);
             return;
         }
@@ -913,12 +938,22 @@ impl Window {
         window.center();
         let state = App::new(main, content, frames)?;
         state.borrow().shared.borrow_mut().standalone = true;
+        state.borrow().sync_escape();
         window.setContentView(Some(&state.borrow().view));
         Ok(Self { ns_app, window, state })
     }
 }
 
 impl App {
+    // Sample registration outside keyDown: AppKit can reenter while a frame
+    // holds a mutable borrow of the app. Panels always receive Escape.
+    fn sync_escape(&self) {
+        #[cfg(feature = "macos-escape")]
+        if self.shared.borrow().standalone {
+            self.shared.borrow_mut().handles_escape = self.frames.handles_escape();
+        }
+    }
+
     fn new(main: MainThreadMarker, content: NSRect, mut frames: Box<dyn Frames>) -> Result<Rc<RefCell<Self>>, String> {
         let renderer = inuit_gpu::Renderer::new()?;
         // The layer Metal draws into. Its pixels are blue, green, red and an
@@ -1084,7 +1119,7 @@ fn ticker(tick: impl Fn() + 'static) -> Retained<NSTimer> {
 
 impl Window {
     /// Shows the window on the screen until it is closed, with its close
-    /// button or with Escape. This does not return until then.
+    /// button or, by default, with Escape. This does not return until then.
     pub fn run(self) -> Result<(), String> {
         let ns_app = self.ns_app.clone();
         let number = self.window.windowNumber();
@@ -1230,6 +1265,7 @@ fn draw(state: &Rc<RefCell<App>>, predicted: f64) -> bool {
     // what the system's text input is told, in place of what the view said
     // would change.
     app.shared.borrow_mut().editing = Editing::reported(app.frames.field().unwrap_or_default());
+    app.sync_escape();
     if let Some(error) = failure.clone().or(drawn.err()) {
         eprintln!("inuit: {error}");
         if app.shared.borrow().standalone {

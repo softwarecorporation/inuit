@@ -261,9 +261,14 @@ Use `event.is_command(' ')` for Ctrl+Space:
 Rune sends `Text(" ")` natively and `Command(' ')` in scripts. Unknown native
 chords are ignored. Shortcuts without Control still use US positions.
 This does not implement clipboard edits or native modifiers beyond Shift on other
-platforms. The standalone macOS host reserves Escape for quitting. There is no
-IME composition, shared-window support, `Live` value drawing, debug validation
-of `live_only()` or other `Tx` effect support.
+platforms. There is no IME composition, shared-window support, `Live` value
+drawing, debug validation of `live_only()` or other `Tx` effect support.
+
+On macOS, plain Escape quits a standalone window unless the app has an
+`on_key` callback or the current view has an `on_key_preview` or `on_key`
+handler. Registration reserves the key even without focus or when every
+handler returns `false`. After the last handler disappears, a held Escape
+can repeat safely. A fresh press quits.
 
 `--scale` sets headless scale (default 2). `--theme light` and `--theme dark`
 set `Cx::system_dark()` and Inuit's `inuit.appearance` together. As in Rune,

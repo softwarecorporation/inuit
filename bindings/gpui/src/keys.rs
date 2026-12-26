@@ -343,6 +343,13 @@ impl Keys {
             && self.children.is_empty()
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn has_listeners(&self) -> bool {
+        !self.capture.is_empty()
+            || !self.handlers.is_empty()
+            || self.children.iter().any(|(_, child)| child.has_listeners())
+    }
+
     pub fn dispatch(&self, event: &KeyDownEvent, window: &mut Window, app: &mut App) -> bool {
         self.route(event, window, app, None)
     }

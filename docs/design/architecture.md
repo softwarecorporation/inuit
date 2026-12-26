@@ -461,10 +461,19 @@ responder. It does not replace the parent's layer, start an application loop
 or install an event monitor. The same view handles mouse and text input in a
 standalone window. Its bounds and the window's backing scale determine frame
 size. A main-run-loop timer checks for input and size changes, and detaching
-invalidates the timer and removes only the child. Only the standalone window
-terminates the application on Escape. A frame that the screen refuses, or that
-Metal does not present, is not drawn and `draw` says so: the second is tried
-again on the next tick without its input being given to the screen again.
+invalidates the timer and removes only the child. A frame that the screen
+refuses, or that Metal does not present, is not drawn and `draw` says so:
+the second is tried again on the next tick without its input being given to
+the screen again.
+
+Escape quits a standalone window by default. Rune and GPUI reserve plain
+Escape for normal key dispatch while they have keyboard handlers. The window
+checks registration at open and after each frame, before the next input
+batch. Focus and propagation still determine which callbacks run. Removing
+the last handler restores quit on the next press. Shift+Escape and Fn+Escape
+still quit. A one-shot capture takes precedence, and marked text still goes
+through AppKit on a routed key. Embedded views never quit the application
+on Escape.
 
 A key that gives no text of its own, such as an arrow key, Escape, Tab,
 Enter, Backspace and Delete, is read from its place on the keyboard and not

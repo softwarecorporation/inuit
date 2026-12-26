@@ -204,6 +204,11 @@ impl<T: Render> Frames for Live<T> {
         self.wayland = true;
     }
 
+    #[cfg(target_os = "macos")]
+    fn handles_escape(&self) -> bool {
+        self.keys.has_listeners()
+    }
+
     fn frame(
         &mut self,
         width: f32,

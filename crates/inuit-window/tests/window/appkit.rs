@@ -85,6 +85,10 @@ fn mouse(kind: NSEventType, x: f64, y: f64) -> Retained<NSEvent> {
 /// A key event as AppKit makes it for a key of the keyboard: the key code, the
 /// characters it gives, and the modifier flags held with it.
 fn key(code: u16, characters: &str, flags: NSEventModifierFlags) -> Retained<NSEvent> {
+    key_down(code, characters, flags, false)
+}
+
+fn key_down(code: u16, characters: &str, flags: NSEventModifierFlags, repeat: bool) -> Retained<NSEvent> {
     let characters = NSString::from_str(characters);
     NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
         NSEventType::KeyDown,
@@ -95,7 +99,7 @@ fn key(code: u16, characters: &str, flags: NSEventModifierFlags) -> Retained<NSE
         None,
         &characters,
         &characters,
-        false,
+        repeat,
         code,
     )
     .expect("AppKit makes a key event")
@@ -106,7 +110,50 @@ fn function(key: u32) -> String {
     char::from_u32(key).unwrap().to_string()
 }
 
+#[cfg(feature = "macos-escape")]
+fn check_escape() {
+    // AppKit exits successfully even if the first Escape quits too early.
+    // Check that the child reached the last event as well as its exit status.
+    let arg = std::env::args().nth(1);
+    let Some(case @ ("--fresh-escape" | "--release-control")) = arg.as_deref() else {
+        for case in ["--fresh-escape", "--release-control"] {
+            let result = std::process::Command::new(std::env::current_exe().unwrap()).arg(case).output().unwrap();
+            let log = String::from_utf8_lossy(&result.stderr);
+            assert!(result.status.success() && log.contains("ready to quit"), "{case}: {log}");
+        }
+        println!("ok: a held Escape stays routed until a new press");
+        return;
+    };
+    struct ListenOnce(bool);
+    impl Frames for ListenOnce {
+        fn handles_escape(&self) -> bool { self.0 }
+
+        fn frame(&mut self, _: f32, _: f32, _: f32, input: &[Input], draw: &mut dyn FnMut(Source<'_>)) -> Result<(), String> {
+            assert_eq!(input, &[Input::Key(Key::Escape)]);
+            self.0 = false;
+            draw(Source { records: &[], masks: &[], pictures: &[], marks: &[] });
+            Ok(())
+        }
+    }
+    let options = Options { size: (200., 100.), title: "Inuit Escape test".into() };
+    let window = Window::open(options, Box::new(ListenOnce(true))).unwrap();
+    let plain = NSEventModifierFlags(0);
+    for repeat in [false, true] {
+        window.handle(&key_down(53, "\x1b", plain, repeat));
+        assert!(window.draw());
+    }
+    let chord = case == "--release-control";
+    if chord {
+        window.handle(&key(53, "\x1b", NSEventModifierFlags::Control));
+    }
+    eprintln!("ready to quit");
+    window.handle(&key_down(53, "\x1b", plain, chord));
+    panic!("Escape without a listener did not quit");
+}
+
 pub(super) fn run() {
+    #[cfg(feature = "macos-escape")]
+    check_escape();
     let asked = Rc::new(RefCell::new(Vec::new()));
     let window = Window::open(Options { size: (200.0, 100.0), title: "Inuit window test".into() }, Box::new(OneRect(Rc::clone(&asked), None)));
     let window = match window {
