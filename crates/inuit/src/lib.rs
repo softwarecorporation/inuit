@@ -17,6 +17,7 @@ mod handlers;
 pub use handlers::{Handler, HandlerBinding, HandlerTicket, Handlers};
 mod links;
 mod masks;
+pub use masks::SvgMask;
 mod parallel;
 mod pointer;
 mod reader;

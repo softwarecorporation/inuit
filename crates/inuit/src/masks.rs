@@ -1,9 +1,45 @@
-//! Rasterize cold outlines in parallel; scene traversal still owns packing.
+//! Prepare SVG masks and rasterize cold glyph outlines before replay.
 
 use inuit_core::{color::alpha, math::Rect, scratch::Scratch, tree::Screen};
 use inuit_layout::Layout;
-use inuit_text::{Atlas, atlas::{Prepared, RasterJob}};
+use inuit_scene::{DrawRecord, op};
+use inuit_text::{Atlas, MaskPage, atlas::{Prepared, RasterJob}};
 use std::thread;
+
+/// A caller-owned monochrome SVG at one device scale. Keep it across tint changes.
+pub struct SvgMask {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+impl SvgMask {
+    /// Rasterize once, keeping the final alpha after overlapping shapes and groups.
+    /// Returns `ImageError::NotSupported` if the mask buffer cannot be reserved.
+    pub fn decode(bytes: &[u8], scale: f32, skipped: impl FnMut(&str)) -> Result<Self, inuit_image::ImageError> {
+        let inuit_image::Image { width, height, pixels: rgba } = inuit_image::decode_svg(bytes, scale, skipped)?;
+        let count = rgba.len() / 4;
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(count)
+            .map_err(|_| inuit_image::ImageError::NotSupported("SVG mask too large for picture memory"))?;
+        pixels.resize(count, 0);
+        inuit_inaug::svg_mask(&rgba, &mut pixels);
+        Ok(Self { width, height, pixels })
+    }
+
+    /// Lend this page for replay. Change its mark when replacing the mask, not the tint.
+    pub fn page(&self) -> MaskPage<'_> {
+        MaskPage { width: self.width, height: self.height, pixels: &self.pixels }
+    }
+
+    /// Draw at an integer device origin with straight 0xRRGGBBAA ink.
+    /// `page` indexes the mask pages, not the picture pages.
+    pub fn blit(&self, page: u32, [x, y]: [i32; 2], clip: [f32; 4], color: u32) -> DrawRecord {
+        let (w, h) = (self.width as f32, self.height as f32);
+        DrawRecord { op: op::BLIT, rect: [x as f32, y as f32, w, h], clip, color,
+            detail: [0., 0., w, h], extra: page, border: 0. }
+    }
+}
 
 const MIN_COLD: usize = 32;
 

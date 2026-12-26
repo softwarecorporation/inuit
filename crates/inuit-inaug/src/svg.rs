@@ -183,6 +183,24 @@ pub struct SvgStop {
     pub rgba: [u8; 4],
 }
 
+/// Copy one alpha byte per complete RGBA pixel until either slice ends.
+pub fn svg_mask(rgba: &[u8], pixels: &mut [u8]) {
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-svg-mask"]
+            fn mask(rgba: *const u8, pixels: *mut u8, count: usize);
+        }
+        let count = pixels.len().min(rgba.len() / 4);
+        // SAFETY: count bounds both the four-byte reads and the one-byte writes.
+        unsafe { mask(rgba.as_ptr(), pixels.as_mut_ptr(), count) };
+        return;
+    }
+    for (alpha, pixel) in pixels.iter_mut().zip(rgba.chunks_exact(4)) {
+        *alpha = pixel[3];
+    }
+}
+
 /// Half-open bounds of nonzero alpha in complete RGBA rows, or zeros for no ink.
 pub fn svg_ink(pixels: &[u8], width: usize) -> [usize; 4] {
     if width == 0 || width > pixels.len() / 4 { return [0; 4]; }

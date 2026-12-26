@@ -301,6 +301,15 @@ fn inuit-svg-row(pixels: Int, coverage: Int, count: Int, rgba: Int) -> void {
   }
 }
 
+// Keep the composited alpha in the caller's one-byte-per-pixel mask.
+fn inuit-svg-mask(rgba: Int, pixels: Int, count: Int) -> void {
+  let i = 0;
+  while i < count {
+    store8(pixels + i, load8(rgba + i * 4 + 3));
+    i = i + 1;
+  }
+}
+
 // Four RGBA pixels per test. Transparent pixels may retain nonzero RGB.
 fn clear-four(at: Int) -> Bool {
   return (((load64(at) | load64(at + 8)) >> 24) & 0xff000000ff) == 0;

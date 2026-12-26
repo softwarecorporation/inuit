@@ -85,6 +85,27 @@ without a DTD, up to 64 levels deep and 256 attributes per element. The host
 rasterizes the image at the screen scale. It skips unsupported subtrees,
 including text, scripts, filters, and external images.
 
+For a monochrome icon in a caller-built scene, keep one `inuit::SvgMask::decode`
+result per source and scale. Put `mask.page()` in the mask pages and add
+`mask.blit(page_index, [x, y], clip, color)` to the records. The origin and
+clip use device pixels. The mask uses the final SVG alpha, not the brightness
+of its colours. Ordinary `image` elements keep their original colours.
+
+If only the `0xRRGGBBAA` tint changes, update the record and reuse the mask,
+page mark and repaint history. If the source or scale changes, decode a new
+mask and update the page mark for backends that use it.
+
+- For direct software repaint, if samples may have changed at the same mask
+  index, pass `previous = None` on the next call to `inuit_soft::repaint`,
+  `repaint_with_scratch` or `repaint_region_with_scratch`, even if the page
+  dimensions are unchanged. These functions do not read page marks.
+- For `ScrollCache`, change the `revision` passed to `repaint` or call
+  `invalidate()` before replaying the replacement.
+
+During decode the RGBA picture and one-byte-per-pixel mask coexist. If the
+mask reservation fails, `decode` returns `ImageError::NotSupported`. Keep
+the previous mask until the replacement succeeds.
+
 - Set `width`, `height`, and `viewBox` on the root. Missing dimensions come
   from the view box or default to 300 × 150. Use numbers or `px`. The default
   fit is `xMidYMid meet`. Use `preserveAspectRatio="none"` to stretch.

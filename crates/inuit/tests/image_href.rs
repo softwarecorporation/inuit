@@ -1,6 +1,46 @@
 use inuit::{Host, software};
 use inuit_crepus::{OfflineSurface, lower_for_inuit, lower_snapshot_with_surfaces};
 
+#[test]
+fn svg_tints_reuse_the_composited_alpha_under_a_clip() {
+    use inuit_scene::DrawRecord;
+    use inuit_soft::{Target, repaint};
+    use inuit_text::RgbaPage;
+
+    let svg = br##"<svg width="9" height="7" color="#ff0000"><g opacity="0.5">
+        <rect width="6" height="7" fill="currentColor"/>
+        <rect x="3" width="5" height="7" fill="#0000ff"/></g></svg>"##;
+    for scale in [1., 2.] {
+        let mask = inuit::SvgMask::decode(svg, scale, |_| unreachable!()).unwrap();
+        let page = mask.page();
+        assert_eq!((page.width, page.height), (9 * scale as u32, 7 * scale as u32));
+        let rgba = inuit_image::decode_svg(svg, scale, |_| unreachable!()).unwrap();
+        assert_eq!(&rgba.pixels[..4], &[255, 0, 0, 128]);
+        let overlap = 4 * (4. * scale) as usize;
+        assert_eq!(&rgba.pixels[overlap..overlap + 4], &[0, 0, 255, 128]);
+        assert!(page.pixels.iter().copied().eq(rgba.pixels.chunks_exact(4).map(|p| p[3])));
+        let screen = [0., 0., 24., 20.];
+        let pages: (&[_], &[RgbaPage]) = (&[page], &[]);
+        let mut target = Target { width: 24, height: 20, stride: 96, pixels: &mut [0; 24 * 20 * 4] };
+        let mut old = None::<[DrawRecord; 2]>;
+        for (color, bgra) in [
+            (0xff0000ff, [0, 0, 128, 255]),
+            (0x00ff0080, [0, 64, 0, 255]),
+            (0x0000ff00, [0, 0, 0, 255]),
+        ] {
+            let scene = [
+                DrawRecord::fill(screen, screen, 0x000000ff),
+                mask.blit(0, [2, 3], [4., 4., 12., 10.], color),
+            ];
+            repaint(old.as_ref().map(|s| s.as_slice()), &scene, &pages, &mut target);
+            let at = |x: usize| &target.pixels[(5 * 24 + x) * 4..][..4];
+            assert_eq!(at(3), &[0, 0, 0, 255]);
+            assert_eq!(at(6), &bgra);
+            old = Some(scene);
+        }
+    }
+}
+
 fn host() -> Host {
     let mut host = Host::new(
         include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(),
