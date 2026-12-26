@@ -1,6 +1,7 @@
 mod data;
 mod edit;
 mod layout;
+mod shrink;
 mod springs;
 
 use inuit_core::scratch::Scratch;
@@ -427,6 +428,7 @@ fn main() {
         paint_row("Whole companion", &records),
         changed_paint(n, percent, &records, &pages, &full, &mut plain),
         layout(n, percent),
+        shrink::measure(n, 100 * percent),
     ]
     .join("\n");
     // The timed glyphs are opaque. Check overlapping translucent ink separately.

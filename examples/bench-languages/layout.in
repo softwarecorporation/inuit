@@ -1,4 +1,4 @@
-import "../../inaug/layout/stack.in";
+import "./shrink.in";
 
 // Companion subset: stretched columns, single-child buttons and rows with
 // one growing spacer. Parents precede their children in the bound screen.

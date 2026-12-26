@@ -59,10 +59,14 @@ shortest time. A ratio below 1 means less time. A dash means no measurement.
   with Inuit’s Geist Regular face inside the timer. The check compares the
   bits of x, y, width and height for all 37 rectangles. This historical Mac
   run predates [Zig layout](../../examples/bench-languages/layout.zig).
-  The current driver times only the **37-node layout without wrapping**
-  (frozen companion, scale 2, 780 × 1688). Both ports lack row shrink and
-  reflow. The driver rejects wrapped text before timing and reports buffer
-  capacities separately. See the [current method](../../examples/bench-languages/report.md).
+  The current driver keeps the **37-node layout without wrapping**
+  (frozen companion, scale 2, 780 × 1688). The shrink comparison accepts only
+  the frozen [toolbar](../../examples/bench-languages/shrink.ir) at seven
+  widths and three scales. Rust runs full layout; Inauguration
+  uses the engine’s shrink solver and Zig distributes the deficit independently.
+  Neither row port implements text reflow. The driver rejects it before timing
+  and reports scratch use separately from buffer capacities. See the
+  [current method](../../examples/bench-languages/report.md).
 
 ## How floats cross the boundary
 
@@ -79,7 +83,8 @@ sh examples/bench-languages/run.sh
 
 Below a one-minute load average of 10 the default is 12 rounds at 100%:
 10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
-100 frames per static paint or layout and 100 four-frame changed cycles.
+100 frames per static paint or companion layout, 100 four-frame changed cycles
+and 10,000 cycles of 21 shrinking layouts.
 The changed cycles repaint the whole companion after a tint, a label shift,
 a clip and a restore. The historical table above predates these cycles.
 Under load the script limits the run to

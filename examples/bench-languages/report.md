@@ -78,6 +78,22 @@ median elapsed time, its ratio to Rust’s median for that workload and the
   1,184 bytes of packed nodes and 32 KiB of text scratch per port, and 592
   output bytes per frame for each solver. These are reserved buffers, not
   peak use, total stack size or process memory.
+- **Shrinking row.** The ports support only the fixed `shrink.ir` toolbar.
+  Before timing, `run.sh` checks its bytes against `layout.sha256` and the
+  driver compares all bound nodes with a fresh binding at the same scale.
+  The toolbar has three panes with unequal shrink
+  factors and minima, a fixed action and a zero-width pane. Seven widths from
+  272 to zero points at scales 1, 1.25 and 1.5 cover exact fit, redistribution
+  and overflow. At 232 points the first two panes reach their minima on
+  successive passes. The driver rejects labels and wrapping before timing.
+  Rust runs full `inuit-layout`. The two specialized ports pack the bound
+  sizes, distribute the shortage and center each pane. Inauguration imports
+  [production shrink](../../inaug/layout/shrink.in) and stack arithmetic;
+  Zig computes the shares independently. Each timer includes placement and
+  output writes, but excludes binding and the bitwise check of all 28 words
+  (screen, row and five children). The driver prints Rust arena use at return
+  separately from reserved buffers. The ports need no text arena. The solvers
+  cover different scopes, so these times do not rank languages.
 
 ## How floats cross the boundary
 
@@ -94,7 +110,8 @@ sh examples/bench-languages/run.sh
 
 Below a one-minute load average of 10 the default is 12 rounds at 100%:
 10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
-100 frames per static paint or layout and 100 four-frame changed cycles.
+100 frames per static paint or companion layout, 100 four-frame changed cycles
+and 10,000 cycles of 21 shrinking layouts.
 Under load the script limits the run to
 three rounds at 1%. To repeat this size append `{rounds} {percent}` (rounds and percent).
 

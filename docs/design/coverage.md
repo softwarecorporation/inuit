@@ -658,7 +658,7 @@ number with a quoted string reports an unsupported expression.
 | Capability | Inuit | Rune | Masonry | GPUI | gpui-ce | Fabric | Halcyon | Native UI | Vercel ui |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | <a id="T1"></a>T1 · Inauguration migration with both consumer gates (30 source files, Rust fallback remains) | [P](inauguration.md#inuit-draws-through-the-parts-that-pass-in-both-places) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="T2"></a>T2 · Matched language benchmarks (data, edits, springs, points, two static CPU paints, full repaints after edits and one 37-node layout without wrapping) | [P](../../examples/bench-languages/run.sh#L2) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="T2"></a>T2 · Matched language benchmarks (data, edits, springs, points, two static CPU paints, full repaints after edits, a 37-node layout without wrapping and a fixed shrinking toolbar at seven widths and three scales) | [P](../../examples/bench-languages/run.sh#L2) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="T3"></a>T3 · GPUI and Rune comparison (first, steady and changed frames; not a full input replay) | [P](../benchmarks/renderers.md#december-24-comparison) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="T4"></a>T4 · Field editing written in Inauguration and compared with Rust | [S](../../crates/inuit-core/tests/inauguration.rs#L213) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="T5"></a>T5 · Colour packing, alpha and hex parsing written in Inauguration | [S](../../crates/inuit-core/tests/inauguration-color.rs#L121) | ? | ? | ? | ? | ? | ? | ? | ? |

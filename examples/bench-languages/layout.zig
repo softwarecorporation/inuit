@@ -14,6 +14,65 @@ const Node = extern struct {
     }
 };
 const Rect = extern struct { x: f32, y: f32, w: f32, h: f32 };
+
+// The production Inauguration solver takes one native word per f32 bit pattern.
+const Share = extern struct {
+    basis: usize,
+    minimum: usize,
+    factor: usize,
+
+    fn weight(s: Share) f64 {
+        return @as(f64, number(s.basis)) * number(s.factor);
+    }
+};
+
+fn number(word: usize) f32 {
+    return @bitCast(@as(u32, @truncate(word)));
+}
+
+export fn zig_shrink(view: [*]const f32, items: [*]Share, count: usize, out: [*]Rect, remainder: *usize) void {
+    const children = items[0..count];
+    const gap = view[2];
+    var used: f32 = 0;
+    for (children) |s| used += number(s.basis);
+    var deficit = used - view[0] + gap * @as(f32, @floatFromInt(count - 1));
+    if (deficit > 0.01) {
+        while (true) {
+            var total: f64 = 0;
+            for (children) |s| total += s.weight();
+            if (total == 0) break;
+            const fraction = deficit / total;
+            var frozen = false;
+            for (children) |*s| {
+                const available = number(s.basis) - number(s.minimum);
+                if (s.factor != 0 and fraction * s.weight() >= available) {
+                    deficit -= available;
+                    s.basis = s.minimum;
+                    s.factor = 0;
+                    frozen = true;
+                }
+            }
+            if (frozen) continue;
+            for (children) |*s| {
+                const less: f32 = @floatCast(fraction * s.weight());
+                s.basis = @as(u32, @bitCast(number(s.basis) - less));
+            }
+            deficit = 0;
+            break;
+        }
+        remainder.* = @as(u32, @bitCast(deficit));
+    }
+    out[0] = .{ .x = 0, .y = 0, .w = view[0], .h = view[1] };
+    out[1] = out[0];
+    var x: f32 = 0;
+    for (children, 0..) |s, i| {
+        const h = view[3 + i];
+        const w = number(s.basis);
+        out[2 + i] = .{ .x = x, .y = (view[1] - h) / 2, .w = w, .h = h };
+        x += w + gap;
+    }
+}
+
 const Measure = *const fn (*anyopaque, u64) callconv(.c) u64;
 const row = 1;
 const text = 2;

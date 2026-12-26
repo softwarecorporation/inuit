@@ -49,13 +49,13 @@ done
 if [ "${1:-}" = --compile-in ]; then
     exit 0
 fi
-# The native layout ports implement only the reviewed companion fixture.
+# The layout ports implement only the two reviewed fixtures.
 if command -v sha256sum >/dev/null; then
     verify() { sha256sum -c layout.sha256; }
 else
     verify() { shasum -a 256 -c layout.sha256; }
 fi
-verify || { echo 'Unsupported layout: expected the frozen companion IR, context and Geist Regular.' >&2; exit 1; }
+verify || { echo 'Unsupported layout: expected the frozen companion IR, context, Geist Regular and shrink.ir toolbar.' >&2; exit 1; }
 build "$zig" build-obj bench.zig -O ReleaseFast -fllvm -mcpu=native -j2 $pic -femit-bin="$BENCH_NATIVE/bench.o"
 export RUSTFLAGS='-C target-cpu=native'
 # Keep the Rust reference independent of the .in ports linked above.

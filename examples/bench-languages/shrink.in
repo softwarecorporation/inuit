@@ -1,0 +1,45 @@
+import "../../inaug/layout/stack.in";
+import "../../inaug/layout/shrink.in";
+
+// The screen and its only row fill the viewport. Each following box has
+// a fixed height. Lend the engine its usual (basis, minimum, factor) words.
+fn in_shrink(row: Int, shares: Int, count: Int, out: Int, remainder: Int) -> void {
+  let width = load32(row);
+  let height = load32(row + 4);
+  let gap = f32_from_bits(load32(row + 8));
+  let used: f32 = 0.0;
+  let i = 0;
+  while i < count {
+    let bits: Int = shares[i * 3];
+    used = used + f32_from_bits(bits);
+    i = i + 1;
+  }
+  let left = stack-balance(f32_from_bits(width), used, gap, count);
+  if left < -0.01 {
+    let deficit: f32 = 0.0 - left;
+    inuit-layout-shrink(shares, count, deficit.to_bits(), remainder);
+  }
+  i = 0;
+  while i < 2 {
+    store32(out, 0);
+    store32(out + 4, 0);
+    store32(out + 8, width);
+    store32(out + 12, height);
+    out = out + 16;
+    i = i + 1;
+  }
+  let x: f32 = 0.0;
+  i = 0;
+  while i < count {
+    let w: Int = shares[i * 3];
+    let h = load32(row + 12 + i * 4);
+    let y = stack-align(f32_from_bits(height), f32_from_bits(h), 0.0, 0.0, 1);
+    store32(out, x.to_bits());
+    store32(out + 4, y.to_bits());
+    store32(out + 8, w);
+    store32(out + 12, h);
+    x = x + (f32_from_bits(w) + gap);
+    out = out + 16;
+    i = i + 1;
+  }
+}
