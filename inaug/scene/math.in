@@ -81,17 +81,36 @@ fn inuit-math-round-bits(value: Int) -> Int {
   return inuit-math-round(f32_from_bits(value)).to_bits();
 }
 
-// Snap a device edge in logical coordinates. Test the fraction directly:
-// adding 0.5 first rounds the f32 immediately below a half up to one.
+// Test the fraction directly: adding 0.5 first rounds the f32 immediately
+// below a half up to one. Larger f32 coordinates already have whole pixels.
+fn math-nearest-pixel(value: f32) -> f32 {
+  if value.abs() >= 8388608.0 { return value; }
+  let whole: f32 = value.to_i32();
+  let fraction = value - whole;
+  if fraction >= 0.5 { return whole + 1.0; }
+  if fraction <= -0.5 { return whole - 1.0; }
+  return whole;
+}
+
 fn inuit-math-snap-bits(edge: Int, scale: Int) -> Int {
   let factor = f32_from_bits(scale);
   let points = f32_from_bits(edge) / factor;
   if points.abs() >= 8388608.0 { return edge; }
-  let whole: f32 = points.to_i32();
-  let fraction = points - whole;
-  if fraction >= 0.5 { return ((whole + 1.0) * factor).to_bits(); }
-  if fraction <= -0.5 { return ((whole - 1.0) * factor).to_bits(); }
-  return (whole * factor).to_bits();
+  return (math-nearest-pixel(points) * factor).to_bits();
+}
+
+// GPUI adds each rounded local offset to its parent's final position. The
+// size still comes from the original screen edges, without accumulated error.
+fn inuit-math-device(x: f32, y: f32, width: f32, height: f32, parent-x: f32, parent-y: f32, placed-x: f32, placed-y: f32, out: Int) -> Int {
+  out[0] = (placed-x + math-nearest-pixel(x - parent-x)).to_bits();
+  out[1] = (placed-y + math-nearest-pixel(y - parent-y)).to_bits();
+  out[2] = (math-nearest-pixel(x + width) - math-nearest-pixel(x)).to_bits();
+  out[3] = (math-nearest-pixel(y + height) - math-nearest-pixel(y)).to_bits();
+  return 0;
+}
+
+fn inuit-math-device-bits(x: Int, y: Int, width: Int, height: Int, parent-x: Int, parent-y: Int, placed-x: Int, placed-y: Int, out: Int) -> Int {
+  return inuit-math-device(f32_from_bits(x), f32_from_bits(y), f32_from_bits(width), f32_from_bits(height), f32_from_bits(parent-x), f32_from_bits(parent-y), f32_from_bits(placed-x), f32_from_bits(placed-y), out);
 }
 
 // Widen before estimating so even subnormal f32 inputs have a leading one.

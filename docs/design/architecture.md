@@ -81,6 +81,18 @@ masks, in draw order. The guest uses its own serial mask source and keeps
 complete runs. See `parallel.rs`, `masks.rs` and `replay.rs` in `crates/inuit/src`,
 the fractional scroll test in `inuit-layout` and `inuit-scene/tests/viewport.rs`.
 
+`Host::with_device_layout()` uses the GPUI binding's pixel grid. Keep the
+fractional layout for reuse. For paint, hits and accessibility, add each
+rounded local offset to the placed parent, but compute sizes from the two
+rounded screen edges before placement. For example, a parent at 262.5 px
+and a child inset of 7.8125 px put the child at 263 + 8 = 271 px, not 270.
+Clips follow the placed boxes. Text, caret and selection move together.
+A changed parent can move a child's pixels even when its measured rectangle
+stays put, so the host discards affected draw runs before reusing them.
+`Host::with_rounded_layout()` still rounds absolute edges in logical points.
+The default host keeps fractional coordinates. See the [live clip and hit
+tests](../../crates/inuit/tests/overlay.rs).
+
 `Host::with_aligned_baselines()` rounds a plain text block's vertical origin
 once in device pixels. The scene adds back half the font's line gap so that
 the ascent and descent alone center the ink, then floors each baseline.

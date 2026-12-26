@@ -81,6 +81,11 @@ fn rectangles_in_inauguration_match_rust() {
                     let written = out;
                     (vec![returned as u32, written[0] as u32, written[1] as u32, written[2] as u32, written[3] as u32], written)
                 }
+                Ask::Device(values) => {
+                    let [x, y, w, h, px, py, left, top] = values.map(f32::from_bits);
+                    let rect = inuit_inaug::device_rect([x, y, w, h], [px, py], [left, top]).unwrap();
+                    (rect.map(f32::to_bits).to_vec(), out)
+                }
             }
         };
         if let Ask::Inflate([x, y, w, h, dx, dy]) = case.ask {

@@ -9,8 +9,7 @@
 //! Rust calls the functions of the file whose names end in `-bits`, which take
 //! and give the 32 bits of each number as integers. So nothing depends on the
 //! way a compiler passes a number of 32 bits through C, and a NaN that is not
-//! quiet crosses as it is. The functions without `-bits` take and give the
-//! numbers themselves, and the harness of the guest calls neither.
+//! quiet crosses as it is. The guest harness calls the same integer entries.
 
 type One = unsafe extern "C" fn(bits: u32) -> u32;
 
@@ -107,3 +106,23 @@ pub fn math() -> Option<&'static Math> {
 pub fn math() -> Option<&'static Math> {
     None
 }
+
+/// Project a device rectangle using the parent's measured and placed origins.
+#[cfg(inauguration_math)]
+pub fn device_rect(rect: [f32; 4], parent: [f32; 2], placed: [f32; 2]) -> Option<[f32; 4]> {
+    unsafe extern "C" {
+        #[link_name = "inuit-math-device-bits"]
+        fn device(x: u32, y: u32, w: u32, h: u32, px: u32, py: u32, left: u32, top: u32, out: *mut usize) -> usize;
+    }
+    math()?;
+    let [x, y, w, h] = rect.map(f32::to_bits);
+    let [px, py] = parent.map(f32::to_bits);
+    let [left, top] = placed.map(f32::to_bits);
+    let mut out = [0; 4];
+    // SAFETY: the only pointer is writable for the four result words.
+    unsafe { device(x, y, w, h, px, py, left, top, out.as_mut_ptr()) };
+    Some(out.map(|word| f32::from_bits(word as u32)))
+}
+
+#[cfg(not(inauguration_math))]
+pub fn device_rect(_: [f32; 4], _: [f32; 2], _: [f32; 2]) -> Option<[f32; 4]> { None }

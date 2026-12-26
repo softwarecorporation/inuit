@@ -2,7 +2,7 @@
 //! arithmetic of the Rust over the cases that the Mac test reads too.
 //!
 //! `inaug/scene/math.in` needs no memory, no data and nothing lent, except four words
-//! where two of its functions write a rectangle. The harness calls its eleven
+//! where three of its functions write a rectangle. The harness calls twelve
 //! functions whose names end in `-bits`: each takes the 32 bits of its numbers
 //! as integers and gives the 32 bits of its results as integers. It calls them
 //! on the same bits as the Rust
@@ -56,6 +56,7 @@ fn cases() -> Vec<u8> {
             Ask::Contains(_) => 8,
             Ask::Meet(_) => 9,
             Ask::Inflate(_) => 10,
+            Ask::Device(_) => 11,
         };
         let inputs = case.ask.inputs();
         bytes.push(ask);

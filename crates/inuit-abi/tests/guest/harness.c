@@ -223,8 +223,8 @@ static const char *float_functions[] = {
     "inuit-float-from-word", "inuit-float-times-ten", "inuit-float-over-ten", "inuit-float-lives"
 };
 
-// Kind 14 works on the 32 bits of numbers with one of eleven functions, which
-// the case names; two of them write a rectangle to four words the harness
+// Kind 14 works on the 32 bits of numbers with one of twelve functions, which
+// the case names; three of them write a rectangle to four words the harness
 // lends. Its case has a loop of its own too, and `functions` holds only the
 // first of its names, so that the kind passes the check.
 enum { MATH = 14 };
@@ -232,7 +232,7 @@ static const char *math_functions[] = {
     "inuit-math-clamp-bits",   "inuit-math-floor-bits",  "inuit-math-ceil-bits",
     "inuit-math-round-bits",   "inuit-math-sqrt-bits",   "inuit-math-right-bits",
     "inuit-math-bottom-bits",  "inuit-math-is-empty-bits", "inuit-math-contains-bits",
-    "inuit-math-intersect-bits", "inuit-math-inflated-bits"
+    "inuit-math-intersect-bits", "inuit-math-inflated-bits", "inuit-math-device-bits"
 };
 
 // Kind 15 takes out of a list of records that the harness lends the draws that
@@ -995,10 +995,10 @@ static int float_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
-// A case of kind 14. `ask` names one of the eleven functions, which take the 32
+// A case of kind 14. `ask` names one of the math functions, which take the 32
 // bits of their numbers in the first of `inputs` and nothing in the others. The
 // file then gives `count` results: one number or flag, or the flag of a meeting
-// and the four words it writes, or the four words of a grown rectangle. The
+// and the four words it writes, or the four words of a grown or projected rectangle. The
 // other seven bytes of the header are 0.
 typedef struct {
     uint8_t ask, reserved[7];
@@ -1007,22 +1007,23 @@ typedef struct {
 _Static_assert(sizeof(MathCase) == 80, "guest math case layout");
 
 // Runs the cases of kind 14 and returns 1 when any of them differs. The four words
-// lent to the two calls that write a rectangle hold UINT64_MAX - 1 before the
+// lent to calls that write a rectangle hold UINT64_MAX - 1 before the
 // call, and must still hold it when two rectangles do not meet.
 static int math_cases(Span object, Span cases, uint32_t count) {
-    void *asked[11];
-    for (int ask = 0; ask < 11; ++ask) asked[ask] = load(object, math_functions[ask]);
+    enum { calls = sizeof math_functions / sizeof math_functions[0] };
+    void *asked[calls];
+    for (int ask = 0; ask < calls; ++ask) asked[ask] = load(object, math_functions[ask]);
     uint32_t differed = 0;
     for (uint32_t i = 0; i < count; ++i) {
         MathCase c;
         memcpy(&c, take(&cases, sizeof c), sizeof c);
-        if (c.ask > 10) fail("a case of kind 14 names a call that is above 10");
+        if (c.ask >= calls) fail("a case of kind 14 names an unknown call");
         if (c.count > 5) fail("a case of kind 14 gives more results than a call gives");
         Word expected[5] = {0, 0, 0, 0, 0};
         memcpy(expected, take(&cases, c.count * sizeof(Word)), c.count * sizeof(Word));
         // One result for a number or a flag, five when two rectangles meet and
-        // four for a grown rectangle.
-        size_t gives = c.ask == 10 ? 4 : c.ask == 9 && expected[0] == 1 ? 5 : 1;
+        // four for a grown or projected rectangle.
+        size_t gives = c.ask >= 10 ? 4 : c.ask == 9 && expected[0] == 1 ? 5 : 1;
         if (c.count != gives) fail("a case of kind 14 gives a count that is not what its call gives");
         const Word *in = c.inputs;
         Word words[4] = {UINT64_MAX - 1, UINT64_MAX - 1, UINT64_MAX - 1, UINT64_MAX - 1};
@@ -1038,7 +1039,8 @@ static int math_cases(Span object, Span cases, uint32_t count) {
         case 7: got = ((Math2 *)asked[c.ask])(in[0], in[1]); break;
         case 8: got = ((Math6 *)asked[8])(in[0], in[1], in[2], in[3], in[4], in[5]); break;
         case 9:
-            got = ((MathMeet *)asked[9])(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], words);
+        case 11:
+            got = ((MathMeet *)asked[c.ask])(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], words);
             break;
         default:
             got = ((MathInflate *)asked[10])(in[0], in[1], in[2], in[3], in[4], in[5], words);
@@ -1050,7 +1052,7 @@ static int math_cases(Span object, Span cases, uint32_t count) {
             for (int w = 0; w < 4; ++w) {
                 same = same && words[w] == (got == 1 ? expected[w + 1] : UINT64_MAX - 1);
             }
-        } else if (c.ask == 10) {
+        } else if (c.ask >= 10) {
             same = got == 0;
             for (int w = 0; w < 4; ++w) same = same && words[w] == expected[w];
         }

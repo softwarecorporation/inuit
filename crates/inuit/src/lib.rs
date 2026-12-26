@@ -111,6 +111,9 @@ impl Drop for FontBytes {
 /// The working memory of a host that names no other size.
 const HOST_ROOM: usize = 4 * 1024 * 1024;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Rounding { Fractional, Logical, Device }
+
 /// A host whose fonts need only live as long as the host itself.
 pub struct BorrowedHost<'f> {
     /// The sans font. Every text is drawn with it that no other font of the
@@ -130,7 +133,7 @@ pub struct BorrowedHost<'f> {
     /// The folder a screen's picture names are read beside.
     folder: std::path::PathBuf,
     arena: Box<[u8]>,
-    round_layout: bool,
+    rounding: Rounding,
     align_baselines: bool,
     replay: Option<replay::Replay>,
     /// The font bytes the host owns, which its faces borrow. They come after
@@ -1114,7 +1117,7 @@ impl<'f> BorrowedHost<'f> {
             picture_scale: 1.0,
             folder: std::path::PathBuf::from("."),
             arena: vec![0u8; room].into_boxed_slice(),
-            round_layout: false,
+            rounding: Rounding::Fractional,
             align_baselines: false,
             replay: None,
             owned: Vec::new(),
@@ -1228,7 +1231,15 @@ impl<'f> BorrowedHost<'f> {
     /// Round shared layout edges to whole logical points before painting and input.
     /// Measurement and flex distribution keep their fractional coordinates.
     pub fn with_rounded_layout(mut self) -> Self {
-        self.round_layout = true;
+        self.rounding = Rounding::Logical;
+        self.replay = None;
+        self
+    }
+
+    /// Round child offsets to device pixels relative to each parent. Size
+    /// each box from its two original screen edges, not its rounded origin.
+    pub fn with_device_layout(mut self) -> Self {
+        self.rounding = Rounding::Device;
         self.replay = None;
         self
     }
@@ -1365,6 +1376,17 @@ impl<'f> BorrowedHost<'f> {
                 ..old.layout
             }).collect();
             let layout = inuit_layout::layout_cached_borrowed(&view, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous);
+            if self.rounding == Rounding::Device && let Ok(current) = &layout {
+                // An ancestor can move while a descendant stays at the same
+                // fractional coordinate. Borrow the run offsets until paint.
+                for (i, old) in cache.nodes.iter().enumerate() {
+                    let node = &screen.nodes[i];
+                    let moved = i != 0 && cache.starts[node.parent as usize] != 0;
+                    if moved { cache.memo[i].invalidate_paint(); }
+                    cache.starts[i] = usize::from(moved || old.layout.rect != current.nodes[i].rect
+                        || old.input.parent != node.parent || old.input.style.clip != node.style.clip);
+                }
+            }
             if reused { rebound = &cache.memo; }
             update = Some((&cache.nodes, &cache.memo, &mut cache.starts, &mut cache.pending));
             layout
@@ -1375,9 +1397,13 @@ impl<'f> BorrowedHost<'f> {
         // Placement reuse needs the original fractional sizes and offsets, not
         // the edges shared by this frame's masks, accessibility and hit tests.
         let measured = layout;
-        let layout = if self.round_layout {
+        let layout = if self.rounding != Rounding::Fractional {
             let nodes = scratch.put_slice_mut(measured.nodes).inspect_err(|_| self.pictures.truncate(saved_pages))?;
-            round_layout(nodes, scale);
+            if self.rounding == Rounding::Device {
+                device_layout(&screen, measured.nodes, nodes);
+            } else {
+                round_layout(nodes, scale);
+            }
             Layout { nodes, ..measured }
         } else { measured };
         // Only a successful layout can release old files. Paint resolves image
@@ -1442,6 +1468,40 @@ impl<'f> BorrowedHost<'f> {
             self.replay = replay::Replay::capture(ir, context, viewport, &frame);
         }
         Ok(frame)
+    }
+}
+
+fn device_layout(screen: &Screen<'_>, measured: &[LayoutNode<'_>], nodes: &mut [LayoutNode<'_>]) {
+    // Parents precede their children. Read local offsets from the unrounded
+    // tree and add them to the parent's final location exactly once.
+    for (i, node) in screen.nodes.iter().enumerate() {
+        let parent = node.parent as usize;
+        let origin = measured[parent].rect;
+        let placed = nodes[parent].rect;
+        let raw = measured[i].rect;
+        let [x, y, w, h] = inuit_inaug::device_rect(
+            [raw.x, raw.y, raw.w, raw.h], [origin.x, origin.y], [placed.x, placed.y],
+        ).unwrap_or_else(|| [
+            placed.x + (raw.x - origin.x).round(), placed.y + (raw.y - origin.y).round(),
+            raw.right().round() - raw.x.round(), raw.bottom().round() - raw.y.round(),
+        ]);
+        let rect = Rect::new(x, y, w, h);
+        let clip = if i == 0 { None } else { nodes[parent].clip };
+        let out = &mut nodes[i];
+        out.rect = rect;
+        out.clip = if node.style.clip { inuit_layout::clipped(clip, rect) } else { clip };
+        if out.text.is_some() {
+            let (dx, dy) = (rect.x - raw.x, rect.y - raw.y);
+            out.text_origin.0 += dx;
+            out.text_origin.1 += dy;
+            if let Some(caret) = &mut out.caret {
+                caret.x += dx;
+                caret.anchor_x += dx;
+                caret.top += dy;
+                caret.bottom += dy;
+                caret.marked = caret.marked.map(|(a, b)| (a + dx, b + dx));
+            }
+        }
     }
 }
 

@@ -1125,17 +1125,10 @@ its edges, with a point and with another rectangle, are written again in
 [`math.rs`](../../crates/inuit-inaug/src/math.rs) and compared with the Rust by
 [`inauguration-math.rs`](../../crates/inuit-core/tests/inauguration-math.rs).
 
-This is the first piece that needs a compiler newer than the one installed on
-this Mac, and the first whose functions are called with numbers of 32 bits. On
-this Mac alone it passes: the object the compiler writes for the guest uses the
-vector registers that Space's guest has none of, as below. Inauguration
-`0.9.322` has no type for a number of 32 bits and refuses the file. The
-revision `0ed6b598`, on the branch `inuit-compiler-f32-c-abi` of Inauguration,
-has the type `f32` and computes with it as the `f32` of the Rust does, to the
-last bit. The build of `inuit-inaug` compiles each file with the compiler
-it finds. When that compiler cannot read
-the type, it passes this file over with a message and compiles the others, so
-the pieces written before still build with `0.9.322`.
+These functions use `f32`. Inauguration `0.9.322` cannot compile them.
+In automatic mode `inuit-inaug` reports skipped libraries and uses Rust for
+the missing calls. With `INUIT_INAUGURATION=required` a missing library fails
+the build. The freestanding guest computes these numbers in software.
 
 The functions are written as the Rust writes them, with numbers of the type
 `f32` going in and coming out. Each function has a second one beside it, whose
@@ -1155,6 +1148,7 @@ rectangle comes out in four words of eight bytes.
 | `inuit-math-ceil` | a value | The smallest whole number not less than it. |
 | `inuit-math-round` | a value | The nearest whole number. Halfway cases go away from zero. |
 | `inuit-math-snap-bits` | device edge and scale as `f32` bits | Round the edge in logical points, then return device coordinates as bits. |
+| `inuit-math-device` | a rectangle and its parent's measured and placed origins | Add rounded local offsets to the placed parent. Subtract rounded absolute edges to get each size. |
 | `inuit-math-sqrt` | a value | The square root, and zero for a value that is not above zero. |
 | `inuit-math-right`, `inuit-math-bottom` | a corner and a size | The edge on the right, and the edge at the bottom. |
 | `inuit-math-is-empty` | a size | 1 when the rectangle has no area, and 0. |
@@ -1164,8 +1158,9 @@ rectangle comes out in four words of eight bytes.
 
 **How it is checked.** The Rust's own arithmetic on numbers of 32 bits is the
 measure: each function is called with the same numbers and every bit of each
-result must be the same. The test compares 15,635,574 calls through C and
-finds no difference:
+result must be the same. The host test matched 15,719,574 calls through C
+on macOS and Linux. The 192 device projections include negative offsets,
+half-pixel ties and their adjacent `f32` values. The other cases cover:
 
 - twenty-eight numbers at the edges: zero of both signs, one, a half, a tenth,
   the numbers around which rounding to a whole number or to 32 bits changes
@@ -1229,16 +1224,11 @@ newer compiler writes them for `x86_64-unknown-none`, in
 It uses the harness under
 [The entry of the guest moved too](#the-entry-of-the-guest-moved-too), which
 reads a case of this piece in its kind 14. One case in a hundred of those drawn
-from the seed is read. The harness calls the eleven functions whose names end
-in `-bits`, so no case is left out on that side. It runs on this Mac through
-Rosetta, so the Rust and the code of the guest run there on two kinds of
-machine: the cases whose result is a NaN that was made are left out, as above.
-All 223,453 cases run with no difference. When the compiler the test finds cannot read the type `f32`, it
-prints one line and passes.
-
-This object uses the vector registers, which Space's guest has none of. So this
-comparison shows what the compiler writes, and not something a guest can run
-today.
+from the seed is read. The harness calls twelve `-bits` functions and omits
+generated NaNs as above. All 223,646 cases matched under Rosetta on the Mac
+and QEMU on Linux. This tests the device projection arithmetic. The guest
+does not enable the GPUI host's placement policy. Set `INUIT_GUEST_REQUIRED=1`
+to make unavailable guest checks fail instead of skipping them.
 
 ```sh
 cargo test -p inuit-core --test inauguration-math -j 2 -- --nocapture

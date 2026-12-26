@@ -51,6 +51,8 @@ pub enum Ask {
     Meet([u32; 8]),
     /// A rectangle grown on every side: its corner, its size and the two amounts.
     Inflate([u32; 6]),
+    /// A rectangle and its parent's measured and final device origins.
+    Device([u32; 8]),
 }
 
 impl Ask {
@@ -63,7 +65,7 @@ impl Ask {
             Ask::Floor(value) | Ask::Ceil(value) | Ask::Round(value) | Ask::Sqrt(value) => std::slice::from_ref(value),
             Ask::Right(values) | Ask::Bottom(values) | Ask::Empty(values) => values,
             Ask::Contains(values) | Ask::Inflate(values) => values,
-            Ask::Meet(values) => values,
+            Ask::Meet(values) | Ask::Device(values) => values,
         }
     }
 }
@@ -116,6 +118,11 @@ fn answer(ask: Ask, nan_results: bool) -> Option<Case> {
         Ask::Inflate([x, y, w, h, dx, dy]) => {
             let grown = Rect::new(f(x), f(y), f(w), f(h)).inflated(f(dx), f(dy));
             vec![grown.x.to_bits(), grown.y.to_bits(), grown.w.to_bits(), grown.h.to_bits()]
+        }
+        Ask::Device(values) => {
+            let [x, y, w, h, px, py, left, top] = values.map(f);
+            [left + (x - px).round(), top + (y - py).round(),
+                (x + w).round() - x.round(), (y + h).round() - y.round()].map(f32::to_bits).to_vec()
         }
     };
     let made_nan = expected.iter().any(|bits| bits & 0x7f80_0000 == 0x7f80_0000 && bits & 0x007f_ffff != 0);
@@ -241,6 +248,18 @@ pub fn for_each(every: usize, nan_results: bool, mut visit: impl FnMut(&Case)) -
             values[a] = x;
             values[b] = y;
             ask(&mut visit, &mut cases, &mut seen, 1, nan_results, Ask::Meet(values));
+        }
+    }
+
+    // Rounding a child offset is different from rounding its screen position.
+    // Keep negative scroll offsets and both neighbors of the half-pixel tie.
+    let steps = [0_f32, 0.5_f32.next_down(), 0.5, 0.5_f32.next_up(), 6.25, 7.8125, 262.5, 8_388_608.];
+    for x in steps {
+        for y in steps {
+            for (px, py, left, top) in [(0., 0., 0., 0.), (6.25, -9.75, 7., -9.), (-1.5, 262.5, -2., 263.)] {
+                let values = [x, -y, 25.625, 11.25, px, py, left, top];
+                ask(&mut visit, &mut cases, &mut seen, 1, nan_results, Ask::Device(values.map(f32::to_bits)));
+            }
         }
     }
 

@@ -1084,6 +1084,11 @@ impl Memo {
         self.placement = None;
     }
 
+    /// A projected position changed without invalidating fractional layout.
+    pub fn invalidate_paint(&mut self) {
+        self.reused = false;
+    }
+
     /// The previous placement (including all glyphs) was taken unchanged.
     pub fn reused(&self) -> bool {
         self.reused

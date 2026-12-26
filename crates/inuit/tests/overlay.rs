@@ -43,6 +43,63 @@ fn rounded_layout_shares_the_painted_edge_with_hits_only_when_requested() {
 }
 
 #[test]
+fn device_layout_rounds_local_offsets_but_sizes_from_absolute_edges() {
+    // The second row starts at 262.5 device pixels. Its inset is 7.8125.
+    // Rounding their sum would put the label and button at 270 instead of 271.
+    let ir = br##"{"version":7,"root":[{"kind":"stack","axis":"column","children":[
+        {"kind":"stack","axis":"row","style":{"height":210}},
+        {"kind":"stack","axis":"row","alignItems":"start","style":{"paddingTop":6.25},"children":[
+            {"kind":"button","onClick":"go","style":{"id":"go","width":20.5,"height":9,"padding":0,"cornerRadius":0,"backgroundColor":"#ff0000"}},
+            {"kind":"text","content":"H","style":{"id":"label","fontSize":17}}
+        ]}
+    ]}]}"##;
+    let mut renderer = host().with_device_layout().with_aligned_baselines();
+    for _ in 0..2 {
+        let frame = renderer.frame(ir, b"{}", 80., 280., 1.25).unwrap();
+        let go = frame.screen.find("go").unwrap();
+        let button = frame.layout.nodes[go as usize].rect;
+        let label = &frame.layout.nodes[frame.screen.find("label").unwrap() as usize];
+        assert_eq!((button.x, button.y, button.w, button.h), (0., 271., 26., 12.));
+        assert_eq!(label.text_origin, (26., 271.));
+        let pixels = inuit::software(&frame);
+        for (x, y, inside) in [(0, 270, false), (0, 271, true), (25, 282, true), (26, 282, false), (25, 283, false)] {
+            assert_eq!(frame.hit(x as f32 + 0.5, y as f32 + 0.5) == Some(go), inside);
+            let start = (100 * y + x) * 4;
+            assert_eq!(pixels[start..start + 3] == [0, 0, 255], inside);
+        }
+    }
+}
+
+#[test]
+fn retained_device_layout_moves_paint_and_clip_with_the_parent() {
+    // The button starts at 1 in both branches before projection. Two
+    // half-pixel moves put it one device pixel lower than a single whole step.
+    let source = r##"vstack w-[12px] h-[7px] overflow-hidden
+  if {on}
+    div h-[0.5px] shrink-0
+    vstack pt-[0.5px] shrink-0
+      button #go w-[16px] h-[10px] rounded-none p-0 bg-[#ff0000] @click="go"
+  else
+    div h-[1px] shrink-0
+    vstack shrink-0
+      button #go w-[16px] h-[10px] rounded-none p-0 bg-[#ff0000] @click="go""##;
+    let mut live = ScreenFrames::new(host().with_device_layout(), source, b"{}").unwrap();
+    for (on, top) in [(true, 2), (false, 1), (false, 1), (true, 2)] {
+        live.handle().set_data(format!(r#"{{"on":{on}}}"#).as_bytes()).unwrap();
+        live.show(&[], 20., 16., 1., &mut |frame| {
+            let go = frame.screen.find("go").unwrap();
+            for (i, pixel) in inuit::software(frame).chunks_exact(4).enumerate() {
+                let (x, y) = (i % 20, i / 20);
+                let inside = x < 12 && (top..7).contains(&y);
+                assert_eq!(pixel[..3] == [0, 0, 255], inside, "paint at {x},{y} on={on}");
+                let target = frame.hit(x as f32 + 0.5, y as f32 + 0.5).and_then(|i| frame.screen.pressable(i));
+                assert_eq!(target, inside.then_some(go), "hit at {x},{y} on={on}");
+            }
+        }).unwrap();
+    }
+}
+
+#[test]
 fn overflowing_controls_only_receive_hits_inside_the_viewport() {
     let mut host = host();
     let input = br#"{"version":7,"root":[{"kind":"input","bind":"query","style":{"id":"search","width":104,"height":32,"textAlign":"center"}}]}"#;

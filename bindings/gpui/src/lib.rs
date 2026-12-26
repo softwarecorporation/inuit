@@ -239,7 +239,7 @@ impl App {
             })?,
         };
         let host = inuit::Host::new(font, index)?
-            .with_rounded_layout()
+            .with_device_layout()
             .with_aligned_baselines();
         #[cfg(feature = "quarter-pixel-text")]
         let host = host.with_quarter_pixel_text();
