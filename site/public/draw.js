@@ -1,6 +1,8 @@
+import {bindField} from './field.js';
+
 const $ = selector => document.querySelector(selector);
 const canvas = $('canvas');
-const context = canvas.getContext('2d', {alpha: false});
+const present = bindField(canvas, point);
 const sections = [...document.querySelectorAll('section')];
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 let inuit, stage = 0, scene = -1, paused = reduce.matches;
@@ -19,8 +21,7 @@ function draw(now) {
   last = now;
   if (!paused) elapsed += dt;
   const ptr = inuit.frame(paused ? scene : stage, elapsed, dt, paused, step);
-  const pixels = new Uint8ClampedArray(inuit.memory.buffer, ptr, canvas.width * canvas.height * 4);
-  context.putImageData(new ImageData(pixels, canvas.width, canvas.height), 0, 0);
+  present(inuit.memory, ptr);
   if (!paused && scene < 2 && (stage > 0 || elapsed < 1.3 || now < settle)) requestFrame();
 }
 
@@ -29,32 +30,6 @@ function point(x = -1000, y = -1000, down = false) {
   settle = performance.now() + 900;
   requestFrame();
 }
-canvas.onpointerdown = event => {
-  canvas.setPointerCapture(event.pointerId);
-  canvas.onpointermove(event);
-};
-canvas.onpointermove = event => {
-  const r = canvas.getBoundingClientRect();
-  point((event.clientX - r.x) * canvas.width / r.width,
-    (event.clientY - r.y) * canvas.height / r.height, !!event.buttons);
-};
-canvas.onpointerleave = canvas.onpointercancel = () => point();
-canvas.onblur = () => { grip = false; point(); };
-canvas.onpointerup = event => event.pointerType === 'mouse' ? canvas.onpointermove(event) : point();
-let x = 720, y = 360, grip = false;
-canvas.onkeydown = event => {
-  if (event.key === ' ') grip = true;
-  else if (event.key === 'ArrowLeft') x = Math.max(0, x - 35);
-  else if (event.key === 'ArrowRight') x = Math.min(1440, x + 35);
-  else if (event.key === 'ArrowUp') y = Math.max(0, y - 35);
-  else if (event.key === 'ArrowDown') y = Math.min(720, y + 35);
-  else return;
-  event.preventDefault();
-  point(x, y, grip);
-};
-canvas.onkeyup = event => {
-  if (event.key === ' ') { grip = false; point(x, y); }
-};
 
 let audio, timer, step = -1;
 const tempo = $('#tempo');

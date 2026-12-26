@@ -5,9 +5,10 @@
 <meta name="description" content="Inuit lays out controls, handles input and draws native interfaces on desktops, phones and embedded devices with Metal, Vulkan or software.">
 <title>Inuit · Native UI renderer</title>
 <link rel="icon" href="/icon.svg">
+<link rel="preload" href="/host-grotesk.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/north.css">
-<script defer src="/north.js"></script>
+<script type="module" src="/north.js"></script>
 <body class="north">
 <nav aria-label="Main">
   <a href="/" class="brand">Inuit</a>
@@ -15,88 +16,71 @@
   <a href="https://github.com/softwarecorporation/inuit">GitHub ↗</a>
 </nav>
 <main>
-  <header>
-    <h1>Inuit</h1>
-    <p>A native UI renderer for desktops, phones and embedded devices.</p>
-    <div><a href="/guide/">Build a screen</a><a href="/demos/">Try the demos <span aria-hidden="true">→</span></a></div>
-  </header>
-  <button class="landscape" aria-pressed="false">
-    <svg class="horizon" viewBox="0 0 1600 460" preserveAspectRatio="none" aria-hidden="true">
-      <defs>
-        <pattern id="snow" width="173" height="83" patternUnits="userSpaceOnUse">
-          <path d="M8 45h2m50-36h1m24 54h3m53-33h5m-30-12h1m-96 58h2" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"/>
-        </pattern>
-      </defs>
-      <path fill="var(--far)" d="M0 169 84 96 161 174 263 80 332 161 388 131 503 218 567 170 675 251 854 233 982 192 1018 204 1149 124 1202 164 1290 119 1386 168 1488 85 1600 190V460H0Z"/>
-      <path fill="var(--ridge)" d="M0 146 127 56 193 134 226 121 385 229 460 199 555 264 900 288 1054 232 1122 235 1303 93 1384 158 1486 30 1600 113V460H0Z"/>
-      <path fill="var(--ice)" d="M0 146 127 56 108 119 116 109 75 172 79 146 19 199ZM193 134l33-13-11 32 10 18-36-26-45 19 18-33ZM1122 235l181-142-52 73-2-14-55 57 5-18ZM1384 158l102-128-31 85-9-10-34 70 2-24-47 48Z"/>
-      <path fill="var(--rock)" d="M0 129 40 163 98 180 118 173 217 221 288 208 352 239 527 291H1134L1250 225 1312 234 1390 201 1445 210 1521 162 1600 117V460H0Z"/>
-      <path fill="var(--ice)" d="M0 210Q159 201 353 254T808 274Q1080 279 1285 249T1600 225V460H0Z"/>
-      <path fill="var(--drift)" d="M0 231Q155 210 453 274T1027 283Q1392 198 1600 249V460H0Z"/>
-      <path fill="var(--ground)" d="M0 342Q304 283 615 284T1132 303Q1450 361 1600 286V460H0Z"/>
-      <path fill="url(#snow)" opacity=".32" d="M0 285Q400 349 800 303T1600 280V460H0Z"/>
-      <g fill="none" stroke="var(--ice)" stroke-width="2" opacity=".6">
-        <path d="M0 363Q164 319 448 310M118 363Q251 330 352 332M1260 350Q1470 365 1600 311M1310 360Q1490 375 1600 328"/>
-      </g>
-    </svg>
-    <svg class="igloo" viewBox="0 0 660 460" aria-hidden="true">
-      <defs>
-        <radialGradient id="dome" cx="26%" cy="12%" r="88%">
-          <stop stop-color="#fffdf2"/><stop offset=".48" stop-color="#d6edfa"/><stop offset=".77" stop-color="#8db8df"/><stop offset="1" stop-color="#547dac"/>
-        </radialGradient>
-        <linearGradient id="tunnel" x2="0" y2="1">
-          <stop stop-color="#ecf8ff"/><stop offset="1" stop-color="#729ed0"/>
-        </linearGradient>
-        <linearGradient id="fire" x2="0" y2="1">
-          <stop stop-color="#b95738"/><stop offset=".56" stop-color="#ffad59"/><stop offset="1" stop-color="#ffe2a0"/>
-        </linearGradient>
-        <linearGradient id="light" x2="0" y2="1">
-          <stop stop-color="#ffdb89"/><stop offset="1" stop-color="#ffd080" stop-opacity="0"/>
-        </linearGradient>
-      </defs>
-      <ellipse cx="350" cy="320" rx="274" ry="23" fill="#0d264c" opacity=".23"/>
-      <g class="blocks" stroke="#345985" stroke-width="2.5" stroke-linejoin="round">
-        <path fill="url(#dome)" d="M124 308C124 183 203 101 312 101S500 183 500 308Q341 352 124 308Z"/>
-        <g fill="none" opacity=".62">
-          <path d="M125 274Q320 316 499 274M132 238Q315 278 492 238M146 202Q313 242 478 202M168 170Q309 203 456 170M200 138Q309 165 424 138M244 114Q310 126 380 114"/>
-          <path d="M162 281l-2 34m57-24-1 32m61-28v33m69-34v32m-160-78-4 36m56-28-3 36m63-34v37m66-38 3 34m77-44 6 36M161 205l-9 37m64-27-6 37m67-31-2 36m66-36 3 36m58-40 7 35m48-44 11 35M194 175l-12 34m61-27-7 36m65-31v35m59-37 5 35m48-42 11 35M221 143l-19 34m69-27-6 34m58-32 2 35m50-39 12 34m23-41 21 34M279 119l-20 30m81-30 8 32m-40-49-4 18"/>
-        </g>
-        <path fill="none" stroke="#fff" stroke-width="5" d="M125 272Q135 150 248 114Q324 88 398 123"/>
-        <path fill="url(#tunnel)" d="M334 320v-47q3-70 72-70l56 14 44 105-76 22Z"/>
-        <path fill="none" d="m334 277 70 20m-55-67 66 19m-40-40 64 17m-67 105v-49q1-52 49-72"/>
-        <path fill="url(#dome)" d="M393 341v-56c0-90 122-90 122 0v44Z"/>
-        <path fill="url(#fire)" d="M415 340v-54c0-60 78-60 78 0v46Z"/>
-        <path fill="none" d="m393 310 22-2m-22-27 22 3m-15-33 20 12m7-39 10 21m39-22-8 21m38 4-18 13m27 16-22 3m22 23-22 2"/>
-      </g>
-      <path fill="url(#light)" d="M416 339 492 331 657 457 378 460Z"/>
-      <path fill="var(--ice)" d="M43 327Q142 292 234 327Q278 312 336 338Q182 321 43 327M498 333Q553 303 615 332Z"/>
-      <path stroke="var(--rock)" opacity=".7" stroke-width="7" stroke-dasharray="8 23" stroke-linecap="round" fill="none" d="M445 350C427 385 277 375 246 468M466 353C453 398 319 388 280 472"/>
-    </svg>
-    <span>Switch to daylight</span>
-  </button>
-  <a class="inspect" href="#layout">Inside Inuit ↓</a>
-</main>
-<article id="layout">
-  <div>
-    <h2>Inside a screen.</h2>
-    <p>Inuit lays out the text and controls in a <code>.inui</code> file, then paints them with Metal, Vulkan or a software renderer.</p>
-    <p>This is the software renderer’s output. Select a layer to see the bounds Inuit measured.</p>
-    <a href="/guide/">Get the source and run it →</a>
+  <div class="story">
+    <header id="start">
+      <h1>A renderer for<br>native UI.</h1>
+      <p>Describe a screen in <code>.inui</code>. Inuit draws it on desktops, phones and embedded devices.</p>
+      <div class="actions">
+        <a href="/guide/">Build a screen <span aria-hidden="true">→</span></a>
+        <a class="down" href="#layout">Inspect a screen <span aria-hidden="true">↓</span></a>
+      </div>
+    </header>
+    <div class="unfold">
+      <figure class="drawing">
+        <img src="/igloo.webp" width="1440" height="1080" fetchpriority="high" alt="An igloo built from thousands of black dots, with an arched entrance facing left.">
+        <canvas width="1440" height="1080" tabindex="0" hidden aria-label="An igloo that unfolds into a snowfield. Move with the arrow keys and hold Space to pull the dots."></canvas>
+        <figcaption hidden>
+          <span class="hint" aria-hidden="true"><span class="mouse">Hover to scatter. Drag to pull.</span><span class="touch">Drag the dots</span></span>
+          <button id="pause">
+            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+              <path d="M4 1v12m6-12v12" fill="none" stroke="currentColor" stroke-width="2"/>
+              <path d="M3 1v12l10-6z" fill="currentColor"/>
+            </svg><span>Pause</span>
+          </button>
+          <button id="night" aria-label="Night mode" aria-pressed="false" title="Night mode">
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M17.5 12A7.8 7.8 0 0 1 8 2.5a7.8 7.8 0 1 0 9.5 9.5Z"/>
+              <g><circle cx="10" cy="10" r="4"/><path d="M10 0v3m0 14v3M0 10h3m14 0h3M3 3l2 2m10 10 2 2M3 17l2-2M15 5l2-2"/></g>
+            </svg>
+          </button>
+        </figcaption>
+      </figure>
+      <section id="motion" hidden>
+        <h2><span></span> dots.</h2>
+        <p>Pull a handful of snow and let go. Inuit paints each dot in software as it springs back into place.</p>
+        <div class="actions">
+          <a href="#layout">Inspect a screen <span aria-hidden="true">↓</span></a>
+          <a href="/demos/">Try the demos</a>
+        </div>
+      </section>
+    </div>
   </div>
-  <figure>
-    <svg viewBox="0 0 340 180" role="img" aria-label="Native weather station screen with highlighted layout bounds">
-      <image href="/guide/snow.png" width="340" height="180"/>
-      <g fill="none" stroke="#fdb75e" stroke-dasharray="3 2">
-        <rect x="24" y="24" width="101.12" height="18.2"/>
-        <rect x="24" y="54.2" width="149.16" height="39"/>
-        <rect x="24" y="105.2" width="124.24" height="44.8"/>
-      </g>
-    </svg>
-    <figcaption>
-      <button aria-pressed="true">Label</button><button aria-pressed="false">Heading</button><button aria-pressed="false">Button</button>
-      <output aria-live="polite">101.12 × 18.2 pt</output>
-    </figcaption>
-  </figure>
-</article>
+  <article id="layout">
+    <div>
+      <h2>Inside a screen.</h2>
+      <p>Inuit measures the text and places each control before it draws the screen with Metal, Vulkan or software.</p>
+      <p>Select the label, heading or button to see its size in points.</p>
+      <div class="actions">
+        <a href="/guide/">Run this example <span aria-hidden="true">→</span></a>
+        <a href="/benchmarks/">Compare renderers</a>
+      </div>
+    </div>
+    <figure>
+      <svg viewBox="0 0 340 180" role="img" aria-label="Native weather station screen with highlighted layout bounds">
+        <image href="/guide/snow.png" width="340" height="180"/>
+        <g fill="none" stroke="#c73f16" stroke-dasharray="3 2">
+          <rect x="24" y="24" width="101.12" height="18.2"/>
+          <rect x="24" y="54.2" width="149.16" height="39"/>
+          <rect x="24" y="105.2" width="124.24" height="44.8"/>
+        </g>
+      </svg>
+      <figcaption>
+        <button aria-pressed="true">Label</button><button aria-pressed="false">Heading</button><button aria-pressed="false">Button</button>
+        <output aria-live="polite">101.12 × 18.2 pt</output>
+      </figcaption>
+    </figure>
+    <a class="down" href="#start">Back to top <span aria-hidden="true">↑</span></a>
+  </article>
+</main>
 </body>
 </html>

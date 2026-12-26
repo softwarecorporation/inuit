@@ -10,12 +10,12 @@
 <body class="results">
 <nav aria-label="Main">
   <a href="/" class="brand">Inuit</a>
-  <a href="/guide/">Guide</a><a href="/demos/">Demos</a><a href="#engines">Compare</a>
+  <a href="/guide/">Guide</a><a href="/demos/">Demos</a><a href="/benchmarks/" aria-current="page">Benchmarks</a>
   <a href="https://github.com/softwarecorporation/inuit">GitHub ↗</a>
 </nav>
 <main>
   <section id="speed" class="visible"><div class="shot">
-    <h1>One edit.<br>Three renderers.</h1>
+    <h1>320 rows.<br>Three renderers.</h1>
     <div class="plot">
       <select id="metric" aria-label="Measurement">
         <option>Submit a label edit</option><option>Submit an unchanged frame</option>
@@ -24,9 +24,9 @@
         <option>Peak resident memory</option><option>Peak footprint</option>
       </select>
       <figure aria-live="polite"></figure>
-      <small>320 rows · M5 Pro · Five-run medians · Lower is better</small>
-      <small>GPUI windowed, others offscreen. Excludes display wait.</small>
-      <a href="https://github.com/softwarecorporation/inuit/blob/4c878bd1/docs/benchmarks/renderers.md">Metal test, 24 Dec 2026 ↗</a>
+      <small>M5 Pro · Five-run medians · Lower is better</small>
+      <small>GPUI drew in a window. Inuit and Rune drew offscreen. Font rendering differed. Submission times exclude display wait.</small>
+      <a href="https://github.com/softwarecorporation/inuit/blob/08735427/docs/benchmarks/renderers.md#december-24-comparison">Metal test, 24 Dec 2026 ↗</a>
     </div>
   </div></section>
   <section id="engines" class="visible"><div class="shot">

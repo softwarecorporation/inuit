@@ -1,14 +1,15 @@
 @font-face { font-family: Host; src: url(host-grotesk.ttf); font-display: swap }
 * { box-sizing: border-box }
 html { scroll-snap-type: y proximity }
-body { margin: 0; --ink: #101824; --paper: #fff; --accent: #036ca8; background: var(--paper); color: var(--ink); font: 17px/1.4 Host,sans-serif }
+body { margin: 0; --ink: #101010; --paper: #fff; --accent: var(--ink); background: var(--paper); color: var(--ink); font: 17px/1.4 Host,sans-serif; -webkit-font-smoothing: antialiased }
 body.night { --ink: #f2f7fc; --paper: #0b1420; --accent: #88d7ff; color-scheme: dark }
 button, select, a { color: inherit; font: inherit; cursor: pointer; text-decoration: none; background: none; border: none; padding: 10px 0 }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
 a:hover, button:hover { color: var(--accent) }
+nav [aria-current], :is(nav, footer) :is(a, button):hover { text-decoration: underline; text-underline-offset: .32em; text-decoration-thickness: 1px }
 nav, footer { z-index: 5; position: fixed; inset-inline: 5vw; display: flex; align-items: center; gap: clamp(20px, 2.6vw, 44px); font-size: 14px; letter-spacing: -.018em; font-weight: 480 }
 nav { top: 3svh }
-.brand { display: flex; align-items: center; gap: 8px; font-size: 21px; letter-spacing: -.05em; font-weight: 630; margin-right: auto }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 21px; letter-spacing: -.04em; font-weight: 630; margin-right: auto }
 .brand::before { content: ''; width: 28px; height: 23px; background: currentColor; clip-path: path('M0 21a14 15 0 0 1 28 0h-9v-4a5 5 0 0 0-10 0v4Z') }
 footer { bottom: 3svh; justify-content: space-between; font-variant-numeric: tabular-nums; pointer-events: none; color: color-mix(in srgb, var(--ink) 70%, var(--paper)) }
 footer > * { pointer-events: auto }
@@ -30,11 +31,11 @@ h1, h2, p, figure { margin: 0 }
 .caption h1 { position: absolute; font-size: 1px; clip-path: inset(100%) }
 .caption { display: none; flex: none; text-align: center; pointer-events: auto; padding-inline: 5vw; text-wrap: balance }
 body[data-scene=intro] .caption { display: block }
-.caption p { font-size: clamp(21px, min(2.1vw, 3.8svh), 36px); font-weight: 460; line-height: 1.18; letter-spacing: -.045em; margin-bottom: .55em }
+.caption p { font-size: clamp(21px, min(2.1vw, 3.8svh), 36px); font-weight: 460; line-height: 1.18; letter-spacing: -.04em; margin-bottom: .55em }
 .caption span, .shot > p { opacity: .68; font-size: 15px }
 .touch { display: none }
 @media (hover: none) { .mouse { display: none } .touch { display: inline } }
-h1, h2 { margin: 0; font-size: min(10vw, 8.5svh, 108px); font-weight: 520; letter-spacing: -.06em; line-height: 1.06 }
+h1, h2 { margin: 0; font-size: min(10vw, 8.5svh, 108px); font-weight: 500; letter-spacing: -.04em; line-height: 1.06 }
 #wave .shot { justify-content: flex-start; padding-top: 12svh; z-index: 2 }
 #wave p, #beat p { font-size: clamp(17px, 1.5vw, 24px); margin-top: .6em; letter-spacing: -.02em }
 body[data-scene=wave] canvas { width: 100%; height: 58svh; top: 61% }
@@ -59,8 +60,9 @@ output { width: 5em }
 select { width: 100%; border-bottom: 1px solid currentColor; border-radius: 0; font-size: clamp(18px, 2vw, 32px); font-weight: 570; letter-spacing: -.035em; background: var(--paper) }
 figure { margin-block: 28px; font-variant-numeric: tabular-nums }
 .plot figure div { display: grid; grid-template-columns: 3em 1fr 5.6em; align-items: center; gap: 10px; line-height: 3; text-align: right }
-.plot figure div:first-child, tbody tr:first-child { color: var(--accent); font-weight: 700 }
-.plot svg { width: 100%; height: 8px; background: #899bb11c; stroke: currentColor; stroke-width: 8px }
+.plot figure div:first-child, tbody tr:first-child > * { font-weight: 700 }
+.plot svg { width: 100%; height: 8px; background: #ededed; stroke: #777; stroke-width: 8px }
+.plot figure div:first-child svg { stroke: var(--ink) }
 small, .shot a { font-size: 15px; display: block }
 .shot a, dialog a { color: var(--accent); text-decoration: underline; text-underline-offset: 4px }
 #engines h2 { font-size: min(9vw, 7svh); margin-bottom: 1svh }
@@ -77,6 +79,7 @@ dialog::backdrop { background: #172339a6 }
 dialog form { text-align: right }
 dialog h2 { font-size: 40px }
 dialog p { margin: 1em 0 }
+dialog div { display: flex; flex-wrap: wrap; gap: 0 1.4em }
 @keyframes ink { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
 @keyframes focus { from { opacity: 0 } }
 @media (prefers-reduced-motion: no-preference) {
@@ -88,6 +91,8 @@ dialog p { margin: 1em 0 }
   nav, footer { font-size: clamp(12px, 3.4vw, 15px); gap: 3vw }
   .brand { font-size: 19px; gap: 4px }
   .brand::before { zoom: .75 }
+  #count { display: none }
+  #code { margin-left: auto }
   .caption p { max-width: 23ch }
   .caption span { font-size: 14px }
   #wave .shot { padding-top: 16svh }

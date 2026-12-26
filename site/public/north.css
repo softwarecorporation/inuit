@@ -1,76 +1,148 @@
+html { scroll-snap-type: none }
 .north {
-  --ink: #f7fbff; --accent: #b4edff; --far: #779dc6; --ridge: #365b89;
-  --ice: #abcde9; --rock: #203d66; --drift: #638bb7; --ground: #8cb1d6;
-  background: #091934;
+  --quiet: #626262;
+  --inset: clamp(18px, 5vw, 100px);
+  --edge: clamp(12px, 3svh, 40px);
 }
-.north.day {
-  --ink: #102f4c; --accent: #055780; --far: #c8e2ef; --ridge: #7ca8c9;
-  --ice: #fff; --rock: #547fa2; --drift: #c3ddf3; --ground: #eef8ff;
+.north.night { --ink: #efefef; --quiet: #b5b5b5; --paper: #000; --accent: var(--ink) }
+.north nav { position: absolute; inset-inline: var(--inset); top: var(--edge) }
+.north :is(a, button):hover, #layout button[aria-pressed=true] {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: .32em;
+  text-decoration-thickness: 1px;
 }
-.north nav { position: absolute }
-.north main {
-  scroll-snap-align: start;
-  min-height: 100svh; display: grid; grid-template-rows: 1fr auto;
-  background: linear-gradient(#08162e, #1c426c 46%, #6c9ec3 65%, #ffd3ad 79%);
-  isolation: isolate; position: relative; overflow: hidden;
+.story, #layout {
+  display: grid;
+  grid-template-columns: minmax(0, 41vw) minmax(0, 1fr);
+  padding-left: var(--inset);
 }
-.north main::before, .north main::after { content: ''; position: absolute; inset: 0; z-index: -1 }
-.north main::before {
-  background: radial-gradient(1px 1px at 10% 25%, white 70%, transparent),
-    radial-gradient(1.4px 1.4px at 72% 51%, #e1fcff 65%, transparent),
-    radial-gradient(1px 1px at 40% 85%, #9cbde2 60%, transparent);
-  background-size: 151px 229px, 283px 211px, 121px 113px;
-  mask-image: radial-gradient(ellipse 40% 40% at 50% 32%, transparent 50%, #000);
+.unfold { display: contents }
+.story :is(header, section):not([hidden]), #layout {
+  min-height: 100svh;
+  height: auto;
+  position: relative;
+  align-content: center;
+  padding-block: max(86px, 12svh);
 }
-.north main::after { background: linear-gradient(#94c9ed, #e1f4ff 55%, #fff2cf 76%); opacity: 0 }
-.day main::after { opacity: 1 }
-.north header { text-align: center; align-self: center; padding: max(78px, 11svh) 5vw 0 }
-.north h1 { font-size: clamp(76px, min(18vw, 17svh), 200px); letter-spacing: -.085em; line-height: .93; font-weight: 560; padding-right: .08em }
-.north header p { margin: 2.6svh auto 3.2svh; max-width: 30ch; text-wrap: balance; font-size: clamp(20px, min(3.1svh, 3vw), 38px); line-height: 1.2; letter-spacing: -.033em }
-.north header div { display: flex; gap: 28px; align-items: center; justify-content: center; font-size: clamp(14px, 1.8svh, 20px); font-weight: 530 }
-.north header a:first-child { background: var(--ink); color: #122844; border-radius: 100px; padding: .8em 1.35em }
-.day header a:first-child { color: white }
-.north header a:first-child:hover { background: var(--accent) }
-.landscape { height: min(48svh, 105vw); min-height: 180px; position: relative; padding: 0; color: white; outline-offset: -4px }
-.landscape:hover { color: white }
-.landscape svg { position: absolute; height: 100%; bottom: 0; left: 50%; transform: translateX(-50%) }
-.horizon { width: max(100%, 95svh) }
-.igloo { width: auto }
-.landscape span, .inspect { position: absolute; bottom: 3svh; right: 5vw; color: #0d2947; font-size: 14px; font-weight: 550; padding: 8px 0 }
-.inspect { left: 5vw; right: auto }
-.landscape:hover span, .inspect:hover { text-decoration: underline; text-underline-offset: .35em; color: #0d2947 }
-.day #fire stop { stop-color: #203f62 }
-.day #light stop { stop-opacity: 0 }
-#layout { display: flex; flex-wrap: wrap; gap: 5vw; align-items: center; justify-content: center; padding: 10svh 6vw; min-height: 100svh; scroll-snap-align: start; background: #f0f6fb; color: #11283f }
-#layout > * { flex: 1 1 360px; max-width: 500px; min-width: 0; margin: 0 }
-#layout h2 { font-size: clamp(37px, 5vw, 72px) }
-#layout p { margin-block: 1em; line-height: 1.5; font-size: clamp(17px, 1.5vw, 22px); letter-spacing: -.018em }
-#layout a, #layout button:is([aria-pressed=true], :hover) { color: #005d91; text-decoration: underline; text-underline-offset: .3em }
+.story :is(header, section) { grid-column: 1 }
+#motion { margin-top: clamp(-17svh, 520px - 80svh, 0px) }
+.north h1, .north h2 { line-height: 1.02; margin-left: -.04em }
+.north h1 { font-size: min(6.7vw, 12.5svh, 128px) }
+.north h2 { font-size: min(5.9vw, 10svh, 104px); text-wrap: balance }
+.north p {
+  margin: clamp(20px, 3.5svh, 36px) 0 0;
+  max-width: min(37ch, 93%);
+  color: var(--quiet);
+  font-size: clamp(17px, 1.4vw, 21px);
+  line-height: 1.55;
+  letter-spacing: -.02em;
+  text-wrap: pretty;
+}
+.north code { color: var(--ink); font: .93em ui-monospace, monospace }
+.actions { margin-top: clamp(16px, 3svh, 30px); display: flex; gap: 4px clamp(18px, 2.4vw, 42px); flex-wrap: wrap }
+.actions a, .down { display: inline-flex; gap: .6em; align-items: center; min-height: 44px; font-size: clamp(15px, 1.1vw, 18px); font-weight: 530; letter-spacing: -.02em }
+.actions a + a, .down { color: var(--quiet) }
+.actions span, .down span { font-size: 1.16em; line-height: 1 }
+
+/* The two chapters share one drawing surface. */
+.drawing {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: start;
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+}
+.drawing :is(img, canvas) {
+  position: static;
+  width: min(100%, 102svh, 1440px);
+  height: auto;
+  aspect-ratio: 4 / 3;
+  transform: none;
+}
+.night .drawing :is(img, canvas) { filter: invert(1) }
+.drawing figcaption:not([hidden]) {
+  display: flex;
+  position: absolute;
+  inset-inline: 0 var(--inset);
+  bottom: var(--edge);
+  justify-content: end;
+  align-items: center;
+  gap: 1.9em;
+  color: var(--quiet);
+  font-size: 14px;
+  letter-spacing: -.015em;
+}
+.drawing button { display: inline-flex; align-items: center; justify-content: center; gap: .5em; min-height: 44px; min-width: 44px }
+#night { margin-inline: -12px }
+#night[aria-pressed=false] g, #night[aria-pressed=true] svg > path { display: none }
+#pause[data-paused=true] path:first-child, #pause[data-paused=false] path:last-child { display: none }
+
+#layout { align-items: center; background: #f5f5f4; padding-block: max(72px, 10svh); padding-right: var(--inset); gap: 4vw }
+.night #layout { background: #191919 }
+#layout .down { position: absolute; bottom: var(--edge); left: var(--inset); font-size: 14px; font-weight: 460 }
+#layout figure { width: min(100%, 680px); margin: 0; justify-self: center }
 #layout svg { display: block; width: 100% }
-#layout rect:not(:first-child) { display: none }
-figcaption { display: flex; align-items: center; gap: 1em; flex-wrap: wrap; font-size: 15px; margin-top: .75em }
-figcaption output { width: auto; margin-left: auto }
-@keyframes lay { from { clip-path: inset(100% 0 0) } to { clip-path: inset(0) } }
-@keyframes trace { from { stroke-dashoffset: 2200 } to { stroke-dashoffset: 0 } }
-@media (prefers-reduced-motion: no-preference) {
-  .north main::after, .landscape path, .landscape stop, .north { transition: opacity .65s, fill .65s, stop-color .65s, color .45s }
-  .blocks { animation: lay .85s ease-out both }
-  .blocks path { stroke-dasharray: 2200; animation: trace 1.6s ease-out both }
+#layout rect { pointer-events: all; cursor: pointer }
+#layout rect:not(:first-child) { visibility: hidden }
+#layout figcaption { display: flex; align-items: center; gap: .2em 1.2em; flex-wrap: wrap; font-size: 15px; margin-top: .75em; color: var(--quiet) }
+#layout output { width: 8.5em; text-align: right; margin-left: auto; font-variant-numeric: tabular-nums; color: var(--ink) }
+
+@media (scripting: none) {
+  #layout :is(p + p, g, figcaption) { display: none }
 }
-@media (max-width: 600px) {
-  .north h1 { font-size: 26vw }
-  .north header div { gap: 18px }
-  .north header p { max-width: 24ch }
-  .landscape span, .inspect { font-size: 12px; bottom: 2svh }
-  figcaption { gap: .6em; font-size: 13px }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .actions span, .down span { transition: transform .2s cubic-bezier(.2,.75,.3,1) }
+  .actions a:hover span { transform: translateX(4px) }
+  .actions a[href^="#"]:hover span, .down:hover span { transform: translateY(3px) }
+  #layout .down:hover span { transform: translateY(-3px) }
 }
-@media (max-height: 510px) and (orientation: landscape) {
-  .north main { grid-template-columns: 48% 52%; grid-template-rows: auto; align-items: center; background: #112e50 }
-  .north header { padding: 42px 0 0 4vw }
-  .north h1 { font-size: 18svh }
-  .north header p { font-size: 16px }
-  .north header div { gap: 12px; font-size: 12px }
-  .landscape { height: 72svh; align-self: end }
-  .horizon { display: none }
-  .landscape span, .inspect, .inspect:hover, .landscape:hover span { color: var(--ink); bottom: 0; font-size: 12px }
+@media (min-height: 720px) {
+  #layout { padding-bottom: 26svh }
+}
+@media (max-width: 1024px) and (orientation: portrait), (max-width: 560px) {
+  .north { --edge: max(8px, 2svh); --art: min(48svh, 75vw + 48px + var(--edge)) }
+  .story { display: block; padding: 0 }
+  /* The drawing finishes the first screen and starts the second. */
+  .story:has(#motion:not([hidden])) { min-height: calc(200svh - var(--art)) }
+  .unfold { display: block; position: sticky; top: 0 }
+  .story :is(header, section):not([hidden]) {
+    min-height: calc(100svh - var(--art));
+    padding: max(62px, 9svh) var(--inset) 0;
+  }
+  .north h1 { font-size: min(14.5vw, 9.7svh, 90px) }
+  .north h2 { font-size: min(11.5vw, 8.5svh, 74px) }
+  .north p { max-width: 38ch; margin-top: clamp(16px, 2.4svh, 24px); line-height: 1.45 }
+  .actions { margin-top: clamp(8px, 1.8svh, 20px); gap: 0 6vw }
+  .drawing { position: relative; height: var(--art); padding-bottom: calc(48px + var(--edge)) }
+  .drawing :is(img, canvas) { width: min(100%, (var(--art) - 48px - var(--edge)) * 4 / 3) }
+  .drawing figcaption:not([hidden]) { inset-inline: var(--inset); gap: 1.3em; font-size: 13px }
+  .hint { margin-right: auto }
+  .story #motion:not([hidden]) { margin-top: 0; scroll-margin-top: var(--art); min-height: auto; padding-block: min(6svh, 72px) min(10svh, 100px) }
+  #layout { display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 4svh; padding-block: 8svh max(72px, 10svh) }
+  #layout figure { align-self: center }
+  #layout figcaption { gap: .2em .9em; font-size: 14px }
+}
+@media (max-width: 365px) {
+  .north nav { inset-inline: 4vw }
+  .north p { font-size: 16px }
+  .actions { column-gap: 4vw }
+  .actions a { font-size: 14px }
+  #layout figcaption { font-size: 13px }
+}
+@media (max-height: 540px) and (min-width: 561px) {
+  .north { --edge: 3px }
+  .story :is(header, section):not([hidden]) { padding-block: 55px }
+  #layout { padding-block: 24px 50px }
+  .north h1 { font-size: min(6.7vw, 12svh) }
+  .north p { margin-top: 1em; font-size: 14px; line-height: 1.4 }
+  .actions { margin-top: 8px; gap: 0 2vw }
+  .actions a, .down, .drawing figcaption:not([hidden]), #layout figcaption { font-size: 12px; gap: .5em }
+  .drawing :is(img, canvas) { width: min(100%, (100svh - 96px) * 4 / 3) }
+  .drawing figcaption:not([hidden]) { gap: 1.2em }
 }

@@ -1,18 +1,23 @@
 nav { position: relative; top: auto; inset-inline: auto; margin: 3svh 5vw }
 main { width: min(90vw, 1030px); margin: 9svh auto 14svh; line-height: 1.6 }
 h1 { font-size: clamp(44px, 7vw, 88px); text-wrap: balance }
-h2 { font-size: clamp(28px, 4vw, 44px); margin: 1.6em 0 .5em; letter-spacing: -.045em }
+h2 { font-size: clamp(28px, 4vw, 44px); margin: 1.6em 0 .5em }
 p { max-width: 66ch; margin-block: 1em }
 h1 + p { font-size: clamp(19px, 2.1vw, 26px); letter-spacing: -.026em; max-width: 48ch }
-main a, [aria-current] { color: var(--accent); text-decoration: underline; text-underline-offset: .2em }
+main a { text-decoration: underline; text-underline-offset: .22em }
+main a:hover { color: #555 }
 figure { margin: 6svh 0; display: flex; gap: 4vw; justify-content: space-between; align-items: center }
 figure div { min-width: 0 }
-pre { padding: 1.3em; overflow: auto; color: #173956; background: #eef6fa; font: 14px/1.8 monospace }
-img { display: block; max-width: 100%; height: auto; margin-bottom: .5em }
-small { color: #506279 }
-details { border-bottom: 1px solid #d0dce7; padding: 1em 0 }
+pre { padding: 1.3em; overflow: auto; background: #f5f5f4; font: 14px/1.8 monospace }
+img { display: block; max-width: 100%; height: auto; margin-bottom: .5em; outline: 1px solid #ddd }
+small { color: #626262 }
+details { border-bottom: 1px solid #ddd; padding: 1em 0 }
 summary { cursor: pointer; font-size: 21px; font-weight: 540; letter-spacing: -.03em }
-@media (max-width: 930px) {
+@media (max-width: 980px) {
   figure { display: block }
-  pre { font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere }
+  pre { padding: 1em; font-size: 13px; white-space: pre-wrap; text-indent: 4ch hanging each-line }
+  pre span { white-space: pre }
+}
+@media (max-width: 360px) {
+  pre { font-size: 12px; text-indent: 2ch hanging each-line }
 }

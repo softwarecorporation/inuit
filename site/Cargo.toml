@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 [dependencies]
 inuit-scene = { path = "../crates/inuit-scene" }
 inuit-soft = { path = "../crates/inuit-soft" }
+inuit-text = { path = "../crates/inuit-text" }
 
 [profile.release]
 lto = true

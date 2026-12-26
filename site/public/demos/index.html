@@ -6,10 +6,10 @@
 <title>Inuit · Interactive demos</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/style.css">
-<script defer src="/draw.js"></script>
+<script type="module" src="/draw.js"></script>
 <nav aria-label="Main">
   <a href="/" class="brand">Inuit</a>
-  <a href="/guide/">Guide</a><a href="/benchmarks/">Benchmarks</a><button id="code">About</button>
+  <a href="/guide/">Guide</a><a href="/demos/" aria-current="page">Demos</a><a href="/benchmarks/">Benchmarks</a>
   <a href="https://github.com/softwarecorporation/inuit">GitHub ↗</a>
 </nav>
 <main>
@@ -40,6 +40,7 @@
   <button id="pause" hidden>Pause</button>
   <a id="next" href="#wave">Tide ↓</a>
   <span id="count">01 / 03</span>
+  <button id="code" aria-haspopup="dialog">How it works</button>
 </footer>
 <dialog aria-labelledby="how">
   <form method="dialog"><button>Close ×</button></form>
@@ -49,6 +50,9 @@
   <p>For a native app, describe the screen in <code>.inui</code> and handle events in your language. Inauguration uses <code>.in</code> files for that logic.</p>
   <pre>button @click="play"
   span "Play"</pre>
-  <a href="https://github.com/softwarecorporation/inuit/blob/4c878bd1/docs/screens.md">Write a screen ↗</a> · <a href="https://github.com/softwarecorporation/inuit/tree/main/crates">Explore the crates ↗</a>
+  <div>
+    <a href="https://github.com/softwarecorporation/inuit/blob/4c878bd1/docs/screens.md">Write a screen ↗</a>
+    <a href="https://github.com/softwarecorporation/inuit/tree/main/crates">Explore the crates ↗</a>
+  </div>
 </dialog>
 </html>

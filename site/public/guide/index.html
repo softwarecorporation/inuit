@@ -16,18 +16,20 @@
   <p>Describe the layout in <code>.inui</code>. Your program owns the state and handles actions. Inuit measures the text, places the controls and draws the result.</p>
   <figure>
     <div><a href="snow.inui" download>Download snow.inui ↓</a>
-      <pre>vstack p-6 gap-3 bg-#11283f
-  span text-sm text-white "Weather station"
-  span text-3xl font-semibold text-white "Light snow"
-  button bg-#c8edff rounded p-3 @click="forecast"
-    span text-base text-#11283f "View forecast"</pre>
+      <pre>vstack p-6 gap-3 bg-white
+  span text-sm <span>text-#555555</span> <span>"Weather station"</span>
+  span text-3xl font-semibold <span>text-#101010</span> <span>"Light snow"</span>
+  button bg-#101010 rounded p-3 @click="forecast"
+    span text-base text-white <span>"View forecast"</span></pre>
     </div>
     <div><img src="snow.png" width="340" height="180" alt="Inuit output: Weather station, Light snow, View forecast button"><small>Native render · 340 × 180 pt at 2×</small></div>
   </figure>
   <h2>Open a window</h2>
   <p>Install stable Rust and Cargo, plus Xcode on macOS. Clone <a href="https://github.com/softwarecorporation/inuit">Inuit</a>, save the file in the repository root and run this command there.</p>
-  <pre>cargo run --locked -p inuit --bin inuit -- window snow.inui \
-  --font examples/fonts/Geist-Regular.ttf --width 340 --height 180</pre>
+  <pre>cargo run --locked -p inuit \
+  --bin inuit -- window snow.inui \
+  --font <span>examples/fonts/Geist-Regular.ttf \</span>
+  --width 340 --height 180</pre>
   <p>Click <strong>View forecast</strong>. The terminal prints a <code>forecast</code> event. To save the same screen without opening a window, replace <code>window</code> with <code>render</code> and append <code>--snap snow.png</code>.</p>
   <h2>Handle a tap in your language</h2>
   <p>Inauguration uses <code>.in</code> files for program logic. In the <a href="https://github.com/softwarecorporation/inuit/tree/main/examples/settings/native">native settings example</a>, a tap changes the program’s model. Inuit draws the updated switches from that model.</p>
