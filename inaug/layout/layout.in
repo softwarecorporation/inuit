@@ -160,6 +160,10 @@ fn inuit-layout-gaps(count: Int) -> Int {
   return stack-gaps(count).to_bits();
 }
 
+fn inuit-layout-balance(room: Int, used: Int, gap: Int, count: Int) -> Int {
+  return stack-balance(f32_from_bits(room), f32_from_bits(used), f32_from_bits(gap), count).to_bits();
+}
+
 fn inuit-layout-child-room(room: Int, used: Int, gap: Int, count: Int, margins: Int, wrap: Int, shrink: Int, fills: Int) -> Int {
   return child-room(f32_from_bits(room), f32_from_bits(used), f32_from_bits(gap), count, f32_from_bits(margins), wrap == 1, shrink == 1, fills == 1).to_bits();
 }
@@ -167,14 +171,15 @@ fn inuit-layout-child-room(room: Int, used: Int, gap: Int, count: Int, margins: 
 // Place one stack or wrapped line. Between expands the gap but never
 // shrinks it. Mode 4 centers overflow; other modes keep the leading edge.
 fn inuit-layout-justify(room: Int, used: Int, gap: Int, count: Int, mode: Int, out: Int) -> Int {
-  let free = f32_from_bits(room) - f32_from_bits(used);
+  let available = f32_from_bits(room);
+  let occupied = f32_from_bits(used);
   let base = f32_from_bits(gap);
   let cursor: f32 = 0.0;
   let step: f32 = base;
   if mode == 3 && count > 1 {
-    step = (free / stack-gaps(count)).max(base);
+    step = ((available - occupied) / stack-gaps(count)).max(base);
   } else if mode == 1 || mode == 2 || mode == 4 {
-    cursor = free - base * stack-gaps(count);
+    cursor = stack-balance(available, occupied, base, count);
     if mode != 4 { cursor = cursor.max(0.0); }
     if mode != 2 { cursor = cursor / 2.0; }
   }

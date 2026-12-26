@@ -1285,6 +1285,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*gap_rows)(const Word *, Word, Word, Word, Word, const Word *) = load(object, "inuit-layout-gap-rows");
     Word (*gap_script)(Word, Word, Word) = load(object, "inuit-layout-gap-script");
     Word (*child_room)(Word, Word, Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-child-room");
+    Word (*balance)(Word, Word, Word, Word) = load(object, "inuit-layout-balance");
     Word (*font_axis)(Word, Word) = load(object, "inuit-layout-font-axis");
     Word (*hebrew_class)(Word) = load(object, "inuit-layout-hebrew-class");
     Word (*number_run)(const uint8_t *, Word, Word) = load(object, "inuit-layout-number-run");
@@ -1316,7 +1317,8 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 30 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 31 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 31 && words != 4) fail("expected four stack balance arguments");
         if (helper == 30 && words != 8) fail("expected eight child room arguments");
         if (helper == 29 && words != 3) fail("expected three gap script arguments");
         if (helper == 28 && words != 8) fail("expected eight gap retry arguments");
@@ -1483,6 +1485,10 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         case 30:
             if (results != 1) fail("expected one child room result");
             got[0] = child_room(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7]);
+            break;
+        case 31:
+            if (results != 1) fail("expected one stack balance");
+            got[0] = balance(in[0], in[1], in[2], in[3]);
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.

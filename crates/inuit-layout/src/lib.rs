@@ -2508,9 +2508,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 }
             }
         }
-        // A child that grows shares out the room that is left.
-        if let Some(room) = inner_main {
-            let left = room - used - main_gap * gaps_through(count);
+        // A lone child has no gaps. If it fits and cannot grow, it is done.
+        if let Some(room) = inner_main.filter(|&room| growing > 0.0 || (shrink && (count > 1 || used > room))) {
+            let left = inuit_inaug::stack_balance_of(room, used, main_gap, count)
+                .unwrap_or_else(|| room - used - main_gap * gaps(count));
             if left > 0.0 && zero_basis {
                 self.share_room(plan, row, left, scratch)?;
             } else if left > 0.0 && capped {
@@ -2884,6 +2885,7 @@ fn justify_line(justify: Justify, room: f32, used: f32, gap: f32, count: usize, 
 /// How many gaps lie between `count` children, through Inauguration when the
 /// build has linked `inaug/layout/layout.in` and through the Rust otherwise.
 fn gaps_through(count: usize) -> f32 {
+    if count <= 1 { return 0.0; }
     let Some(inaug) = inuit_inaug::layout() else {
         return gaps(count);
     };

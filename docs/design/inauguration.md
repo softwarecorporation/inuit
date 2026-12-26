@@ -272,6 +272,10 @@ room and alignment, and `style.in` for class names. The latter imports
 linked into the same program still cannot both import one file. The language
 benchmark imports `stack.in` with the engine's native libraries disabled.
 
+`stack-balance` subtracts the measured children and their gaps from the
+available length. A negative result tells the stack how much to shrink.
+Child measurement clamps it to zero, while overflow centering keeps its sign.
+
 The build script also sets the configuration `inauguration_bytes` when a linked
 library calls `load8` or `store8`. The crate then lends it the two functions,
 for the first reason under [What Inauguration could not
@@ -1925,6 +1929,7 @@ checkpoints. Short runs and zero strides keep the direct loop in Rust.
 | `inuit-layout-width-of`, `inuit-layout-height-of` | an axis and two constraints | The constraint on the width, and on the height. |
 | `inuit-layout-limit-of` | a constraint | The limit, and not below zero; or nothing when the size is left to the content. |
 | `inuit-layout-gaps` | how many children | How many gaps lie between them. |
+| `inuit-layout-balance` | room, measured length, gap and child count | Signed space for growth or shrinkage after gaps. A lone child that fits and cannot grow needs no distribution. |
 | `inuit-layout-child-room` | room, used length, gap, child count, margins, wrap, shrink and fill | First measurement of an unfixed child. Wrapping reserves margins on a fresh line. Shrinking siblings that do not fill see the whole row. Other children get the remaining room after gaps. |
 | `inuit-layout-justify` | room, occupied length before gaps, minimum gap, child count and justification | First child offset and gap for a stack or one wrapped line. Space-between keeps the minimum gap on overflow and leaves a lone child at the start. Mode 4 halves the signed free space. A centred, non-scrolling row without explicit wrapping opts in with `style.classes: ["inuit-center-overflow"]`. It measures auto text at its natural width. Ordinary centring still starts at the leading edge on overflow. |
 | `inuit-layout-text-origin` | spare width and height, alignment, paragraph direction and multiline flag | Horizontal and vertical offsets before scrolling. Logical start and end reverse for right-to-left paragraphs. Centred multiline fields still start on the first row. |

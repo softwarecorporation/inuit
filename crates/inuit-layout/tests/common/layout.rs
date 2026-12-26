@@ -59,6 +59,7 @@ pub enum Ask {
     Origin(f32, f32, u8, bool, bool),
     /// Main-axis room, used length, minimum gap, child count and justify mode.
     Justify(f32, f32, f32, usize, u8),
+    Balance(f32, f32, f32, usize),
     ChildRoom(f32, f32, f32, usize, f32, bool, bool, bool),
     /// Child size, stretch alignment, fixed room, limit and cross-axis margins.
     Cross(u8, u32, bool, Option<f32>, Option<f32>, f32),
@@ -163,6 +164,7 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             let y = if *multiline || column != 1 { 0. } else { h.max(0.) / 2. };
             vec![bits(x), bits(y)]
         }
+        Ask::Balance(room, used, gap, count) => vec![bits(room - used - gap * inuit_layout::gaps(*count))],
         Ask::ChildRoom(room, used, gap, count, margins, wrap, shrink, fills) => {
             let width = match (wrap, shrink, fills) {
                 (true, _, _) => (room - margins).max(0.),
@@ -412,6 +414,8 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         for used in [0., 0.125, 12.75, 33., 1100., f32::MAX] {
             for gap in [0., 0.1, 2.5, 40., f32::MAX] {
                 for count in [0, 1, 2, 3, 7, 16_777_217] {
+                    visit(&Ask::Balance(room, used, gap, count));
+                    given += 1;
                     for mode in 0..=4 {
                         visit(&Ask::Justify(room, used, gap, count, mode));
                         given += 1;

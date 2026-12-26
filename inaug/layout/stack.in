@@ -5,12 +5,17 @@ fn stack-gaps(count: Int) -> f32 {
   return children - 1.0;
 }
 
+// Keep the deficit for shrink and for centering overflowing children.
+fn stack-balance(room: f32, used: f32, gap: f32, count: Int) -> f32 {
+  return room - used - gap * stack-gaps(count);
+}
+
 // Wrapping measures against a fresh line. Before shrink, ordinary siblings
 // see the same width so the last one does not pay the entire shortage.
 fn child-room(room: f32, used: f32, gap: f32, count: Int, margins: f32, wrap: Bool, shrink: Bool, fills: Bool) -> f32 {
   if wrap { return (room - margins).max(0.0); }
   if shrink && !fills { return room; }
-  return (room - used - gap * stack-gaps(count)).max(0.0);
+  return stack-balance(room, used, gap, count).max(0.0);
 }
 
 // Centre and end can put an overflowing child before the stack.
