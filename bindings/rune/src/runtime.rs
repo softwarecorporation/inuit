@@ -3,7 +3,7 @@ use super::{
     Press, Tx, Value, View, json,
 };
 use inuit::{Frame, Host, Input};
-use inuit_core::edit::Move;
+use inuit_core::{edit::Move, math::Rect};
 use std::fs;
 
 // The chord names the US position. Live Control presses also carry the XKB symbol.
@@ -189,7 +189,7 @@ impl<S: 'static> Runtime<S> {
         Ok(frame)
     }
 
-    fn target(&mut self, x: f32, y: f32, focus: bool) -> Option<usize> {
+    fn target(&mut self, x: f32, y: f32) -> Option<usize> {
         if self.ir.is_empty() {
             return None;
         }
@@ -227,9 +227,7 @@ impl<S: 'static> Runtime<S> {
                 }
                 at = Some(node.parent);
             }
-            if focus {
-                self.queued.push(Pending::Focus(target));
-            }
+            self.queued.push(Pending::Focus(target));
             // A focusable child blocks a press above it, but not one inside it.
             if target.is_some() && !reached_press {
                 return None;
@@ -239,16 +237,30 @@ impl<S: 'static> Runtime<S> {
     }
 
     pub fn pointer_down(&mut self, x: f32, y: f32) {
-        self.down = self.target(x, y, true).map(|index| (index, x, y));
+        self.down = self.target(x, y).map(|index| (index, x, y));
     }
 
     pub fn pointer_up(&mut self, x: f32, y: f32) {
+        let Some((index, px, py)) = self.down.take() else {
+            return;
+        };
         // A stationary release belongs to the captured button, even after a key event.
-        if let Some((index, px, py)) = self.down.take()
-            && ((x, y) == (px, py) || self.target(x, y, false) == Some(index))
-        {
-            self.queued.push(Pending::Press(index));
+        if (x, y) != (px, py) {
+            if !Rect::new(0., 0., self.viewport.0, self.viewport.1).contains(x, y) {
+                return;
+            }
+            // Track the captured button's bounds, even over another control inside it.
+            let frame = Self::layout(&mut self.host, &self.ir, self.viewport, self.cx.env)
+                .expect("cannot lay out Rune view");
+            let scale = frame.screen.scale;
+            let mut nodes = frame.screen.nodes.iter().zip(frame.layout.nodes);
+            if !nodes.any(|(node, laid)| {
+                laid.contains(x * scale, y * scale) && node.event.parse() == Ok(index)
+            }) {
+                return;
+            }
         }
+        self.queued.push(Pending::Press(index));
     }
 
     pub fn key(&mut self, event: KeyEvent) {
@@ -1187,6 +1199,7 @@ fn a_press_belongs_to_the_layout_that_received_it() {
         Frames::frame(rt, width, 40., scale, events, &mut |_| {}).unwrap();
     };
     // The box extends past the viewport. Its clipped portion must not be clickable.
+    send(&mut rt, 100., 1., &[PressDown(50., 20.), PressUp(110., 20.)]);
     send(&mut rt, 100., 1., &[Tap(110., 20.), PressDown(50., 20.)]);
     assert_eq!(rt.state, 0);
     send(&mut rt, 200., 1., &[PressUp(50., 20.), PressDown(60., 20.)]);

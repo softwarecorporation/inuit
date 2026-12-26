@@ -32,8 +32,11 @@ the same script. The test in `tally/tests` checks Inuit's own output format.
 `row`, `col`, `el` and `text` lower to Inuit View IR. The binding covers string
 keys, children, sizes, centering, gap, padding, radius, sRGB and hex colors,
 text size and weight, and `on_press` closures taking `&mut S`.
-`Runtime::find` returns the center in points for a unique key. Inuit hit-tests
-the press and release. `frame` runs queued handlers and rebuilds the view.
+`Runtime::find` returns the center in points for a unique key. Pointer-down
+captures the button. After a drag, releasing inside that button activates it,
+even over a nested control or after leaving and returning. Releasing outside
+the button or window cancels the press. `frame` runs queued handlers and
+rebuilds the view.
 Desktop windows present Inuit drawing records. `--snap` paints them with Inuit's
 software renderer. Neither path needs the Rune repository at build or run time.
 

@@ -45,6 +45,45 @@ fn queued_activation_repeats_do_not_transfer_to_the_next_control() {
 }
 
 #[test]
+fn releasing_over_a_child_keeps_the_parent_press_and_focus() {
+    let view = |_: &String, _: &mut Cx<String>| {
+        let parent = col()
+            .key("parent")
+            .size(120., 120.)
+            .focusable(true)
+            .on_press(|s: &mut String| s.push('p'))
+            .child(
+                el().key("child")
+                    .size(120., 40.)
+                    .focusable(true)
+                    .on_press(|s: &mut String| s.push('c')),
+            )
+            .child(el().key("bare").size(120., 40.).focusable(true));
+        col().size(120., 160.).child(parent)
+    };
+    let mut rt = Runtime::new(String::new(), view, (120., 160.), Env::new(false, 2.));
+    rt.frame(0.);
+    for (down, up, pressed, space) in [
+        (100., 20., "p", "p"),
+        (100., 60., "p", "p"),
+        (20., 100., "", "c"),
+        (60., 100., "", ""),
+        (100., 140., "", "p"),
+    ] {
+        rt.state.clear();
+        rt.pointer_down(60., down);
+        rt.frame(0.);
+        rt.pointer_up(60., up);
+        rt.frame(0.);
+        assert_eq!(rt.state, pressed, "release {down} -> {up}");
+        rt.state.clear();
+        rt.key(Key::Text(" ".into()).into());
+        rt.frame(0.);
+        assert_eq!(rt.state, space, "focus {down} -> {up}");
+    }
+}
+
+#[test]
 fn bare_target_consumes_space_without_pressing_its_parent_or_invoking_its_peer() {
     type State = (bool, String);
     let view = |(first, _): &State, _: &mut Cx<State>| {
