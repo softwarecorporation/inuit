@@ -390,8 +390,9 @@ pub(super) fn run<F: super::host::WindowFrames + ?Sized>(mut host: super::Host<F
     let mut dirty = true;
     loop {
         if dirty || host.needs_frame() {
+            let size = host.size;
             let pixels = host.draw(1.0)?;
-            server.present(&mut out, host.size, &pixels)?;
+            server.present(&mut out, size, pixels)?;
             dirty = false;
         }
         // Drain one buffered batch, without starving frames during motion.

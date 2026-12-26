@@ -14,6 +14,7 @@ inuit-gpu = { path = "../inuit-gpu" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 inuit-gpu = { path = "../inuit-gpu", features = ["vulkan"] }
+inuit-scene = { path = "../inuit-scene" }
 inuit-soft = { path = "../inuit-soft" }
 libc = "0.2"
 nativelite-xkb = "0.1.0"

@@ -222,6 +222,20 @@ covers flip state and event decoding only. KMS and DMA-BUF below are proposals.
 
 ## Step 1: host pixels
 
+The [window host](../../crates/inuit-window/src/linux/host.rs) keeps one
+software pixel target per window. It can reuse the previous drawing records
+when pixel dimensions, scale and every mask page's dimensions and nonzero
+identity match. A missing or zero identity forces a full repaint. The host
+limits history to 16,384 records and 256 mask identities. Over either limit
+the current and next frames repaint in full. Pictures always damage their
+bounds because their bytes can change in place. An empty scene clears old
+ink. Invalid effect records leave a blank target and invalidate history.
+
+This saves painting, not transport. X11 and Wayland borrow the completed
+pixels and copy the whole frame into the socket or a free shared-memory slot
+before the next draw. Retaining the target does not grant permission to
+overwrite a busy Wayland slot.
+
 ### Wayland window
 
 The [Wayland host](../../crates/inuit-window/src/linux/wayland/desktop.rs) has two

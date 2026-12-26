@@ -80,6 +80,7 @@ fn run<F: WindowFrames + ?Sized>(options: Options, mut frames: Box<F>) -> Result
         capture: frames.key_capture(),
         frames,
         gpu: inuit_gpu::Renderer::for_desktop(),
+        paint: Paint::default(),
     };
     if let Some(display) = std::env::var_os("WAYLAND_DISPLAY") {
         host.frames.wayland_keyboard();
@@ -98,6 +99,76 @@ pub(super) struct Host<F: ?Sized = dyn Frames> {
     capture: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     pub(super) frames: Box<F>,
     gpu: Option<inuit_gpu::Renderer>,
+    paint: Paint,
+}
+
+#[derive(Default)]
+struct Paint {
+    pixels: Vec<u8>,
+    geometry: Option<(u32, u32, f32)>,
+    records: Vec<inuit_scene::DrawRecord>,
+    masks: Vec<(u64, u32, u32)>,
+}
+
+impl Paint {
+    fn software(&mut self, source: &inuit_gpu::Source<'_>, width: u32, height: u32, scale: f32) -> io::Result<()> {
+        let geometry = (width, height, scale);
+        let old = self.geometry.take();
+        let stride = width as usize * 4;
+        let bytes = stride * height as usize;
+        if self.pixels.len() != bytes {
+            // Release the old target before allocating its replacement on resize.
+            self.pixels = Vec::new();
+            self.pixels = vec![0; bytes];
+        }
+        // The painter leaves invalid scenes untouched, just like a clean frame.
+        // Preserve the blank result of painting into a fresh zeroed target.
+        if inuit_scene::validate_effects(source.records).is_err() {
+            self.pixels.fill(0);
+            return Ok(());
+        }
+        // Bound history to 1 MiB of records and 4 KiB of page identities.
+        // Unmarked masks may change in place. Pictures always damage their
+        // bounds in repaint_with_scratch, even at a stable address.
+        let masks = source.masks.iter().zip(source.marks).map(|(page, &mark)| (mark, page.width, page.height));
+        let keep = source.records.len() <= 16_384 && source.masks.len() <= 256
+            && masks.len() == source.masks.len() && masks.clone().all(|(mark, _, _)| mark != 0);
+        let reuse = keep && old == Some(geometry) && masks.clone().eq(self.masks.iter().copied());
+        let mut scratch = vec![0; inuit_soft::scratch_bytes(source.records)];
+        inuit_soft::repaint_with_scratch(
+            reuse.then_some(&self.records), source.records, &(source.masks, source.pictures),
+            &mut inuit_soft::Target { width, height, stride, pixels: &mut self.pixels }, &mut scratch,
+        ).map_err(|_| io::Error::other("cannot paint screen"))?;
+        if keep {
+            self.records.clear();
+            self.records.reserve_exact(source.records.len());
+            self.records.extend_from_slice(source.records);
+            self.masks.clear();
+            self.masks.reserve_exact(source.masks.len());
+            self.masks.extend(masks);
+            self.geometry = Some(geometry);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn software_repaint_recovers_after_invalid_records_and_stride_changes() {
+    use inuit_scene::DrawRecord;
+    let mut paint = Paint::default();
+    let rect = [1., 1., 1., 1.];
+    let ink = DrawRecord::fill(rect, rect, 0xff0000ff);
+    for (width, height, records) in [
+        (4, 2, &[ink][..]), (4, 2, &[DrawRecord::end()]), (4, 2, &[ink]),
+        (2, 4, &[ink]), (2, 4, &[]), (2, 2, &[ink]),
+    ] {
+        let source = inuit_gpu::Source { records, masks: &[], pictures: &[], marks: &[] };
+        paint.software(&source, width, height, 1.).unwrap();
+        let stride = width as usize * 4;
+        let mut fresh = vec![0; stride * height as usize];
+        inuit_soft::paint(records, &[], &[], &mut inuit_soft::Target { width, height, stride, pixels: &mut fresh });
+        assert_eq!(paint.pixels, fresh);
+    }
 }
 
 // Match the screen's pixel budget before sizing a pool or a GPU target.
@@ -113,7 +184,7 @@ pub(super) fn extent((w, h): (u32, u32), scale: f32) -> io::Result<(u32, u32)> {
 #[cfg(test)]
 impl<F: ?Sized> Host<F> {
     pub(super) fn software(frames: Box<F>) -> Self {
-        Self { size: (1, 1), title: String::new(), input: vec![], repeats: vec![], origin_pending: false, capture: None, frames, gpu: None }
+        Self { size: (1, 1), title: String::new(), input: vec![], repeats: vec![], origin_pending: false, capture: None, frames, gpu: None, paint: Paint::default() }
     }
 }
 
@@ -212,37 +283,30 @@ impl<F: WindowFrames + ?Sized> Host<F> {
         !self.input.is_empty() || (F::ORIGIN && self.origin_pending) || self.frames.needs_frame()
     }
 
-    pub fn draw(&mut self, scale: f32) -> io::Result<Vec<u8>> {
+    pub fn draw(&mut self, scale: f32) -> io::Result<&[u8]> {
         let (width, height) = extent(self.size, scale)?;
         let mut result = Err(io::Error::other("screen gave no drawing records"));
         self.frames
             .frame_with_repeats(self.size.0 as f32, self.size.1 as f32, scale, &self.input, &self.repeats, &mut |source| {
                 if let Some(gpu) = &mut self.gpu {
+                    self.paint.pixels = Vec::new();
                     match gpu.render(&source, width, height) {
                         Ok(picture) => {
-                            result = Ok(picture.pixels);
+                            self.paint.pixels = picture.pixels;
+                            result = Ok(());
                             return;
                         }
                         Err(_) => self.gpu = None,
                     }
                 }
-                let stride = width as usize * 4;
-                let mut pixels = vec![0; stride * height as usize];
-                let mut scratch = vec![0; inuit_soft::scratch_bytes(source.records)];
-                result = inuit_soft::paint_with_scratch(
-                    source.records,
-                    &(source.masks, source.pictures),
-                    &mut inuit_soft::Target { width, height, stride, pixels: &mut pixels },
-                    &mut scratch,
-                )
-                .map(|_| pixels)
-                .map_err(|_| io::Error::other("cannot paint screen"));
+                result = self.paint.software(&source, width, height, scale);
             })
             .map_err(io::Error::other)?;
         self.input.clear();
         self.repeats.clear();
         self.origin_pending = false;
-        result
+        result?;
+        Ok(&self.paint.pixels)
     }
 }
 
