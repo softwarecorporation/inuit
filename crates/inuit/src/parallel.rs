@@ -3,9 +3,9 @@
 
 use super::{
     Face, Fonts, Kind, Measurer, SHAPINGS, Scratch, Screen, Shapings, Style, TextLayout,
-    retained_bytes,
+    Wrapping, retained_bytes,
 };
-use inuit_text::shaping::{Runs, layout_runs_spaced};
+use inuit_text::shaping::Runs;
 use std::thread;
 
 const MIN_TEXTS: usize = 16;
@@ -17,6 +17,7 @@ struct Job<'a> {
     text: &'a str,
     style: &'a Style,
     room: Option<f32>,
+    wrapping: Wrapping,
 }
 
 fn fixed_room(style: &Style) -> Option<f32> {
@@ -65,6 +66,7 @@ pub(super) fn prewarm(screen: &Screen<'_>, measurer: &mut Measurer<'_, '_>) {
             text,
             style,
             room: fixed_room(style),
+            wrapping: cache.wrapping,
         });
         if jobs.len() == MAX_TEXTS || bytes == MAX_BYTES {
             break;
@@ -135,19 +137,7 @@ fn measure<'a>(
             // Unresolved widths and scratch exhaustion leave line breaking to
             // layout, which can still reuse the shaping.
             let lines = job.room.and_then(|room| {
-                let laid = layout_runs_spaced(
-                    face,
-                    fallbacks,
-                    job.text,
-                    style.font_size,
-                    style.letter_spacing,
-                    room,
-                    style.line_height,
-                    style.line_clamp,
-                    &runs,
-                    &mut scratch,
-                )
-                .ok()?;
+                let laid = job.wrapping.layout((face, fallbacks), job.text, style, room, &runs, &mut scratch).ok()?;
                 Some((room, laid))
             });
             (runs, lines)
@@ -159,6 +149,7 @@ fn measure<'a>(
 mod tests {
     use super::*;
     use inuit_core::tree::Size;
+    use inuit_text::shaping::layout_runs_spaced;
 
     #[test]
     fn fixed_siblings_match_serial_lines_and_auto_only_shapes() {
@@ -181,11 +172,13 @@ mod tests {
                 text,
                 style: &style,
                 room: fixed_room(&style),
+                wrapping: Wrapping::Native,
             },
             Job {
                 text: "Auto",
                 style: &style,
                 room: None,
+                wrapping: Wrapping::Native,
             },
         ];
         let mut storage = vec![0; WORK_ROOM];
@@ -225,6 +218,7 @@ mod tests {
             text: "Label",
             style: &style,
             room: Some(80.),
+            wrapping: Wrapping::Native,
         };
         let short = measure(&[job], &face, &[], &mut []);
         assert!(short[0].1.is_none());

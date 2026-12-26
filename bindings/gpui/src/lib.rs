@@ -243,6 +243,8 @@ impl App {
             .with_aligned_baselines();
         #[cfg(feature = "quarter-pixel-text")]
         let host = host.with_quarter_pixel_text();
+        #[cfg(feature = "gpui-wrap")]
+        let host = host.with_gpui_wrapping();
         let mut host = host;
         if let Some(path) = std::env::var_os("INUIT_GPUI_PNG") {
             let frame = host

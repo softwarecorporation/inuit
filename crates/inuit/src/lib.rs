@@ -11,6 +11,8 @@
 
 mod bindings;
 mod fields;
+#[cfg(feature = "gpui-wrap")]
+mod gpui_wrap;
 mod handlers;
 pub use handlers::{Handler, HandlerBinding, HandlerTicket, Handlers};
 mod links;
@@ -31,7 +33,7 @@ use inuit_scene::{DrawRecord, ImageSource, disabled as boxed};
 use inuit_text::RgbaPage;
 use inuit_soft::{paint_with_scratch, scratch_bytes, Target};
 use inuit_text::{Atlas, Face, MaskPage, TextLayout, TextMeasurer};
-use inuit_text::shaping::Fonts;
+use inuit_text::shaping::{Fonts, Runs, layout_runs_spaced};
 pub use fields::{change_line, command_line, new_id, replay, Change, Fields};
 use inuit_window::Frames;
 pub use inuit_window::{Input, Key};
@@ -158,9 +160,32 @@ const SHAPING_ROOM: usize = 8 * 1024 * 1024;
 /// first room inserted are dropped first. A lookup does not change this order.
 const KEPT_ROOMS: usize = 4;
 
+/// Cold workers and serial misses must break a cached shaping the same way.
+#[derive(Clone, Copy, Default)]
+enum Wrapping {
+    #[default]
+    Native,
+    #[cfg(feature = "gpui-wrap")]
+    Gpui { scale: f32 },
+}
+
+impl Wrapping {
+    fn layout<'a>(self, (face, fallbacks): (&Face<'_>, &[Face<'_>]), text: &str, style: &Style,
+                  room: f32, runs: &Runs, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
+        #[cfg(feature = "gpui-wrap")]
+        if let Self::Gpui { scale } = self && style.line_clamp == 0 && style.letter_spacing == 0.
+            && inuit_text::shaping::reordered_bytes(text).is_none() {
+            return gpui_wrap::layout(face, text, style, room, scale, runs, scratch);
+        }
+        layout_runs_spaced(face, fallbacks, text, style.font_size, style.letter_spacing, room,
+            style.line_height, style.line_clamp, runs, scratch)
+    }
+}
+
 /// The shapings a host keeps, each with what it was shaped for.
 #[derive(Default)]
 struct Shapings {
+    wrapping: Wrapping,
     slots: Vec<Option<Shaping>>,
     /// Retained capacity in bytes, including the slot table.
     bytes: usize,
@@ -1252,6 +1277,16 @@ impl<'f> BorrowedHost<'f> {
         self
     }
 
+    /// Select the binding's line breaks for this host only, even when Cargo unifies features.
+    #[cfg(feature = "gpui-wrap")]
+    #[doc(hidden)]
+    pub fn with_gpui_wrapping(mut self) -> Self {
+        self.shaped.clear();
+        self.shaped.wrapping = Wrapping::Gpui { scale: 1. };
+        self.replay = None;
+        self
+    }
+
     /// Align line starts to device pixels and rasterize glyphs at quarter-pixel x offsets.
     pub fn with_quarter_pixel_text(mut self) -> Self {
         self.atlas.enable_quarter_pixels();
@@ -1325,6 +1360,12 @@ impl<'f> BorrowedHost<'f> {
         if self.picture_scale != scale {
             self.pictures.clear();
             self.picture_scale = scale;
+        }
+        // Equal device widths at different scales can have different logical breaks.
+        #[cfg(feature = "gpui-wrap")]
+        if let Wrapping::Gpui { scale: old } = self.shaped.wrapping && old != scale {
+            self.shaped.clear();
+            self.shaped.wrapping = Wrapping::Gpui { scale };
         }
         let mut measurer = Measurer {
             input_stops: Vec::new(),
@@ -3349,7 +3390,8 @@ impl<'f> Measurer<'_, 'f> {
     /// its lines for this room, which are copied when it has them and broken
     /// now when it has none.
     fn laid<'a>(&mut self, text: &str, style: &Style, room: f32, scratch: &mut Scratch<'a>) -> Result<TextLayout<'a>, Full> {
-        let (px, height, clamp) = (style.font_size, style.line_height, style.line_clamp);
+        let (height, clamp) = (style.line_height, style.line_clamp);
+        let wrapping = self.shaped.wrapping;
         let (face, fallbacks, kept) = self.shaping(text, style);
         if let Some(lines) = kept.as_ref().ok().and_then(|s| s.lines(room.to_bits(), height, clamp)) {
             return Ok(TextLayout { glyphs: scratch.put_slice(&lines.glyphs)?, cells: scratch.put_slice(&lines.cells)?, ..lines.laid });
@@ -3357,7 +3399,7 @@ impl<'f> Measurer<'_, 'f> {
         #[cfg(test)]
         BROKEN.with_borrow_mut(|texts| texts.push(text.to_owned()));
         let runs = match &kept { Ok(shaping) => &shaping.runs, Err(runs) => runs };
-        let laid = inuit_text::shaping::layout_runs_spaced(face, fallbacks, text, px, style.letter_spacing, room, height, clamp, runs, scratch)?;
+        let laid = wrapping.layout((face, fallbacks), text, style, room, runs, scratch)?;
         if let Ok(shaping) = kept {
             let more = shaping.keep_lines(room, height, clamp, &laid);
             self.shaped.grew(more);

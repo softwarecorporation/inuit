@@ -12,6 +12,10 @@ Add `features = ["quarter-pixel-text"]` to the dependency to opt into quarter-pi
 
 In both modes the binding uses `Host::with_aligned_baselines()` for plain text. It rounds the top of each text block to a device pixel, keeps fractional line spacing and rounds each baseline down after centering the font's ascent and descent. Other Inuit hosts keep their existing placement by default.
 
+Add `features = ["gpui-wrap"]` to use GPUI 0.2.2-style line breaks for plain left-to-right labels. The binding fits the shaped paragraph, including spaces, before moving words or splitting long words. You can combine this with `quarter-pixel-text`. By default Inuit keeps its own line breaks.
+
+The comparison target is Linux. Inuit keeps a combining mark with its base, treats CRLF as one hard break and uses its own font shaping. GPUI can split a mark or give the carriage return a width. Reordered text, inline spans, letter spacing and line clamps keep Inuit's original behavior.
+
 `Application::run` calls the launch closure once. `open_window` builds one entity with `cx.new`, calls `Render::render`, and converts nested `div()` and string children to Inuit View IR. Inuit lays out and paints that scene. The binding supports window size and title, pixel dimensions, row and column stacks, gaps, alignment, padding, colors, text sizes, borders, rounded corners and selected spacing presets. See `src/lib.rs` for the exact methods.
 
 Run `cargo run --manifest-path bindings/gpui/counter/Cargo.toml` from the Inuit root for a two-button example. Give each clickable div a unique nonempty string `id` and one `on_click(cx.listener(...))`. Inuit handles hit testing and release cancellation. Call `cx.notify()` in the listener after changing the view. The binding renders again after each notified click or a resize. It dispatches queued clicks by ID against the latest listeners and skips removed IDs.

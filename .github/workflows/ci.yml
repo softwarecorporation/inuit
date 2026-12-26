@@ -75,6 +75,9 @@ jobs:
             cargo test --offline -j 2 --workspace --manifest-path "bindings/$binding/Cargo.toml" \
               --config 'profile.dev.package."*".debug=false'
           done
+          cargo test --offline -j 2 -p inuit --features gpui-wrap --test leading_clamp
+          cargo test --offline -j 2 --manifest-path bindings/gpui/Cargo.toml \
+            --features gpui-wrap,quarter-pixel-text --test window
           INUIT_HOST="$CARGO_TARGET_DIR/debug/libinuit_host.so" INUIT_FONT="$PWD/examples/fonts/Geist-Regular.ttf" \
             python3 -B -m unittest discover -s bindings/python -v
           python3 -B bindings/native-ui/test_native_ui.py -v

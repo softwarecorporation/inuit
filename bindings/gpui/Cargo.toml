@@ -7,6 +7,7 @@ publish = false
 description = "Render a single-window subset of GPUI source with Inuit"
 
 [features]
+gpui-wrap = ["inuit/gpui-wrap"]
 quarter-pixel-text = []
 linux-key-origin = ["inuit-window/linux-key-origin", "dep:nativelite-xkb"]
 

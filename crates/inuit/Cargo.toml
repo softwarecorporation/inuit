@@ -17,6 +17,9 @@ path = "src/main.rs"
 name = "inuit-companion"
 path = "src/bin/companion.rs"
 
+[features]
+gpui-wrap = []
+
 [dependencies]
 inuit-core = { path = "../inuit-core" }
 inuit-crepus = { path = "../inuit-crepus" }

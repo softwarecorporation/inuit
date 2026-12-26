@@ -9,6 +9,11 @@ struct Palette;
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         assert_eq!(window.viewport_size(), size(px(128.), px(96.)));
+        if std::env::var("PALETTE_CHILD").as_deref() == Ok("wrap") {
+            return div().size_full().flex().flex_col().items_start().text_size(px(17.))
+                .child(div().w(px(63.25)).child("red blue green"))
+                .child(div().size(px(8.)).bg(gpui::red()));
+        }
         if std::env::var("PALETTE_CHILD").as_deref() == Ok("crowded") {
             return div().size_full().flex().flex_col().items_start().children(
                 [false, true].map(|fixed| {
@@ -111,6 +116,10 @@ fn palette() {
                 image.pixels[start..start + 3].try_into().unwrap()
             }
         };
+        // The marker follows two native lines or three GPUI lines of 17px × phi.
+        let wrap = render("wrap");
+        assert_eq!(wrap(4, 59) == [255, 0, 0], !cfg!(feature = "gpui-wrap"));
+        assert_eq!(wrap(4, 87) == [255, 0, 0], cfg!(feature = "gpui-wrap"));
         let crowded = render("crowded");
         for (y, edge) in [(12, 90), (36, 110)] {
             assert_eq!(crowded(edge - 1, y), [0, 0, 255]);

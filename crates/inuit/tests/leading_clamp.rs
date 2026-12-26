@@ -28,6 +28,42 @@ fn aligned_baselines_snap_the_block_once_and_keep_fractional_line_steps() {
     }
 }
 
+#[cfg(feature = "gpui-wrap")]
+#[test]
+fn gpui_breaks_the_shaped_paragraph_without_splitting_clusters() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut host = Host::new(font.to_vec(), 0).unwrap().with_aligned_baselines();
+    let rows = |host: &mut Host, text: &str, width: f32, scale: f32| {
+        let ir = serde_json::to_vec(&serde_json::json!({"version":7,"root":[
+            {"kind":"text","content":text,"style":{"width":width,"fontSize":17,"lineHeight":1.618034}}
+        ]})).unwrap();
+        let frame = host.frame(&ir, b"{}", 120., 240., scale).unwrap();
+        let laid = frame.layout.nodes.iter().find_map(|n| n.text).unwrap();
+        let mut counts = vec![0; laid.lines as usize];
+        let height = laid.height / laid.lines as f32;
+        for glyph in laid.glyphs {
+            counts[(glyph.baseline / height).floor() as usize] += 1;
+        }
+        counts
+    };
+    // Switching a warm host must discard replay and its cached line breaks.
+    assert_eq!(rows(&mut host, "red blue green", 63.25, 1.), [7, 5]);
+    let mut host = host.with_gpui_wrapping();
+    for scale in [1., 1.25, 1.5, 2., 1.] {
+        // GPUI 0.2.2, Linux: the space after blue overflows first. Kerning
+        // between a and t lets the seventh letter fit in the long word.
+        assert_eq!(rows(&mut host, "red blue green", 63.25, scale), [3, 4, 5]);
+        assert_eq!(rows(&mut host, "red blue green", 67.5, scale), [7, 5]);
+        assert_eq!(rows(&mut host, "internationally", 53.25, scale), [7, 7, 1]);
+        assert_eq!(rows(&mut host, "A  B   C", 40., scale), [1, 2]);
+        assert_eq!(rows(&mut host, "A\tBC", 43., scale), [3]);
+        assert_eq!(rows(&mut host, "foo/bar/baz", 58.5, scale), [3, 4, 4]);
+        assert_eq!(rows(&mut host, "A\n\nB\n", 2., scale), [1, 0, 1, 0]);
+        assert_eq!(rows(&mut host, "A\r\nB", 2., scale), [1, 1]);
+        assert_eq!(rows(&mut host, "B\u{301}B\u{301}", 2., scale), [2, 2]);
+    }
+}
+
 // At 12 points, five Geist Mono glyphs fit in 39 points but six do not.
 fn template(classes: &str, text: &str) -> String {
     let source = format!("vstack\n  span text-[12px] w-[39px] {classes}\n    \"{text}\"\n");

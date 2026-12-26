@@ -99,6 +99,13 @@ the ascent and descent alone center the ink, then floors each baseline.
 The GPUI binding requests this when painting. Measured glyphs, line advances,
 input fields, inline spans and default hosts keep their original coordinates.
 
+The GPUI binding's optional `gpui-wrap` feature selects a separate line breaker
+on its own host. The serial pass and cold workers fit the same cached clusters
+in logical points, including the next space's advance. They keep kerning across
+soft breaks and do not separate a combining mark from its base. Changing scale
+invalidates these measurements. Compiling the feature alone does not change
+another host's breaks. See `crates/inuit/tests/leading_clamp.rs`.
+
 `Host::with_quarter_pixel_text()` rounds the line's horizontal origin to a device
 pixel and rounds each relative pen down to the nearest quarter pixel. The atlas
 translates the outline before computing bounds and coverage. Both cold workers
