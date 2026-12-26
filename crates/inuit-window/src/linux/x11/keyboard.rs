@@ -20,7 +20,7 @@ impl Keyboard {
             consumed: [false; 256], down: detectable_repeat.then_some([false; 256]), held: vec![] }
     }
 
-    pub(super) fn mapping(&mut self, input: &mut impl Read, columns: u8, count: u32) -> io::Result<()> {
+    pub(super) fn mapping(&mut self, input: &mut impl Read, columns: u8, count: u32) -> io::Result<bool> {
         let [first, last] = self.keys;
         if columns == 0 || count != u32::from(last - first + 1) * u32::from(columns) {
             return Err(invalid("invalid X11 GetKeyboardMapping reply"));
@@ -28,25 +28,34 @@ impl Keyboard {
         let mut bytes = vec![0; count as usize * 4];
         input.read_exact(&mut bytes)?;
         // X11 may repeat the current map after the first key press.
+        let mut changed = false;
         for (code, row) in (first..=last).zip(bytes.chunks_exact(usize::from(columns) * 4)) {
             let plain = word(row, 0);
             let shift = if columns > 1 { word(row, 4) } else { 0 };
             let symbols = [plain, if shift == 0 { plain } else { shift }];
             if self.symbols[usize::from(code)] != symbols {
-                self.pending.reset();
+                changed = true;
                 self.symbols[usize::from(code)] = symbols;
             }
         }
-        Ok(())
+        if changed { self.pending.reset(); }
+        Ok(changed)
     }
 
-    pub(super) fn xkb_mapping(&mut self, input: &mut impl Read, header: &[u8; 32]) -> io::Result<()> {
+    pub(super) fn xkb_mapping(&mut self, input: &mut impl Read, header: &[u8; 32]) -> io::Result<bool> {
         let map = Map::read(input, header)?;
-        if self.xkb.as_ref() != Some(&map) {
-            self.pending.reset();
-            self.xkb = Some(map);
+        if self.xkb.as_ref() == Some(&map) { return Ok(false); }
+        self.pending.reset();
+        Ok(self.xkb.replace(map).is_some())
+    }
+
+    pub(super) fn keymap(&mut self, bits: &[u8; 32]) {
+        // KeymapNotify omits keycodes 0..7, leaving the opcode at byte 0.
+        if let Some(down) = &mut self.down {
+            for i in 8..256 {
+                down[i] = bits[i / 8] & (1 << (i % 8)) != 0;
+            }
         }
-        Ok(())
     }
 
     pub(super) fn focus_out(&mut self, input: &mut Vec<Input>) {
@@ -62,6 +71,7 @@ impl Keyboard {
     pub(super) fn key<F: crate::linux::host::WindowFrames + ?Sized>(&mut self, host: &mut Host<F>, code: u32, pressed: bool, mods: u32) {
         let group = (mods >> 13) & 3;
         if self.group != group {
+            host.cancel_keys();
             self.pending.reset();
             self.group = group;
         }
@@ -81,6 +91,7 @@ impl Keyboard {
             if (mods & 1 != 0) ^ caps { shifted } else { plain }
         };
         let start = host.input.len();
+        if !repeat { host.physical_key(code, pressed, mods, sym, &self.pending); }
         self.pending.key(host, code, pressed, mods, sym);
         self.consumed[index] = pressed && host.input.len() == start;
         // Left and right keys share one logical modifier. Track only delivered
@@ -259,7 +270,7 @@ fn detectable_repeat_tracks_physical_keys_until_release_or_focus_loss() {
         }
     }
     for detectable in [false, true] {
-        let mut host = Host::software(Box::new(Legacy));
+        let mut host: Host = Host::software(Box::new(Legacy));
         let mut keyboard = Keyboard::new([8, 255], detectable);
         for (code, pressed) in [(108, true), (103, true), (108, true), (108, false), (108, true)] {
             keyboard.key(&mut host, code, pressed, 0);

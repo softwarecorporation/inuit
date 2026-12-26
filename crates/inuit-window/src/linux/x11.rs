@@ -199,7 +199,7 @@ impl Setup {
         out.write_all(&[0; 3][..data.len().next_multiple_of(4) - data.len()])
     }
 
-    fn open(&self, input: &mut impl Read, out: &mut impl Write, size: (u32, u32), title: &str) -> io::Result<(Close, Option<Xkb>)> {
+    fn open(&self, input: &mut impl Read, out: &mut impl Write, size: (u32, u32), title: &str, origin: bool) -> io::Result<(Close, Option<Xkb>)> {
         let dims = dimensions(size)?;
         // Only fixed-size replies before selecting window events.
         let mut response = || {
@@ -244,7 +244,9 @@ impl Setup {
             None
         };
         // Key, button, crossing, pointer motion, Exposure, StructureNotify and FocusChange.
-        let events = 0x7f | (1 << 15) | (1 << 17) | (1 << 21);
+        // KeymapState sends a snapshot after FocusIn and EnterNotify. A
+        // still-held key must not arm another activation on its next repeat.
+        let events = 0x7f | (1 << 15) | (1 << 17) | (1 << 21) | (u32::from(origin) << 14);
         self.request(out, 1, &[window, self.root, 0, dims, 1 << 16, 0, 1 << 11, events], &[])?;
         self.request(out, 55, &[self.gc, window, 0], &[])?;
         // ChangeProperty, Replace: ICCCM close protocol and legacy/UTF-8 titles.
@@ -294,6 +296,7 @@ impl Setup {
 enum Event {
     Input(Input),
     Key(u32, bool, u32),
+    Keymap([u8; 32]),
     FocusOut { temporary: bool },
     MappingChanged,
     Mapping([u8; 32]),
@@ -325,6 +328,7 @@ fn event(bytes: &[u8; 32], close: &Close) -> Event {
         // NotifyGrab and NotifyUngrab redirect keys without changing the
         // actual focus. NotifyWhileGrabbed is a real focus change.
         10 if word(bytes, 4) == close.window => Event::FocusOut { temporary: matches!(bytes[8], 1 | 2) },
+        11 => Event::Keymap(*bytes),
         34 if bytes[4] == 1 => Event::MappingChanged,
         12 if half(bytes, 16) == 0 => Event::Expose,
         17 if word(bytes, 8) == close.window => Event::Close,
@@ -376,7 +380,7 @@ pub(super) fn run<F: super::host::WindowFrames + ?Sized>(mut host: super::Host<F
     hello(&mut out, authority(number)?.as_deref())?;
     out.flush()?;
     let server = setup(&mut input, screen)?;
-    let (close, xkb) = server.open(&mut input, &mut out, host.size, &host.title)?;
+    let (close, xkb) = server.open(&mut input, &mut out, host.size, &host.title, F::ORIGIN)?;
     let mut keyboard = keyboard::Keyboard::new(server.keys, xkb.is_some_and(|x| x.detectable_repeat));
     let mut pointer_down = false;
     // Open requests the first map. Keep events behind each mapping change in
@@ -407,11 +411,12 @@ pub(super) fn run<F: super::host::WindowFrames + ?Sized>(mut host: super::Host<F
             };
             match next {
                 Event::Mapping(header) => {
-                    if xkb.is_some() {
-                        keyboard.xkb_mapping(&mut input, &header)?;
+                    let changed = if xkb.is_some() {
+                        keyboard.xkb_mapping(&mut input, &header)?
                     } else {
-                        keyboard.mapping(&mut input, header[1], word(&header, 4))?;
-                    }
+                        keyboard.mapping(&mut input, header[1], word(&header, 4))?
+                    };
+                    if changed { host.cancel_keys(); }
                     waiting_for_map = false;
                 }
                 _ if waiting_for_map => deferred.push_back(next),
@@ -432,7 +437,9 @@ pub(super) fn run<F: super::host::WindowFrames + ?Sized>(mut host: super::Host<F
                     host.input.push(action);
                 }
                 Event::Key(code, pressed, state) => keyboard.key(&mut host, code, pressed, state),
+                Event::Keymap(bits) if F::ORIGIN => keyboard.keymap(&bits),
                 Event::FocusOut { temporary } => {
+                    host.cancel_keys();
                     keyboard.focus_out(&mut host.input);
                     // X11's implicit pointer grab can outlive keyboard focus.
                     if pointer_down && !temporary {

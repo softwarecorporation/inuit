@@ -80,7 +80,8 @@ fn session_with_files(seats: VecDeque<(u32, u32)>, files: VecDeque<File>) -> io:
             next: 4,
             recycled: vec![],
         };
-        run_connected(Host::software(Box::new(Animated(tx, indices))), c)
+        let host: Host = Host::software(Box::new(Animated(tx, indices)));
+        run_connected(host, c)
     });
     let mut wm = 0;
     let mut xdg = 0;

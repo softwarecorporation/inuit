@@ -175,6 +175,14 @@ that cancels it produces no extra input. Holding the last `e` in Compose `o e`
 types `œ` once, then ordinary `e` characters. Servers without detectable repeat
 still send synthetic release/press pairs indistinguishable from separate taps.
 
+With `linux-key-origin`, `show_with_origin` reports Enter, keypad Enter and
+Space through `linux_down` before translation. Check for pending composition
+and pair `linux_release` by evdev code, not by keysym. Discard held presses
+on `linux_cancel` (focus, seat or layout change). Process callbacks in order
+before the input at their index, including the end of the batch. Release and
+cancel can return `true` to request a frame without other input. The X11
+repeat limitation above also applies to these callbacks.
+
 Wayland binds the first `wl_seat` up to version 5. If it disappears, the
 client cancels the press and repeat, releases held modifiers and binds the
 next advertised seat, even if the first sent no leave event. A keymap still

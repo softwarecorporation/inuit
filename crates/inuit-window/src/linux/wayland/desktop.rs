@@ -425,6 +425,7 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
                         layout = None;
                     }
                     repeat = repeat::Repeat::default();
+                    if keys.focused { host.cancel_keys(); }
                     held.leave(&mut host.input);
                     keys = Keyboard::default();
                     compose.reset();
@@ -446,6 +447,7 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
             (id, 0) if id == keyboard => {
                 let file = c.files.pop_front().ok_or_else(malformed)?;
                 layout = keymap(file, e.arg(0)?, e.arg(1)?)?;
+                if keys.focused { host.cancel_keys(); }
                 repeat.cancel();
                 compose.reset();
             }
@@ -457,9 +459,14 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
                 let focused = keys.focused;
                 if let Some((code, pressed, mods)) = keys.event(&e, surface)? {
                     let start = host.input.len();
+                    let sym = match &mut layout {
+                        Some(state) => keys.symbol(state, code)?,
+                        None => 0,
+                    };
+                    host.physical_key(code, pressed, mods, sym, &compose);
                     if let Some(state) = &mut layout {
                         let capturing = host.capturing_key();
-                        compose.key(&mut host, code, pressed, mods, keys.symbol(state, code)?);
+                        compose.key(&mut host, code, pressed, mods, sym);
                         if !pressed {
                             repeat.release(code);
                         } else if state.key_repeats(code + 8) {
@@ -477,10 +484,12 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
                     }
                     held.update(code, &mut host.input, start);
                 } else if focused && !keys.focused {
+                    host.cancel_keys();
                     repeat.cancel();
                     held.leave(&mut host.input);
                     compose.reset();
                 } else if group != keys.group {
+                    host.cancel_keys();
                     repeat.cancel();
                     compose.reset();
                 }

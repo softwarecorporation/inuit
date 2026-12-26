@@ -69,7 +69,7 @@ fn register_delete_and_titles_before_mapping_then_accept_only_our_close() {
     }
     atoms[128] = 1; // QueryExtension: XKEYBOARD absent
     let mut wire = Vec::new();
-    let (close, xkb) = server.open(&mut &atoms[..], &mut wire, (300, 200), "Aé").unwrap();
+    let (close, xkb) = server.open(&mut &atoms[..], &mut wire, (300, 200), "Aé", false).unwrap();
     assert_eq!(xkb, None);
     let sent = requests(&wire);
     assert_eq!(sent.iter().map(|r| r[0]).collect::<Vec<_>>(), [16, 16, 16, 16, 98, 1, 55, 18, 18, 18, 101, 8]);
@@ -99,8 +99,9 @@ fn rejecting_xkb_falls_back_to_core_but_declining_detectable_repeat_keeps_xkb() 
         // unread if the server rejected the XKB version before that request.
         let mut input = replies.as_flattened();
         let mut wire = Vec::new();
-        let (_, xkb) = server.open(&mut input, &mut wire, (1, 1), "probe").unwrap();
+        let (_, xkb) = server.open(&mut input, &mut wire, (1, 1), "probe", true).unwrap();
         let sent = requests(&wire);
+        assert_ne!(word(sent.iter().find(|r| r[0] == 1).unwrap(), 32) & (1 << 14), 0);
         let mapping = sent[sent.len() - 2];
         if accepted {
             assert!(input.is_empty());
