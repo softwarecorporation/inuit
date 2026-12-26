@@ -1,4 +1,110 @@
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, el};
+
+#[test]
+fn previews_descend_the_focused_branch_before_keys_bubble() {
+    type Log = Vec<(&'static str, bool, bool)>;
+    let view = |_: &Log, _: &mut Cx<Log>| {
+        let record = |name| {
+            move |log: &mut Log, _: &KeyEvent, tx: &mut Tx| {
+                log.push((name, tx.key_on_focused(), tx.key_repeat()));
+                false
+            }
+        };
+        let target = el()
+            .key("target")
+            .size(120., 40.)
+            .focusable(true)
+            .on_key_preview(record("target preview"))
+            .on_key(record("target"));
+        let parent = col()
+            .size(120., 40.)
+            .on_key_preview(record("parent preview"))
+            .child(target);
+        col()
+            .size(120., 100.)
+            .on_key_preview(record("replaced"))
+            .on_key(record("root"))
+            .on_key_preview(record("root preview"))
+            .child(parent)
+            .child(el().size(120., 40.).on_key_preview(record("sibling")))
+    };
+    let mut rt = Runtime::new(vec![], view, (120., 100.), Env::default());
+    rt.on_key = Some(|log, _, tx| {
+        log.push(("app", tx.key_on_focused(), tx.key_repeat()));
+        false
+    });
+    rt.frame(0.);
+    rt.key(Key::Tab.into());
+    rt.repeat_key(Key::Down.into());
+    rt.frame(0.);
+    assert_eq!(
+        rt.state,
+        [
+            ("app", false, false),
+            ("root preview", false, true),
+            ("parent preview", false, true),
+            ("target preview", true, true),
+            ("target", true, true),
+            ("root", false, true),
+            ("app", false, true),
+        ]
+    );
+}
+
+#[test]
+fn a_consumed_preview_stops_navigation_activation_and_fallback() {
+    let view = |_: &String, _: &mut Cx<String>| {
+        let item = |id: &'static str| {
+            el().key(id)
+                .size(120., 40.)
+                .focusable(true)
+                .on_key_preview(move |log: &mut String, event, tx| {
+                    assert!(tx.key_on_focused());
+                    log.push_str(id);
+                    event.key == Key::Tab || event.key == Key::Text(" ".into())
+                })
+                .on_press(|log: &mut String| log.push('!'))
+        };
+        let group = col()
+            .size(120., 80.)
+            .focus_group()
+            .on_key_preview(|log: &mut String, event, tx| {
+                log.push('p');
+                event.key == Key::Escape || (event.key == Key::Right && tx.key_repeat())
+            })
+            .on_key(|log: &mut String, _, _| {
+                log.push('k');
+                false
+            })
+            .children([item("a"), item("b")]);
+        col().size(120., 120.).children([group, item("c")])
+    };
+    let mut rt = Runtime::new(String::new(), view, (120., 120.), Env::default());
+    rt.frame(0.);
+    rt.key(Key::Tab.into());
+    rt.frame(0.);
+    rt.on_key = Some(|log, _, _| {
+        log.push('g');
+        false
+    });
+    for (key, repeat, expected) in [
+        (Key::Right, false, "pak"),
+        (Key::Right, true, "p"),
+        (Key::Escape, false, "p"),
+        (Key::Tab, false, "pb"),
+        (Key::Text(" ".into()), false, "pb"),
+        (Key::Enter, false, "pbkg"),
+    ] {
+        rt.state.clear();
+        if repeat {
+            rt.repeat_key(key.into());
+        } else {
+            rt.key(key.into());
+        }
+        rt.frame(0.);
+        assert_eq!(rt.state, expected);
+    }
+}
 
 #[test]
 fn queued_activation_repeats_do_not_transfer_to_the_next_control() {

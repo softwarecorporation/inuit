@@ -97,6 +97,7 @@ pub struct Runtime<S> {
     handlers: Vec<(Option<String>, Press)>,
     order: FocusOrder,
     keys: Vec<KeyHandler>,
+    preview_path: Vec<usize>,
     focused: Option<usize>,
     activation: Option<Box<HeldActivation>>,
     centers: Vec<(String, (f32, f32))>,
@@ -125,6 +126,7 @@ impl<S: 'static> Runtime<S> {
             handlers: vec![],
             order: FocusOrder::default(),
             keys: vec![],
+            preview_path: vec![],
             focused: None,
             activation: None,
             centers: vec![],
@@ -391,19 +393,27 @@ impl<S: 'static> Runtime<S> {
                         && !self.order.targets.is_empty();
                     if let Some(i) = self.focused {
                         let target = self.order.targets[i].handler;
-                        let mut next = Some(target);
-                        tx.key_on_focused = true;
-                        while let Some(index) = next {
-                            let handler = &self.keys[index];
-                            if let Some(handle) = &handler.handle
+                        let route = std::iter::successors(Some(target), |&j| self.keys[j].parent);
+                        self.preview_path.clear();
+                        if self.order.has_preview {
+                            self.preview_path.extend(route.clone());
+                        }
+                        let previews = self
+                            .preview_path
+                            .iter()
+                            .rev()
+                            .map(|&j| (j, &self.keys[j].preview));
+                        let bubbles = route.map(|j| (j, &self.keys[j].handle));
+                        for (index, handler) in previews.chain(bubbles) {
+                            tx.key_on_focused = index == target;
+                            if let Some(handle) = handler
                                 && handle(&mut self.state, &event, &mut tx)
                             {
                                 dirty = true;
                                 continue 'events;
                             }
-                            tx.key_on_focused = false;
-                            next = handler.parent;
                         }
+                        tx.key_on_focused = false;
                         if event.mods == Mods::NONE
                             && matches!(&event.key, Key::Text(t) if t == " ")
                         {

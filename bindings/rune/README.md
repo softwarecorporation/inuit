@@ -52,7 +52,7 @@ to apply, so the tree reads `Live: 2   Preview: 0`.
 ### Focused keyboard input
 
 Give each independent keyboard target a unique, nonempty string key and
-`.focusable(true)`. Both handlers are optional. A press-only control with a
+`.focusable(true)`. Handlers are optional. A press-only control with a
 missing, empty or repeated focus key stays pointer-only. A handlerless target
 with a repeated nonempty key keeps a Tab stop by sibling position without
 displacing an `.on_key(...)` target. For example:
@@ -68,17 +68,21 @@ el().key("left").size(120., 80.).focusable(true)
 
 Pointer-down inside the target or its children gives it focus. The target
 blocks presses on ancestors, even if it has no press handler. Pressing outside
-clears focus. Each key, including a repeat, goes to the current target first.
-If it returns `false`, the key bubbles to each ancestor with `.on_key(...)`,
-nearest first. Ancestors need no key or focus flag to listen. Siblings never
-receive the event. `tx.key_on_focused()` is true only at the target, while
-`tx.key_repeat()` stays the same along the route. Returning `true` stops
-dispatch, including Tab navigation. Otherwise Tab and Shift+Tab cycle in view
-order. After bubbling, the focused target consumes unmodified Space (`Text(" ")`)
-even without a press handler. The initial key down calls its `.on_press(...)`
-once. Repeats do not activate it. Enter and modified Space fall through to the app. With
-no focus, the app gets first refusal before Tab enters the first target or
-Shift+Tab enters the last. Focus follows a reordered key under the same parents.
+clears focus. With focus, `.on_key_preview(...)` runs from the outermost
+ancestor down to the target, then `.on_key(...)` bubbles from the target back
+out. Both take the same callback signature. Setting a second preview replaces
+the first. Ancestors need no key or focus flag to listen. A preview adds no
+Tab stop. Siblings never receive the event.
+In both phases `tx.key_on_focused()` is true only at the target and
+`tx.key_repeat()` stays the same along the route. Returning `true` rebuilds
+the view and stops all remaining handlers, navigation and activation.
+
+After bubbling, Tab and Shift+Tab cycle in view order. The focused target
+consumes unmodified Space (`Text(" ")`) even without a press handler. The
+initial key down calls its `.on_press(...)` once. Repeats do not activate it.
+Enter and modified Space fall through to the app. With no focus, previews
+do not run and the app gets first refusal before Tab enters the first target
+or Shift+Tab enters the last. Focus follows a reordered key under the same parents.
 Rune identifies each parent by its key or, without one, its sibling position.
 Use distinct keys among siblings, including containers. The adapter does not
 repair duplicate sibling keys or implement Rune's strict-key diagnostics.
@@ -100,7 +104,7 @@ children have their own Tab stops. Tab counts each group once, at its focused
 member or, if unfocused, its first member.
 
 The [focus tests](tests/focus.rs) also run against the pinned Rune crate.
-This subset excludes preview handlers, portals, implicit or programmatic focus,
+This subset excludes chained handlers, portals, implicit or programmatic focus,
 focus rings, role-specific groups and Return actions, and opt-in activation on key release.
 Window input cannot distinguish a single space committed by an IME from typed Space.
 

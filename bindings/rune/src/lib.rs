@@ -45,7 +45,18 @@ pub fn hex(s: &str) -> Option<Color> {
 type Press = Box<dyn Fn(&mut dyn Any)>;
 type FocusKey = Box<dyn Fn(&mut dyn Any, &KeyEvent, &mut Tx) -> bool>;
 
+fn focus_key<S: 'static>(f: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static) -> FocusKey {
+    Box::new(move |s, event, tx| {
+        f(
+            s.downcast_mut().expect("wrong Rune key state type"),
+            event,
+            tx,
+        )
+    })
+}
+
 struct KeyHandler {
+    preview: Option<FocusKey>,
     handle: Option<FocusKey>,
     press: Option<usize>,
     parent: Option<usize>,
@@ -87,6 +98,7 @@ struct FocusOrder {
     targets: Vec<FocusTarget>,
     runs: Vec<FocusRun>,
     scopes: Vec<FocusScope>,
+    has_preview: bool,
 }
 
 impl FocusOrder {
@@ -206,6 +218,7 @@ pub struct El {
     focusable: bool,
     unique_focus_key: bool,
     focus_group: bool,
+    on_key_preview: Option<FocusKey>,
     on_key: Option<FocusKey>,
 }
 
@@ -217,6 +230,7 @@ pub fn row() -> El {
         focusable: false,
         unique_focus_key: true,
         focus_group: false,
+        on_key_preview: None,
         on_key: None,
     }
 }
@@ -239,6 +253,7 @@ pub fn text(content: impl Into<String>) -> El {
         focusable: false,
         unique_focus_key: true,
         focus_group: false,
+        on_key_preview: None,
         on_key: None,
     }
     .font(tok::type_::BODY)
@@ -338,17 +353,21 @@ impl El {
         self
     }
 
+    /// Preview keys from the outermost ancestor down to the focused target.
+    /// Returning true stops dispatch. This does not make the element focusable.
+    pub fn on_key_preview<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+    ) -> Self {
+        self.on_key_preview = Some(focus_key(f));
+        self
+    }
+
     pub fn on_key<S: 'static>(
         mut self,
         f: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     ) -> Self {
-        self.on_key = Some(Box::new(move |s, event, tx| {
-            f(
-                s.downcast_mut().expect("wrong Rune key state type"),
-                event,
-                tx,
-            )
-        }));
+        self.on_key = Some(focus_key(f));
         self
     }
 
@@ -402,9 +421,11 @@ impl El {
         position: usize,
     ) -> Value {
         let focusable = self.focusable && (self.unique_focus_key || self.press.is_none());
-        if focusable || self.on_key.is_some() {
+        if focusable || self.on_key.is_some() || self.on_key_preview.is_some() {
+            order.has_preview |= self.on_key_preview.is_some();
             let index = keys.len();
             keys.push(KeyHandler {
+                preview: self.on_key_preview,
                 handle: self.on_key,
                 press: self.press.as_ref().map(|_| handlers.len()),
                 parent,
