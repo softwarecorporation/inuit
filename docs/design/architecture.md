@@ -1434,7 +1434,9 @@ a synchronous path for pictures, not a window swapchain.
 
 The [build script](../../crates/inuit-gpu/build.rs) uses Naga only as a Rust
 compiler for GLSL. It validates the shader IR and writes SPIR-V into Cargo's
-output directory. This keeps the source reviewable without a separate SDK,
+output directory. It encodes the frame storage buffer with `Uniform` and
+`BufferBlock`, the core SPIR-V 1.0 form, so Vulkan 1.0 needs no storage-class
+extension. This keeps the source reviewable without a separate SDK,
 a checked-in binary or a graphics framework at run time. The default Metal
 build needs neither Naga nor Vulkan.
 

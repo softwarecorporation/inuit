@@ -108,6 +108,15 @@ fn compile() {
     let mut options = spv::Options::default();
     options.flags.remove(spv::WriterFlags::DEBUG);
     let mut words = spv::write_vec(&module, &info, &options, None).unwrap();
+    // Naga 24 emits StorageBuffer + Block even for SPIR-V 1.0. Encode the
+    // paint shader's single storage block as Uniform + BufferBlock instead,
+    // so Vulkan 1.0 devices need no storage-class extension.
+    const STORAGE_BUFFER: u32 = 12;
+    const UNIFORM: u32 = 2;
+    const BLOCK: u32 = 2;
+    const BUFFER_BLOCK: u32 = 3;
+    let mut blocks = std::collections::BTreeMap::new();
+    let mut storage_blocks = 0;
     // Naga 24 lacks GLSL `precise`. Decorate the SPIR-V arithmetic at build
     // time so contraction cannot move a mapped texel or a triangle edge.
     const OP_DECORATE: u32 = 71;
@@ -116,15 +125,38 @@ fn compile() {
     let mut decorations = Vec::new();
     let mut at = 5; // Skip the SPIR-V header.
     while at < words.len() {
+        let len = (words[at] >> 16) as usize;
         match words[at] & 0xffff {
-            OP_DECORATE => { annotations.get_or_insert(at); }
+            10 => { // OpExtension
+                let name = words[at + 1..at + len].iter().flat_map(|w| w.to_le_bytes());
+                if name.take_while(|&b| b != 0).eq("SPV_KHR_storage_buffer_storage_class".bytes()) {
+                    words.drain(at..at + len);
+                    continue;
+                }
+            }
+            32 if words[at + 2] == STORAGE_BUFFER => { // OpTypePointer
+                words[at + 2] = UNIFORM;
+                // Decorations precede types. Leave unrelated blocks alone.
+                if let Some(index) = blocks.remove(&words[at + 3]) {
+                    words[index] = BUFFER_BLOCK;
+                    storage_blocks += 1;
+                }
+            }
+            59 if words[at + 3] == STORAGE_BUFFER => words[at + 3] = UNIFORM, // OpVariable
+            OP_DECORATE => {
+                annotations.get_or_insert(at);
+                if words[at + 2] == BLOCK {
+                    blocks.insert(words[at + 1], at + 2);
+                }
+            }
             129 | 131 | 133 | 142 => { // OpFAdd, OpFSub, OpFMul, OpVectorTimesScalar
                 decorations.extend([(3 << 16) | OP_DECORATE, words[at + 2], NO_CONTRACTION]);
             }
             _ => {}
         }
-        at += (words[at] >> 16) as usize;
+        at += len;
     }
+    assert_eq!(storage_blocks, 1, "paint shader must have one storage block");
     let at = annotations.expect("paint shader has a descriptor binding");
     words.splice(at..at, decorations);
     let path = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("paint.spv");
