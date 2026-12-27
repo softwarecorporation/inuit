@@ -57,12 +57,15 @@ export function instrument(inuit, reduce) {
     present(score, inuit.memory, inuit.sequencer(step));
     reset.disabled = mask === original && tempo.value === tempo.defaultValue;
   }
+  let session = 0;
   async function listen() {
+    const current = session;
     try {
       audio ??= new AudioContext();
       if (audio.state !== 'running') await audio.resume();
-      return true;
+      return current === session;
     } catch {
+      if (current !== session) return false;
       document.querySelector('.fjord p').textContent = 'Sound is unavailable. Follow the lit notes to see the rhythm.';
       return false;
     }
@@ -114,6 +117,8 @@ export function instrument(inuit, reduce) {
     if (!reduce.matches) wake();
   }
   function stop() {
+    // A pad can still be waiting for the audio device even when the loop is idle.
+    session++;
     if (output) {
       output.gain.setTargetAtTime(0, audio.currentTime, .01);
       output = null;
