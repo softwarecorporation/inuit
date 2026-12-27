@@ -227,6 +227,11 @@ pub trait Frames {
     /// point. `input` is what a person did since the last frame, in the order
     /// it happened: a click, typed text, a key. A click is in device pixels of
     /// this frame. The records are valid only until `draw` returns.
+    ///
+    /// A window keeps its renderer across frames. A wrapper that switches
+    /// between independent runtimes should forward every frame as
+    /// `|mut source| { source.marks = &[]; draw(source) }` so the renderer
+    /// compares mask bytes instead of reusing another runtime's page marks.
     fn frame(&mut self, width: f32, height: f32, scale: f32, input: &[Input], draw: &mut dyn FnMut(inuit_gpu::Source<'_>)) -> Result<(), String>;
 
     /// Like `frame`, with the sorted, zero-based indices of inputs generated

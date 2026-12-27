@@ -72,5 +72,9 @@ pub struct Source<'a> {
     /// `inuit_text::AtlasPage::mark` gives. A backend keeps a page it has
     /// already been given while its mark stays the same. A page with no mark,
     /// or with a zero mark, is told apart from the last frame by its bytes.
+    ///
+    /// Marks are local to an atlas. Two atlases can give different pixels
+    /// the same mark at the same page index. Keep one renderer per atlas
+    /// or pass `marks: &[]` on every frame when sharing a renderer.
     pub marks: &'a [u64],
 }
