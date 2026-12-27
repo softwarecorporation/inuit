@@ -1,0 +1,151 @@
+/* One sheet of ink covers both white paper and the dark scenes. */
+.field { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; filter: invert(1); mix-blend-mode: difference; z-index: 1; outline-offset: -5px }
+.opening { cursor: grab; position: relative; user-select: none }
+.pulling, .pulling * { cursor: grabbing; user-select: none }
+header {
+  display: grid;
+  grid-template-columns: minmax(0, 41vw) minmax(0, 1fr);
+  align-items: center;
+  padding: max(74px, 10svh) 0 max(74px, 10svh) var(--inset);
+  min-height: 100svh;
+}
+header p { max-width: min(37ch, 93%); font-size: clamp(17px, 1.4vw, 21px); line-height: 1.55 }
+.drawing { width: min(100%, 102svh, 1440px); justify-self: center; height: auto; pointer-events: none }
+#motion {
+  min-height: 100svh;
+  padding: max(48px, 8svh) var(--inset) calc(62px + var(--edge));
+  display: grid;
+  grid-template-rows: auto minmax(23svh, 1fr) auto;
+  justify-items: center;
+  gap: 3svh;
+  text-align: center;
+}
+#motion p { margin: .8em auto 0; text-wrap: balance }
+#band { width: 100% }
+.modes, .tools, .tools button { display: flex; align-items: center; justify-content: center; gap: 1.8em }
+.modes { color: var(--quiet); font-weight: 510; font-size: clamp(15px, 1.16vw, 19px) }
+.modes a { color: var(--ink) }
+.tools {
+  position: sticky;
+  bottom: 0;
+  width: fit-content;
+  margin: calc(-44px - var(--edge)) var(--inset) 0 auto;
+  padding-bottom: var(--edge);
+  color: var(--quiet);
+  font-size: 14px;
+  letter-spacing: -.015em;
+}
+.tools button { gap: .5em; min-height: 44px; min-width: 44px }
+.tools[inert] { visibility: hidden }
+#night { margin-left: -12px }
+#night[aria-pressed=false] g, #night[aria-pressed=true] svg > path { display: none }
+#pause[data-paused=true] path:first-child, #pause[data-paused=false] path:last-child { display: none }
+.touch { display: none }
+@media (hover: none) { .mouse { display: none } .touch { display: inline } }
+
+/* The water ends in the same ink as the piano roll. */
+#beat {
+  --paper: #090e19;
+  display: grid;
+  min-height: 100svh;
+  grid-template-rows: minmax(274px, 1fr) auto auto auto;
+  padding-bottom: var(--edge);
+}
+.fjord { position: relative; background: #050919; user-select: none }
+#aurora { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab }
+#aurora:active { cursor: grabbing }
+.fjord > div {
+  --fade: clamp(48px, 12svh, 160px);
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
+  padding: clamp(28px, 7svh, 100px) var(--inset) var(--fade);
+  background: linear-gradient(90deg, #050919bc 35%, transparent 62%);
+  mask-image: linear-gradient(black calc(100% - var(--fade)), transparent);
+}
+.fjord h2 { font-size: min(7.3vw, 10svh, 126px); width: fit-content }
+.fjord p { max-width: min(33ch, 35vw); text-wrap: balance; color: #f1f6ff; margin-top: .8em; font-size: clamp(16px, 1.32vw, 22px) }
+.instrument {
+  display: grid;
+  grid-template-columns: 2.3em minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  width: min(90vw, 1000px);
+  height: clamp(144px, 20svh, 212px);
+  margin: 0 auto 1.7svh;
+  font-size: clamp(13px, 1.12vw, 18px);
+  user-select: none;
+}
+.pitches { display: grid; align-items: center; color: #bdcbd8; font-variant-numeric: tabular-nums }
+.instrument canvas, #pads { grid-area: 1 / 2; width: 100%; height: 100% }
+#pads { position: relative; display: grid; grid-template-columns: repeat(8, 1fr) }
+#pads button { padding: 0; position: relative; touch-action: pan-y pinch-zoom }
+#pads button::after { content: ''; display: block; position: absolute; inset: 34% 4%; border-radius: 24px }
+@media (hover: hover) {
+  #pads button:hover::after { background: #ffffff32 }
+}
+#pads button:focus-visible { outline-offset: -4px }
+.transport { display: flex; align-items: center; justify-content: center; gap: 16px; width: fit-content; margin: auto }
+#play { background: var(--ink); color: var(--paper); width: 106px; font-weight: 580; min-height: 44px; border-radius: 25px }
+#play:hover { background: #b9faa3; text-decoration: none }
+#play:active { transform: scale(.97) }
+#tempo { width: clamp(85px, 15vw, 205px); accent-color: #b9faa3 }
+#reset { min-width: 44px; color: #cad2df }
+.transport output { width: 4.6em }
+#beat .actions { justify-content: center; align-items: start; max-width: min(92vw, 54ch); margin: 1.8svh auto 0 }
+#beat details { text-align: center; font-size: clamp(15px, 1.1vw, 18px); color: #bdcbd8 }
+#beat summary { line-height: 1.5; padding-block: 10px; font-size: inherit; font-weight: 480 }
+#beat details p { text-align: left; text-wrap: pretty; color: inherit }
+@media (prefers-reduced-motion: no-preference) {
+  #play, #pads button::after { transition: background .15s, transform .15s }
+}
+
+@media (max-width: 1024px) and (orientation: portrait), (max-width: 560px) {
+  header { grid-template-columns: 1fr; align-content: center; padding: max(60px, 8svh) 0 calc(48px + var(--edge)); gap: 2svh }
+  header > div { padding-inline: var(--inset) }
+  header p { max-width: 38ch; line-height: 1.45 }
+  .drawing { width: min(100%, 54svh) }
+  .tools { width: auto; margin-inline: var(--inset); gap: 1.3em; font-size: 13px }
+  .hint { margin-right: auto }
+  #motion { padding-top: 10svh; padding-bottom: calc(56px + var(--edge)) }
+  #motion p { max-width: 32ch }
+  #band { max-height: 80vw; align-self: center; height: 100% }
+}
+@media (max-width: 560px) {
+  .modes { gap: 1.4em }
+  .fjord > div { padding-top: clamp(25px, 5svh, 54px); background: #050919ac }
+  .fjord h2 { font-size: min(12vw, 8svh) }
+  .fjord p { max-width: min(34ch, 86vw); margin-top: .6em; text-wrap: pretty; font-size: 15px }
+  .instrument { width: 93vw }
+  .transport { gap: 2.6vw; font-size: 14px }
+  .transport label { position: absolute; clip-path: inset(100%) }
+  #play { width: 78px }
+  #tempo { width: 26vw }
+  #beat .actions { column-gap: 5vw }
+  #beat details { font-size: 14px }
+}
+@media (max-width: 365px) and (max-height: 620px) {
+  header { gap: 0; padding-bottom: 44px }
+  .drawing { width: min(100%, 50svh) }
+  .tools { gap: 1.1em }
+}
+@media (max-height: 540px) and (min-width: 561px) {
+  header { padding-block: 50px }
+  header p { font-size: 14px; line-height: 1.4 }
+  .drawing { width: min(100%, (100svh - 100px) * 4 / 3) }
+  #motion { padding-block: 20px 48px; gap: 2svh }
+  .tools, .modes { font-size: 12px; gap: 1.2em }
+  #beat { grid-template-rows: minmax(122px, 1fr) auto auto auto }
+  .fjord > div { padding-top: 4svh }
+  .fjord p { margin-top: .4em; font-size: 13px }
+  .instrument { height: 104px; margin-bottom: 1svh }
+  #beat .actions { margin-top: 0 }
+  .transport, #beat details { font-size: 13px }
+}
+@media (scripting: none) {
+  #motion, #beat, a[href="#motion"] { display: none }
+  .opening { cursor: default }
+}
+@media print {
+  .field, #motion, .tools, #beat { display: none }
+  .drawing { visibility: visible !important }
+}

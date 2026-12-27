@@ -1,0 +1,131 @@
+/* The native print and the guest's live surface occupy the same frame. */
+#layout { display: grid; grid-template-columns: 39% 61%; padding-left: var(--inset) }
+#inside, #platforms { min-height: 100svh; align-content: center; padding-block: max(54px, 10svh); grid-column: 1; min-width: 0 }
+#layout h2 { font-size: min(5.8vw, 10svh, 100px) }
+#layout p { max-width: 36ch }
+#stage {
+  grid-area: 1 / 2 / 3;
+  align-self: start;
+  position: sticky;
+  top: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  height: 100svh;
+  container-type: size;
+  overflow: clip;
+  user-select: none;
+  background: var(--paper);
+}
+#stage > * { grid-area: 1 / 1; max-width: min(100%, 128cqh); pointer-events: none }
+#stage > canvas { max-height: min(72svh, 540px); height: auto; object-fit: contain }
+#stage:not(.resizing) > canvas, #stage.resizing #screen { opacity: 0 }
+#stage:not(.resizing):has([data-part]) { cursor: grab }
+#stage:not(.resizing):active { cursor: grabbing }
+#screen {
+  --open: calc(var(--depth, 0) * var(--remaining, 1));
+  --flat: 1;
+  width: 760px;
+  aspect-ratio: 760 / 300;
+  position: relative;
+}
+/* Keep each sheet on the clock's coordinate system. At zero separation the
+   three transparent guest surfaces line up with the live resizer. */
+#screen [data-layer] {
+  position: absolute;
+  inset: 0;
+  transform: translateY(calc(var(--level) * var(--open) * min(57%, 22cqh)))
+             rotateX(calc(48deg * var(--open))) rotateZ(calc(-17deg * var(--open)))
+             scale(calc(var(--flat) + (.81 - var(--flat)) * var(--open)));
+}
+[data-layer=sun] { --level: 1; --edge-light: #ff9b66 }
+[data-layer=water] { --level: 0; --edge-light: #ef7150 }
+[data-layer=clock] { --level: -1; --edge-light: #fff8e6 }
+#screen [data-layer]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: var(--open);
+  background: linear-gradient(120deg, #ffffff10, #ffffff03 38%, #ffffff0a),
+              linear-gradient(90deg, var(--edge-light), transparent 36%) 0 100% / 100% 2px no-repeat;
+  box-shadow: inset 0 0 0 1px #ffffff4d, 0 6px 0 -1px #ffffff0e, 0 32px 56px #0004;
+}
+#screen [data-layer]::after {
+  content: attr(data-ink);
+  position: absolute;
+  top: 50%;
+  left: 58%;
+  color: #efece6;
+  opacity: clamp(0, calc(4 * var(--open) - 3), 1);
+  font-size: min(8cqh, clamp(19px, 4.1cqw, 27px));
+  transform: translateY(-50%) scaleY(1.3);
+}
+#screen [data-layer=clock]::after { left: 22% }
+#stage:not(.resizing) [data-part=all] [data-layer] { pointer-events: auto }
+#screen :is(img, canvas) { position: relative; width: 100%; height: 100%; display: block; pointer-events: none }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  #stage:not(:active) [data-layer]::before { transition: filter .18s }
+  #stage:not(:active) [data-layer]:hover::before { filter: brightness(1.45) }
+}
+/* The static native picture remains usable without WebAssembly. */
+[data-layer=sun] img { clip-path: inset(20% 58% 39% 21%) }
+[data-layer=water] img { clip-path: inset(61% 48% 22% 12%) }
+[data-layer=clock] img { clip-path: inset(25% 9% 22% 55%) }
+#screen[data-part]:not([data-part=all]) { --open: 0 }
+#screen[data-part=sun] [data-layer=sun] { transform: translate(41%, 7%) scale(2.15) }
+#screen[data-part=water] [data-layer=water] { transform: translate(39%, -38%) scale(2.05) }
+#screen[data-part=clock] [data-layer=clock] { transform: translate(-41%, -4%) scale(1.85) }
+#screen[data-part=sun] [data-layer]:not([data-layer=sun]),
+#screen[data-part=water] [data-layer]:not([data-layer=water]),
+#screen[data-part=clock] [data-layer]:not([data-layer=clock]) { opacity: 0 }
+#description { min-height: 4.5em }
+.layers, .sizes { display: flex; gap: 0 clamp(16px, 1.8vw, 36px); flex-wrap: wrap; margin-top: 1em; font-size: clamp(15px, 1.15vw, 19px); color: var(--quiet); font-weight: 520 }
+#layout button[aria-pressed=true] { color: #ffb578 }
+#layout .actions { margin-top: 1em }
+#controls, .separation { max-width: 420px }
+#controls label, .separation { display: flex; align-items: center; gap: 1em; font-size: 15px }
+#width, #depth { flex: 1; accent-color: #ffb578 }
+#controls output { width: 6.8em; text-align: right }
+#fallback { margin-top: 1.5em }
+#platforms summary { color: var(--quiet); font-size: .95em }
+#platforms summary:hover { color: var(--ink) }
+#platforms details:first-of-type { margin-top: 1em }
+@media (prefers-reduced-motion: reduce) { #replay { display: none } }
+@media (prefers-reduced-motion: no-preference) {
+  #stage > * { transition: opacity .24s ease-out }
+  #screen.choosing [data-layer] { transition: transform .56s cubic-bezier(.2,.76,.16,1), opacity .2s }
+  #screen.choosing [data-layer]::before { transition: opacity .2s }
+  #screen.rising [data-layer=sun] { animation: rise .8s cubic-bezier(.2,.74,.3,1) backwards }
+  #screen.rising [data-layer=water] { animation: reflect .5s .16s cubic-bezier(.16,.8,.23,1) backwards }
+  #screen.rising [data-layer=clock] { animation: appear .44s .36s ease-out backwards }
+}
+@keyframes rise { from { translate: 0 40%; opacity: 0 } }
+@keyframes reflect { from { clip-path: inset(0 69% 0 31%) } to { clip-path: inset(0) } }
+@keyframes appear { from { opacity: 0; translate: 0 8% } }
+@media (max-width: 960px) and (orientation: portrait), (max-width: 700px) {
+  #layout { display: block; padding: 0; --picture: clamp(156px, min(88vw, 41svh), 510px) }
+  #stage { height: var(--picture) }
+  #screen { --flat: 1.2 }
+  #stage > canvas { max-height: 78%; transform: scale(1.2) }
+  #inside, #platforms {
+    margin-inline: var(--inset);
+    min-height: calc(100svh - var(--picture));
+    padding-block: 4svh max(56px, 9svh);
+    scroll-margin-top: var(--picture);
+  }
+  #inside { align-content: start; padding-top: clamp(14px, 4svh, 56px) }
+  #layout h2 { font-size: min(11vw, 8svh, 74px) }
+  #phones { scroll-margin-top: var(--picture) }
+  #platforms { padding-bottom: 14svh }
+  #description { min-height: 4.35em }
+}
+@media (max-height: 540px) and (min-width: 561px) {
+  #layout { display: grid; grid-template-columns: 48% 52%; padding-left: var(--inset) }
+  #stage { height: 100svh }
+  #stage > canvas { max-height: 80svh; transform: none }
+  #screen { --flat: 1 }
+  #inside, #platforms { min-height: 100svh; margin: 0; padding-block: 28px; scroll-margin-top: 0; align-content: center }
+  #layout h2 { font-size: 8svh }
+  .layers, .sizes, #controls label, .separation { font-size: 13px; margin-top: 0; column-gap: 12px }
+  #layout .actions { margin-top: .35em }
+}

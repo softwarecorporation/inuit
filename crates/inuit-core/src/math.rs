@@ -105,7 +105,19 @@ pub fn round(value: f32) -> f32 {
 
 /// The square root of `value`, for `value` of zero or more.
 pub fn sqrt(value: f32) -> f32 {
-    if value > 0.0 { libm::sqrtf(value) } else { 0.0 }
+    if value > 0.0 {
+        // Scalar f32_sqrt is unstable in no_std. LLVM folds this one live
+        // lane into f32.sqrt, or keeps four lanes for vectorized loops.
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            use core::arch::wasm32::{f32x4_extract_lane, f32x4_splat, f32x4_sqrt};
+            f32x4_extract_lane::<0>(f32x4_sqrt(f32x4_splat(value)))
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+        libm::sqrtf(value)
+    } else {
+        0.0
+    }
 }
 
 #[cfg(test)]

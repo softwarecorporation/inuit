@@ -1,0 +1,5 @@
+vstack p-6 gap-3 bg-white
+  span text-sm text-#555555 "Weather station"
+  span text-3xl font-semibold text-#101010 "Light snow"
+  button bg-#101010 rounded p-3 @click="forecast"
+    span text-base text-white "View forecast"

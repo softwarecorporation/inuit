@@ -1,0 +1,12 @@
+div sm:flex-row items-center justify-center gap-3 sm:gap-16 bg-[#111116] w-full h-full
+  zstack w-[172px] h-[104px] sm:w-[272px] sm:h-[164px] overflow-hidden
+    div ml-[40px] w-[92px] h-[92px] sm:ml-[64px] sm:w-[144px] sm:h-[144px] rounded-full bg-gradient-to-b from-[#ffbd74] to-[#ff4e25]
+    div mt-[72px] sm:mt-[114px] w-full h-[40px] sm:h-[56px] bg-[#111116]
+    div mt-[75px] sm:mt-[119px] w-full h-[2px] bg-[#ff693e]
+    div mt-[81px] ml-[16px] w-[140px] h-[2px] sm:mt-[128px] sm:ml-[24px] sm:w-[224px] bg-[#f55e3f]
+    div mt-[87px] ml-[32px] w-[108px] h-[2px] sm:mt-[137px] sm:ml-[48px] sm:w-[176px] bg-[#cd4932]
+    div mt-[93px] ml-[48px] w-[76px] h-[2px] sm:mt-[146px] sm:ml-[72px] sm:w-[128px] bg-[#a13a31]
+    div mt-[99px] ml-[64px] w-[44px] h-[2px] sm:mt-[155px] sm:ml-[96px] sm:w-[80px] bg-[#79312c]
+  vstack items-center sm:items-start gap-1
+    span text-[40px] sm:text-[80px] text-white "00:24"
+    span text-sm sm:text-xl text-[#ffb578] "Midnight sun"

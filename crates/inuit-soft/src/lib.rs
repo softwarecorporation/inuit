@@ -47,9 +47,13 @@ pub struct Target<'a> {
 /// corner.
 pub fn distance(px: f32, py: f32, rect: [f32; 4], radii: [f32; 4]) -> f32 {
     let [_, _, across, down, radius] = corner(px, py, rect, radii);
-    sqrt(across.max(0.0) * across.max(0.0) + down.max(0.0) * down.max(0.0))
-        + across.max(down).min(0.0)
-        - radius
+    // Ordered comparisons select zero for NaN too, without a separate
+    // unordered test for each min/max in the vectorized pixel loop.
+    let x = if across > 0.0 { across } else { 0.0 };
+    let y = if down > 0.0 { down } else { 0.0 };
+    let inner = across.max(down);
+    let inner = if inner < 0.0 { inner } else { 0.0 };
+    sqrt(x * x + y * y) + inner - radius
 }
 
 fn corner(px: f32, py: f32, rect: [f32; 4], radii: [f32; 4]) -> [f32; 5] {
@@ -58,14 +62,21 @@ fn corner(px: f32, py: f32, rect: [f32; 4], radii: [f32; 4]) -> [f32; 5] {
     let half_h = h * 0.5;
     let middle_x = x + half_w;
     let middle_y = y + half_h;
-    let radius = if px < middle_x {
+    let pick = |radii: [f32; 4]| if px < middle_x {
         if py < middle_y { radii[0] } else { radii[3] }
     } else if py < middle_y {
         radii[1]
     } else {
         radii[2]
     };
-    let radius = radius.min(half_w).min(half_h).max(0.0);
+    let limit = |r: f32| r.min(half_w).min(half_h).max(0.0);
+    // In a WebAssembly scanline the limits are invariant, the quadrant isn't.
+    // Keep the single clamp for scalar callers sampling unrelated rectangles.
+    let radius = if cfg!(all(target_arch = "wasm32", target_feature = "simd128")) {
+        pick(radii.map(limit))
+    } else {
+        limit(pick(radii))
+    };
     let across = (px - middle_x).abs() - (half_w - radius);
     let down = (py - middle_y).abs() - (half_h - radius);
     [px - middle_x, py - middle_y, across, down, radius]

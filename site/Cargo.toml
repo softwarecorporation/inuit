@@ -1,0 +1,32 @@
+[package]
+name = "inuit-site"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[[example]]
+name = "corners"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "resize"
+crate-type = ["cdylib"]
+
+[dev-dependencies]
+inuit-abi = { path = "../crates/inuit-abi" }
+
+[dependencies]
+inuit-scene = { path = "../crates/inuit-scene" }
+inuit-soft = { path = "../crates/inuit-soft" }
+inuit-text = { path = "../crates/inuit-text" }
+
+[profile.release]
+lto = true
+strip = true
+panic = "abort"
