@@ -668,6 +668,37 @@ fn a_refused_layout_keeps_the_last_visible_editor_and_composition() {
 }
 
 #[test]
+fn retrying_a_refused_data_update_keeps_later_edits_to_an_unchanged_field() {
+    let ir = br#"{"version":7,"root":[
+        {"kind":"input","bind":"q","style":{"id":"q","width":160,"height":32}},
+        {"kind":"text","bind":"body"}]}"#;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let data = |q: &str, body: &str| serde_json::to_vec(&json!({"q":q,"body":body})).unwrap();
+    let long = "wrap me ".repeat(2_000);
+    for (q, reset, expected) in [("B", false, "B"), ("A", true, "A"), ("A", false, "A!")] {
+        let host = Host::with_room(font.to_vec(), 0, 1 << 20).unwrap();
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let log = changes.clone();
+        let mut app = ScreenFrames::from_ir(host, ir.to_vec(), &data("A", "short")).unwrap().autofocus()
+            .on_event(move |s| log.borrow_mut().push(serde_json::from_str::<Value>(s).unwrap()["change"].clone()));
+        app.show(&[], 800., 240., 1., &mut |_| {}).unwrap();
+        assert!(app.handle().set_data(&data(q, &long)).unwrap());
+        // The long sibling exhausts the arena before the editor sees the new model.
+        let error = app.show(&[], 800., 240., 1., &mut |_| panic!("refused frame drew")).unwrap_err();
+        assert!(error.contains("arena is full"), "{error}");
+        app.apply(&Input::Text("!".into())).unwrap();
+        assert_eq!(app.field().unwrap().text, "A!");
+        if reset { assert!(app.handle().set_data(&data("A", "reset")).unwrap()); }
+        app.show(&[], 800., 240., 1., &mut |_| {}).unwrap();
+        let field = app.field().unwrap();
+        assert_eq!((field.text.as_str(), field.caret), (expected, expected.len()));
+        assert_eq!(app.accessibility()[0].value.as_deref(), Some(expected));
+        assert_eq!(app.accessibility()[1].name, if reset { "reset" } else { &long });
+        assert_eq!(changes.take(), ["A!"]);
+    }
+}
+
+#[test]
 fn a_refused_editor_switch_keeps_the_published_composition_on_retry() {
     let ir = br#"{"version":7,"root":[
         {"kind":"input","bind":"q","style":{"id":"q","width":160,"height":32}},

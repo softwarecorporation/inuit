@@ -58,6 +58,8 @@ struct Focused {
     /// The text as it was last reported in a change, which the text of a
     /// composition is not part of until it is confirmed.
     confirmed: String,
+    /// The confirmed text when a model update first failed before sync.
+    before_retry: Option<Box<str>>,
     selection: Selection,
     /// The text an input method is composing, as the first byte of it and the
     /// byte after its last in `text`.
@@ -228,9 +230,14 @@ impl Fields {
         }
     }
 
-    pub(super) fn restore_editor(&mut self, editor: SavedEditor) {
-        self.focused = Some(editor.0);
-        self.keyboard = editor.1;
+    pub(super) fn restore_editor(&mut self, editor: Option<Box<SavedEditor>>, resync: bool) {
+        if let Some(editor) = editor {
+            self.focused = Some(editor.0);
+            self.keyboard = editor.1;
+        } else if resync && let Some(field) = &mut self.focused {
+            // Layout failed before sync. Keep the first confirmation across retries.
+            field.before_retry.get_or_insert_with(|| field.confirmed.as_str().into());
+        }
     }
 
     pub(crate) fn restore_ring(&mut self, ring: Option<Ring>) {
@@ -279,13 +286,22 @@ impl Fields {
         self.focused.as_ref().map(|f| f.bind.as_str())
     }
 
+    /// A new model supersedes any pending retry and must match the latest edit.
+    pub(super) fn begin_sync(&mut self) -> bool {
+        let Some(field) = &mut self.focused else { return false };
+        field.before_retry = None;
+        true
+    }
+
     /// Only called after resolving the same control. A moved row gets a new
     /// binding address, but an echo of its confirmed value keeps its preedit.
     pub(super) fn sync(&mut self, frame: &Frame<'_>, index: usize, replaced: bool, saved: &mut Option<Box<SavedEditor>>) -> bool {
         let node = &frame.screen.nodes[index];
         let location = frame.anchor(index, None);
         if let Some(field) = &mut self.focused {
-            if replaced && field.confirmed != value(frame, node) {
+            let prior = field.before_retry.take();
+            let model = replaced.then(|| value(frame, node));
+            if model.is_some_and(|text| field.confirmed != text && prior.as_deref() != Some(text)) {
                 *saved = self.focused.take().map(|old| Box::new(SavedEditor(old, self.keyboard.clone())));
             } else {
                 let moved = field.location != location || field.path != node.path || field.bind != node.bind;
@@ -420,6 +436,7 @@ impl Fields {
                     bind: input.bind.to_string(),
                     selection: Selection::at(text.len()),
                     confirmed: text.clone(),
+                    before_retry: None,
                     text,
                     arrows: ArrowOrder::Check,
                     marked: None,

@@ -962,8 +962,12 @@ If layout fails after a focus change, the last visible editor keeps the text,
 selection and composition from its last departure in the batch, even if
 focus left and returned several times. Tapping the same field
 does not freeze an earlier value. An edit before retry goes to that editor.
-Retrying an unrelated data change does not overwrite the edit. The host
-cannot retract callbacks it already delivered for the refused frame.
+The host cannot retract callbacks it already delivered for the refused frame.
+
+Retrying an unrelated data change keeps the edit even if layout failed
+before the editor saw the new data. Once the frame finds the same control,
+it checks the model against the text confirmed at the first refusal. A new
+update from `set_data` compares against the latest confirmation instead.
 
 ### The guest interface
 

@@ -2589,7 +2589,7 @@ mod live {
             if let Some(cache) = &mut self.retained { cache.updating = false; }
             if result.is_err() {
                 if had_editor {
-                    if let Some(editor) = published.editor.take() { self.fields.restore_editor(*editor); }
+                    self.fields.restore_editor(published.editor.take(), self.resync_editor);
                 } else if published.ring.is_some() || self.fields.focused_path().is_some() {
                     self.fields.restore_ring(published.ring.take());
                 }
@@ -2610,7 +2610,7 @@ mod live {
             self.redraw.clear();
             let mut refresh_focus = self.retained.as_ref().is_none_or(|r| !r.presented || r.viewport.0 != width);
             let mut updates = self.handle.0.borrow_mut();
-            if updates.data.is_some() { self.resync_editor = self.fields.focused_path().is_some(); }
+            if updates.data.is_some() { self.resync_editor = self.fields.begin_sync(); }
             let mut refocus = self.resync_editor;
             let mut same_controls = updates.data.is_none() && self.retained.as_ref().is_some_and(|r| r.presented);
             if let Some(data) = updates.data.take() {
