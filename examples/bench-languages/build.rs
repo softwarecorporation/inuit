@@ -11,6 +11,7 @@ fn main() {
         "libdata.a",
         "libsprings.a",
         "libmask.a",
+        "libdiscover.a",
         "libpaint.a",
         "liblayout.a",
     ] {

@@ -1,4 +1,5 @@
 mod data;
+mod discover;
 mod edit;
 mod layout;
 mod mask;
@@ -310,6 +311,7 @@ fn changed_paint(
         previous = scene;
         region
     });
+    let discovery = discover::measure(n, cycles * 200, [records, &tint, &shift, &clip], regions);
     let mut clipped = records.to_vec();
     println!(
         "retained pixels/cycle={area} full={} clip buffer bytes={}",
@@ -380,7 +382,7 @@ fn changed_paint(
             assert_eq!(replay(lang, 1, retained).1, 0, "changed paint preflight");
         }
     }
-    [("full repaint", false), ("retained damage", true)]
+    let paints = [("full repaint", false), ("retained damage", true)]
         .map(|(mode, retained)| {
             rounds(
                 n,
@@ -388,7 +390,8 @@ fn changed_paint(
                 |lang| replay(lang, cycles, retained),
             )
         })
-        .join("\n")
+        .join("\n");
+    format!("{discovery}\n{paints}")
 }
 
 fn layout(n: usize, frames: usize) -> String {

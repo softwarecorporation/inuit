@@ -84,13 +84,16 @@ sh examples/bench-languages/run.sh
 Below a one-minute load average of 10 the default is 12 rounds at 100%:
 10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
 1,000 sets of eight glyph masks, 100 frames per static paint or companion layout,
-100 four-frame cycles per repaint mode
+20,000 four-transition discovery cycles, 100 four-frame cycles per repaint mode
 and 10,000 cycles of 21 shrinking layouts.
 The mask row times coverage from flattened Geist outlines, excluding atlas
 packing and painting. The historical table above predates that row.
 The driver compares full and retained painting after a tint, a label shift,
 a clip and a restore. All three painters use the same fixed masks and damage
-from Rust. The timer excludes finding damage and preparing clips. See the
+from Rust. The paint timer excludes finding damage and preparing clips.
+A separate discovery row times three fixture-specific scans of rectangle
+and glyph records. The production Rust repaint supplies the expected regions
+outside timing. It is not the Rust scan timed in this row. See the
 [current method](../../examples/bench-languages/report.md) for the checks.
 The historical table above predates these cycles.
 Under load the script limits the run to

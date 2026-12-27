@@ -1,0 +1,49 @@
+// Validated RECT/BLIT streams only. Coordinates are finite and zeros canonical.
+fn coord(p: Int) -> f32 { return f32_from_bits(load32(p)); }
+
+fn extend(r: Int, out: Int) -> void {
+  let margin: f32 = 0.0;
+  if load32(r) == 1 { margin = 0.5; }
+  let x: f32 = coord(r + 8);
+  let y: f32 = coord(r + 12);
+  let cx: f32 = coord(r + 24);
+  let cy: f32 = coord(r + 28);
+  let l = (x - margin).max(cx).max(0.0).floor().to_int();
+  let t = (y - margin).max(cy).max(0.0).floor().to_int();
+  let right = (x + coord(r + 16) + margin).min(cx + coord(r + 32)).min(780.0).ceil().to_int();
+  let bottom = (y + coord(r + 20) + margin).min(cy + coord(r + 36)).min(1688.0).ceil().to_int();
+  if l < right && t < bottom {
+    if l < load32(out) { store32(out, l); }
+    if t < load32(out + 4) { store32(out + 4, t); }
+    if right > load32(out + 8) { store32(out + 8, right); }
+    if bottom > load32(out + 12) { store32(out + 12, bottom); }
+  }
+  return;
+}
+
+fn in_discover(old: Int, n: Int, new: Int, m: Int, out: Int) -> void {
+  store32(out, 780);
+  store32(out + 4, 1688);
+  store64(out + 8, 0);
+  let i = 0;
+  while i < n || i < m {
+    let a = old + i * 64;
+    let b = new + i * 64;
+    let changed = i >= n || i >= m;
+    if !changed {
+      // One fixed-size record, without an inner loop on the unchanged path.
+      let first = (load64(a) ^ load64(b)) | (load64(a + 8) ^ load64(b + 8));
+      let second = (load64(a + 16) ^ load64(b + 16)) | (load64(a + 24) ^ load64(b + 24));
+      let third = (load64(a + 32) ^ load64(b + 32)) | (load64(a + 40) ^ load64(b + 40));
+      let last = (load64(a + 48) ^ load64(b + 48)) | (load64(a + 56) ^ load64(b + 56));
+      changed = (first | second | third | last) != 0;
+    }
+    if changed {
+      if i < n { extend(a, out); }
+      if i < m { extend(b, out); }
+    }
+    i = i + 1;
+  }
+  if load32(out + 8) == 0 { store64(out, 0); }
+  return;
+}

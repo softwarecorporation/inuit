@@ -36,6 +36,16 @@ median elapsed time, its ratio to Rust’s median for that workload and the
   painter against the frozen atlas before timing and every output byte after
   each batch. The timer excludes font setup, flattening, input packing, atlas
   placement, painting and comparison. Every repetition has its own output.
+- **Damage discovery.** Each scan compares consecutive record streams in the
+  tint, shift, clip and restore cycle and unions clipped old and new bounds.
+  All three scans are benchmark implementations for this fixed screen with
+  finite rectangle and glyph records, canonical zeros and immutable masks.
+  Rust compares record fields; the ports compare bytes. Outside timing,
+  `repaint_region_with_scratch` supplies the expected region for each step
+  and its pixels must match fresh paint. We also check an unchanged frame.
+  The timer includes writing one region per transition. It excludes input
+  validation, comparison with the oracle, clip preparation and painting.
+  The scans do not handle effects, groups, transformed content or images.
 - **Painting.** All three CPU painters replay the six rectangles alone, then
   all {records} records in drawing order with a 256 × 256 byte mask atlas
   (pages: {pages}). Each pass starts with the opaque background. The check compares
@@ -135,7 +145,7 @@ sh examples/bench-languages/run.sh
 Below a one-minute load average of 10 the default is 12 rounds at 100%:
 10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
 1,000 sets of eight masks, 100 frames per static paint or companion layout,
-100 four-frame cycles per repaint mode
+20,000 four-transition discovery cycles, 100 four-frame cycles per repaint mode
 and 10,000 cycles of 21 shrinking layouts.
 Under load the script limits the run to
 three rounds at 1%. To repeat this size append `{rounds} {percent}` (rounds and percent).
