@@ -1,7 +1,7 @@
 use super::{
     AppSpec, Cx, Env, FocusOrder, FocusRequest, Key, KeyEvent, KeyFocus, KeyHandler, KeyUpdate,
     Mods, OnKey, PathPart, PhantomData, Press, Tx, Value, View, json,
-    motion::{Motion, Painter, Pose},
+    motion::{Geometry, Motion, Painter, Pose},
 };
 use inuit::{Frame, Host, Input};
 use inuit_core::{edit::Move, math::Rect};
@@ -71,6 +71,24 @@ enum Pending {
     Key(KeyEvent, Tx),
 }
 
+#[derive(Clone)]
+struct Scroll {
+    path: Rc<str>,
+    bounds: Rect,
+    scale: f32,
+    translation: f32,
+    offset: f32,
+    max: f32,
+}
+
+struct WheelRun {
+    x: f32,
+    y: f32,
+    idle: f64,
+    down: bool,
+    moved: bool,
+}
+
 /// The viewport and environment a view is laid out with. The view that was
 /// drawn last keeps the ones it was drawn with, so that a resize or a scale
 /// change moves nothing the user still sees.
@@ -78,19 +96,42 @@ enum Pending {
 struct Placement {
     viewport: (f32, f32),
     env: Env,
+    scroll: Option<Scroll>,
     pose: Pose,
 }
 
 impl Placement {
+    fn point(&self, x: f32, y: f32, scale: f32) -> (f32, f32) {
+        let (px, py) = hit_point(x, y, scale);
+        if let Some(s) = &self.scroll
+            && s.bounds.contains(px, py)
+        {
+            // Rune tests the window clip first, then compares the point in
+            // content space. At fractional scales the order matters at a seam.
+            let local = y - s.translation / scale;
+            let translated = hit_point(x, local, scale).1 + s.translation;
+            return (
+                px,
+                translated.clamp(s.bounds.y, s.bounds.bottom().next_down()),
+            );
+        }
+        (px, py)
+    }
+
     fn read<R>(
         &self,
         host: &mut Host,
         ir: &[u8],
         use_frame: impl FnOnce(Frame<'_>) -> R,
     ) -> Result<R, String> {
-        with_frame(host, ir, self.viewport, self.env, |frame| {
-            self.pose.apply(frame, true, use_frame)
-        })
+        with_frame(
+            host,
+            ir,
+            self.viewport,
+            self.env,
+            self.scroll.as_ref(),
+            |frame| self.pose.apply(frame, Geometry::Hit, use_frame),
+        )
     }
 }
 
@@ -305,9 +346,13 @@ impl FocusOrder {
     // Slots include disabled and passive nodes, in preorder. A surviving path
     // can still hand focus on even when it no longer has a keyboard route.
     fn contains_path(&self, old: &Self, i: usize) -> bool {
+        self.has_path(old.path(i))
+    }
+
+    fn has_path<'a>(&self, path: impl IntoIterator<Item = &'a PathPart>) -> bool {
         let mut slots = self.slots.iter().flatten();
         let mut parent = 0;
-        for part in old.path(i) {
+        for part in path {
             let Some(&(at, ..)) = slots.find(|(_, p, id)| *p == parent && id == part) else {
                 return false;
             };
@@ -362,18 +407,19 @@ impl FocusOrder {
         root: &Value,
         frame: &Frame<'_>,
         request: Option<&FocusRequest>,
+        measured: &mut Option<Scroll>,
     ) -> Option<(usize, bool)> {
         let scope = request.and_then(|r| r.scope.as_deref());
         let mut wanted = request.filter(|_| scope != Some(""));
         let first = frame.screen.nodes[0].children().next()?;
-        let mut stack = vec![(root, first, scope.is_none(), None)];
+        let mut stack = vec![(root, first, scope.is_none(), None, false)];
         if let Some(names) = &mut self.named {
             names.resize(frame.screen.nodes.len(), false);
         }
         let mut found = None;
         let mut target = 0;
         let mut preorder = 0;
-        while let Some((node, index, in_scope, mut ring)) = stack.pop() {
+        while let Some((node, index, in_scope, mut ring, mut inside_scroll)) = stack.pop() {
             preorder += 1;
             let key = node["style"]["id"].as_str();
             if let Some(names) = &mut self.named {
@@ -396,6 +442,14 @@ impl FocusOrder {
                 .is_some_and(|t| t.preorder == preorder)
             {
                 self.targets[target].collapsed = !shown;
+                if inside_scroll && let Some(s) = measured.as_ref() {
+                    // Offsets in points that fit this target. Keep the destination
+                    // layout, independent of the row's animated paint position.
+                    let top = s.offset + (rect.y - s.bounds.y) / s.scale;
+                    let bottom = s.offset + (rect.bottom() - s.bounds.bottom()) / s.scale;
+                    self.targets[target].reveal =
+                        Some((bottom.min(top).clamp(0., s.max), top.clamp(0., s.max)));
+                }
                 if shown && let Some(ring) = ring {
                     found.get_or_insert((target, ring));
                 }
@@ -405,10 +459,14 @@ impl FocusOrder {
                 }
             }
             if let Some(children) = node["children"].as_array() {
+                if frame.screen.nodes[index as usize].kind == inuit_core::tree::Kind::Scroll {
+                    *measured = Some(Scroll::from_frame(frame, index as usize, 0.));
+                    inside_scroll = true;
+                }
                 let inside = in_scope || key == scope;
                 let indices = frame.screen.nodes[index as usize].children();
                 for (child, i) in children.iter().zip(indices).rev() {
-                    stack.push((child, i, inside, ring));
+                    stack.push((child, i, inside, ring, inside_scroll));
                 }
             }
         }
@@ -443,6 +501,10 @@ pub struct Runtime<S> {
     host: Host,
     motion: Motion,
     painter: Painter,
+    scroll: Option<Scroll>,
+    measured_scroll: Option<Scroll>,
+    exiting_scroll: Option<(Vec<PathPart>, Scroll)>,
+    wheel_run: Option<WheelRun>,
     ir: Rc<Vec<u8>>,
     dirty: bool,
     handlers: Vec<Press>,
@@ -478,21 +540,6 @@ pub struct Runtime<S> {
     refused: bool,
 }
 
-/// Lays out the view once in the host's working memory.
-fn layout<'a>(
-    host: &'a mut Host,
-    ir: &'a [u8],
-    viewport: (f32, f32),
-    env: Env,
-) -> Result<Frame<'a>, inuit::FrameError> {
-    let context: &[u8] = if env.system_dark {
-        br#"{"inuit":{"appearance":"dark"}}"#
-    } else {
-        br#"{"inuit":{"appearance":"light"}}"#
-    };
-    host.frame(ir, context, viewport.0, viewport.1, env.scale)
-}
-
 /// The bytes a frame needed when the host's working memory was too small.
 /// Reading a view reports a full arena as a read error, as Inuit's C interface
 /// reads it; laying the view out reports a full frame.
@@ -517,10 +564,22 @@ fn with_frame<R>(
     ir: &[u8],
     viewport: (f32, f32),
     env: Env,
+    scroll: Option<&Scroll>,
     use_frame: impl FnOnce(Frame<'_>) -> R,
 ) -> Result<R, String> {
+    let state;
+    let context: &[u8] = if let Some(s) = scroll.filter(|s| s.offset > 0.) {
+        let appearance = if env.system_dark { "dark" } else { "light" };
+        state = json!({"inuit":{"appearance":appearance,"scroll":{(s.path.as_ref()):s.offset}}})
+            .to_string();
+        state.as_bytes()
+    } else if env.system_dark {
+        br#"{"inuit":{"appearance":"dark"}}"#
+    } else {
+        br#"{"inuit":{"appearance":"light"}}"#
+    };
     loop {
-        match layout(host, ir, viewport, env) {
+        match host.frame(ir, context, viewport.0, viewport.1, env.scale) {
             Ok(frame) => return Ok(use_frame(frame)),
             Err(error) => {
                 let needed = needed_room(&error);
@@ -559,7 +618,7 @@ fn contains_press(
 ) -> bool {
     placement
         .read(host, ir, |frame| {
-            let (x, y) = hit_point(x, y, frame.screen.scale);
+            let (x, y) = placement.point(x, y, frame.screen.scale);
             frame
                 .screen
                 .nodes
@@ -578,7 +637,33 @@ struct Center {
     visible: Option<(f32, f32)>,
 }
 
-fn remember(frame: &Frame<'_>, order: &FocusOrder, centers: &mut Vec<Center>) {
+impl Scroll {
+    fn from_frame(frame: &Frame<'_>, i: usize, translation: f32) -> Self {
+        let laid = &frame.layout.nodes[i];
+        let scale = frame.screen.scale;
+        let viewport = Rect::new(0., 0., frame.layout.width, frame.layout.height);
+        Self {
+            path: frame.screen.nodes[i].path.into(),
+            bounds: laid
+                .clip
+                .unwrap_or(laid.rect)
+                .intersect(viewport)
+                .unwrap_or(Rect::ZERO),
+            scale,
+            translation,
+            offset: laid.scroll / scale,
+            max: laid.scroll_max / scale,
+        }
+    }
+}
+
+fn remember(
+    frame: &Frame<'_>,
+    pose: &Pose,
+    translation: f32,
+    order: &FocusOrder,
+    centers: &mut Vec<Center>,
+) -> Option<Scroll> {
     let scale = frame.screen.scale;
     let viewport = Rect::new(0., 0., frame.layout.width, frame.layout.height);
     let center = |r: Rect| {
@@ -588,13 +673,21 @@ fn remember(frame: &Frame<'_>, order: &FocusOrder, centers: &mut Vec<Center>) {
         )
     };
     let mut next = 0;
+    let mut scroll = None;
     for (i, node) in frame.screen.nodes.iter().enumerate() {
+        let laid = &frame.layout.nodes[i];
+        if node.kind == inuit_core::tree::Kind::Scroll {
+            assert!(
+                scroll.is_none(),
+                "Rune supports only one scroll viewport per view"
+            );
+            scroll = Some(Scroll::from_frame(frame, i, translation));
+        }
         // Only the view root's implicit #0 is a complete Rune path.
         if i > 1 && !order.is_named(i, node.key) {
             continue;
         }
-        let laid = &frame.layout.nodes[i];
-        let full = center(laid.rect);
+        let full = center(pose.logical(i, laid.rect));
         let mut shown = laid.rect.intersect(viewport);
         if let Some(clip) = laid.clip {
             shown = shown.and_then(|r| r.intersect(clip));
@@ -613,6 +706,7 @@ fn remember(frame: &Frame<'_>, order: &FocusOrder, centers: &mut Vec<Center>) {
         }
         next += 1;
     }
+    scroll
 }
 
 impl<S: 'static> Runtime<S> {
@@ -632,6 +726,10 @@ impl<S: 'static> Runtime<S> {
             host: Host::from_font(font, 0).expect("cannot load Geist"),
             motion: Motion::default(),
             painter: Painter::new(font),
+            scroll: None,
+            measured_scroll: None,
+            exiting_scroll: None,
+            wheel_run: None,
             ir: Rc::new(vec![]),
             dirty: true,
             handlers: vec![],
@@ -696,6 +794,7 @@ impl<S: 'static> Runtime<S> {
         self.drawn.clone().unwrap_or(Placement {
             viewport: self.viewport,
             env: self.cx.env,
+            scroll: self.scroll.clone(),
             pose: Pose::default(),
         })
     }
@@ -729,7 +828,7 @@ impl<S: 'static> Runtime<S> {
         // A view that cannot be laid out has nothing to press.
         let index = placement
             .read(&mut self.host, ir, |frame| {
-                let (x, y) = hit_point(x, y, frame.screen.scale);
+                let (x, y) = placement.point(x, y, frame.screen.scale);
                 // Rune clips the ink to rounded corners but hits the rectangular clip.
                 let hit = frame.layout.hit(x, y);
                 let press = hit.and_then(|hit| frame.screen.pressable(hit));
@@ -784,7 +883,82 @@ impl<S: 'static> Runtime<S> {
 
     /// Whether the current view can be laid out.
     fn drawable(&mut self) -> bool {
-        with_frame(&mut self.host, &self.ir, self.viewport, self.cx.env, |_| ()).is_ok()
+        with_frame(
+            &mut self.host,
+            &self.ir,
+            self.viewport,
+            self.cx.env,
+            self.scroll.as_ref(),
+            |_| (),
+        )
+        .is_ok()
+    }
+
+    /// Points, positive downwards for the content (opposite Inuit's offset).
+    pub fn wheel(&mut self, x: f32, y: f32, dy: f32) {
+        let Some(scroll) = &mut self.scroll else {
+            return;
+        };
+        if !x.is_finite() || !y.is_finite() || !dy.is_finite() || dy == 0. {
+            return;
+        }
+        let next = (scroll.offset - dy).clamp(0., scroll.max);
+        let moved = next != scroll.offset;
+        // Rune measures drift from the first point and idle time from the
+        // last delta. A run blocked at an edge lets go on reversal.
+        if let Some(run) = &mut self.wheel_run
+            && run.idle <= 0.5
+            && (x - run.x).hypot(y - run.y) < 10.
+            && (run.moved || run.down == (dy < 0.))
+        {
+            run.idle = 0.;
+        } else {
+            let (px, py) = hit_point(x, y, scroll.scale);
+            if !scroll.bounds.contains(px, py) {
+                return;
+            }
+            self.wheel_run = Some(WheelRun {
+                x,
+                y,
+                idle: 0.,
+                down: dy < 0.,
+                moved,
+            });
+        }
+        if moved && let Some((_, px, py)) = self.down {
+            let (px, py) = hit_point(px, py, scroll.scale);
+            if scroll.bounds.contains(px, py) {
+                self.down = None;
+            }
+        }
+        scroll.offset = next;
+    }
+
+    fn navigate(&mut self, index: usize) {
+        self.focused = Some(Focused::Live(index));
+        let Some((min, max)) = self.order.targets[index].reveal else {
+            return;
+        };
+        // A key may target a returning or not-yet-drawn column. Leave the
+        // displayed placement and any pointer capture alone until presentation.
+        let scroll = self
+            .exiting_scroll
+            .as_mut()
+            .filter(|(path, _)| self.order.scroll_path.as_ref() == Some(path))
+            .map(|(_, s)| s)
+            .or(self.measured_scroll.as_mut())
+            .or(self.scroll.as_mut());
+        if let Some(s) = scroll {
+            s.offset = s.offset.clamp(min, max);
+        }
+    }
+
+    fn scrolled(&self) -> bool {
+        self.drawn
+            .as_ref()
+            .and_then(|p| p.scroll.as_ref())
+            .zip(self.scroll.as_ref())
+            .is_some_and(|(a, b)| a.offset != b.offset)
     }
 
     pub fn pointer_down(&mut self, x: f32, y: f32) {
@@ -856,13 +1030,24 @@ impl<S: 'static> Runtime<S> {
     }
 
     pub fn frame(&mut self, dt: f64) -> bool {
+        if let Some(run) = &mut self.wheel_run {
+            run.idle += dt.max(0.);
+        }
+        self.headless_frame(dt)
+    }
+
+    fn headless_frame(&mut self, dt: f64) -> bool {
         self.motion.headless();
-        let dirty = self.update();
+        let dirty = self.update() || self.scrolled();
         self.step_presence(dt.max(0.));
         if dirty || self.motion.running || self.motion.settle {
-            self.drawn(dt, |_| ()).expect("cannot lay out Rune view");
+            self.drawn(dt, |_, _| ()).expect("cannot lay out Rune view");
         }
         dirty || self.motion.running
+    }
+
+    fn exiting(&self, path: &[PathPart]) -> bool {
+        (1..=path.len()).any(|n| self.presence.get(&path[..n]).is_some_and(|p| !p.entering))
     }
 
     fn step_presence(&mut self, dt: f64) {
@@ -886,11 +1071,21 @@ impl<S: 'static> Runtime<S> {
         if self.presence.is_empty() {
             self.presence.shrink_to_fit();
         }
+        if let Some((path, _)) = &self.exiting_scroll
+            && !self.exiting(path)
+            && !self.order.has_path(path)
+        {
+            self.exiting_scroll = None;
+        }
     }
 
     /// Project the layout once after all input and arena retries. Only a
     /// successful draw can replace the geometry that receives pointer input.
-    fn drawn<R>(&mut self, dt: f64, use_frame: impl FnOnce(Frame<'_>) -> R) -> Result<R, String> {
+    fn drawn<R>(
+        &mut self,
+        dt: f64,
+        use_frame: impl FnOnce(Frame<'_>, &Pose) -> R,
+    ) -> Result<R, String> {
         if let Some(error) = self.unmeasured.take() {
             return Err(error);
         }
@@ -908,19 +1103,52 @@ impl<S: 'static> Runtime<S> {
         let mut placement = Placement {
             viewport: *viewport,
             env: cx.env,
+            scroll: None,
             pose: Pose::default(),
         };
-        let drawn = with_frame(host, ir, placement.viewport, placement.env, |frame| {
-            placement.pose = motion.place(&frame, order, cx.reduced, dt);
-            placement
-                .pose
-                .paint(frame, painter, motion.running, |frame| {
-                    remember(&frame, order, centers);
-                    use_frame(frame)
-                })
-        })?;
+        let drawn = with_frame(
+            host,
+            ir,
+            placement.viewport,
+            placement.env,
+            self.exiting_scroll
+                .as_ref()
+                .filter(|(path, _)| order.scroll_path.as_ref() == Some(path))
+                .map(|(_, scroll)| scroll)
+                .or(self.measured_scroll.as_ref())
+                .or(self.scroll.as_ref()),
+            |frame| {
+                placement.pose = motion.place(&frame, order, cx.reduced, dt, self.drawn.is_none());
+                placement
+                    .pose
+                    .paint(frame, painter, motion.running, |frame| {
+                        placement.scroll = remember(
+                            &frame,
+                            &placement.pose,
+                            motion.translation(),
+                            order,
+                            centers,
+                        );
+                        use_frame(frame, &placement.pose)
+                    })
+            },
+        )?;
         if drawn.is_ok() {
             // This view is the one a press hits from now on.
+            if self.scroll.as_ref().map(|s| &s.path) != placement.scroll.as_ref().map(|s| &s.path) {
+                self.wheel_run = None;
+                // Only the immediately preceding viewport can ride its exit.
+                // Never revive a captured press, wheel run or old callback.
+                self.exiting_scroll = self
+                    .shown
+                    .as_ref()
+                    .and_then(|view| view.order.scroll_path.as_ref())
+                    .filter(|path| self.exiting(path) || self.order.has_path(*path))
+                    .cloned()
+                    .zip(self.scroll.take().filter(|s| s.offset > 0.));
+            }
+            self.scroll = placement.scroll.clone();
+            self.measured_scroll = None;
             self.drawn = Some(placement);
             self.shown = None;
             self.stale = false;
@@ -1146,7 +1374,7 @@ impl<S: 'static> Runtime<S> {
                                 _ => None,
                             };
                             if let Some(j) = dest {
-                                self.focused = Some(Focused::Live(j));
+                                self.navigate(j);
                                 handled = true;
                             }
                         }
@@ -1165,13 +1393,14 @@ impl<S: 'static> Runtime<S> {
                                     &self.ir,
                                     self.viewport,
                                     self.cx.env,
+                                    self.scroll.as_ref(),
                                     |frame| self.order.tab_gap(old, *index, &frame),
                                 )
                                 .unwrap_or(0),
                             ),
                         };
                         if let Some(j) = tab_target(&self.order, from, gap, event.mods.shift) {
-                            self.focused = Some(Focused::Live(j));
+                            self.navigate(j);
                             handled = true;
                         }
                     }
@@ -1181,9 +1410,11 @@ impl<S: 'static> Runtime<S> {
                             .is_some_and(|handle| handle(&mut self.state, &event, &mut tx))
                         {
                             self.dirty |= tx.update != KeyUpdate::Live;
-                        } else if tab && self.focused.is_none() {
-                            self.focused = tab_target(&self.order, None, 0, event.mods.shift)
-                                .map(Focused::Live);
+                        } else if tab
+                            && self.focused.is_none()
+                            && let Some(j) = tab_target(&self.order, None, 0, event.mods.shift)
+                        {
+                            self.navigate(j);
                         }
                     }
                     self.key_focus = tx.focus;
@@ -1256,8 +1487,20 @@ impl<S: 'static> Runtime<S> {
                 self.presence
                     .insert(path, Presence::retarget(old, entering, self.cx.reduced));
             }
+            // Multiple key handlers may rebuild before the next draw. Keep
+            // both the displayed and the preceding column's exits until then.
+            let displayed = self
+                .shown
+                .as_ref()
+                .and_then(|v| v.order.scroll_path.as_ref());
+            let preceding = self.exiting_scroll.as_ref().map(|(path, _)| path);
             self.presence.retain(|path, p| {
                 p.entering == entering
+                    || (!p.entering
+                        && [displayed, preceding]
+                            .into_iter()
+                            .flatten()
+                            .any(|s| s.starts_with(path)))
                     || path
                         .iter()
                         .try_fold(0, |parent, id| slots.get(&(parent, id)).copied())
@@ -1289,7 +1532,12 @@ impl<S: 'static> Runtime<S> {
         let mut counts = Default::default();
         view.resolve_focus_keys(&mut Default::default(), &mut counts);
         // A queued hit can name a disabled path even if the entire view is passive.
-        if counts.targets != 0 || pending_hit {
+        if counts.targets != 0
+            || pending_hit
+            || counts.keyed_scroll
+            || previous.scroll_path.is_some()
+            || self.exiting_scroll.is_some()
+        {
             self.order.targets.reserve_exact(counts.targets);
             self.order.scopes.reserve_exact(counts.scopes);
             self.order.slots = Some(Vec::with_capacity(counts.slots));
@@ -1306,16 +1554,21 @@ impl<S: 'static> Runtime<S> {
             .down
             .and_then(|(i, x, y)| Some((self.order.captured_press(&previous, i)?, x, y)));
         self.ir = Rc::new(json!({"version":7, "root":[root]}).to_string().into_bytes());
+        let pending = self.measured_scroll.take();
         let measured = if (self.order.has_unnamed && self.order.named.is_some())
             || self.order.measure_targets
-            || (focus_to.is_some() && !self.order.targets.is_empty())
+            || ((counts.scroll_targets || focus_to.is_some()) && !self.order.targets.is_empty())
         {
             with_frame(
                 &mut self.host,
                 &self.ir,
                 self.viewport,
                 self.cx.env,
-                |frame| self.order.measure(&root, &frame, focus_to.as_ref()),
+                pending.as_ref().or(self.scroll.as_ref()),
+                |frame| {
+                    self.order
+                        .measure(&root, &frame, focus_to.as_ref(), &mut self.measured_scroll)
+                },
             )
             // The frame reports why the view could not be measured and draws nothing.
             .unwrap_or_else(|error| {
@@ -1328,6 +1581,13 @@ impl<S: 'static> Runtime<S> {
         } else {
             None
         };
+        // Only a new viewport needs somewhere to keep navigation before its
+        // first draw. A live one already has the latest wheel offset.
+        if let (Some(live), Some(next)) = (&self.scroll, &self.measured_scroll)
+            && live.path == next.path
+        {
+            self.measured_scroll = None;
+        }
         if let Some((target, ring)) = measured {
             self.focused = Some(Focused::Live(target));
             self.focus_visible = ring;
@@ -1338,9 +1598,7 @@ impl<S: 'static> Runtime<S> {
                     matches!(f, Focused::Detached { .. }) && !previous.contains_path(source, i);
                 if exiting && !self.order.contains_path(source, i) {
                     let path = source.path(i).cloned().collect::<Vec<_>>();
-                    if !(1..=path.len())
-                        .any(|n| self.presence.get(&path[..n]).is_some_and(|p| !p.entering))
-                    {
+                    if !self.exiting(&path) {
                         return None;
                     }
                 }
@@ -1353,14 +1611,19 @@ impl<S: 'static> Runtime<S> {
         previous
     }
 
+    fn visible_center(&self, key: &str) -> Result<(f32, f32), String> {
+        self.center(key)
+            .ok_or_else(|| format!("no Rune element named {key}"))?
+            .visible
+            .ok_or_else(|| format!("Rune element {key} has no visible area"))
+    }
+
     pub fn click(&mut self, key: &str) {
         self.motion.settle = true;
         self.frame(1. / 60.);
         let (x, y) = self
-            .center(key)
-            .unwrap_or_else(|| panic!("no Rune element named {key}"))
-            .visible
-            .unwrap_or_else(|| panic!("Rune element {key} has no visible area"));
+            .visible_center(key)
+            .unwrap_or_else(|error| panic!("{error}"));
         self.pointer_down(x, y);
         self.pointer_up(x, y);
         self.frame(1. / 60.);
@@ -1413,7 +1676,10 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
         repeats: &[usize],
         draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
     ) -> Result<(), String> {
-        let (catch_up, dt) = self.motion.begin_window();
+        let (catch_up, dt, elapsed) = self.motion.begin_window();
+        if let Some(run) = &mut self.wheel_run {
+            run.idle += elapsed;
+        }
         // Retarget at the caught-up time, but keep exiting paths available
         // to this input batch until the post-dispatch step.
         for p in self.presence.values_mut() {
@@ -1487,6 +1753,10 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
                 Input::Key(inuit::Key::Backspace) => key(Key::Backspace, self.shift),
                 Input::Key(inuit::Key::Delete) => key(Key::Delete, self.shift),
                 Input::Key(inuit::Key::Escape) => key(Key::Escape, self.shift),
+                Input::Scroll { x, y, dy, .. } => {
+                    self.wheel(x / scale, y / scale, -dy);
+                    continue;
+                }
                 Input::PressDown(x, y) | Input::Tap(x, y) => {
                     self.pointer_down_in(x / scale, y / scale, displayed.as_ref());
                     // A tap is released at once, where it was pressed.
@@ -1536,19 +1806,23 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
         };
         // Window damage can request the last settled draw again. A rebuild
         // takes `drawn` and invalidates the matching records together.
-        let drawn =
-            if self.drawn.is_some() && !self.motion.running && !self.motion.settle && !self.refused
-            {
-                with_frame(
-                    &mut self.host,
-                    &self.ir,
-                    self.viewport,
-                    self.cx.env,
-                    |frame| present(self.painter.replay(frame)),
-                )
-            } else {
-                self.drawn(dt, present)
-            };
+        let drawn = if self.drawn.is_some()
+            && !self.scrolled()
+            && !self.motion.running
+            && !self.motion.settle
+            && !self.refused
+        {
+            with_frame(
+                &mut self.host,
+                &self.ir,
+                self.viewport,
+                self.cx.env,
+                self.scroll.as_ref(),
+                |frame| present(self.painter.replay(frame)),
+            )
+        } else {
+            self.drawn(dt, |frame, _| present(frame))
+        };
         if drawn.is_err() {
             // From now on a press hits the view that was drawn last, and
             // nothing until a view is drawn when there is none. A press begun
@@ -1640,11 +1914,112 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
         let steps: Vec<Value> =
             serde_json::from_slice(&fs::read(path).expect("cannot read script"))
                 .expect("expected a Rune script array");
-        for step in steps {
+        replay(&mut rt, &steps);
+    }
+    // A script describes the end state, not a timed capture of its last step.
+    rt.motion.settle = true;
+    rt.drawn(0., |frame, pose| {
+        if let Some(path) = snap {
+            inuit::write_png(
+                &path,
+                frame.layout.width as u32,
+                frame.layout.height as u32,
+                &inuit::software(&frame),
+            )
+            .expect("cannot write snapshot");
+        }
+        if let Some(path) = tree {
+            pose.apply(frame, Geometry::Logical, |frame| {
+                fs::write(path, inuit::tree_json(&frame).to_string()).expect("cannot write tree");
+            });
+        }
+    })
+    .expect("cannot draw Rune view");
+}
+
+fn replay<S: 'static>(rt: &mut Runtime<S>, steps: &[Value]) {
+    const DT: f64 = 1. / 60.;
+    let timed = steps.iter().any(|step| step["type"] == "wheel");
+    let seconds = |value: &Value, default| {
+        let t = value.as_f64().unwrap_or(default);
+        assert!((0.0..=86_400.).contains(&t), "expected 0 to 86400 seconds");
+        t
+    };
+    let mut events = Vec::with_capacity(steps.len());
+    for step in steps {
+        let t = if timed { seconds(&step["t"], 0.) } else { 0. };
+        events.push((t, Some(step)));
+        if timed && matches!(step["type"].as_str(), Some("tap" | "click")) {
+            // As in Rune, a synthetic up is relative to the last down, not
+            // a second lookup of a key that may have scrolled out of view.
+            let hold = seconds(&step["hold"], 0.08);
+            events.push((t + hold, None));
+        }
+    }
+    if timed {
+        events.sort_by(|a, b| a.0.total_cmp(&b.0));
+    }
+    // The headless host feeds every event due by k/60 + 1 ns before drawing
+    // tick k. Scripts without wheels keep their settled, file-order steps.
+    let tick = |at: f64| {
+        let k = (at / DT) as u64;
+        k.saturating_add(u64::from(at > k as f64 * DT + 1e-9))
+    };
+    let mut clock = 0.;
+    let mut last_wheel = 0.;
+    let mut next = 1;
+    let mut down = (0., 0.);
+    for batch in events.chunk_by(|a, b| timed && tick(a.0) == tick(b.0)) {
+        let frame = if timed { tick(batch[0].0) } else { 0 };
+        // Rune's vertical latch reads the virtual clock before the frame.
+        // Tick zero has no duration. Even skipped draws must add DT one at
+        // a time: rounding changes which side of the 0.5 s cutoff we land on.
+        for _ in next..frame {
+            clock += DT;
+            if inuit_window::Frames::needs_frame(rt) {
+                rt.headless_frame(DT);
+            }
+        }
+        if let Some(run) = &mut rt.wheel_run {
+            run.idle = clock - last_wheel;
+        }
+        for &(_, step) in batch {
+            let Some(step) = step else {
+                rt.pointer_up(down.0, down.1);
+                continue;
+            };
+            let point = |field: &str| {
+                step[field]
+                    .as_f64()
+                    .unwrap_or_else(|| panic!("expected {field}")) as f32
+            };
             match step["type"].as_str() {
-                Some("tap" | "click") => rt.click(step["key"].as_str().expect("expected a key")),
+                Some(action @ ("wheel" | "down" | "up" | "tap" | "click")) => {
+                    if !timed {
+                        rt.motion.settle = true;
+                        rt.frame(0.);
+                    }
+                    let (x, y) = match step["key"].as_str() {
+                        Some(key) => rt.visible_center(key).unwrap_or_else(|error| {
+                            eprintln!("rune: cannot {action}: {error}");
+                            std::process::exit(2);
+                        }),
+                        None => (point("x"), point("y")),
+                    };
+                    match action {
+                        "wheel" => rt.wheel(x, y, point("dy")),
+                        "up" => rt.pointer_up(x, y),
+                        _ => {
+                            down = (x, y);
+                            rt.pointer_down(x, y);
+                            if !timed && action != "down" {
+                                rt.pointer_up(x, y);
+                            }
+                        }
+                    }
+                }
                 Some("key") => {
-                    let mods = script_mods(&step);
+                    let mods = script_mods(step);
                     let key = match step["name"].as_str().expect("expected a key name") {
                         "Enter" => Key::Enter,
                         "Backspace" => Key::Backspace,
@@ -1669,29 +2044,18 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
                     } else {
                         rt.key(event);
                     }
-                    rt.frame(0.);
                 }
-                _ => panic!("only keyed taps, clicks and key events are supported"),
+                _ => panic!("unsupported Rune script action: {}", step["type"]),
             }
         }
+        if rt.wheel_run.as_ref().is_some_and(|run| run.idle == 0.) {
+            last_wheel = clock;
+        }
+        let dt = if frame == 0 { 0. } else { DT };
+        rt.headless_frame(dt);
+        clock += dt;
+        next = frame + 1;
     }
-    // A script describes the end state, not a timed capture of its last step.
-    rt.motion.settle = true;
-    rt.drawn(0., |frame| {
-        if let Some(path) = snap {
-            inuit::write_png(
-                &path,
-                frame.layout.width as u32,
-                frame.layout.height as u32,
-                &inuit::software(&frame),
-            )
-            .expect("cannot write snapshot");
-        }
-        if let Some(path) = tree {
-            fs::write(path, inuit::tree_json(&frame).to_string()).expect("cannot write tree");
-        }
-    })
-    .expect("cannot draw Rune view");
 }
 
 #[test]
@@ -1887,7 +2251,7 @@ fn appearance_rebuilds_the_view_and_inuit_context_without_losing_a_press() {
     assert!(rt.find("dark").is_some());
     let center = (40 * 160 + 80) * 4; // Device pixels, BGR plus an unused byte.
     assert_eq!(
-        &rt.drawn(0., |frame| inuit::software(&frame)).unwrap()[center..center + 3],
+        &rt.drawn(0., |frame, _| inuit::software(&frame)).unwrap()[center..center + 3],
         &[51, 34, 17]
     );
     rt.set_system_dark(true);
@@ -1899,7 +2263,7 @@ fn appearance_rebuilds_the_view_and_inuit_context_without_losing_a_press() {
     assert!(rt.frame(0.));
     assert!(rt.find("light").is_some());
     assert_eq!(
-        &rt.drawn(0., |frame| inuit::software(&frame)).unwrap()[center..center + 3],
+        &rt.drawn(0., |frame, _| inuit::software(&frame)).unwrap()[center..center + 3],
         &[192, 224, 240]
     );
     assert_eq!(rt.state, 2);
@@ -1958,6 +2322,409 @@ fn native_repeat_positions_include_ignored_inputs_and_reset_each_frame() {
         rt.state,
         [false, true, false, true, false, false, false, false]
     );
+}
+
+#[test]
+#[should_panic(expected = "only one scroll viewport per view")]
+fn sibling_scroll_viewports_are_rejected() {
+    Runtime::new(
+        (),
+        |_, _| {
+            crate::col().children(["a", "b"].map(|key| {
+                crate::col()
+                    .key(key)
+                    .size(80., 40.)
+                    .scroll(crate::ScrollSpec::default())
+            }))
+        },
+        (80., 80.),
+        Env::default(),
+    )
+    .frame(0.);
+}
+
+#[test]
+#[should_panic(expected = "only one scroll viewport per view")]
+fn nested_scroll_viewports_are_rejected() {
+    Runtime::new(
+        (),
+        |_, _| {
+            crate::col()
+                .size(80., 80.)
+                .scroll(crate::ScrollSpec::default())
+                .child(
+                    crate::col()
+                        .size(80., 40.)
+                        .scroll(crate::ScrollSpec::default()),
+                )
+        },
+        (80., 80.),
+        Env::default(),
+    )
+    .frame(0.);
+}
+
+#[test]
+fn keyboard_reveal_tracks_each_stop_and_preserves_the_displayed_press() {
+    use inuit_window::Frames;
+    for reduced in [false, true] {
+        let mut rt = Runtime::new(
+            Vec::new(),
+            |_: &Vec<usize>, _| {
+                crate::col()
+                    .w_full()
+                    .h_full()
+                    .scroll(crate::ScrollSpec::default())
+                    .child(crate::col().w_full().children((0..8).map(|i| {
+                        crate::row()
+                            .key(i.to_string())
+                            .size(80., 20.)
+                            .focusable(true)
+                            .on_press(move |hits: &mut Vec<usize>| hits.push(i))
+                    })))
+            },
+            (80., 60.),
+            Env::new(false, 1.25),
+        );
+        rt.set_system_reduced_motion(reduced);
+        rt.frame(0.);
+        rt.wheel(10., 10., -50.);
+        rt.frame(0.);
+        rt.key(Key::Tab.into());
+        rt.repeat_key(Key::Tab.into());
+        rt.pointer_down(10., 15.);
+        rt.frame(0.);
+        // The first stop pulled the list to zero before the second was chosen.
+        assert_eq!(rt.find("0"), Some((40., 10.)));
+        rt.pointer_up(10., 15.);
+        rt.frame(0.);
+        assert_eq!(rt.state, [3]);
+        rt.pointer_down(10., 15.);
+        rt.pointer_up(10., 15.);
+        rt.frame(0.);
+        assert_eq!(rt.state, [3, 0]);
+
+        // Wrap to the last row, pass a visible row, then reveal the half
+        // row clipped by the resized viewport's top edge.
+        let back = [Input::Key(inuit::Key::BackTab)];
+        Frames::frame(&mut rt, 80., 50., 1.25, &back, &mut |_| {}).unwrap();
+        assert_eq!(rt.find("7"), Some((40., 40.)));
+        Frames::frame(&mut rt, 80., 50., 1.25, &back, &mut |_| {}).unwrap();
+        assert_eq!(rt.find("7"), Some((40., 40.)));
+        Frames::frame(&mut rt, 80., 50., 1.25, &back, &mut |_| {}).unwrap();
+        assert_eq!(rt.find("5"), Some((40., 10.)));
+    }
+}
+
+#[test]
+fn keyboard_reveal_stays_with_the_column_that_received_navigation() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            crate::col()
+                .key(if cx.system_dark() { "night" } else { "day" })
+                .size(80., 50.)
+                .scroll(crate::ScrollSpec::default())
+                .child(crate::col().focus_group().children((0..5).map(|i| {
+                    crate::row()
+                        .key(i.to_string())
+                        .size(80., 20.)
+                        .focusable(true)
+                })))
+        },
+        (80., 50.),
+        Env::new(false, 1.),
+    );
+    rt.frame(0.);
+    rt.wheel(10., 10., -15.);
+    rt.frame(0.);
+    rt.set_system_dark(true);
+    rt.key(Key::Tab.into());
+    rt.key(Key::End.into());
+    rt.frame(0.016);
+    assert_eq!(rt.find("4"), Some((40., 40.)));
+    rt.set_system_dark(false);
+    rt.frame(0.);
+    assert_eq!(rt.find("0"), Some((40., -5.)));
+}
+
+#[test]
+fn wheel_reveals_inserted_layout_without_an_unseen_row_sliding_through() {
+    let mut rt = Runtime::new(
+        (false, None),
+        |state: &(bool, Option<i32>), _| {
+            crate::col()
+                .size(80., 40.)
+                .scroll(crate::ScrollSpec::default())
+                .children((if state.0 { -1 } else { 0 }..10).map(|id| {
+                    crate::row()
+                        .key(id.to_string())
+                        .size(80., 20.)
+                        .on_press(move |s: &mut (bool, Option<i32>)| s.1 = Some(id))
+                }))
+        },
+        (80., 40.),
+        Env::new(false, 1.),
+    );
+    rt.on_key = Some(|state, _, _| {
+        state.0 = true;
+        true
+    });
+    rt.frame(0.);
+    rt.key(Key::Home.into());
+    rt.frame(1. / 60.);
+    // Neighbours just outside the viewport still animate. Far rows land.
+    assert!(rt.find("2").unwrap().1 < 55.);
+    assert_eq!(rt.find("5").unwrap().1, 130.);
+    rt.wheel(10., 10., -100.);
+    rt.frame(1. / 60.);
+    rt.pointer_down(10., 10.);
+    rt.pointer_up(10., 10.);
+    rt.frame(0.);
+    assert_eq!(rt.state.1, Some(4));
+    // The tap rebuilt the view during the insertion. The third row was
+    // outside the clip, so it must have landed before we scroll back.
+    rt.wheel(10., 10., 40.);
+    rt.frame(1. / 60.);
+    assert_eq!(rt.find("2").unwrap().1, 10.);
+    rt.pointer_down(10., 10.);
+    rt.pointer_up(10., 10.);
+    rt.frame(0.);
+    assert_eq!(rt.state.1, Some(2));
+}
+
+#[test]
+fn wheel_settles_paint_and_press_together_without_moving_find() {
+    let mut rt = Runtime::new(
+        String::new(),
+        |_, _| {
+            crate::col()
+                .size(80., 30.)
+                .scroll(crate::ScrollSpec::default())
+                .children(['A', 'B'].map(|id| {
+                    crate::row()
+                        .key(id.to_string())
+                        .size(80., 20.)
+                        .fill(crate::Color::srgb_u8(23, 87, 70))
+                        .on_press(move |log: &mut String| log.push(id))
+                }))
+        },
+        (80., 30.),
+        Env::new(false, 2.),
+    );
+    rt.frame(0.);
+    rt.wheel(10., 10., -0.25);
+    // A negative half-pixel translation settles towards zero. Reversing by
+    // a quarter pixel releases only a quarter of the previous correction.
+    for (dt, bottom, picked) in [(0., 39.5, "B"), (0., 39.5, "BB"), (0.08, 40., "BBA")] {
+        let edge = rt
+            .drawn(dt, |frame, _| {
+                let r = frame
+                    .records
+                    .iter()
+                    .find(|r| r.color == 0x175746ff)
+                    .unwrap();
+                r.rect[1] + r.rect[3]
+            })
+            .unwrap();
+        assert_eq!(edge, bottom);
+        assert_eq!(rt.find("A"), Some((40., 9.75)));
+        rt.pointer_down(10., 19.875);
+        rt.pointer_up(10., 19.875);
+        rt.frame(0.);
+        assert_eq!(rt.state, picked);
+    }
+    rt.wheel(10., 10., 0.125);
+    rt.frame(0.);
+    assert_eq!(rt.find("A"), Some((40., 9.875)));
+    rt.pointer_down(10., 20.03125);
+    rt.pointer_up(10., 20.03125);
+    rt.frame(0.);
+    assert_eq!(rt.state, "BBAA");
+}
+
+#[test]
+fn returning_scroll_restores_only_the_live_offset_not_a_removed_press() {
+    for (reduced, frames, expected) in [
+        (false, 17, 'C'),
+        (false, 18, 'A'),
+        (true, 10, 'C'),
+        (true, 11, 'A'),
+    ] {
+        let mut rt = Runtime::new(
+            ("list", String::new()),
+            |s, _| {
+                crate::col()
+                    .size(80., 40.)
+                    .key(s.0)
+                    .scroll(crate::ScrollSpec::default())
+                    .children(['A', 'B', 'C', 'D'].map(|id| {
+                        crate::row()
+                            .key(id.to_string())
+                            .size(80., 20.)
+                            .on_press(move |s: &mut (&'static str, String)| s.1.push(id))
+                    }))
+            },
+            (80., 40.),
+            Env::default(),
+        );
+        rt.set_system_reduced_motion(reduced);
+        rt.on_key = Some(|s, event, _| {
+            s.0 = match event.key {
+                Key::Enter => "other",
+                Key::Escape => "transient",
+                _ => "list",
+            };
+            true
+        });
+        rt.frame(0.);
+        rt.wheel(10., 10., -40.);
+        rt.frame(0.);
+        rt.pointer_down(10., 10.);
+        rt.key(Key::Enter.into());
+        rt.frame(1. / 60.);
+        // Rebuild a third view without ever displaying it.
+        rt.key(Key::Escape.into());
+        rt.key(Key::Enter.into());
+        for _ in 1..frames {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rt.find("A"), Some((40., 10.)));
+        rt.key(Key::Home.into());
+        rt.frame(1. / 60.);
+        rt.pointer_up(10., 10.);
+        rt.frame(0.);
+        assert!(rt.state.1.is_empty());
+        rt.pointer_down(10., 10.);
+        rt.pointer_up(10., 10.);
+        rt.frame(0.);
+        assert_eq!(rt.state.1, expected.to_string());
+    }
+}
+
+#[test]
+fn scripted_wheel_expiry_uses_the_accumulated_frame_clock() {
+    for (start, end, offset) in [(0., 0.501, 52.), (0.1, 0.599, 40.), (5.007, 5.508, 52.)] {
+        let mut rt = Runtime::new(
+            (),
+            |_, _| {
+                crate::col()
+                    .size(80., 80.)
+                    .child(crate::row().size(80., 20.))
+                    .child(
+                        crate::col()
+                            .size(80., 60.)
+                            .scroll(crate::ScrollSpec::default())
+                            .child(crate::row().key("row").size(80., 120.)),
+                    )
+            },
+            (80., 80.),
+            Env::default(),
+        );
+        rt.frame(0.);
+        replay(
+            &mut rt,
+            &[
+                json!({"type":"wheel", "t":start, "x":40, "y":21, "dy":-40}),
+                json!({"type":"wheel", "t":end, "x":40, "y":19, "dy":-12}),
+            ],
+        );
+        assert_eq!(rt.find("row"), Some((40., 80. - offset)), "start {start}");
+    }
+}
+
+#[test]
+fn scripted_wheel_uses_the_last_painted_row_until_the_tick_ends() {
+    for (at, expected) in [(0.1, "AB"), (0.100000001, "AB"), (0.105, "BB")] {
+        let mut rt = Runtime::new(
+            String::new(),
+            |_, _| {
+                crate::col()
+                    .size(80., 20.)
+                    .scroll(crate::ScrollSpec::default())
+                    .children(['A', 'B'].map(|id| {
+                        crate::row()
+                            .key(id.to_string())
+                            .size(80., 20.)
+                            .on_press(move |log: &mut String| log.push(id))
+                    }))
+            },
+            (80., 20.),
+            Env::default(),
+        );
+        rt.frame(0.);
+        replay(
+            &mut rt,
+            &[
+                json!({"type":"wheel", "t":0.1, "x":40, "y":10, "dy":-20}),
+                json!({"type":"tap", "t":at, "x":40, "y":10}),
+                json!({"type":"click", "t":0.6, "key":"B"}),
+                json!({"type":"tap", "t":0.9, "key":"B"}),
+                json!({"type":"wheel", "t":0.91, "x":40, "y":10, "dy":20}),
+            ],
+        );
+        assert_eq!(rt.state, expected, "tap at {at}");
+    }
+}
+
+#[test]
+fn wheel_keeps_batched_taps_on_the_painted_row() {
+    use inuit_window::Frames;
+    let mut rt = Runtime::new(
+        String::new(),
+        |_, _| {
+            crate::col()
+                .size(80., 80.)
+                .child(
+                    crate::el()
+                        .size(80., 20.)
+                        .on_press(|log: &mut String| log.push('H')),
+                )
+                .child(
+                    crate::col()
+                        .size(80., 40.)
+                        .scroll(crate::ScrollSpec::default())
+                        .children(['A', 'B', 'C', 'D'].map(|id| {
+                            crate::row()
+                                .key(id.to_string())
+                                .size(80., 20.)
+                                .on_press(move |log: &mut String| log.push(id))
+                        })),
+                )
+        },
+        (80., 80.),
+        Env::default(),
+    );
+    rt.on_key = Some(|log, _, _| {
+        log.push('K');
+        true
+    });
+    let mut send = |events: &[Input]| {
+        Frames::frame(&mut rt, 80., 80., 2., events, &mut |_| {}).unwrap();
+        rt.state.clone()
+    };
+    let wheel = |y, dy| Input::Scroll {
+        x: 60.,
+        y,
+        dx: 0.,
+        dy,
+    };
+    let tap = Input::Tap(60., 60.);
+    send(&[]);
+    assert_eq!(
+        send(&[wheel(60., 20.), Input::Key(inuit::Key::Down), tap.clone()]),
+        "KA"
+    );
+    assert_eq!(
+        send(&[wheel(120., 20.), Input::Tap(60., 120.), tap.clone()]),
+        "KAB"
+    );
+    send(&[Input::PressDown(60., 60.), wheel(60., 4.), wheel(60., -4.)]);
+    assert_eq!(send(&[Input::PressUp(60., 60.)]), "KAB");
+    send(&[Input::PressDown(60., 20.), wheel(60., 100.)]);
+    assert_eq!(send(&[Input::PressUp(60., 20.), tap]), "KABHC");
+    send(&[Input::PressDown(60., 60.), wheel(60., 4.)]);
+    assert_eq!(send(&[Input::PressUp(60., 60.)]), "KABHCC");
 }
 
 #[test]
@@ -2309,10 +3076,10 @@ fn adding_press_handlers_preserves_unstyled_and_square_boxes() {
         Env::new(false, 1.),
     );
     rt.frame(0.);
-    let before = rt.drawn(0., |frame| inuit::software(&frame)).unwrap();
+    let before = rt.drawn(0., |frame, _| inuit::software(&frame)).unwrap();
     rt.click("enable");
     assert!(rt.state);
-    let after = rt.drawn(0., |frame| inuit::software(&frame)).unwrap();
+    let after = rt.drawn(0., |frame, _| inuit::software(&frame)).unwrap();
     assert!(before == after, "on_press changed the box pixels");
     rt.click("plain");
     assert!(!rt.state);
@@ -2502,7 +3269,7 @@ fn a_tile_moving_out_of_a_clip_is_drawn_and_pressed_until_it_leaves() {
     rt.frame(0.04);
     // The destination has already been culled. Only the moving layout can
     // paint the tile at y=21, and the parent clips the same tile at y=24.
-    let pixels = rt.drawn(0., |f| inuit::software(&f)).unwrap();
+    let pixels = rt.drawn(0., |f, _| inuit::software(&f)).unwrap();
     let sample = |y: usize| (y * 160 + 24) * 4;
     assert_eq!(&pixels[sample(42)..sample(42) + 3], &[220, 98, 16]);
     assert_eq!(&pixels[sample(50)..sample(50) + 3], &[255, 255, 255]);
@@ -2546,7 +3313,12 @@ fn a_press_belongs_to_the_layout_that_received_it() {
         Frames::frame(rt, width, 40., scale, events, &mut |_| {}).unwrap();
     };
     // The box extends past the viewport. Its clipped portion must not be clickable.
-    send(&mut rt, 100., 1., &[PressDown(50., 20.), PressUp(110., 20.)]);
+    send(
+        &mut rt,
+        100.,
+        1.,
+        &[PressDown(50., 20.), PressUp(110., 20.)],
+    );
     send(&mut rt, 100., 1., &[Tap(110., 20.), PressDown(50., 20.)]);
     assert_eq!(rt.state, 0);
     send(&mut rt, 200., 1., &[PressUp(50., 20.), PressDown(60., 20.)]);

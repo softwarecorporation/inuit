@@ -16,6 +16,7 @@ with Rust 1.99.1. This is a separate Cargo workspace.
 ```sh
 cargo test --workspace --all-targets -j 6
 cargo run --example signals -- --script examples/keys.json --tree signals.json --snap signals.png
+cargo run --example stations -- --script examples/stations.json --tree stations.json --snap stations.png
 cargo run -p tally -- --scene dawn --script tally/taps.json --snap tally.png --tree tally.json
 cargo run -p tally
 ```
@@ -48,6 +49,37 @@ frame. Returning `true` handles the key and rebuilds the view by default.
 Returning `false` keeps state mutations but does not itself refresh the view.
 The script applies channel 2, previews 1, ignores 9, then cancels. The final
 Enter has no preview to apply, so the tree reads `Live: 2   Preview: 0`.
+
+### Scrolling a column
+
+The [stations example](examples/stations.rs) puts a column of buttons inside
+`col().key("route").w_full().h(120.).scroll(ScrollSpec::default())`.
+The [script](examples/stations.json) moves the list up 80 points, taps Salt
+pans, resets the selection with Home and taps Orchard. The header and footer
+stay put. To run the same script on the pinned Rune, enable `rune/tooling`.
+
+After the first frame, `Runtime::wheel(x, y, dy)` takes points. Negative `dy`
+reveals later rows. The next frame shows the new offset. Wheel movement
+cancels a held row; pushing against a limit does not. A new press before
+the redraw still hits the row on screen. A wheel run can continue just outside
+the clip within 10 points of its start and half a second of the last delta.
+
+Tab, Shift+Tab and focus-group navigation scroll just enough to show the
+destination row. A fully visible row leaves the offset alone. Keyboard
+navigation preserves a held press on a surviving row.
+
+The immediately preceding keyed column can recover its offset if its full
+path returns before its exit animation ends. A different parent gives the
+column a different path. Removing a pressed row cancels the press even if
+the row returns before release.
+
+Use one bounded vertical column with ordinary rows. Drawing a view with
+nested or sibling scroll viewports panics. `stick_bottom`, touch scrolling,
+momentum and `Tx` scroll requests are outside this subset. Inuit's window host
+sets wheel distances (16 points per X11 notch). After a quiet frame, the column settles onto
+device pixels over 80 ms. Paint and presses follow that movement together;
+`find` and `--tree` keep logical coordinates. `find` can differ from Rune
+for offscreen rows during a reorder.
 
 ### When a held press ends
 
@@ -281,8 +313,18 @@ line even when it extends past both edges. Auto-width text uses its natural
 width. This adds no extra nodes to the hit or accessibility tree.
 The binding embeds [Geist](../../examples/fonts/README.md) instead of Rune's
 default font. Distribute its [OFL](../../examples/fonts/OFL.txt) with binaries.
-`--tree` writes Inuit JSON. `--script` runs keyed taps, clicks and key events in
-file order. The final tree and snapshot show the settled layout. A key step
+`--tree` writes Inuit JSON. `--script` takes `tap`, `click`, `down`, `up` and
+`wheel` with a `key` or `x` and `y` in points. Wheels also take `dy` in points.
+Scripts with wheels run in timestamp order (`t` in seconds, default 0),
+keeping file order for ties. Events due on the same 60 Hz tick share the last
+painted layout. For example, a wheel and tap at 0.1 hit the old layout; a tap
+at 0.105 sees the scroll. `tap` and `click` release after `hold` seconds
+(default 0.08). Wheel runs expire on the accumulated frame clock. As in Rune,
+`t` and `hold` must each be between 0 and 86,400 seconds in wheel scripts.
+Scripts without wheels still run settled steps in file order.
+The final tree and snapshot use the settled layout.
+If the target is missing or fully clipped, the script reports the action and
+key on stderr and exits with status 2 before dispatching that step. A key step
 takes a `name` of `Enter`,
 `Escape`, `Backspace`, `Delete`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`,
 `Tab` or one character. `Backspace` and `Delete` reach `on_key` as distinct
@@ -337,6 +379,6 @@ applies it before the first queued key, or at the end if there are no keys.
 The view chooses its own colors. Changing appearance does not recolor fixed fills.
 
 The binding has no mobile, web or embedded host. It does not support an
-assistive technology bridge, text editing, scrolling, advanced layout, GPU
+assistive technology bridge, text editing, advanced layout, GPU
 effects, additional Rune crates or feature flags. Unsupported builders fail
 at compile time. Unknown command options and script actions fail at run time.

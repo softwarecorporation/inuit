@@ -114,6 +114,7 @@ struct FocusTarget {
     repeated_key: bool,
     ambiguous_path: bool,
     collapsed: bool,
+    reveal: Option<(f32, f32)>,
 }
 
 #[derive(Default)]
@@ -121,6 +122,8 @@ struct FocusCounts {
     targets: usize,
     scopes: usize,
     slots: usize,
+    keyed_scroll: bool,
+    scroll_targets: bool,
 }
 
 #[derive(Default)]
@@ -134,6 +137,7 @@ struct FocusOrder {
     // A passive node may become the closest focusable survivor of a lost target.
     // Keep its parent and path component, not the old view or its handlers.
     slots: Option<Vec<(u32, u32, PathPart)>>,
+    scroll_path: Option<Vec<PathPart>>,
     // Only needed when an authored key could resemble Inuit's generated #n.
     named: Option<Vec<bool>>,
     has_unnamed: bool,
@@ -328,6 +332,11 @@ pub mod tok {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollSpec {
+    pub stick_bottom: bool,
+}
+
 pub struct El {
     node: Value,
     children: Vec<El>,
@@ -380,6 +389,13 @@ pub fn text(content: impl Into<String>) -> El {
 }
 
 impl El {
+    pub fn scroll(mut self, spec: ScrollSpec) -> Self {
+        assert!(!spec.stick_bottom, "stick_bottom is not supported");
+        assert_eq!(self.node["axis"], "column", "expected a vertical column");
+        self.node["kind"] = json!("scroll");
+        self
+    }
+
     pub fn font(mut self, style: TextStyle) -> Self {
         self.node["style"]["fontSize"] = json!(style.size);
         self.node["style"]["fontWeight"] = json!(style.weight.round() as u16);
@@ -590,6 +606,10 @@ impl El {
         counts.targets += usize::from(self.focusable && !duplicate_press);
         counts.scopes += usize::from(interactive_child);
         counts.slots += usize::from(!self.ambiguous_path);
+        if self.node["kind"] == "scroll" {
+            counts.keyed_scroll |= self.node["style"]["id"].is_string();
+            counts.scroll_targets |= interactive_child;
+        }
         interactive_child || self.focusable || self.press.is_some()
     }
 
@@ -608,6 +628,18 @@ impl El {
             && let Some(slots) = &mut order.slots
         {
             slots.push((preorder, parent_node, PathPart::of(&self.node, position)));
+            if self.node["kind"] == "scroll" && self.node["style"]["id"].is_string() {
+                let mut path = Vec::new();
+                let mut next = preorder;
+                for (at, parent, part) in slots.iter().rev() {
+                    if *at == next {
+                        path.push(part.clone());
+                        next = *parent;
+                    }
+                }
+                path.reverse();
+                order.scroll_path = Some(path);
+            }
         }
         let focusable = self.focusable && (self.unique_focus_key || self.press.is_none());
         // View IR reads zero as auto. A Rune zero-size box has room only for
@@ -650,6 +682,7 @@ impl El {
                     repeated_key: !self.unique_focus_key,
                     ambiguous_path: self.ambiguous_path,
                     collapsed: false,
+                    reveal: None,
                 });
             }
         }

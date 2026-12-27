@@ -77,6 +77,7 @@ struct Slot {
     id: PathPart,
     target: [f32; 4],
     springs: Option<Box<[Spring; 4]>>,
+    unseen: Option<(f32, f32)>,
 }
 
 impl Slot {
@@ -130,8 +131,78 @@ impl ClipGlide {
     }
 }
 
+// The wheel translates the whole column. In device pixels, release a previous
+// snap over one pixel of travel, then ease back to the grid after a quiet frame.
+#[derive(Default)]
+enum ScrollPhase {
+    #[default]
+    Rest,
+    Moving {
+        from: f32,
+        travel: f32,
+    },
+    Settling {
+        from: f32,
+        since: f64,
+    },
+}
+
+#[derive(Default)]
+struct ScrollGlide {
+    raw: f32,
+    correction: f32,
+    phase: ScrollPhase,
+    retained: (f32, f32),
+    spill: u8,
+}
+
+impl ScrollGlide {
+    fn step(&mut self, offset: f32, now: f64, settle: bool) -> f32 {
+        const EPS: f32 = 1. / 256.;
+        let raw = (-offset * 64.).round() / 64.;
+        let distance = (raw - self.raw).abs();
+        self.raw = raw;
+        let rest = (raw + 0.5).floor() - raw;
+        if settle {
+            self.phase = ScrollPhase::Rest;
+            self.correction = rest;
+        } else if distance != 0. {
+            let (from, travel) = match self.phase {
+                ScrollPhase::Moving { from, travel } => (from, travel + distance),
+                _ => (self.correction, distance),
+            };
+            self.correction = from * (1. - travel).max(0.);
+            if self.correction.abs() < EPS {
+                self.correction = 0.;
+            }
+            self.phase = ScrollPhase::Moving { from, travel };
+        } else {
+            match self.phase {
+                ScrollPhase::Moving { .. } => {
+                    self.phase = ScrollPhase::Settling {
+                        from: self.correction,
+                        since: now,
+                    };
+                }
+                ScrollPhase::Settling { from, since } => {
+                    let t = ((now - since) / 0.08).clamp(0., 1.) as f32;
+                    let smooth = t * t * (3. - 2. * t);
+                    self.correction = ((from + (rest - from) * smooth) * 64.).round() / 64.;
+                }
+                ScrollPhase::Rest => {}
+            }
+        }
+        if distance == 0. && (self.correction - rest).abs() < EPS {
+            self.correction = rest;
+            self.phase = ScrollPhase::Rest;
+        }
+        self.correction
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Motion {
+    scroll: ScrollGlide,
     clips: HashMap<usize, ClipGlide>,
     slots: Vec<Slot>,
     now: f64,
@@ -147,29 +218,42 @@ impl Motion {
 
     // Rune gives new motion at most one 120 Hz step. Only motion already
     // under way catches up for the part of the gap before the input batch.
-    pub fn begin_window(&mut self) -> (f64, f64) {
+    pub fn begin_window(&mut self) -> (f64, f64, f64) {
         let now = Instant::now();
-        let gap = self
+        let elapsed = self
             .window
             .replace(now)
-            .map_or(0., |last| now.duration_since(last).as_secs_f64().min(0.25));
+            .map_or(0., |last| now.duration_since(last).as_secs_f64());
+        let gap = elapsed.min(0.25);
         let dt = gap.min(1. / 120.);
         if self.running {
             self.now += gap - dt;
         }
-        (gap - dt, dt)
+        (gap - dt, dt, elapsed)
     }
 
-    pub fn place(&mut self, frame: &Frame<'_>, order: &FocusOrder, reduced: bool, dt: f64) -> Pose {
+    pub fn translation(&self) -> f32 {
+        self.scroll.raw + self.scroll.correction
+    }
+
+    pub fn place(
+        &mut self,
+        frame: &Frame<'_>,
+        order: &FocusOrder,
+        reduced: bool,
+        dt: f64,
+        rebuilt: bool,
+    ) -> Pose {
         let scale = frame.screen.scale;
         let eps = 1. / (128. * scale.clamp(1., 1e6));
         let nodes = frame.screen.nodes;
         let layout = frame.layout.nodes;
         let local = |i: usize| {
             let r = layout[i].rect;
-            let parent = layout[nodes[i].parent as usize].rect;
-            let x = (r.x - parent.x) / scale;
-            let y = (r.y - parent.y) / scale;
+            let parent = &layout[nodes[i].parent as usize];
+            let x = (r.x - parent.rect.x) / scale;
+            // Scroll translates the content immediately, outside layout springs.
+            let y = (r.y - parent.rect.y + parent.scroll) / scale;
             [x, y, x + r.w / scale, y + r.h / scale]
         };
         let name = |i: usize| {
@@ -184,6 +268,9 @@ impl Motion {
                         PathPart::Position(_) => name(i).is_none(),
                     }
             });
+        if rebuilt {
+            self.scroll.spill = self.scroll.spill.saturating_sub(1);
+        }
         if !same {
             // Parents precede children, but sibling ranges can move. Follow the
             // previous parent's index, never a leaf key alone or a joined path.
@@ -191,7 +278,7 @@ impl Motion {
             for (i, slot) in self.slots.drain(..).enumerate().skip(1) {
                 old.entry((slot.parent, slot.id))
                     .and_modify(|v| *v = None)
-                    .or_insert(Some((i as u32, slot.target, slot.springs)));
+                    .or_insert(Some((i as u32, slot.target, slot.springs, slot.unseen)));
             }
             let mut matched = vec![None; nodes.len()];
             // Inuit's synthetic screen is its own parent, not the view's #0.
@@ -211,19 +298,39 @@ impl Motion {
                     matched[parent as usize]
                 };
                 let identity = (source.unwrap_or_default(), id);
-                let (target, springs) = match source.and_then(|_| old.remove(&identity)).flatten() {
-                    Some((previous, target, springs)) => {
-                        matched[i] = Some(previous);
-                        (target, springs)
-                    }
-                    None => (local(i), None),
-                };
+                let (target, springs, unseen) =
+                    match source.and_then(|_| old.remove(&identity)).flatten() {
+                        Some((previous, target, springs, unseen)) => {
+                            matched[i] = Some(previous);
+                            (target, springs, unseen)
+                        }
+                        None => (local(i), None, None),
+                    };
                 self.slots.push(Slot {
                     parent,
                     id: identity.1,
                     target,
                     springs,
+                    unseen,
                 });
+            }
+            // An entrance layer inside the visible list makes Rune abandon
+            // spatial overscan for 60 tree generations (spatial.rs). Mounting
+            // the port itself or inserting a fully clipped row does not.
+            if !reduced && !self.settle && self.scroll.spill == 0 {
+                for (i, node) in nodes.iter().enumerate().skip(1) {
+                    let mut p = node.parent as usize;
+                    if matched[i].is_some() || matched[p].is_none() {
+                        continue;
+                    }
+                    while p != 0 && nodes[p].kind != Kind::Scroll {
+                        p = nodes[p].parent as usize;
+                    }
+                    if p != 0 && layout[i].rect.intersect(layout[p].rect).is_some() {
+                        self.scroll.spill = 60;
+                        break;
+                    }
+                }
             }
             if !self.clips.is_empty() {
                 let mut old_clips = std::mem::take(&mut self.clips);
@@ -237,17 +344,61 @@ impl Motion {
         let settle = std::mem::take(&mut self.settle);
         let end = self.now + dt.max(0.);
         self.running = false;
-        let mut origins = Vec::with_capacity(nodes.len());
+        let mut origins: Vec<([f64; 2], bool)> = Vec::with_capacity(nodes.len());
         let mut rects = Vec::new();
         let mut clips = Vec::new();
+        let mut shifts = Vec::new();
+        let mut viewport = None;
         let q = 64. * scale;
         let grid = |v: f32| (v * q).round() / q;
         for (i, slot) in self.slots.iter_mut().enumerate() {
-            if settle {
-                slot.target = local(i);
+            let parent = slot.parent as usize;
+            let scrolled = i != 0 && (Some(parent) == viewport || origins[parent].1);
+            if nodes[i].kind == Kind::Scroll {
+                viewport = Some(i);
+                let shift = self.scroll.step(layout[i].scroll, end, settle || reduced);
+                self.running |= !matches!(self.scroll.phase, ScrollPhase::Rest);
+                // Rune retains half a scrollport on either side until the
+                // visible interval leaves the band (spatial.rs, in pixels).
+                let port = layout[i].clip.unwrap_or(layout[i].rect);
+                let top = port.y - self.scroll.raw - shift;
+                let bottom = top + port.h;
+                let (lo, hi) = self.scroll.retained;
+                let pad = (port.h * 0.5).clamp(32. * scale, 2048. * scale);
+                if self.scroll.spill > 0 {
+                    self.scroll.retained = (top, bottom);
+                } else if top < lo
+                    || bottom > hi
+                    || hi - lo > port.h + pad * 3. + 8.
+                    || hi - lo <= port.h
+                {
+                    self.scroll.retained = (top - pad, bottom + pad);
+                }
+                if shift != 0. {
+                    shifts.resize(nodes.len(), 0.);
+                }
+            } else if scrolled && !shifts.is_empty() {
+                shifts[i] = self.scroll.correction;
+            }
+            let r = layout[i].rect;
+            let target = local(i);
+            // Only cut a track on rebuild when neither the previous paint nor
+            // the sweep to its destination can be seen. A wheel alone must
+            // not interrupt a row already travelling across the viewport.
+            let hidden = rebuilt
+                && scrolled
+                && slot
+                    .unseen
+                    .zip(viewport)
+                    .is_some_and(|((top, bottom), port)| {
+                        let clip = layout[port].clip.unwrap_or(layout[port].rect);
+                        bottom.max(r.bottom()) <= clip.y || top.min(r.y) >= clip.bottom()
+                    });
+            if settle || hidden {
+                slot.target = target;
                 slot.springs = None;
             } else {
-                slot.retarget(local(i), self.now, eps, reduced);
+                slot.retarget(target, self.now, eps, reduced);
             }
             let mut edges = slot.target;
             if let Some(springs) = &slot.springs {
@@ -265,17 +416,12 @@ impl Motion {
             // Compose unsnapped parent origins in points. Rune rounds only
             // after translating the local box, with the size held steady
             // within two grid steps so a translation cannot jitter in width.
-            let parent = if i == 0 {
-                [0.; 2]
-            } else {
-                origins[slot.parent as usize]
-            };
+            let parent = if i == 0 { [0.; 2] } else { origins[parent].0 };
             let origin = [
                 parent[0] + f64::from(edges[0]),
                 parent[1] + f64::from(edges[1]),
             ];
-            origins.push(origin);
-            let r = layout[i].rect;
+            origins.push((origin, scrolled));
             // Rune rounds intrinsic text advances up to the next 1/64 pixel,
             // allowing a thousandth of a pixel for measurement noise.
             let width = if nodes[i].kind == Kind::Text && nodes[i].style.width == Size::Auto {
@@ -293,6 +439,19 @@ impl Motion {
                 }
                 edges[k] = start * scale;
                 edges[k + 2] = stop * scale;
+            }
+            slot.unseen = None;
+            if scrolled {
+                // Snap in content space before translating the entire column.
+                let (lo, hi) = self.scroll.retained;
+                // Two pixels for paint coverage, plus two for spatial culling.
+                let margin = if self.scroll.spill > 0 { 2. } else { 4. };
+                let outside = edges[3] < lo - margin || edges[1] > hi + margin;
+                edges[1] += self.scroll.raw;
+                edges[3] += self.scroll.raw;
+                if outside {
+                    slot.unseen = Some((edges[1], edges[3]));
+                }
             }
             let [x, y, right, bottom] = edges;
             let rect = Rect::new(x, y, (right - x).max(0.), (bottom - y).max(0.));
@@ -323,19 +482,36 @@ impl Motion {
             } else if !self.clips.is_empty() {
                 self.clips.remove(&i);
             }
-            if rect != r && rects.is_empty() {
+            if (rect != r || !shifts.is_empty()) && rects.is_empty() {
                 rects.reserve(nodes.len());
                 rects.extend(layout[..i].iter().map(|node| node.rect));
             }
-            if rect != r || !rects.is_empty() {
+            if rect != r || !rects.is_empty() || !shifts.is_empty() {
                 rects.push(rect);
             }
+        }
+        if let Some(port) = viewport {
+            // A child can overflow an otherwise unseen row. Preserve motion
+            // up its entire path if any descendant reached the paint band.
+            for i in (port + 1..nodes.len()).rev() {
+                if origins[i].1 && self.slots[i].unseen.is_none() {
+                    self.slots[nodes[i].parent as usize].unseen = None;
+                }
+            }
+        } else {
+            self.scroll = ScrollGlide::default();
         }
         self.now = if self.running { end } else { 0. };
         if self.clips.is_empty() {
             self.clips = HashMap::new();
         }
-        Pose((!rects.is_empty()).then(|| Rc::new(Projection { rects, clips })))
+        Pose((!rects.is_empty()).then(|| {
+            Rc::new(Projection {
+                rects,
+                clips,
+                shifts,
+            })
+        }))
     }
 }
 
@@ -347,13 +523,24 @@ pub(super) struct Pose(Option<Rc<Projection>>);
 struct Projection {
     rects: Vec<Rect>,
     clips: Vec<(usize, Rect)>,
+    shifts: Vec<f32>,
+}
+
+pub(super) enum Geometry {
+    Logical,
+    Paint,
+    Hit,
 }
 
 impl Pose {
+    pub fn logical(&self, index: usize, rect: Rect) -> Rect {
+        self.0.as_ref().map_or(rect, |p| p.rects[index])
+    }
+
     pub fn apply<R>(
         &self,
         frame: Frame<'_>,
-        hit: bool,
+        geometry: Geometry,
         use_frame: impl FnOnce(Frame<'_>) -> R,
     ) -> R {
         let Some(projection) = &self.0 else {
@@ -362,7 +549,7 @@ impl Pose {
         let mut nodes = frame.layout.nodes.to_vec();
         // The hit rectangle is not a raster mask. Leave Inuit's clip and
         // corner coverage together when rebuilding drawing records.
-        let mut clips = hit
+        let mut clips = matches!(geometry, Geometry::Hit)
             .then_some(&projection.clips)
             .into_iter()
             .flatten()
@@ -370,12 +557,22 @@ impl Pose {
         for (i, node) in frame.screen.nodes.iter().enumerate() {
             let clip = nodes[node.parent as usize].clip;
             let laid = &mut nodes[i];
-            let rect = projection.rects[i];
+            let mut rect = projection.rects[i];
+            let shift = match geometry {
+                Geometry::Logical => 0.,
+                _ => projection.shifts.get(i).copied().unwrap_or(0.),
+            };
+            rect.y += shift;
             laid.text_origin.0 += rect.x - laid.rect.x;
             laid.text_origin.1 += rect.y - laid.rect.y;
             laid.rect = rect;
             laid.clip = if node.style.clip {
-                let mask = clips.next_if(|(at, _)| *at == i).map_or(rect, |(_, r)| *r);
+                let mask = clips
+                    .next_if(|(at, _)| *at == i)
+                    .map_or(rect, |(_, r)| Rect {
+                        y: r.y + shift,
+                        ..*r
+                    });
                 inuit_layout::clipped(clip, mask)
             } else {
                 clip
@@ -400,7 +597,7 @@ impl Pose {
             }
             return Ok(use_frame(frame));
         }
-        self.apply(frame, false, |frame| {
+        self.apply(frame, Geometry::Paint, |frame| {
             painter.paint(frame, running, use_frame)
         })
     }
