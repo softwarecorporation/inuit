@@ -328,21 +328,32 @@ pub(super) struct MixedRows {
     rtl: bool,
     latin_joiners: bool,
     hebrew_joiners: bool,
+    compositions: usize,
 }
 
 impl MixedRows {
     pub(super) fn new(text: &str, rtl: bool, spacing: f32) -> Option<Self> {
-        let mut rows = Self { rtl, latin_joiners: false, hebrew_joiners: false };
+        let mut rows = Self { rtl, latin_joiners: false, hebrew_joiners: false, compositions: 0 };
         for part in text.split_inclusive('\n') {
             if Levels::simple_rows(part) {
                 rows.latin_joiners |= part.ends_with("\u{200d}\n");
             } else {
                 let base = part.strip_suffix("\u{200d}\n")?.trim_end_matches('\u{200d}');
+                // A single Latin pair can occupy one measured slot. Check the
+                // actual font before consuming the mark in the row walk.
+                let mut pair = base.chars();
+                if let (Some(letter), Some(mark), None) = (pair.next(), pair.next(), pair.next())
+                    && inuit_text::latin_pair(letter, mark).is_some() {
+                    rows.compositions += 1;
+                    rows.latin_joiners = true;
+                    continue;
+                }
                 if !base.ends_with(|c| matches!(c, 'א'..='ת')) || !inuit_text::starts_right(base)
                     || !Levels::simple_label(base) { return None; }
                 rows.hebrew_joiners = true;
             }
         }
+        if rows.compositions != 0 && !rows.hebrew_joiners { return None; }
         // Only the Hebrew-only path reorders individual joiner slots.
         if rows.hebrew_joiners && !rows.latin_joiners && (!rtl || spacing != 0.) { return None; }
         Some(rows)
@@ -365,7 +376,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let fold_first = runs.latin_joiners;
     let fold_rtl = runs.hebrew_joiners && !fold_first;
     // An expansion and a ligature can cancel in the glyph count.
-    if count != text.chars().count() || text.chars().any(|ch| face.expanded_accent(ch).is_some())
+    if count + runs.compositions != text.chars().count() || text.chars().any(|ch| face.expanded_accent(ch).is_some())
         || laid.glyphs.iter().any(|g| g.fallback != 0)
         || (missing_row && !fold_first && (node.style.letter_spacing != 0.
             || !(text.contains('\t') || fold_rtl && text.contains("  ")))) {
@@ -432,6 +443,13 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 continue;
             }
             let (level, hebrew) = if ch == '\u{200d}' { (1, true) } else { levels.inline_at(at, paragraph.len()) };
+            let mut end = start + ch.len_utf8();
+            let ch = if runs.compositions != 0 && let Some((_, mark)) = chars.next_if(|&(_, c)| matches!(c, '\u{300}'..='\u{36f}')) {
+                let Some(pair) = face.composed_pair(ch, mark) else { return Ok(&[]) };
+                if face.expanded_accent(pair).is_some() { return Ok(&[]); }
+                end += mark.len_utf8();
+                pair
+            } else { ch };
             let advance = if blank(start) { if ch == '\t' { 4. * space } else { space } } else {
                 let id = face.glyph(ch);
                 index += 1;
@@ -443,7 +461,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 }
                 width
             };
-            let cell = Cell { start, end: start + ch.len_utf8(), level, top, bottom: top + line,
+            let cell = Cell { start, end, level, top, bottom: top + line,
                 left: 0., right: advance, span: 0, glyph_end: index };
             if measured {
                 let Some(slot) = cells.as_mut_slice().get_mut(cursor) else { return Ok(&[]) };
@@ -490,7 +508,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 x += advance;
                 if c.level != 1 { x += gap; }
             }
-            for (i, _) in text[c.start..c.end].chars().skip(1).enumerate() {
+            for (i, _) in text[c.start..c.end].chars().skip(1).filter(|&ch| ch == '\u{200d}').enumerate() {
                 if !retained {
                     let Some(glyph) = glyphs.get(c.glyph_end + i) else { return Ok(&[]) };
                     ink.push(scratch, Placed { x, ..*glyph })?;
@@ -515,7 +533,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let mut first = 0;
     let mut start = 0;
     for part in text.split_inclusive('\n') {
-        let end = first + part.chars().filter(|&c| !fold_first || c != '\u{200d}').count();
+        let end = first + part.chars().filter(|&c| !fold_first || !matches!(c, '\u{200d}' | '\u{300}'..='\u{36f}')).count();
         let Some(group) = cells.as_mut_slice().get_mut(first..end) else { return Ok(&[]) };
         if inuit_text::starts_right(part) {
             align_rows(node, group, ink.as_mut_slice(), widest, line, start);

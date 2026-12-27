@@ -795,6 +795,19 @@ fn hebrew_joiners_keep_the_line_feed_at_the_visual_start() {
         assert_eq!(inuit_layout::field_hit(text, cells, 16., 0., top), cluster.end);
         assert!(cells.iter().any(|c| (c.start..c.end) == cluster && c.top == top));
     }
+    // Composition changes the glyph count, never the source byte stops.
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+        "style":{"width":100,"height":64,"padding":0,"fontSize":12,"lineHeight":16}}]}"#;
+    for text in ["א\u{200d}\nÁ\u{200d}\nב", "א\u{200d}\nA\u{301}\u{200d}\nב"] {
+        let data = serde_json::json!({"s":text}).to_string();
+        let mut bytes = [0; 32768];
+        let scratch = &mut Scratch::new(&mut bytes);
+        let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).expect("read test field");
+        let laid = layout(&screen, 100., 64., &mut SingleFace(&face), scratch).expect("lay out test field");
+        let cells = laid.nodes.get(1).expect("input after root").cells();
+        assert_eq!(inuit_layout::field_hit(text, cells, 16., 0., 0.), 5);
+        assert_eq!(inuit_layout::field_hit(text, cells, 16., 8., 16.), text.rfind('\n').expect("second LF"));
+    }
 }
 
 #[test]

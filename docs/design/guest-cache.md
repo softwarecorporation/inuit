@@ -244,7 +244,10 @@ the row limits backwards into the reserved scalar slots before visual
 ordering. The copy has no space to grow. Empty or invalid byte ranges
 fall back to logical stops.
 When Latin and Hebrew paragraphs both end in joiners before a line feed,
-the guest orders whole clusters, even with tracking. It reads measured
+the guest orders whole clusters, even with tracking. A Latin paragraph
+consisting of a letter and one combining mark before those joiners keeps
+one stop for the cluster if the face composes the pair into one glyph.
+The stop spans the original bytes, including the mark. The guest reads
 wrap boundaries by measured cell because one stop can cover several cells.
 After a caret change the guest normally rebuilds the stops from the measured
 baselines without wrapping again. A tab can wrap onto a row with no ink.
