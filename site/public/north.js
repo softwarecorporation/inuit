@@ -1,18 +1,42 @@
 import {bindField} from './field.js';
 
 const $ = selector => document.querySelector(selector);
-const layers = document.querySelectorAll('#layout button');
-const bounds = document.querySelectorAll('#layout rect');
-layers.forEach((button, i) => {
-  bounds[i].onclick = () => button.click();
+const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+const screen = $('#screen');
+const separate = $('#separate');
+const buttons = document.querySelectorAll('#layout figcaption button');
+const layers = screen.querySelectorAll('[data-layer]');
+const wires = screen.querySelectorAll('.wires path');
+buttons.forEach((button, i) => {
+  const bounds = $(`#${layers[i].dataset.layer} rect`).cloneNode();
+  layers[i].append(bounds);
+  layers[i].onclick = () => button.click();
   button.onclick = () => {
     layers.forEach((layer, j) => {
-      layer.setAttribute('aria-pressed', i === j);
-      bounds[j].style.visibility = i === j ? 'visible' : 'hidden';
+      buttons[j].setAttribute('aria-pressed', i === j);
+      layer.classList.toggle('selected', i === j);
+      wires[j].classList.toggle('selected', i === j);
     });
-    $('output').value = `${bounds[i].getAttribute('width')} × ${bounds[i].getAttribute('height')} pt`;
+    $('output').value = `${bounds.getAttribute('width')} × ${bounds.getAttribute('height')} pt`;
   };
 });
+wires[0].classList.add('selected');
+
+function split(open) {
+  screen.classList.toggle('split', open);
+  separate.setAttribute('aria-expanded', open);
+  separate.textContent = open ? 'Reassemble' : 'Separate layers';
+}
+const entrance = new IntersectionObserver(([entry]) => {
+  if (entry.intersectionRatio < 0.6) return;
+  entrance.disconnect();
+  if (!reduce.matches) split(true);
+}, {threshold: 0.6});
+entrance.observe(screen);
+separate.onclick = () => {
+  entrance.disconnect();
+  split(!screen.classList.contains('split'));
+};
 
 // Keep links to the original scrolling scenes working.
 const scene = location.hash.slice(1);
@@ -40,7 +64,6 @@ function showSnow(inuit) {
   const poster = $('.drawing img');
   const story = $('.story');
   const pause = $('#pause');
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   let reduced = reduce.matches, paused = reduced, inStory = true, pending = false;
   let time = 0, last = 0, settle = 0, blend = 0, wake;
   const {layout, present} = bindField(canvas, poster, (x = -1000, y = -1000, down = false) => {
@@ -90,7 +113,7 @@ function showSnow(inuit) {
 
   $('#motion h2 span').textContent = inuit.snow_points().toLocaleString('en-US');
   $('.drawing figcaption').hidden = $('#motion').hidden = false;
-  if (scene === 'motion' || scene === 'layout') $('#' + scene).scrollIntoView({behavior: 'instant'});
+  if (['motion', 'layout', 'results'].includes(scene)) $('#' + scene).scrollIntoView({behavior: 'instant'});
   sync();
   present(inuit.memory, inuit.snow(blend, 0, 0, paused));
   poster.style.visibility = 'hidden';

@@ -58,19 +58,37 @@
     <div>
       <h2>Inside a screen.</h2>
       <p>Inuit measures the text and places each control before it draws the screen with Metal, Vulkan or software.</p>
-      <p>Select the label, heading or button to see its size in points.</p>
+      <p>Pick a layer to inspect its size in points.</p>
       <div class="actions">
         <a href="/guide/">Run this example <span aria-hidden="true">→</span></a>
-        <a href="/benchmarks/">Compare renderers</a>
+        <button id="separate" aria-controls="screen" aria-expanded="false">Separate layers</button>
       </div>
     </div>
     <figure>
-      <svg viewBox="0 0 340 180" role="img" aria-label="Native weather station screen with highlighted layout bounds">
-        <image href="/guide/snow.png" width="340" height="180"/>
-        <g fill="none" stroke="#c73f16" stroke-dasharray="5 3">
-          <rect x="24" y="24" width="101.12" height="18.2"/>
-          <rect x="24" y="54.2" width="149.16" height="39"/>
-          <rect x="24" y="105.2" width="124.24" height="44.8"/>
+      <svg id="screen" viewBox="0 0 380 248" role="img" aria-label="Native weather station screen: Weather station, Light snow, View forecast">
+        <defs>
+          <image id="native" href="/guide/snow.png" width="340" height="180"/>
+          <clipPath id="label"><rect x="24" y="24" width="101.12" height="18.2"/></clipPath>
+          <clipPath id="heading"><rect x="24" y="54.2" width="149.16" height="39"/></clipPath>
+          <clipPath id="button"><rect x="24" y="105.2" width="124.24" height="44.8"/></clipPath>
+        </defs>
+        <g class="plate">
+          <use href="#native"/>
+          <path d="M0 0H340V180H0Z" fill="none"/>
+        </g>
+        <g class="wires" fill="none" stroke="currentColor">
+          <path pathLength="1" d="M68 88H114L162 42H201"/>
+          <path pathLength="1" d="M94 113H201"/>
+          <path pathLength="1" d="M83 154H119L156 191H201"/>
+        </g>
+        <g data-layer="label" class="selected">
+          <use href="#native" clip-path="url(#label)"/>
+        </g>
+        <g data-layer="heading">
+          <use href="#native" clip-path="url(#heading)"/>
+        </g>
+        <g data-layer="button">
+          <use href="#native" clip-path="url(#button)"/>
         </g>
       </svg>
       <figcaption>
@@ -78,6 +96,15 @@
         <output aria-live="polite">101.12 × 18.2 pt</output>
       </figcaption>
     </figure>
+    <a class="down" href="#results">How fast? <span aria-hidden="true">↓</span></a>
+  </article>
+  <article id="results">
+    <h2>322 <span>µs</span></h2>
+    <p>Inuit was fastest to submit a label edit in our 320-row Metal test. The median was 395 µs for Rune and 2,599 µs for GPUI.</p>
+    <div class="actions">
+      <a href="/benchmarks/">Explore all eight tests <span aria-hidden="true">→</span></a>
+      <a href="/benchmarks/#live">Run a live comparison</a>
+    </div>
     <a class="down" href="#start">Back to top <span aria-hidden="true">↑</span></a>
   </article>
 </main>
