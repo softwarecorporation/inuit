@@ -210,6 +210,7 @@ fn read<'a>(
         tier: inuit_inaug::viewport_tier(width) as u8,
         dark: context.field("inuit").and_then(|v| v.field("appearance")).and_then(Model::str) == Some("dark"),
         template: ir.field("producer").and_then(Json::str) == Some("inuit-crepus"),
+        fixed_row: false,
         mesh_classes: false,
         #[cfg(not(target_os = "none"))]
         location: rows.is_some().then_some([0; json::MAX_DEPTH as usize]),
@@ -431,6 +432,8 @@ struct Lower<'a, 'f> {
     tier: u8,
     dark: bool,
     template: bool,
+    /// The first turn has not encountered anything that can change its node count.
+    fixed_row: bool,
     mesh_classes: bool,
     #[cfg(not(target_os = "none"))]
     location: Option<[u32; json::MAX_DEPTH as usize]>,
@@ -621,6 +624,7 @@ impl<'a> Lower<'a, '_> {
         let kind = node.field("kind").and_then(Json::str).ok_or(ReadError::NoKind { at })?;
 
         if kind == "if" {
+            self.fixed_row = false;
             let condition = node.field("condition").and_then(Json::str).unwrap_or("");
             let chosen = self.condition(condition, scope, at, scratch)?;
             #[cfg(not(target_os = "none"))]
@@ -671,6 +675,8 @@ impl<'a> Lower<'a, '_> {
         }
 
         if kind == "forEach" {
+            // A nested list may be shorter on the next turn of its parent.
+            self.fixed_row = false;
             let bind = node.field("bind").and_then(Json::str).unwrap_or("");
             let item_name = node.field("itemName").and_then(Json::str).unwrap_or("item");
             // A loop over a list the data does not hold has no items.
@@ -714,6 +720,12 @@ impl<'a> Lower<'a, '_> {
             let reuse = only.is_some() && named == list && only != Some("if");
             // Inline pictures need the item's address even without a writable field.
             let needs_path = reuse || only != Some("text");
+            let first = self.nodes.len();
+            let count = items.len();
+            // Path-specific style overrides can hide later rows.
+            self.fixed_row = count > 1 && self.context.field("inuit").is_none_or(|state| {
+                ["hover", "focus", "pressed", "disabled"].iter().all(|group| state.field(group).is_none())
+            });
             for (position, item) in items.iter().enumerate() {
                 let path = if needs_path { item_address_through(scratch, list, position)? } else { "" };
                 #[cfg(not(target_os = "none"))]
@@ -730,6 +742,11 @@ impl<'a> Lower<'a, '_> {
                 let key = (reuse && path.ends_with(']')).then_some(path);
                 for (index, child) in body.iter().enumerate() {
                     self.node(*child, Some(&scope), parent, depth + 1, index as u32, Some(turn), key, body, scratch)?;
+                }
+                if self.fixed_row {
+                    self.fixed_row = false;
+                    let per_item = self.nodes.len() - first;
+                    self.nodes.skip_growth(scratch, first.saturating_add(count.saturating_mul(per_item)))?;
                 }
             }
             return Ok(());
@@ -818,7 +835,10 @@ impl<'a> Lower<'a, '_> {
         let base = visual.field("style").unwrap_or(Json::Null);
         let disabled = match node.field("disabled") {
             Some(Json::Bool(flag)) => flag,
-            Some(Json::Str(condition)) => self.condition(condition, scope, at, scratch)?,
+            Some(Json::Str(condition)) => {
+                self.fixed_row = false;
+                self.condition(condition, scope, at, scratch)?
+            }
             _ => false,
         };
         let control = matches!(kind, Kind::Input | Kind::Button);
@@ -1201,6 +1221,8 @@ impl<'a> Lower<'a, '_> {
                 self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
             }
         } else {
+            // A bound label can be empty and omit its text node.
+            self.fixed_row = false;
             let label = self.label(node, None, scope, at, scratch)?;
             if !label.is_empty() {
                 let parent = self.nodes.as_mut_slice().get_mut(at as usize).ok_or(ReadError::NoKind { at })?;
@@ -3120,6 +3142,7 @@ mod tests {
             tier: 0,
             dark: false,
             template: false,
+            fixed_row: false,
             mesh_classes: false,
             #[cfg(not(target_os = "none"))]
             location: None,
@@ -3302,6 +3325,22 @@ mod tests {
         assert_eq!(button.event, "choose:1");
         assert_eq!(screen.node(button.first_child).unwrap().text, "Ridge map");
         assert_eq!(screen.pressable(button.first_child), Some(second));
+    }
+
+    #[test]
+    fn a_fixed_list_fits_without_reserving_hidden_or_conditional_rows() {
+        let context = format!(r#"{{"items":[true{}]}}"#, ",false".repeat(47));
+        let fixed = r#"{"version":7,"root":[{"kind":"forEach","bind":"items","itemBody":[{"kind":"spacer"}]}]}"#;
+        let mut room = [0; 48 * 1024];
+        let screen = read_view_ir(fixed.as_bytes(), Some(context.as_bytes()), 1., &mut Scratch::new(&mut room)).unwrap();
+        assert_eq!(screen.nodes.len(), 49);
+        assert_eq!(screen.node(48).unwrap().key, "items[47]");
+
+        let sparse = r#"{"version":7,"root":[{"kind":"forEach","bind":"items","itemBody":[
+            {"kind":"spacer","style":{"hidden":true}},
+            {"kind":"if","condition":"item","thenChildren":[{"kind":"spacer"}]}]}]}"#;
+        let screen = read_view_ir(sparse.as_bytes(), Some(context.as_bytes()), 1., &mut Scratch::new(&mut room[..16 * 1024])).unwrap();
+        assert_eq!(screen.nodes.len(), 2);
     }
 
     #[test]

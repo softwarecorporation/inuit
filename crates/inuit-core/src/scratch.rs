@@ -268,6 +268,20 @@ impl<'a, T: Copy> ScratchVec<'a, T> {
         unsafe { self.items[..self.len].assume_init_ref() }
     }
 
+    /// Skip intermediate blocks only when ordinary pushes would need them.
+    /// Keep the same doubling sequence for any pushes beyond the minimum.
+    pub(crate) fn skip_growth(&mut self, scratch: &mut Scratch<'a>, minimum: usize) -> Result<(), Full> {
+        let mut capacity = self.items.len().saturating_mul(2).max(1);
+        if minimum <= capacity { return Ok(()); }
+        while capacity < minimum {
+            capacity = capacity.saturating_mul(2);
+        }
+        let next = scratch.reserve(capacity)?;
+        next[..self.len].copy_from_slice(&self.items[..self.len]);
+        self.items = next;
+        Ok(())
+    }
+
     /// Appends a value, growing in the arena when the list is full.
     pub fn push(&mut self, scratch: &mut Scratch<'a>, value: T) -> Result<(), Full> {
         if self.len == self.items.len() {

@@ -3730,7 +3730,7 @@ span
             let mut context: Value = serde_json::from_slice(include_bytes!("../../../examples/companion/context.json")).unwrap();
             context["items"] = json!((0..400).map(|at| json!({"id": at, "label": "Ridge map", "tag": "day_hike"})).collect::<Vec<_>>());
             // Wrap a long log entry below the list without adding visible records.
-            context["log"][0]["json"] = json!("wrap me ".repeat(5000));
+            context["log"][0]["json"] = json!("wrap me ".repeat(10000));
             let data = serde_json::to_vec(&context).unwrap();
             let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
             let small = Host::new(font.to_vec(), 0).unwrap();
@@ -3782,7 +3782,7 @@ span
             let small = serde_json::to_vec(&context).unwrap();
             // More rows can exhaust the reader. Make layout run out of room instead.
             context["items"] = json!((0..400).map(|at| json!({"id": at, "label": "Ridge map", "tag": "day_hike"})).collect::<Vec<_>>());
-            context["log"][0]["json"] = json!("wrap me ".repeat(5000));
+            context["log"][0]["json"] = json!("wrap me ".repeat(10000));
             let large = serde_json::to_vec(&context).unwrap();
             let mut host = Host::new(font.to_vec(), 0).unwrap();
             let (width, height, scale) = (390., 844., 2.);
