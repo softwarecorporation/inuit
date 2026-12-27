@@ -1271,13 +1271,31 @@ impl<S: 'static> Runtime<S> {
         ));
     }
 
+    fn focus_ring(&self) -> Option<(u32, u32)> {
+        let Some(Focused::Live(i)) = self.focused else {
+            return None;
+        };
+        let target = &self.order.targets[i];
+        if !self.focus_visible || target.collapsed {
+            return None;
+        }
+        Some((
+            target.preorder,
+            self.motion.focus_color(self.cx.env.system_dark),
+        ))
+    }
+
     pub fn frame(&mut self, dt: f64) -> bool {
         // Subtract absolute frame times like Rune: (0.6 + 0.5) - 0.6 > 0.5.
         self.frame_clock += dt.max(0.);
         self.motion.headless(dt);
         let dirty = self.update() || self.scrolled();
         self.step_presence(dt.max(0.));
-        if dirty || self.motion.running || self.motion.settle {
+        if dirty
+            || self.motion.running
+            || self.motion.settle
+            || self.focus_ring() != self.painter.focus
+        {
             self.drawn(dt, |_, _| ()).expect("cannot lay out Rune view");
         } else {
             self.pending_reveal = None;
@@ -1352,6 +1370,7 @@ impl<S: 'static> Runtime<S> {
             }
         }
         let direct = self.pending_reveal.is_some() || self.scrolled();
+        self.painter.focus = self.focus_ring();
         let Self {
             host,
             motion,
@@ -2181,6 +2200,7 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
         // takes `drawn` and invalidates the matching records together.
         let drawn = if self.drawn.is_some()
             && !self.scrolled()
+            && self.focus_ring() == self.painter.focus
             && !self.motion.running
             && !self.motion.settle
             && !self.refused
@@ -2742,6 +2762,66 @@ fn nested_scroll_viewports_are_rejected() {
         Env::default(),
     )
     .frame(0.);
+}
+
+#[test]
+fn keyboard_ring_paints_outside_the_row_until_pointer_down() {
+    let mut rt = Runtime::new(
+        "",
+        |_, _| {
+            crate::col()
+                .size(80., 60.)
+                .children(["a", "b", "c"].map(|key| {
+                    crate::row()
+                        .key(key)
+                        .size(80., 20.)
+                        .focusable(true)
+                        .on_press(move |hit: &mut &'static str| *hit = key)
+                        .fill(crate::Color::srgb_u8(120, 130, 117))
+                }))
+        },
+        (80., 60.),
+        Env::new(false, 2.),
+    );
+    rt.on_key = Some(|_, event, tx| {
+        if event.key != Key::Escape {
+            return false;
+        }
+        tx.blur();
+        true
+    });
+    let pixels =
+        |rt: &mut Runtime<&'static str>| rt.drawn(0., |frame, _| inuit::software(&frame)).unwrap();
+    rt.frame(0.);
+    let plain = pixels(&mut rt);
+    rt.key(Key::Tab.into());
+    rt.key(Key::Tab.into());
+    rt.frame(0.);
+    let focused = pixels(&mut rt);
+    // The following row covers the lower edge. The upper edge is six pixels tall.
+    for (y, (a, b)) in plain
+        .as_chunks::<640>()
+        .0
+        .iter()
+        .zip(focused.as_chunks::<640>().0)
+        .enumerate()
+    {
+        assert_eq!(a != b, (34..40).contains(&y), "row {y}");
+    }
+    rt.key(Key::Escape.into());
+    rt.frame(0.);
+    assert_eq!(pixels(&mut rt), plain);
+    rt.key(Key::Tab.into());
+    rt.key(Key::Tab.into());
+    rt.frame(0.);
+    assert_eq!(pixels(&mut rt), focused);
+    // The band above b still belongs to a for hit testing.
+    rt.pointer_down(20., 19.);
+    rt.frame(0.);
+    assert_eq!(pixels(&mut rt), plain);
+    rt.pointer_up(20., 19.);
+    rt.frame(0.);
+    assert_eq!(rt.state, "a");
 }
 
 #[test]

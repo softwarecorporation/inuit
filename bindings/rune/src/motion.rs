@@ -322,6 +322,28 @@ impl Motion {
         (gap - dt, dt, elapsed)
     }
 
+    pub fn focus_color(&self, dark: bool) -> u32 {
+        #[cfg(target_os = "macos")]
+        if self.window.is_some() {
+            use objc2_app_kit::{NSColor, NSColorSpace};
+            if let Some(c) = NSColor::keyboardFocusIndicatorColor()
+                .colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())
+            {
+                return u32::from_be_bytes(
+                    [
+                        c.redComponent(),
+                        c.greenComponent(),
+                        c.blueComponent(),
+                        c.alphaComponent(),
+                    ]
+                    .map(|v| (255. * v).round() as u8),
+                );
+            }
+        }
+        // Rune's default system accent at half opacity.
+        if dark { 0x0a84ff80 } else { 0x007aff80 }
+    }
+
     pub fn translation(&self) -> f32 {
         self.scroll.raw + self.scroll.correction
     }
@@ -714,7 +736,7 @@ impl Pose {
         running: bool,
         use_frame: impl FnOnce(Frame<'_>) -> R,
     ) -> Result<R, String> {
-        if self.0.is_none() {
+        if self.0.is_none() && painter.focus.is_none() {
             if !running {
                 painter.room = Vec::new();
                 painter.rebuild();
@@ -730,6 +752,7 @@ impl Pose {
 // Host records are already culled at their destinations. Ask Inuit to emit
 // the projected scene, keeping a settled copy only if its records differ.
 pub(super) struct Painter {
+    pub focus: Option<(u32, u32)>,
     room: Vec<u8>,
     saved: Option<Box<[DrawRecord]>>,
     ink: Ink,
@@ -972,6 +995,7 @@ impl inuit_scene::ImageSource for NoImages {
 impl Painter {
     pub fn new(font: &'static [u8]) -> Self {
         Self {
+            focus: None,
             room: Vec::new(),
             saved: None,
             ink: Ink {
@@ -1003,6 +1027,49 @@ impl Painter {
         running: bool,
         use_frame: impl FnOnce(Frame<'_>) -> R,
     ) -> Result<R, String> {
+        let ring = self.focus.and_then(|(preorder, color)| {
+            let nodes = frame.screen.nodes;
+            let (i, _) = inuit_layout::paint_order(nodes, true).nth(preorder as usize)?;
+            let rect = frame.layout.nodes[i].rect;
+            if rect.is_empty() {
+                return None;
+            }
+            // An outline is outside its owner, clipped only by ancestors.
+            let mut parent = nodes[i].parent as usize;
+            let clip = frame.layout.nodes[parent].clip.unwrap_or(Rect::new(
+                0.,
+                0.,
+                frame.layout.width,
+                frame.layout.height,
+            ));
+            let width = (3. * frame.screen.scale + 1. / 64.).floor().max(1.);
+            let outer = rect.inflated(width, width);
+            outer.intersect(clip)?;
+            let mut draw = DrawRecord::fill(
+                [outer.x, outer.y, outer.w, outer.h],
+                [clip.x, clip.y, clip.w, clip.h],
+                0,
+            );
+            draw.border = width;
+            draw.extra = color;
+            let radius = nodes[i].style.corner_radius;
+            if radius > 0. {
+                draw.detail = [radius + width; 4];
+            }
+            while parent != 0 {
+                if inuit_scene::clip_radii(&nodes[parent]).is_some() {
+                    let index = nodes[..=parent]
+                        .iter()
+                        .filter(|n| n.child_count != 0 && inuit_scene::clip_radii(n).is_some())
+                        .count();
+                    draw.op |= (index as u32) << 8;
+                    break;
+                }
+                parent = nodes[parent].parent as usize;
+            }
+            Some((i, draw))
+        });
+        let mut starts = ring.map_or_else(Vec::new, |_| vec![0; frame.screen.nodes.len()]);
         self.ink.base = frame.pages.len() as u32;
         let mut masks = Masks {
             ink: &mut self.ink,
@@ -1013,23 +1080,42 @@ impl Painter {
             let records =
                 inuit_scene::viewport_record_buffer(&frame.screen, &frame.layout, &mut scratch)
                     .and_then(|out| {
-                        let n = inuit_scene::build_viewport(
+                        let n = inuit_scene::build_viewport_cached(
                             &frame.screen,
                             &frame.layout,
                             &mut masks,
                             &mut NoImages,
                             &mut scratch,
                             out,
+                            &[],
+                            &mut starts,
+                            |_, _| {},
                         )?;
                         Ok(&mut out[..n])
                     });
             match records {
                 Ok(records) => {
                     self.ink.share(&frame, records);
-                    self.saved =
-                        (!running && frame.records != records).then(|| Box::from(&*records));
-                    let output = use_frame(self.ink.scene(frame, records));
+                    // Later siblings paint over the ring. Keep clip data at the end.
+                    let decorated = ring.map(|(i, draw)| {
+                        let at = starts
+                            .get(i + 1)
+                            .copied()
+                            .unwrap_or_else(|| inuit_scene::split_effects(records).0.len());
+                        let mut decorated = Vec::with_capacity(records.len() + 1);
+                        decorated.extend_from_slice(&records[..at]);
+                        decorated.push(draw);
+                        decorated.extend_from_slice(&records[at..]);
+                        decorated.into_boxed_slice()
+                    });
+                    let changed = !running && frame.records != records;
+                    let output = use_frame(
+                        self.ink
+                            .scene(frame, decorated.as_deref().unwrap_or(records)),
+                    );
+                    self.saved = None;
                     if !running {
+                        self.saved = decorated.or_else(|| changed.then(|| Box::from(&*records)));
                         self.room = Vec::new();
                         self.ink.local.retain(|p| p.visible);
                         self.ink.local.shrink_to_fit();

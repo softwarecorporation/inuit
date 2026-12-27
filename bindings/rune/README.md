@@ -178,6 +178,9 @@ repeated keys on press-only controls keep them pointer-only. A handlerless
 target with a repeated nonempty key keeps a Tab stop by sibling position
 without displacing an `.on_key(...)` target.
 
+Keyboard focus paints a three-point outline outside the target. Ancestors
+clip it and later siblings can cover it. Pointer-down hides the outline.
+
 Pointer-down inside the target or its children gives it focus. The target
 blocks presses on ancestors, even if it has no press handler. Pressing outside
 clears focus. With focus, `.on_key_preview(...)` runs from the outermost
