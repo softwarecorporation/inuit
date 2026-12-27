@@ -385,7 +385,6 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     } else {
         // A deficit alone does not identify which letters shared a glyph.
         !runs.rtl && node.style.letter_spacing == 0. && text.contains('\n')
-            && laid.glyphs.iter().all(|g| g.glyph != 0)
             && text.split('\n').all(|p| p.is_ascii() || p.chars().all(|c| matches!(c, 'א'..='ת')))
     };
     // An expansion and a ligature can cancel in the glyph count.
@@ -405,6 +404,8 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
         // borrowing scratch. A Hebrew paragraph only contributes its length.
         let mut ink = laid.glyphs.iter();
         let mut join = inuit_text::latin_ligatures(face);
+        let mut kerned_space = false;
+        let mut isolated = true;
         for part in text.split('\n') {
             if !part.is_ascii() {
                 if ink.nth(part.chars().count() - 1).is_none() { return Ok(&[]); }
@@ -419,15 +420,20 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
                     chars.nth(usize::from(len - 2));
                     id
                 } else { face.glyph(ch) };
-                if ch != ' ' && ink.next().map(|g| g.glyph) != Some(id) { return Ok(&[]); }
-                // Replay applies no pair adjustment on either side of a blank.
-                if let Some((left, space)) = previous && (space || ch == ' ') && face.kerning(left, id) != 0. {
-                    return Ok(&[]);
+                if ch != ' ' && (id == 0 || ink.next().map(|g| g.glyph) != Some(id)) { return Ok(&[]); }
+                if let Some((left, space)) = previous {
+                    if space || ch == ' ' { kerned_space |= face.kerning(left, id) != 0.; }
+                    else { isolated = false; }
                 }
                 previous = Some((id, ch == ' '));
             }
         }
         if ink.next().is_some() { return Ok(&[]); }
+        // Neighbouring substitutions can disagree even at the same glyph count.
+        // Only isolated Latin clusters can opt into space replay. A missing
+        // Hebrew letter still consumes exactly one slot on that path.
+        let supported = if kerned_space { isolated } else { laid.glyphs.iter().all(|g| g.glyph != 0) };
+        if !supported { return Ok(&[]); }
     }
     if runs.hebrew_joiners {
         let id = face.glyph('\u{200d}');
@@ -503,15 +509,18 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 && chars.peek().is_some_and(|(_, next)| next.is_ascii_alphabetic())
                 && cells.as_slice().get(source).is_some_and(|c| text.get(c.start..c.end)
                     .is_some_and(|part| c.glyph_end == glyph_end + index + part.chars().count()));
-            let advance = if shared { 0. } else if blank(start) { if ch == '\t' { 4. * space } else { space } } else {
-                let id = if ligatures && cursor > first && cells.as_slice().get(cursor - 1).is_some_and(|c| c.glyph_end > index) {
+            let latin = plain && !right;
+            let advance = if shared { 0. } else if ch == '\t' { 4. * space } else if ch == ' ' && !latin { space } else {
+                let id = if ch != ' ' && ligatures && cursor > first && cells.as_slice().get(cursor - 1).is_some_and(|c| c.glyph_end > index) {
                     let Some(glyph) = glyphs.get(index) else { return Ok(&[]) };
                     glyph.glyph
                 } else { face.glyph(ch) };
-                index += 1;
+                index += usize::from(ch != ' ');
                 let mut width = face.advance(id) * style.font_size;
-                if let Some(glyph) = glyphs.get(index) && id != 0 && let Some(&(at, next)) = chars.peek() && !blank(base + at)
-                    && let other = if plain && !right { glyph.glyph } else { face.glyph(next) }
+                // A space has no ink slot. Keep its pair only on the measured row.
+                if id != 0 && let Some(&(at, next)) = chars.peek() && next != '\t'
+                    && let Some(other) = (if next == ' ' { (latin && base + at < limit).then(|| face.glyph(' ')) }
+                        else { glyphs.get(index).map(|g| if latin { g.glyph } else { face.glyph(next) }) })
                     && other != 0 && let kern = face.kerning(id, other) && kern != 0.
                     && levels.clone().inline_at(at, paragraph.len()) == (level, hebrew) && (!hebrew || face.hebrew_kerning()) {
                     width += kern * style.font_size;
