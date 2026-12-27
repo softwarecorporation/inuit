@@ -128,6 +128,12 @@ struct FocusCounts {
     scroll_targets: bool,
 }
 
+#[derive(Clone, Copy)]
+enum Capture {
+    Button(usize),
+    FocusOnly(usize),
+}
+
 #[derive(Default)]
 struct FocusOrder {
     targets: Vec<FocusTarget>,
@@ -141,6 +147,7 @@ struct FocusOrder {
     slots: Option<Vec<(u32, u32, PathPart)>>,
     scroll_path: Option<Vec<PathPart>>,
     scroll_presses: std::ops::Range<usize>,
+    scroll_focus: std::ops::Range<usize>,
     // Only needed when an authored key could resemble Inuit's generated #n.
     named: Option<Vec<bool>>,
     has_unnamed: bool,
@@ -192,27 +199,44 @@ impl FocusOrder {
         std::iter::once(self.targets[i].position).chain(self.parents(i).map(|s| s.position))
     }
 
-    fn press_parents(&self, i: usize) -> impl Iterator<Item = &PathPart> {
-        let start = self.scopes.partition_point(|s| s.presses.end <= i);
+    fn capture_parents(&self, capture: Capture) -> impl Iterator<Item = &PathPart> {
+        let start = match capture {
+            Capture::Button(i) => self.scopes.partition_point(|s| s.presses.end <= i),
+            Capture::FocusOnly(i) => self.targets[i].scope_start as usize,
+        };
         self.scopes[start..]
             .iter()
-            .filter(move |s| s.presses.contains(&i))
+            .filter(move |s| match capture {
+                Capture::Button(i) => s.presses.contains(&i),
+                Capture::FocusOnly(i) => s.children.contains(&i),
+            })
             .map(|s| &s.id)
     }
 
-    fn captured_press(&self, old: &Self, i: usize) -> Option<usize> {
-        // A repeated path in either view cannot identify the captured button.
-        let id = old.presses[i].as_ref()?;
-        let unique = |order: &Self| {
-            let mut hits = (0..order.presses.len()).filter(|&j| {
-                order.presses[j].as_ref() == Some(id)
-                    && order.press_parents(j).eq(old.press_parents(i))
-            });
-            let hit = hits.next()?;
-            hits.next().is_none().then_some(hit)
+    fn remap_capture(&self, old: &Self, capture: Capture) -> Option<Capture> {
+        let id = match capture {
+            Capture::Button(i) => old.presses[i].as_ref()?,
+            Capture::FocusOnly(i) => {
+                let t = &old.targets[i];
+                (!t.ambiguous_path).then_some(&t.id)?
+            }
         };
-        unique(old)?;
-        unique(self)
+        let same = |next| self.capture_parents(next).eq(old.capture_parents(capture));
+        // Prefer the live handler. A focusable control can acquire its first
+        // handler during the hold, or keep the hold while temporarily muted.
+        if let Some(i) = self
+            .presses
+            .iter()
+            .enumerate()
+            .position(|(i, key)| key.as_ref() == Some(id) && same(Capture::Button(i)))
+        {
+            return Some(Capture::Button(i));
+        }
+        self.targets
+            .iter()
+            .enumerate()
+            .position(|(i, t)| !t.ambiguous_path && &t.id == id && same(Capture::FocusOnly(i)))
+            .map(Capture::FocusOnly)
     }
 
     fn find_target(&self, old: &Self, j: usize) -> Option<usize> {
@@ -710,8 +734,7 @@ impl El {
             // An ambiguous slot can be clicked in this view but cannot be
             // rematched across a rebuild, even if just one button is left.
             let id = PathPart::of(&self.node, position);
-            let track = !self.ambiguous_path || matches!(id, PathPart::Key(_));
-            order.presses.push(track.then_some(id));
+            order.presses.push((!self.ambiguous_path).then_some(id));
             self.node["onClick"] = json!(handlers.len().to_string());
             handlers.push(press);
         }
@@ -746,6 +769,7 @@ impl El {
             }
             if self.node["kind"] == "scroll" {
                 order.scroll_presses = press_start..handlers.len();
+                order.scroll_focus = start..order.targets.len();
             }
             if start < order.targets.len() || press_start < handlers.len() {
                 order.scopes.push(FocusScope {

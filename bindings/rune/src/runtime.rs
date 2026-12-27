@@ -1,6 +1,6 @@
 use super::{
-    AppSpec, Cx, Env, FocusOrder, FocusRequest, Key, KeyEvent, KeyFocus, KeyHandler, KeyUpdate,
-    Mods, OnKey, PathPart, PhantomData, Press, Tx, Value, View, json,
+    AppSpec, Capture, Cx, Env, FocusOrder, FocusRequest, Key, KeyEvent, KeyFocus, KeyHandler,
+    KeyUpdate, Mods, OnKey, PathPart, PhantomData, Press, Tx, Value, View, json,
     motion::{Geometry, Motion, Painter, Pose, painted_edges},
 };
 use inuit::{Frame, Host, Input};
@@ -614,7 +614,7 @@ impl FocusOrder {
 }
 
 struct HeldPress {
-    index: usize,
+    capture: Capture,
     pointer: (f32, f32),
     inside: bool,
     culled: Option<Rect>,
@@ -740,28 +740,22 @@ fn hit_point(x: f32, y: f32, scale: f32) -> (f32, f32) {
     (pixel(x), pixel(y))
 }
 
-/// Whether a point lies in a control with the given press handler, in a view
-/// laid out as `placement` says. A view that cannot be laid out holds no such
-/// control.
-fn contains_press(
-    host: &mut Host,
-    ir: &[u8],
-    placement: &Placement,
-    index: usize,
-    x: f32,
-    y: f32,
-) -> bool {
-    placement
-        .read(host, ir, |frame| {
-            let (px, py) = placement.point(x, y, frame.screen.scale);
-            frame
-                .screen
-                .nodes
-                .iter()
-                .zip(frame.layout.nodes)
-                .any(|(node, laid)| node.event.parse() == Ok(index) && laid.contains(px, py))
-        })
-        .unwrap_or(false)
+impl Capture {
+    fn node(self, frame: &Frame<'_>, order: &FocusOrder) -> Option<usize> {
+        let nodes = frame.screen.nodes;
+        match self {
+            Self::Button(i) => nodes.iter().position(|node| node.event.parse() == Ok(i)),
+            Self::FocusOnly(i) => order.positions(i).rev().try_fold(
+                inuit_core::tree::ROOT as usize,
+                |parent, position| {
+                    nodes[parent]
+                        .children()
+                        .nth(position as usize)
+                        .map(|n| n as usize)
+                },
+            ),
+        }
+    }
 }
 
 // `find` reads the full box. A scripted click must land in its visible part,
@@ -941,7 +935,7 @@ impl<S: 'static> Runtime<S> {
         })
     }
 
-    fn target(&mut self, x: f32, y: f32, displayed: Option<&HitView>) -> Option<usize> {
+    fn target(&mut self, x: f32, y: f32, displayed: Option<&HitView>) -> Option<Capture> {
         // A frame could not be drawn and no view has been drawn yet. A press
         // hits nothing until a view is drawn.
         if self.refused && self.drawn.is_none() && self.shown.is_none() {
@@ -968,7 +962,7 @@ impl<S: 'static> Runtime<S> {
             return None;
         }
         // A view that cannot be laid out has nothing to press.
-        let index = placement
+        let capture = placement
             .read(&mut self.host, ir, |frame| {
                 let (x, y) = placement.point(x, y, frame.screen.scale);
                 // Rune clips the ink to rounded corners but hits the rectangular clip.
@@ -1032,17 +1026,18 @@ impl<S: 'static> Runtime<S> {
                     if target.is_some() || self.focused.is_some() {
                         self.queued.push(Pending::Focus(target, hit_order));
                     }
-                    // A focusable child blocks a press above it, but not one inside it.
-                    if target.is_some() && !reached_press {
-                        return None;
+                    // A focusable child owns the hold even before it has a handler.
+                    if !reached_press && let Some(i) = target {
+                        return Some(Capture::FocusOnly(i));
                     }
                 }
-                frame.screen.node(press?)?.event.parse().ok()
+                let event = frame.screen.node(press?)?.event;
+                event.parse().ok().map(Capture::Button)
             })
             .unwrap_or(None)?;
         match hit {
-            Some(_) => self.order.captured_press(order, index),
-            None => Some(index),
+            Some(_) => self.order.remap_capture(order, capture),
+            None => Some(capture),
         }
     }
 
@@ -1117,7 +1112,10 @@ impl<S: 'static> Runtime<S> {
         }
         if moved
             && let Some(held) = &self.down
-            && self.order.scroll_presses.contains(&held.index)
+            && match held.capture {
+                Capture::Button(i) => self.order.scroll_presses.contains(&i),
+                Capture::FocusOnly(i) => self.order.scroll_focus.contains(&i),
+            }
         {
             self.down = None;
         }
@@ -1229,8 +1227,8 @@ impl<S: 'static> Runtime<S> {
     fn pointer_down_in(&mut self, x: f32, y: f32, displayed: Option<&HitView>) {
         // The pointer changes mode immediately, even for keys waiting in the queue.
         self.focus_visible = false;
-        self.down = self.target(x, y, displayed).map(|index| HeldPress {
-            index,
+        self.down = self.target(x, y, displayed).map(|capture| HeldPress {
+            capture,
             pointer: (x, y),
             inside: true,
             culled: None,
@@ -1245,24 +1243,34 @@ impl<S: 'static> Runtime<S> {
         if held.pointer == (x, y) {
             return;
         }
-        let index = held.index;
+        let capture = held.capture;
         let inside = if !Rect::new(0., 0., self.viewport.0, self.viewport.1).contains(x, y) {
             false
         } else if let Some(target) = held.culled {
             target.contains(x, y)
         } else {
-            match self.shown.as_ref() {
-                Some(view) => match view.order.captured_press(&self.order, index) {
-                    Some(index) => {
-                        contains_press(&mut self.host, &view.ir, &view.placement, index, x, y)
-                    }
-                    None => false,
-                },
+            let current;
+            let (ir, placement, order, target) = match &self.shown {
+                Some(view) => (
+                    &view.ir,
+                    &view.placement,
+                    view.order.as_ref(),
+                    view.order.remap_capture(&self.order, capture),
+                ),
                 None => {
-                    let placement = self.placement();
-                    contains_press(&mut self.host, &self.ir, &placement, index, x, y)
+                    current = self.placement();
+                    (&self.ir, &current, &self.order, Some(capture))
                 }
-            }
+            };
+            target.is_some_and(|t| {
+                placement
+                    .read(&mut self.host, ir, |frame| {
+                        let (px, py) = placement.point(x, y, frame.screen.scale);
+                        t.node(&frame, order)
+                            .is_some_and(|i| frame.layout.nodes[i].contains(px, py))
+                    })
+                    .unwrap_or(false)
+            })
         };
         if let Some(held) = &mut self.down {
             held.pointer = (x, y);
@@ -1273,10 +1281,11 @@ impl<S: 'static> Runtime<S> {
     pub fn pointer_up(&mut self, x: f32, y: f32) {
         self.track_press(x, y);
         if let Some(held) = self.down.take()
+            && let Capture::Button(index) = held.capture
             && held.inside
             && (self.drawn.is_some() || self.drawable())
         {
-            self.queued.push(Pending::Press(held.index));
+            self.queued.push(Pending::Press(index));
         }
     }
 
@@ -1441,11 +1450,9 @@ impl<S: 'static> Runtime<S> {
                 // A rebuild can retarget motion before the next drag. Keep the
                 // held row's fallback bounds with the last successful draw.
                 if let Some(held) = &self.down {
-                    culled = frame
-                        .screen
-                        .nodes
-                        .iter()
-                        .position(|node| node.event.parse() == Ok(held.index))
+                    culled = held
+                        .capture
+                        .node(&frame, order)
                         .and_then(|i| motion.culled_target(i));
                 }
                 placement
@@ -1597,9 +1604,9 @@ impl<S: 'static> Runtime<S> {
                 }
                 Pending::Press(index) => {
                     let index = match &hit_view {
-                        Some(old) => match self.order.captured_press(old, index) {
-                            Some(i) => i,
-                            None => continue,
+                        Some(old) => match self.order.remap_capture(old, Capture::Button(index)) {
+                            Some(Capture::Button(i)) => i,
+                            _ => continue,
                         },
                         None => index,
                     };
@@ -1904,7 +1911,7 @@ impl<S: 'static> Runtime<S> {
             (0, 0),
         );
         self.down = self.down.take().and_then(|mut held| {
-            held.index = self.order.captured_press(&previous, held.index)?;
+            held.capture = self.order.remap_capture(&previous, held.capture)?;
             Some(held)
         });
         self.ir = Rc::new(json!({"version":7, "root":[root]}).to_string().into_bytes());

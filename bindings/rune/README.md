@@ -111,8 +111,14 @@ occupies it. If the captured row scrolls far enough that Rune no longer
 retains its hit rectangle, motion checks its unscrolled layout bounds instead.
 The other row needs a fresh press.
 
-A held press follows a keyed button while its path stays present and unique
-through every rebuild. A resize, scale change or removal cancels the press.
+A focusable control captures a press even without `.on_press(...)`. If a
+rebuild adds a handler during the hold, releasing inside runs that handler.
+Removing the handler while keeping the control focusable preserves the hold,
+but releasing without a handler does nothing, even inside a button.
+
+A held press follows a keyed control while its path stays unique and the
+control stays focusable or pressable through every rebuild. A resize, scale
+change, ambiguous path or removal cancels the press.
 Even one missing frame with `frame(0.)` is enough. If you press A, remove it
 and put B at the same path, releasing activates neither button. B needs a
 [fresh press](tests/capture.rs). The pinned Rune runtime can activate B on
