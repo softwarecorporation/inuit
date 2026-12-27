@@ -812,19 +812,21 @@ fn hebrew_joiners_keep_the_line_feed_at_the_visual_start() {
 
 #[test]
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
-fn a_ligature_before_a_joiner_keeps_both_paragraphs_visual_stops() {
+fn a_latin_ligature_keeps_both_paragraphs_visual_stops() {
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
     let font = std::fs::read(path).expect("read the Hebrew test font");
     let face = Face::new(&font, 0, 400).expect("open the Hebrew test face");
     let mut host = inuit::Host::new(font.clone(), 0).expect("open host face");
-    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
-        "style":{"height":128,"padding":0,"fontSize":12,"lineHeight":16,"letterSpacing":1.5}}]}"#;
-    for text in [
-        "fi\u{200d}\nאב\u{200d}\na", "אב\u{200d}\noffi\u{200d}\na",
-        "fi\u{200d}\u{200d}\nאב\u{200d}\na", "אב\u{200d}\u{200d}\nxfi\u{200d}\u{200d}\u{200d}\na",
+    for (text, spacing) in [
+        ("ffitt\nגד", 0.), ("fi\n\nאב", 0.), ("Afi\nגד", 0.),
+        ("fi\u{200d}\nאב\u{200d}\na", 1.5), ("אב\u{200d}\noffi\u{200d}\na", 1.5),
+        ("fi\u{200d}\u{200d}\nאב\u{200d}\na", 1.5), ("אב\u{200d}\u{200d}\nxfi\u{200d}\u{200d}\u{200d}\na", 1.5),
     ] {
+        let ir = serde_json::json!({"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+            "style":{"height":128,"padding":0,"fontSize":12,"lineHeight":16,"letterSpacing":spacing}}]}).to_string();
+        let ir = ir.as_bytes();
         let data = serde_json::json!({"s":text}).to_string();
-        for width in [10., 27.] {
+        for width in [10., 19., 27.] {
             let frame = host.frame(ir, data.as_bytes(), width, 128., 1.).expect("shape host field");
             let mut bytes = [0; 32768];
             let scratch = &mut Scratch::new(&mut bytes);

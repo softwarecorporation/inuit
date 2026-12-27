@@ -380,8 +380,14 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let slots = text.chars().count() - runs.compositions;
     // A retained row already has visual ink. Read shared glyphs by logical
     // index only in Latin paragraphs, where the two orders agree.
-    let ligatures = runs.compositions == 0 && count < slots && fold_first && runs.hebrew_joiners
-        && text.split('\n').all(|p| !p.as_bytes().contains(&0xd7) || !inuit_text::has_latin_pair(p));
+    let ligatures = runs.compositions == 0 && count < slots && if fold_first && runs.hebrew_joiners {
+        text.split('\n').all(|p| !p.as_bytes().contains(&0xd7) || !inuit_text::has_latin_pair(p))
+    } else {
+        // A deficit alone does not identify which letters shared a glyph.
+        !runs.rtl && node.style.letter_spacing == 0. && text.contains('\n')
+            && laid.glyphs.iter().all(|g| g.glyph != 0)
+            && text.split('\n').all(|p| p.is_ascii() || p.chars().all(|c| matches!(c, 'א'..='ת')))
+    };
     // An expansion and a ligature can cancel in the glyph count.
     if (count != slots && !ligatures) || text.chars().any(|ch| face.expanded_accent(ch).is_some())
         || laid.glyphs.iter().any(|g| g.fallback != 0)
@@ -392,6 +398,37 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let style = &node.style;
     let styled = face.varied(style.font_weight, style.axes);
     let face = styled.as_ref().unwrap_or(face);
+    let plain = ligatures && !fold_first;
+    if plain {
+        // The measured Latin glyphs stay in logical order even on restore.
+        // Check the font's substitutions (including fj and ffj) before
+        // borrowing scratch. A Hebrew paragraph only contributes its length.
+        let mut ink = laid.glyphs.iter();
+        let mut join = inuit_text::latin_ligatures(face);
+        for part in text.split('\n') {
+            if !part.is_ascii() {
+                if ink.nth(part.chars().count() - 1).is_none() { return Ok(&[]); }
+                continue;
+            }
+            let mut chars = part.chars();
+            let mut previous = None;
+            while let Some(ch) = chars.next() {
+                if ch == '\t' { previous = None; continue; }
+                let mut look = chars.clone();
+                let id = if let Some((id, len)) = look.next().and_then(|next| join(ch, next, look.next())) {
+                    chars.nth(usize::from(len - 2));
+                    id
+                } else { face.glyph(ch) };
+                if ch != ' ' && ink.next().map(|g| g.glyph) != Some(id) { return Ok(&[]); }
+                // Replay applies no pair adjustment on either side of a blank.
+                if let Some((left, space)) = previous && (space || ch == ' ') && face.kerning(left, id) != 0. {
+                    return Ok(&[]);
+                }
+                previous = Some((id, ch == ' '));
+            }
+        }
+        if ink.next().is_some() { return Ok(&[]); }
+    }
     if runs.hebrew_joiners {
         let id = face.glyph('\u{200d}');
         if id == 0 || face.advance(id) != 0. { return Ok(&[]); }
@@ -473,8 +510,9 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 } else { face.glyph(ch) };
                 index += 1;
                 let mut width = face.advance(id) * style.font_size;
-                if index < glyphs.len() && id != 0 && let Some(&(at, next)) = chars.peek() && !blank(base + at)
-                    && let other = face.glyph(next) && other != 0 && let kern = face.kerning(id, other) && kern != 0.
+                if let Some(glyph) = glyphs.get(index) && id != 0 && let Some(&(at, next)) = chars.peek() && !blank(base + at)
+                    && let other = if plain && !right { glyph.glyph } else { face.glyph(next) }
+                    && other != 0 && let kern = face.kerning(id, other) && kern != 0.
                     && levels.clone().inline_at(at, paragraph.len()) == (level, hebrew) && (!hebrew || face.hebrew_kerning()) {
                     width += kern * style.font_size;
                 }
@@ -539,7 +577,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
             }
             c.glyph_end = glyph_end;
             if cluster.len() > 1 {
-                let width = x - origin;
+                let width = if plain { advance } else { x - origin };
                 let letters = cluster.len() as f32;
                 for (i, letter) in cluster.iter_mut().enumerate() {
                     letter.left = origin + width * i as f32 / letters;

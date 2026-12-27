@@ -155,6 +155,12 @@ Each joiner keeps its glyph slot even when it shares the last letter's cell.
 The guest reads the measured glyph boundaries, places the shared glyph once
 and divides its advance among the letters. A retained frame can use the
 same glyph indices because that paragraph stays in source order.
+Without joiners, a left-to-right field with zero tracking can replay a
+ligature in separate ASCII and Hebrew-only paragraphs. The guest checks
+the font's Latin substitutions against the measured glyphs before using
+scratch. Missing glyphs, a different substitution or a kerned space keep
+the logical stops. Kerning uses the next measured Latin glyph, and the
+interior stops divide the cluster advance before adding the row pen.
 It skips spaces and tabs as bases because a wrapped blank can have no ink
 on the base's row. Measured row ends preserve blank-only wraps before
 reordering the Hebrew row, including when letter spacing is nonzero.
