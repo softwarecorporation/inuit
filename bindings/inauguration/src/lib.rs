@@ -36,11 +36,28 @@ impl InString {
     }
 }
 
+// inuit_core::json::MAX_DEPTH is 48. Each array and its record consume two
+// levels below the root. At depth 47 an array may still be empty.
+const MAX_ROW_LEVELS: usize = 23;
+
 // Each synchronous view callback writes a fresh object. No model pointer escapes into app code.
 #[derive(Default)]
 struct Fields {
     root: Map<String, Value>,
     rows: Option<(String, Vec<Value>)>,
+    parents: Vec<(String, Vec<Value>)>,
+}
+
+impl Fields {
+    fn target(&mut self) -> Result<&mut Map<String, Value>, String> {
+        match &mut self.rows {
+            None => Ok(&mut self.root),
+            Some((_, rows)) => rows
+                .last_mut()
+                .and_then(Value::as_object_mut)
+                .ok_or_else(|| "field before first row".into()),
+        }
+    }
 }
 
 thread_local! {
@@ -59,14 +76,7 @@ fn edit(change: impl FnOnce(&mut Fields) -> Result<(), String>) {
 
 fn bind(key: InString, value: Result<Value, String>) {
     edit(|fields| {
-        let target = match &mut fields.rows {
-            None => &mut fields.root,
-            Some((_, rows)) => rows
-                .last_mut()
-                .and_then(Value::as_object_mut)
-                .ok_or("field before first row")?,
-        };
-        target.insert(key.text()?.to_owned(), value?);
+        fields.target()?.insert(key.text()?.to_owned(), value?);
         Ok(())
     });
 }
@@ -76,10 +86,10 @@ fn bind(key: InString, value: Result<Value, String>) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn inuit_rows(key: InString) {
     edit(|fields| {
-        if fields.rows.is_some() {
-            return Err("nested rows".into());
+        fields.target()?;
+        if let Some(parent) = fields.rows.replace((key.text()?.to_owned(), Vec::new())) {
+            fields.parents.push(parent);
         }
-        fields.rows = Some((key.text()?.to_owned(), Vec::new()));
         Ok(())
     });
 }
@@ -87,6 +97,9 @@ pub unsafe extern "C" fn inuit_rows(key: InString) {
 #[unsafe(no_mangle)]
 pub extern "C" fn inuit_row() {
     edit(|fields| {
+        if fields.parents.len() >= MAX_ROW_LEVELS {
+            return Err("rows too deep".into());
+        }
         let (_, rows) = fields.rows.as_mut().ok_or("row outside list")?;
         rows.push(Value::Object(Map::new()));
         Ok(())
@@ -97,7 +110,8 @@ pub extern "C" fn inuit_row() {
 pub extern "C" fn inuit_end_rows() {
     edit(|fields| {
         let (key, rows) = fields.rows.take().ok_or("no open list")?;
-        fields.root.insert(key, Value::Array(rows));
+        fields.rows = fields.parents.pop();
+        fields.target()?.insert(key, Value::Array(rows));
         Ok(())
     });
 }
@@ -434,6 +448,36 @@ pub unsafe extern "C" fn inuit_render_file(
         serde_json::from_str::<Map<String, Value>>(json).map_err(|e| e.to_string())?;
         Ok(json.as_bytes().to_vec())
     })
+}
+
+#[test]
+fn child_lists_restore_the_enclosing_row() {
+    extern "C" fn view(state: i64) {
+        let groups = InString(b"\x06\0\0\0\0\0\0\0groups".as_ptr());
+        let items = InString(b"\x05\0\0\0\0\0\0\0items".as_ptr());
+        let extra = InString(b"\x05\0\0\0\0\0\0\0extra".as_ptr());
+        let id = InString(b"\x02\0\0\0\0\0\0\0id".as_ptr());
+        // SAFETY: Each key is a static length-prefixed native string.
+        unsafe {
+            inuit_rows(groups);
+            inuit_row();
+            inuit_rows(items);
+            inuit_row();
+            inuit_number(id, state);
+            inuit_end_rows();
+            inuit_number(id, 7);
+            inuit_rows(extra);
+            inuit_end_rows();
+            inuit_row();
+            inuit_number(id, 8);
+            inuit_end_rows();
+        }
+    }
+    let data = model(view, 17).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&data).unwrap(),
+        serde_json::json!({"groups": [{"items": [{"id": 17}], "id": 7, "extra": []}, {"id": 8}]})
+    );
 }
 
 #[test]

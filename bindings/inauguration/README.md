@@ -34,8 +34,11 @@ records to the existing `for item in {items}` loop in
 [CompanionScreen.inui](../../examples/companion/CompanionScreen.inui).
 In `view`, call `inuit_rows("items")`, then `inuit_row()` for each record.
 `inuit_text`, `inuit_number` and `inuit_flag` set fields on that row. `inuit_end_rows()`
-returns to the root object. With no rows, the loop gets an empty list.
-Nested lists, missing rows and unmatched starts or ends fail the whole view.
+returns to the enclosing row or the root object. With no rows, the loop gets an empty list.
+After `inuit_row()`, call `inuit_rows("children")` to supply `for child in {item.children}`.
+Close that list before writing more fields on `item`. The context allows 23 levels
+of records and an empty list inside the last record. Templates have their own
+depth limit. Missing rows, excessive depth and unmatched starts or ends fail the whole view.
 
 Build `examples/trails/main.in` for the window or `examples/trails/snapshot.in`
 for three PNGs. Click the first row twice: Cedar Creek moves down, then Ridge
