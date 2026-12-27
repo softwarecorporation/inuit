@@ -10,7 +10,7 @@ export function bindField(canvas, inuit, point) {
   const poster = document.querySelector('.drawing');
   const band = document.querySelector('#band');
   const tools = document.querySelector('.tools');
-  const quiet = document.querySelectorAll('nav a, h1, h2, p, .actions, .tools, .modes, .transport, .instrument, .layers, #controls, summary, pre, .example figure, #stage svg, #stage canvas, .pin figure, .links, .rail, #lab, table, footer');
+  const quiet = document.querySelectorAll('nav a, h1, h2, p, .actions, .tools, .modes, .transport, .instrument, .layers, .separation, #controls, summary, pre, .example figure, #stage, .pin figure, .links, .rail, #lab, table, footer');
   let scale = 1, x, y, grip = false, pointer;
   function layout() {
     const w = document.documentElement.clientWidth, h = innerHeight;
@@ -38,7 +38,7 @@ export function bindField(canvas, inuit, point) {
       }
     }
   }
-  const control = 'a,button,label,input,select,summary,pre,table,details,output,#aurora';
+  const control = 'a,button,label,input,select,summary,pre,table,details,output,#aurora,#stage';
   let hovering = false;
   function move(event) {
     if (!event.isPrimary || canvas.tabIndex < 0 || canvas.hidden) return;

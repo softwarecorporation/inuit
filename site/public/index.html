@@ -95,40 +95,23 @@
 
   <section id="layout" class="dark" aria-labelledby="inside-title">
     <figure id="stage">
-      <svg id="screen" viewBox="0 0 760 300" role="img" aria-label="Midnight sun. An orange sun reflected on water beside a clock reading 00:24.">
-        <defs>
-          <image id="native" href="/platforms/solstice.png" width="760" height="300"/>
-          <clipPath id="horizon"><rect width="395" height="182"/></clipPath>
-          <clipPath id="disc"><rect x="160" y="65" width="150" height="119"/></clipPath>
-          <clipPath id="line1"><rect width="395" height="6" y="185"/></clipPath>
-          <clipPath id="line2"><rect width="395" height="6" y="194"/></clipPath>
-          <clipPath id="line3"><rect width="395" height="6" y="203"/></clipPath>
-          <clipPath id="line4"><rect width="395" height="6" y="212"/></clipPath>
-          <clipPath id="line5"><rect width="395" height="6" y="221"/></clipPath>
-          <clipPath id="time"><rect x="395" y="60" width="365" height="128"/></clipPath>
-          <clipPath id="caption"><rect x="395" y="188" width="365" height="59"/></clipPath>
-        </defs>
-        <g data-layer="sun"><g clip-path="url(#horizon)"><use href="#native" clip-path="url(#disc)"/></g></g>
-        <g data-layer="water">
-          <use href="#native" clip-path="url(#line1)"/>
-          <use href="#native" clip-path="url(#line2)"/>
-          <use href="#native" clip-path="url(#line3)"/>
-          <use href="#native" clip-path="url(#line4)"/>
-          <use href="#native" clip-path="url(#line5)"/>
-        </g>
-        <g data-layer="clock"><use href="#native" clip-path="url(#time)"/><use href="#native" clip-path="url(#caption)"/></g>
-      </svg>
       <canvas hidden aria-label="Midnight sun. An orange sun reflected in water and a clock reading 00:24."></canvas>
+      <div id="screen" role="img" aria-label="Midnight sun. An orange sun reflected in water beside a clock reading 00:24.">
+        <div data-layer="sun" data-ink="1 gradient"><img src="/platforms/solstice.png" alt=""></div>
+        <div data-layer="water" data-ink="6 rectangles"><img src="/platforms/solstice.png" alt=""></div>
+        <div data-layer="clock" data-ink="16 glyphs"><img src="/platforms/solstice.png" alt=""></div>
+      </div>
     </figure>
     <div id="inside">
       <h2 id="inside-title">Inside a screen.</h2>
-      <p id="description" aria-live="polite">A circle, five lines and two pieces of text. Inuit draws them from one <code>.inui</code> file.</p>
+      <p id="description" aria-live="polite">Inuit draws the sun, covers its lower edge with water and adds the time. All from one <code>.inui</code> file.</p>
       <div class="layers" role="group" aria-label="Inspect a layer" hidden>
         <button data-part="all" aria-pressed="true">All layers</button>
         <button data-part="sun" aria-pressed="false">Sun</button>
         <button data-part="water" aria-pressed="false">Water</button>
         <button data-part="clock" aria-pressed="false">Time</button>
       </div>
+      <label class="separation" hidden>Together<input id="depth" type="range" min="0" max="100" value="100" aria-label="Layer separation">Apart</label>
       <div class="actions"><a href="#platforms">Supported devices ↓</a><button id="replay" hidden>Replay sunrise ↻</button></div>
     </div>
     <div id="platforms">
