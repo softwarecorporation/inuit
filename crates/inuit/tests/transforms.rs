@@ -45,6 +45,25 @@ fn turned_button_moves_but_its_parent_clip_stays_put() {
 }
 
 #[test]
+fn opposite_turns_keep_the_caret_at_the_shared_pivot() {
+    let ir = br#"{"version":7,"root":[
+        {"kind":"stack","axis":"overlay","style":{"width":48,"height":20,"marginLeft":8,"marginTop":8,
+            "rotate":-60,"overflowHidden":true,"classes":["origin-top-left"]},"children":[
+            {"kind":"input","bind":"query","style":{"id":"query","width":48,"height":20,"padding":0,
+                "cornerRadius":0,"fontSize":12,"lineHeight":20,"rotate":60,"classes":["origin-top-left"]}}
+        ]}
+    ]}"#;
+    let mut host = host();
+    let mut fields = Fields::new();
+    let mut context = json!({"query":"abc"});
+    let data = context.to_string();
+    let frame = host.frame(ir, data.as_bytes(), 64., 48., 1.).unwrap();
+    assert!(fields.focus(&frame, 8., 8.));
+    fields.bind(&mut context);
+    assert_eq!(context["inuit"]["fields"]["query"]["caret"], 0);
+}
+
+#[test]
 fn scaled_field_in_a_turned_group_maps_a_tap_and_the_caret_both_ways() {
     let ir = br#"{"version":7,"root":[
         {"kind":"stack","axis":"column","style":{"width":200,"height":200,"rotate":90},"children":[

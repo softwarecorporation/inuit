@@ -106,7 +106,15 @@ pub fn transformed(screen: &Screen<'_>, mut index: usize) -> bool {
     false
 }
 
-pub fn mapping(screen: &Screen<'_>, layout: &Layout<'_>, mut index: usize) -> Option<Map> {
+pub fn mapping(screen: &Screen<'_>, layout: &Layout<'_>, index: usize) -> Option<Map> {
+    Some(map_with_pivot(screen, layout, index, None)?.0)
+}
+
+// A point shared by all transform origins is fixed exactly. Expanding the
+// offsets into a matrix can move that point across a half-open edge.
+fn map_with_pivot(
+    screen: &Screen<'_>, layout: &Layout<'_>, mut index: usize, mut pivot: Option<[f32; 2]>,
+) -> Option<(Map, Option<[f32; 2]>)> {
     let mut map = Map::default();
     while let Some(node) = screen.nodes.get(index) {
         let style = &node.style;
@@ -118,6 +126,7 @@ pub fn mapping(screen: &Screen<'_>, layout: &Layout<'_>, mut index: usize) -> Op
             let r = layout.nodes.get(index)?.rect;
             let x = r.x + r.w * style.origin[0];
             let y = r.y + r.h * style.origin[1];
+            pivot = pivot.filter(|p| *p == [x, y]);
             let (sin, cos) = sin_cos(style.rotate);
             let mut local = Map {
                 linear: [cos / sx, sin / sx, -sin / sy, cos / sy],
@@ -132,7 +141,43 @@ pub fn mapping(screen: &Screen<'_>, layout: &Layout<'_>, mut index: usize) -> Op
         }
         index = node.parent as usize;
     }
-    map.inverse().map(|_| map)
+    map.inverse().map(|_| (map, pivot))
+}
+
+fn pointer(
+    screen: &Screen<'_>, layout: &Layout<'_>, index: usize, x: f32, y: f32,
+) -> Option<(Map, [f32; 2])> {
+    let (map, pivot) = map_with_pivot(screen, layout, index, Some([x, y]))?;
+    Some((map, pivot.unwrap_or_else(|| map.point(x, y))))
+}
+
+// A direction enters every touching edge iff their inward normals fit in
+// an open semicircle. Keep just the extremes of the shortest enclosing arc.
+#[derive(Default)]
+struct Inward {
+    ends: Option<([f32; 2], [f32; 2])>,
+}
+
+impl Inward {
+    fn add(&mut self, n: [f32; 2]) -> bool {
+        let Some((lo, hi)) = &mut self.ends else {
+            self.ends = Some((n, n));
+            return true;
+        };
+        // Each product of two f32 components is exact in f64.
+        let cross = |a: [f32; 2], b: [f32; 2]| a[0] as f64 * b[1] as f64 - a[1] as f64 * b[0] as f64;
+        let (left, right) = (cross(*lo, n), cross(n, *hi));
+        if left < 0. {
+            if right <= 0. { return false; }
+            *lo = n;
+        } else if right < 0. {
+            if left == 0. { return false; }
+            *hi = n;
+        } else if left == 0. && right == 0. {
+            return cross(*lo, [-n[1], n[0]]) > 0.;
+        }
+        true
+    }
 }
 
 /// The frontmost node under a device-pixel point, after transforms and clips.
@@ -154,10 +199,22 @@ pub fn hit(screen: &Screen<'_>, layout: &Layout<'_>, x: f32, y: f32) -> Option<u
             object = mesh::sample_faces(&draw, mesh::faces(screen, node), u, v).map(|(id, _)| id);
             return true;
         }
-        let Some([x, y]) = local_hit(screen, layout, i, x, y) else { return false };
-        r.contains(x, y) && clip_radii(node).is_none_or(|radii| {
-            inside_rounded([r.x, r.y, r.w, r.h], radii, x, y)
-        })
+        let mut inward = Inward::default();
+        let mut accepts = |index: usize, rect: Rect, radii: Option<[f32; 4]>| {
+            let Some((map, [u, v])) = pointer(screen, layout, index, x, y) else { return false };
+            if !rect.contains(u, v) { return false; }
+            // Rows of the screen-to-local map are the local axes' screen gradients.
+            let [a, b, c, d] = map.linear;
+            if (u == rect.x && !inward.add([a, b])) || (v == rect.y && !inward.add([c, d])) { return false; }
+            let Some(radii) = radii else { return true };
+            if !inside_rounded(bounds(rect), radii, u, v) { return false; }
+            let (dx, dy, radius) = super::viewport::corner(bounds(rect), radii, u, v);
+            radius == 0. || dx * dx + dy * dy != radius * radius
+                || inward.add([-dx * a - dy * c, -dx * b - dy * d])
+        };
+        accepts(i, r, clip_radii(node))
+            && clips_accept(screen, layout, i, &mut accepts).is_some()
+            && (x != 0. || inward.add([1., 0.])) && (y != 0. || inward.add([0., 1.]))
     })?;
     Some(object.unwrap_or(index as u32))
 }
@@ -168,7 +225,7 @@ pub fn link_at<'a>(screen: &Screen<'a>, layout: &Layout<'_>, hit: u32, x: f32, y
     let index = hit as usize;
     let node = screen.node(hit)?;
     if node.inline.is_empty() || disabled(screen, hit) { return None; }
-    let [x, y] = mapping(screen, layout, index)?.point(x, y);
+    let (_, [x, y]) = pointer(screen, layout, index, x, y)?;
     let laid = layout.nodes.get(index)?;
     let cells = laid.cells();
     let (ox, oy) = laid.text_origin;
@@ -212,8 +269,16 @@ pub fn local_hit(
     x: f32,
     y: f32,
 ) -> Option<[f32; 2]> {
-    inside_ancestors(screen, layout, index, x, y)?;
-    Some(mapping(screen, layout, index)?.point(x, y))
+    if screen.nodes.get(index)?.is_mesh() {
+        // Mesh rays use the painter's pixel-centre mapping.
+        inside_ancestors(screen, layout, index, x, y)?;
+        return Some(mapping(screen, layout, index)?.point(x, y));
+    }
+    clips_accept(screen, layout, index, |parent, rect, radii| {
+        let Some((_, [u, v])) = pointer(screen, layout, parent, x, y) else { return false };
+        inside_rounded(bounds(rect), radii.unwrap_or_default(), u, v)
+    })?;
+    Some(pointer(screen, layout, index, x, y)?.1)
 }
 
 pub(super) fn inside_ancestors(
@@ -223,17 +288,22 @@ pub(super) fn inside_ancestors(
     x: f32,
     y: f32,
 ) -> Option<()> {
+    clips_accept(screen, layout, index, |parent, rect, radii| {
+        let Some(map) = mapping(screen, layout, parent) else { return false };
+        let [u, v] = map.point(x, y);
+        inside_rounded(bounds(rect), radii.unwrap_or_default(), u, v)
+    })
+}
+
+fn clips_accept(
+    screen: &Screen<'_>, layout: &Layout<'_>, index: usize,
+    mut accepts: impl FnMut(usize, Rect, Option<[f32; 4]>) -> bool,
+) -> Option<()> {
     let mut parent = screen.nodes.get(index)?.parent as usize;
     while let Some(node) = screen.nodes.get(parent) {
         if node.style.clip {
-            let [u, v] = mapping(screen, layout, parent)?.point(x, y);
             let r = layout.nodes.get(parent)?.rect;
-            if !inside_rounded(
-                [r.x, r.y, r.w, r.h],
-                clip_radii(node).unwrap_or_default(),
-                u,
-                v,
-            ) {
+            if !accepts(parent, r, clip_radii(node)) {
                 return None;
             }
         }

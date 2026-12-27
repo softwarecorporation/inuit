@@ -280,10 +280,27 @@ pixel of the outline and keeps the four-level frame limit elsewhere.
 Reject hits outside the viewport before mapping a pointer into a node. The
 right and bottom edges are outside even if the control extends past them.
 Use the same mapping for a pointer, checking each ancestor clip in its own
-space before accepting a hit in reverse paint order. Map the pointer into
-the field before choosing a text position. The host keeps shaped insertion
-points even for plain ASCII in single-line fields. A click needs those
-positions to replace a selection with a caret on a cached frame too.
+space before accepting a hit in reverse paint order.
+
+At an included edge of a 2D control, one direction must lead strictly
+inside the control, the viewport and every clip that touches the point.
+Otherwise the shapes only touch and the search continues behind the control.
+For a rounded corner use the inward normal to the arc. The inward normals
+in screen space must fit in an open semicircle. Only the two extreme
+directions need to be kept.
+
+If the pointer is exactly at every transform's pivot, keep its coordinates
+unchanged when checking clips, choosing a control, resolving an inline link
+and [placing the caret](../../crates/inuit/tests/transforms.rs). Rounding
+the composed offset can move it across a cell boundary. Opposite turns
+about different pivots still translate the point. The [tap tests](../../crates/inuit-abi/tests/action_at.rs)
+check adjoining links, a point shared by two clips and a valid quarter-pixel
+strip that contains no pixel centre.
+
+Map the pointer into the field before choosing a text position.
+The host keeps shaped insertion points even for plain ASCII in single-line
+fields. A click needs those positions to replace a selection with a caret
+on a cached frame too.
 The host reserves one stop per visual grapheme boundary only when the
 clusters cover the entire text without gaps. Otherwise the vector grows
 as stops arrive. A face without a space glyph can omit whole runs of

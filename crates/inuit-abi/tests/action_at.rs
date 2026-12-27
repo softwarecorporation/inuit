@@ -140,6 +140,47 @@ fn linked_text_and_adjacent_edges_match_host_taps_before_focus() {
 }
 
 #[test]
+fn rotated_links_keep_shared_pivots_and_half_open_edges() {
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    let data = br#"{"a":"M","b":"M"}"#;
+    for (angle, outer, inner, align, scale) in [
+        (70, "origin-top-left", "origin-top-left", "start", 1.5),
+        (60, "origin-center", "origin-center", "center", 1.),
+        (-17, "origin-top-left", "origin-center", "center", 1.),
+        (17, "origin-center", "origin-top-left", "center", 1.),
+    ] {
+        let ir = serde_json::json!({"version":7,"root":[
+            {"kind":"button","onClick":"parent","style":{"width":48,"height":20,"padding":0,
+                "marginLeft":8,"marginTop":8,"cornerRadius":0,"overflowHidden":true,
+                "rotate":angle,"classes":[outer]},"children":[
+                {"kind":"text","style":{"id":"row","width":48,"height":20,"fontSize":12,
+                    "lineHeight":20,"textAlign":align,"rotate":-angle,"classes":[inner]},"parts":[
+                    {"kind":"expr","value":"a","link":"a","onClick":"left"},
+                    {"kind":"expr","value":"b","link":"b","onClick":"right"}]}
+            ]}
+        ]}).to_string();
+        let req = RenderRequest { scale, ..request(&ir, data, &mut scratch) };
+        let frame = host.frame(ir.as_bytes(), data, req.width, req.height, scale).unwrap();
+        let tap = |x, y| matches_host(&req, &frame, x, y)["event"].take();
+        if outer != inner {
+            // Opposite turns about different pivots translate the row.
+            assert_eq!(tap(32., 18.), "left", "{angle}");
+        } else if align == "start" {
+            assert_eq!(tap(12., 12.), "left");
+            assert_eq!(tap(12.03125, 12.125), "left");
+        } else {
+            let row = &frame.layout.nodes[frame.screen.find("row").unwrap() as usize];
+            let far = row.text_origin.0 + row.cells()[1].right;
+            assert_eq!(tap(31.96875, 18.), "left");
+            assert_eq!(tap(32., 18.), "right");
+            assert_eq!(tap(far - 0.03125, 18.), "right");
+            assert_eq!(tap(far, 18.), "parent");
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
 fn overlapping_rtl_links_follow_visual_order() {
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
@@ -339,6 +380,31 @@ fn viewport_edges_are_half_open_in_device_pixels() {
             assert_eq!(matches_host(&req, &frame, x, y)["hit"], false);
         }
     }
+}
+
+#[test]
+fn transformed_corner_needs_room_inside_both_clips() {
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    let events = [(120, -60), (-60, 60)].map(|(parent, child)| {
+        let ir = serde_json::json!({"version":7,"root":[
+            {"kind":"stack","axis":"overlay","style":{"width":24,"height":24,
+                "marginLeft":8,"marginTop":8,"overflowHidden":true},"children":[
+                {"kind":"button","onClick":"back","style":{"width":24,"height":24,"cornerRadius":0}},
+                {"kind":"stack","axis":"overlay","style":{"width":16,"height":16,
+                    "overflowHidden":true,"rotate":parent,"classes":["origin-top-left"]},"children":[
+                    {"kind":"button","onClick":"front","style":{"width":0.25,"height":8,"padding":0,
+                        "cornerRadius":0,"rotate":child,"classes":["origin-top-left"]}}
+                ]}
+            ]}
+        ]}).to_string();
+        let req = request(&ir, b"{}", &mut scratch);
+        let frame = host.frame(ir.as_bytes(), b"{}", req.width, req.height, req.scale).unwrap();
+        matches_host(&req, &frame, 8., 8.)["event"].take()
+    });
+    // At 120° the two clips share only the pivot. The opposite turns leave
+    // a quarter-pixel strip starting there, too narrow to cover a pixel centre.
+    assert_eq!(events, ["back", "front"]);
 }
 
 #[test]

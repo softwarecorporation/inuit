@@ -5,6 +5,11 @@ pub fn rounded([x, y, w, h]: [f32; 4], radii: [f32; 4], px: f32, py: f32) -> boo
     if !Rect::new(x, y, w, h).contains(px, py) {
         return false;
     }
+    let (u, v, r) = corner([x, y, w, h], radii, px, py);
+    u * u + v * v <= r * r
+}
+
+pub(super) fn corner([x, y, w, h]: [f32; 4], radii: [f32; 4], px: f32, py: f32) -> (f32, f32, f32) {
     let r = match (px < x + w * 0.5, py < y + h * 0.5) {
         (true, true) => radii[0],
         (false, true) => radii[1],
@@ -14,7 +19,7 @@ pub fn rounded([x, y, w, h]: [f32; 4], radii: [f32; 4], px: f32, py: f32) -> boo
     .min(w.min(h) * 0.5);
     let u = px - px.max(x + r).min(x + w - r);
     let v = py - py.max(y + r).min(y + h - r);
-    u * u + v * v <= r * r
+    (u, v, r)
 }
 
 fn pad([focus, blur, dx, dy]: [f32; 4]) -> f32 {

@@ -329,8 +329,7 @@ impl Fields {
     pub(crate) fn focus_reporting(&mut self, frame: &Frame<'_>, x: f32, y: f32, change: &mut Option<Change>, leave: impl FnOnce(&mut Self)) -> bool {
         let Some(index) = frame.hit(x, y) else { return self.tap(frame, None, leave) };
         let changed = self.tap(frame, Some(index as usize), leave);
-        let Some(map) = inuit_scene::mapping(&frame.screen, &frame.layout, index as usize) else { return changed };
-        let [x, y] = map.point(x, y);
+        let Some([x, y]) = inuit_scene::local_hit(&frame.screen, &frame.layout, index as usize, x, y) else { return changed };
         if self.multiline() {
             self.reflow(frame);
             let laid = &frame.layout.nodes[index as usize];
