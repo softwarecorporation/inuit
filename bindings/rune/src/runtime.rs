@@ -1293,18 +1293,18 @@ impl<S: 'static> Runtime<S> {
     pub fn pointer_up(&mut self, x: f32, y: f32) {
         self.track_press(x, y);
         if let Some(held) = self.down.take()
-            && let Capture::Button(index) = held.capture
             && held.inside
-            && (self.drawn.is_some() || self.drawable())
         {
-            if held.start == self.queued.len() {
-                self.queued.push(Pending::Press(index));
-            } else {
-                // Only events between down and up can retire this hold. These
-                // intervals never overlap, so each queued event moves at most once.
+            if held.start != self.queued.len() {
+                // Intervening keys can add a handler or restore a drawable
+                // layout. Resolve both at Release. Hold intervals never overlap.
                 self.queued
                     .insert(held.start, Pending::Down(Box::new(held)));
                 self.queued.push(Pending::Release);
+            } else if let Capture::Button(index) = held.capture
+                && (self.drawn.is_some() || self.drawable())
+            {
+                self.queued.push(Pending::Press(index));
             }
         }
     }
@@ -1619,9 +1619,9 @@ impl<S: 'static> Runtime<S> {
         }
         // Whether a hit that named another view was dispatched.
         let mut named = false;
-        // pointer_up checked the original view. After a rebuild, check the
-        // view supplying the rebound handlers once, at its first release.
-        let mut drawable = Some(true);
+        // A hold can span a refused frame. Check an undrawn view once,
+        // at the first release that would use one of its handlers.
+        let mut drawable = self.drawn.is_some().then_some(true);
         let last_hit = queue
             .iter()
             .rposition(|e| matches!(e, Pending::Focus(Some(_), _)))
@@ -1674,7 +1674,11 @@ impl<S: 'static> Runtime<S> {
                             Some(Capture::Button(i)) => i,
                             _ => continue,
                         },
-                        None => index,
+                        None => {
+                            // pointer_up already checked this exact view.
+                            drawable = Some(true);
+                            index
+                        }
                     };
                     self.dispatch_press(index, &mut drawable);
                 }
@@ -6110,7 +6114,7 @@ fn a_press_waits_for_a_drawn_view_after_a_refused_first_frame() {
             (240., 60.),
             Env::default(),
         );
-        rt.on_key = Some(|s: &mut State, event: &KeyEvent, _: &mut Tx| {
+        rt.on_key = Some(|s: &mut State, event: &KeyEvent, tx: &mut Tx| {
             if let Key::Text(text) = &event.key {
                 match text.as_str() {
                     "bad" => {
@@ -6118,6 +6122,7 @@ fn a_press_waits_for_a_drawn_view_after_a_refused_first_frame() {
                         s.heavy = true;
                     }
                     "fit" => s.heavy = false,
+                    "live" => tx.live_only(),
                     "small" => s.order = 2,
                     _ => return false,
                 }
@@ -6132,6 +6137,22 @@ fn a_press_waits_for_a_drawn_view_after_a_refused_first_frame() {
     };
     let refused =
         |result: Result<(), String>| assert!(result.unwrap_err().contains("the arena is full"));
+    // A's hold survives refusal, but only a fit rebuild can supply the release.
+    for fit in [false, true] {
+        let mut rt = new();
+        frame(&mut rt, &[]).unwrap();
+        rt.pointer_down(15., 15.);
+        rt.key(Key::Text("bad".into()).into());
+        refused(frame(&mut rt, &[]));
+        if fit {
+            rt.key(Key::Text("fit".into()).into());
+        }
+        rt.key(Key::Text("live".into()).into());
+        rt.pointer_up(15., 15.);
+        rt.frame(0.);
+        assert_eq!(rt.state.actions, if fit { vec!["press:A"] } else { vec![] });
+    }
+
     // A queued release can rebind to A in the oversized view before it draws.
     // Neither a hold across keys nor an immediate click may use that handler.
     let mut rt = new();

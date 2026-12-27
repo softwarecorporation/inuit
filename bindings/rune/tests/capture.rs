@@ -59,6 +59,24 @@ fn a_held_focus_target_uses_its_current_handler_only_while_its_path_survives() {
         rt.frame(0.);
         assert_eq!(rt.state.1, expected, "{history}, y={y}");
     }
+
+    // The queued rebuild supplies the first handler before up is dispatched.
+    let mut rt = Runtime::new(('f', String::new()), view, (80., 80.), Env::default());
+    rt.on_key = Some(|s, k, tx| {
+        if k.key == rune::Key::Right {
+            s.0 = 'a';
+        } else {
+            tx.live_only();
+        }
+        true
+    });
+    rt.frame(0.);
+    rt.pointer_down(20., 20.);
+    rt.key(rune::Key::Right.into());
+    rt.key(rune::Key::Left.into());
+    rt.pointer_up(20., 20.);
+    rt.frame(0.);
+    assert_eq!(rt.state.1, "a");
 }
 
 #[test]
