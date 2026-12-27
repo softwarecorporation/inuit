@@ -364,8 +364,9 @@ Each build goes through `scripts/build-slot.sh`. The packaging script uses
 build directory. For example, `17`, `000017.0` and `17.0000` all build as
 `17.0` under `target/apple/17.0`. A lower minimum gets its own directory so
 it cannot reuse newer objects or shaders. The XCFramework still goes to the
-requested folder. Xcode 27.3 targets at least iOS 17.0 for the Metal 3.1
-shader, even with a lower minimum.
+requested folder. The build requests Metal 3.0 and names the device,
+Simulator or Mac Catalyst target explicitly. This lets a package for iOS
+16.2 include a shader for 16.2. Metal 3.1 would raise its minimum to 17.0.
 
 An Xcode project uses the XCFramework like this:
 

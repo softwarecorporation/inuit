@@ -21,16 +21,25 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(inuit_metallib)");
     println!("cargo:rerun-if-changed=src/paint.metal");
     println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
-    let sdk = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
-        Ok("macos") => "macosx",
-        Ok("ios") => match std::env::var("CARGO_CFG_TARGET_ABI").as_deref() {
-            Ok("macabi") => "macosx",
-            Ok("sim") => "iphonesimulator",
-            _ => "iphoneos",
-        },
+    // Without an explicit target Metal can use the SDK version, or even
+    // produce an iPhone library for Catalyst. Default to the Metal 3.0 floors.
+    let (sdk, os, suffix, variable, floor) = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("macos") => ("macosx", "macosx", "", "MACOSX_DEPLOYMENT_TARGET", "13.0"),
+        Ok("ios") => {
+            let (sdk, suffix) = match std::env::var("CARGO_CFG_TARGET_ABI").as_deref() {
+                Ok("macabi") => ("macosx", "-macabi"),
+                Ok("sim") => ("iphonesimulator", "-simulator"),
+                _ => ("iphoneos", ""),
+            };
+            (sdk, "ios", suffix, "IPHONEOS_DEPLOYMENT_TARGET", "16.0")
+        }
         _ => return,
     };
-    if compile_metal(sdk) {
+    println!("cargo:rerun-if-env-changed={variable}");
+    let min = std::env::var(variable).unwrap_or_default();
+    let min = if min.is_empty() { floor } else { &min };
+    let target = format!("air64-apple-{os}{min}{suffix}");
+    if compile_metal(sdk, &target) {
         println!("cargo:rustc-cfg=inuit_metallib");
     }
 }
@@ -64,17 +73,14 @@ fn compile_gles(compiler: std::path::PathBuf) -> Result<(), &'static str> {
 }
 
 // The optional Metal toolchain need not be installed to build an Apple app.
-fn compile_metal(sdk: &str) -> bool {
+fn compile_metal(sdk: &str, target: &str) -> bool {
     use std::{env, path::PathBuf, process::Command};
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let air = out.join("paint.air");
     let library = out.join("paint.metallib");
     Command::new("xcrun")
-        // The version of the language of Metal is named, so that the library
-        // does not follow the default of the compiler that builds it. Xcode
-        // 27.3 chooses 4.1, which the system of iOS refuses to load; 3.1 is the
-        // lowest version that compiler can write.
-        .args(["--sdk", sdk, "metal", "-c", "-std=metal3.1", "src/paint.metal", "-o"])
+        // Metal 3.1 raises lower targets to iOS 17 and macOS 14.
+        .args(["--sdk", sdk, "metal", "-c", "-std=metal3.0", "-target", target, "src/paint.metal", "-o"])
         .arg(&air)
         .status()
         .is_ok_and(|status| status.success())
