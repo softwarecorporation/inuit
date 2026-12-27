@@ -132,6 +132,15 @@ fn joiners_keep_one_stop_without_advancing_the_pen() {
         assert_eq!((cells[0].end, cells[1].start), (text.len() - 1, text.len() - 1));
         assert_eq!((cells[0].right, cells[1].left, cells[1].top), (12., 12., 0.));
     }
+    for text in ["a\u{200d}\na", "a\u{200d}\nאב", "a\u{200d}\u{200d}\na"] {
+        let mut bytes = [0; 8192];
+        let cells = plain_cells(&face, text, &style, 48., &mut Scratch::new(&mut bytes))
+            .expect("joiner rows fit in the test arena");
+        let [base, newline, ..] = cells else { panic!("{cells:?}") };
+        let lf = text.find('\n').expect("each case has a line feed");
+        assert_eq!((base.end, newline.start, newline.end), (lf, lf, lf + 1));
+        assert_eq!((base.right, newline.left, newline.right), (12., 12., 12.));
+    }
 }
 
 #[test]

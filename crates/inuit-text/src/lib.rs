@@ -1498,6 +1498,21 @@ fn plain_blanks(face: &Face<'_>, mut text: &str, control: char) -> bool {
     if control == '\u{200d}' && text.ends_with(control) && joined_word(text) {
         return true;
     }
+    // A hard break ends the cluster. If another row needs visual ordering,
+    // only admit joiners that mixed-row replay can keep with their base.
+    if control == '\u{200d}' && text.contains("\u{200d}\n") {
+        // Mixed rows require one glyph per visible character. A ligature
+        // or expansion anywhere in the field makes that replay unavailable.
+        if text.as_bytes().contains(&0xd7) {
+            return Levels::simple_rows(text) && !text.chars().any(|ch| face.expanded_accent(ch).is_some())
+                && !plain_chars(face, text, &[], true).any(|(_, _, _, pair)| pair.is_some());
+        }
+        if text.char_indices().all(|(at, ch)| {
+            let end = at + ch.len_utf8();
+            if ch == control { return text[end..].starts_with('\n') || !inuit_core::edit::is_grapheme_boundary(text, end); }
+            ch.is_ascii() || !directional_control(ch) && !starts_right(&text[at..end])
+        }) { return true; }
+    }
     // Mixed-direction replay resolves joiners together with its visual runs.
     if control == '\u{200d}' && text.chars().any(|c| matches!(c, 'א'..='ת') || directional_control(c)) {
         return false;

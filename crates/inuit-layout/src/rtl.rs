@@ -313,17 +313,21 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let no_ink = |p: &str| p.bytes().all(|b| matches!(b, b' ' | b'\t'));
     let empty = text.split('\n').filter(|p| no_ink(p)).count();
     let missing_row = rows().count() + empty != laid.lines as usize;
+    // A field may start in Hebrew even when its joiners end Latin rows.
+    // Fold Latin clusters before reordering, Hebrew clusters afterwards.
+    let joined = text.contains('\u{200d}');
+    let fold_ltr = joined && Levels::simple_rows(text);
+    let fold_rtl = joined && !fold_ltr;
     // An expansion and a ligature can cancel in the glyph count.
     if count != text.chars().count() || text.chars().any(|ch| face.expanded_accent(ch).is_some())
         || laid.glyphs.iter().any(|g| g.fallback != 0)
-        || (missing_row && (!text.contains('\t') || node.style.letter_spacing != 0.)) {
+        || (missing_row && !fold_ltr && (!text.contains('\t') || node.style.letter_spacing != 0.)) {
         return Ok(&[]);
     }
     let style = &node.style;
     let styled = face.varied(style.font_weight, style.axes);
     let face = styled.as_ref().unwrap_or(face);
-    let joined = text.contains('\u{200d}');
-    if joined {
+    if fold_rtl {
         let id = face.glyph('\u{200d}');
         if id == 0 || face.advance(id) != 0. { return Ok(&[]); }
     }
@@ -335,13 +339,14 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
         && text.as_bytes().windows(2).any(|pair| matches!(pair, [b' ' | b'\t', b' ' | b'\t'])));
     // Measured cells already fold repeated joiners. They cannot provide
     // the scalar slots needed to reorder this row in place.
-    if measured && joined && text.contains("\u{200d}\u{200d}") { return Ok(&[]); }
+    if measured && fold_rtl && text.contains("\u{200d}\u{200d}") { return Ok(&[]); }
     let mut cells = if measured {
         inuit_text::plain_cell_buffer(face, text, style, line, room, scratch)?
     } else { ScratchVec::with_capacity(scratch, count)? };
     // A restored snapshot has visual ink already. Only its stops were dropped.
     let mut ink = ScratchVec::with_capacity(scratch, if retained { 0 } else { laid.glyphs.len() })?;
     let mut glyph_end = 0;
+    let mut attached = 0;
     let mut widest = 0f32;
     let mut rows = rows();
     let mut paragraphs = text.split('\n');
@@ -370,6 +375,13 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let mut index = 0;
         while let Some((at, ch)) = chars.next_if(|&(at, _)| base + at < limit && (index < glyphs.len() || blank(base + at))) {
             let start = base + at;
+            if fold_ltr && ch == '\u{200d}' {
+                let Some([.., base]) = cells.as_mut_slice().get_mut(first..cursor) else { return Ok(&[]) };
+                base.end = start + ch.len_utf8();
+                attached += 1;
+                index += 1;
+                continue;
+            }
             let (level, hebrew) = if ch == '\u{200d}' { (1, true) } else { levels.inline_at(at, paragraph.len()) };
             let advance = if blank(start) { if ch == '\t' { 4. * space } else { space } } else {
                 let id = face.glyph(ch);
@@ -429,6 +441,13 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 x += advance;
                 if c.level != 1 { x += gap; }
             }
+            for (i, _) in text[c.start..c.end].chars().skip(1).enumerate() {
+                if !retained {
+                    let Some(glyph) = glyphs.get(c.glyph_end + i) else { return Ok(&[]) };
+                    ink.push(scratch, Placed { x, ..*glyph })?;
+                }
+                glyph_end += 1;
+            }
             c.glyph_end = glyph_end;
         }
         widest = widest.max(x - trailing);
@@ -443,11 +462,11 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
             chars = paragraph.char_indices().peekable();
         }
     }
-    if cursor != count || glyph_end != laid.glyphs.len() { return Ok(&[]); }
+    if cursor + attached != count || glyph_end != laid.glyphs.len() { return Ok(&[]); }
     let mut first = 0;
     let mut start = 0;
     for part in text.split_inclusive('\n') {
-        let end = first + part.chars().count();
+        let end = first + part.chars().filter(|&c| !fold_ltr || c != '\u{200d}').count();
         let Some(group) = cells.as_mut_slice().get_mut(first..end) else { return Ok(&[]) };
         if inuit_text::starts_right(part) {
             align_rows(node, group, ink.as_mut_slice(), widest, line, start);
@@ -458,7 +477,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     }
     // In visual order the terminal joiners precede their Hebrew base. Keep
     // the measured glyph slots but expose only the cluster's insertion stop.
-    if joined {
+    if fold_rtl {
         cursor = 0;
         let mut end = None;
         for i in 0..cells.len() {

@@ -1860,13 +1860,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let rtl_field = plain_field_rows && rtl;
         let hebrew_rows = rtl_field && node.text.chars().all(|ch| matches!(ch, 'א'..='ת'));
         let mixed_rows = plain_field_rows && !hebrew_rows && style.line_clamp == 0
-            && node.text.as_bytes().contains(&0xd7) && node.text.split_inclusive('\n').all(|part| {
+            && node.text.as_bytes().contains(&0xd7) && (rtl::Levels::simple_rows(node.text)
+            || (rtl && style.letter_spacing == 0. && node.text.split_inclusive('\n').all(|part| {
                 let row = part.strip_suffix('\n').unwrap_or(part);
                 let base = row.trim_end_matches('\u{200d}');
-                (base == row || (rtl && part.ends_with('\n') && style.letter_spacing == 0.
+                (base == row || (part.ends_with('\n')
                     && base.ends_with(|c| matches!(c, 'א'..='ת')) && inuit_text::starts_right(base)))
                     && rtl::Levels::simple_label(base)
-            });
+            })));
         // With a one-line clamp the visible row can hide a suffix.
         let joined = rtl_field && !hebrew_rows && style.line_clamp != 1 && node.text.contains('\u{200d}');
         let joined_row = joined && rtl::field_run(node.text, self.text.plain_face()) == rtl::FieldRun::Controls;

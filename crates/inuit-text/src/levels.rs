@@ -22,6 +22,18 @@ impl<'a> Levels<'a> {
         text.chars().all(Self::simple_char)
     }
 
+    // Only a left-to-right paragraph can fold its final joiners into the
+    // preceding cell without changing the order of the visible glyphs.
+    #[doc(hidden)]
+    pub fn simple_rows(text: &str) -> bool {
+        text.split_inclusive('\n').all(|part| {
+            let Some(row) = part.strip_suffix('\n') else { return Self::simple_label(part) };
+            let body = row.trim_end_matches('\u{200d}');
+            Self::simple_label(body) && (body == row || !body.is_empty() && !body.ends_with([' ', '\t'])
+                && !body.chars().any(|c| matches!(c, 'א'..='ת')))
+        })
+    }
+
     fn simple_char(c: char) -> bool {
         c.is_ascii_alphanumeric()
             || matches!(c, ' ' | '\t' | ',' | '.' | '+' | '-' | '$' | '%' | '#' | '₪' | '€' | '£' | '−' | 'א'..='ת' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ')

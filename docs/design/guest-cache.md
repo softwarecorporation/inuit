@@ -147,6 +147,12 @@ a joiner with a following pictograph for shaping. If the editor sees two
 graphemes, they [split the cluster's advance](../../crates/inuit-text/src/tests.rs)
 without adding tracking or allowing a line break between them. The guest
 uses the editor's Unicode boundary tables to recognise this case.
+Before a line feed, terminal joiners share the preceding left-to-right
+cell's stop. The line feed keeps its own cell. With Hebrew on another
+row, this replay needs a nonblank base and one glyph per visible character.
+It skips spaces and tabs as bases because a wrapped blank can have no ink
+on the base's row. Measured row ends preserve blank-only wraps before
+reordering the Hebrew row, including when letter spacing is nonzero.
 In a plain word of ASCII letters and zero-width joiners, the font can
 join two or three letters inside the word. For example, in `of‍fice` a
 font that chooses `ff` leaves the `i` for the next glyph. Each letter

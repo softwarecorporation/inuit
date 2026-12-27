@@ -438,6 +438,25 @@ fn a_wrapped_field_keeps_paragraph_levels_but_orders_each_row_separately() {
 }
 
 #[test]
+fn up_from_a_hebrew_row_keeps_its_visual_column_after_a_joiner() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    for (spacing, suffix) in [(0., ""), (1.5, "\\t\\t"), (-0.75, "\\t\\t")] {
+        let ir = format!(r#"{{"version":7,"root":[{{"kind":"input","bind":"s","multiline":true,
+            "style":{{"width":42,"height":120,"fontSize":20,"lineHeight":24,"letterSpacing":{spacing},"padding":0}}}}]}}"#);
+        let data = format!(r#"{{"s":"a\u200d\nאב{suffix}"}}"#);
+        let mut bytes = [0; 32768];
+        let scratch = &mut Scratch::new(&mut bytes);
+        let screen = read_view_ir(ir.as_bytes(), Some(data.as_bytes()), 1., scratch).unwrap();
+        let field = layout(&screen, 96., 120., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+        let text = screen.nodes[1].text;
+        for (from, to) in [(7, 4), (9, 0)] {
+            let (x, y) = inuit_layout::field_position(text, field.cells(), 24., from);
+            assert_eq!(inuit_layout::field_hit(text, field.cells(), 24., x, y - 24.), to);
+        }
+    }
+}
+
+#[test]
 fn explicit_breaks_restart_direction_and_keep_empty_rows_selectable() {
     let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
