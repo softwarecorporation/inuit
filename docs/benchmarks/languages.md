@@ -84,7 +84,8 @@ sh examples/bench-languages/run.sh
 Below a one-minute load average of 10 the default is 12 rounds at 100%:
 10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
 1,000 sets of eight glyph masks, 100 frames per static paint or companion layout,
-20,000 four-transition discovery cycles, 100 four-frame cycles per repaint mode
+20,000 four-transition discovery cycles, 100 four-frame cycles per repaint mode,
+13,000 cached text reflows
 and 10,000 cycles of 21 shrinking layouts.
 The mask row times coverage from flattened Geist outlines, excluding atlas
 packing and painting. The historical table above predates that row.
@@ -93,7 +94,11 @@ a clip and a restore. All three painters use the same fixed masks and damage
 from Rust. The paint timer excludes finding damage and preparing clips.
 A separate discovery row times three fixture-specific scans of rectangle
 and glyph records. The production Rust repaint supplies the expected regions
-outside timing. It is not the Rust scan timed in this row. See the
+outside timing. It is not the Rust scan timed in this row.
+The separate text row times 13 combinations of cached Geist runs and widths.
+All three benchmark kernels choose their own breaks and glyph positions for
+the tested ASCII clusters. Production layout supplies the expected results
+outside timing, including extra within-word break checks. See the
 [current method](../../examples/bench-languages/report.md) for the checks.
 The historical table above predates these cycles.
 Under load the script limits the run to

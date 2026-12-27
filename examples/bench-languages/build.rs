@@ -14,6 +14,7 @@ fn main() {
         "libdiscover.a",
         "libpaint.a",
         "liblayout.a",
+        "libreflow.a",
     ] {
         println!("cargo:rerun-if-changed={dir}/{file}");
         println!("cargo:rustc-link-arg-bin=bench-languages={dir}/{file}");

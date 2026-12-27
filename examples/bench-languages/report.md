@@ -95,6 +95,27 @@ median elapsed time, its ratio to Rust’s median for that workload and the
   Inauguration’s `Float` is 64-bit. The port passes pointers rather than
   floats through C and converts counts using the binary64 representation.
   All inputs are finite and in flight.
+- **Cached text reflow.** Geist Regular at 18 px shapes two companion labels
+  and `13458 76029` for timing. All three benchmark kernels choose breaks
+  and place glyphs from the same unwrapped IDs, space flags and advances.
+  They time exact fit, 0.005 and 0.02 px below exact for all three runs,
+  plus 88 and 61 px for the two labels. The first two widths fit within
+  the engine’s 0.01 px allowance. Digit widths of 24 and 8 px force breaks
+  within words, so they are checked only. Untimed checks also cover the
+  original `12345 67890` at its five widths, including breaks that trigger
+  reshaping. Only the replacement digits are checked over a half-pixel
+  sweep from 0.5 to 180 px and near each prefix’s fit threshold.
+  The timed subset assumes left-to-right, single-glyph ASCII clusters,
+  single spaces, no offsets and whole words. The driver checks the minimum
+  width and line counts. Equivalence is limited to the checked inputs.
+  Rust uses slices; the other kernels include a C call. None times the
+  general `layout_runs` API. In the measured `inuit-text` revision
+  (`6220da4d`), that API allocated two visual-order vectors per nonempty
+  line on these inputs, even without reshaping.
+  Outside timing, fresh `inuit_text::layout` calls supply each expected line
+  count, width, minimum width, height and glyph ID, x position and baseline.
+  The driver checks every repetition bit for bit. This excludes initial
+  shaping, packing, painting and layout of the containing screen.
 - **37-node layout without wrapping.** The driver checks the frozen companion
   IR, context and Geist Regular against `layout.sha256`. Only the 780 × 1688
   screen at scale 2 is timed. Zig and Inauguration implement stretched columns,
@@ -145,7 +166,8 @@ sh examples/bench-languages/run.sh
 Below a one-minute load average of 10 the default is 12 rounds at 100%:
 10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
 1,000 sets of eight masks, 100 frames per static paint or companion layout,
-20,000 four-transition discovery cycles, 100 four-frame cycles per repaint mode
+20,000 four-transition discovery cycles, 100 four-frame cycles per repaint mode,
+13,000 cached text reflows
 and 10,000 cycles of 21 shrinking layouts.
 Under load the script limits the run to
 three rounds at 1%. To repeat this size append `{rounds} {percent}` (rounds and percent).

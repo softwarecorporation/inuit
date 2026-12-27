@@ -3,6 +3,7 @@ mod discover;
 mod edit;
 mod layout;
 mod mask;
+mod reflow;
 mod shrink;
 mod springs;
 
@@ -521,6 +522,7 @@ fn main() {
         paint_row("Whole companion", &records),
         changed_paint(n, percent, &records, &pages, &full, &mut plain),
         layout(n, percent),
+        reflow::measure(n, 10 * percent),
         shrink::measure(n, 100 * percent),
     ]
     .join("\n");

@@ -7,6 +7,7 @@ comptime {
     _ = @import("layout.zig");
     _ = @import("mask.zig");
     _ = @import("discover.zig");
+    _ = @import("reflow.zig");
     if (@sizeOf(painter.Record) != 64) @compileError("record layout");
 }
 const Point = extern struct { x: f32, y: f32, shape: u32 };
