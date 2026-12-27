@@ -617,6 +617,7 @@ struct HeldPress {
     index: usize,
     pointer: (f32, f32),
     inside: bool,
+    culled: Option<Rect>,
 }
 
 pub struct Runtime<S> {
@@ -744,7 +745,6 @@ fn contains_press(
     host: &mut Host,
     ir: &[u8],
     placement: &Placement,
-    motion: Option<&Motion>,
     index: usize,
     x: f32,
     y: f32,
@@ -757,13 +757,7 @@ fn contains_press(
                 .nodes
                 .iter()
                 .zip(frame.layout.nodes)
-                .enumerate()
-                .any(|(i, (node, laid))| {
-                    node.event.parse() == Ok(index)
-                        && motion
-                            .and_then(|m| m.culled_target(i))
-                            .map_or_else(|| laid.contains(px, py), |target| target.contains(x, y))
-                })
+                .any(|(node, laid)| node.event.parse() == Ok(index) && laid.contains(px, py))
         })
         .unwrap_or(false)
 }
@@ -1212,6 +1206,7 @@ impl<S: 'static> Runtime<S> {
             index,
             pointer: (x, y),
             inside: true,
+            culled: None,
         });
     }
 
@@ -1224,32 +1219,28 @@ impl<S: 'static> Runtime<S> {
             return;
         }
         let index = held.index;
-        let inside = Rect::new(0., 0., self.viewport.0, self.viewport.1).contains(x, y)
-            && match self.shown.as_ref() {
+        let inside = if !Rect::new(0., 0., self.viewport.0, self.viewport.1).contains(x, y) {
+            false
+        } else if let Some(target) = held.culled {
+            target.contains(x, y)
+        } else {
+            match self.shown.as_ref() {
                 Some(view) => match view.order.captured_press(&self.order, index) {
                     Some(index) => {
-                        contains_press(&mut self.host, &view.ir, &view.placement, None, index, x, y)
+                        contains_press(&mut self.host, &view.ir, &view.placement, index, x, y)
                     }
                     None => false,
                 },
                 None => {
                     let placement = self.placement();
-                    contains_press(
-                        &mut self.host,
-                        &self.ir,
-                        &placement,
-                        Some(&self.motion),
-                        index,
-                        x,
-                        y,
-                    )
+                    contains_press(&mut self.host, &self.ir, &placement, index, x, y)
                 }
-            };
-        self.down = Some(HeldPress {
-            index,
-            pointer: (x, y),
-            inside,
-        });
+            }
+        };
+        if let Some(held) = &mut self.down {
+            held.pointer = (x, y);
+            held.inside = inside;
+        }
     }
 
     pub fn pointer_up(&mut self, x: f32, y: f32) {
@@ -1381,6 +1372,7 @@ impl<S: 'static> Runtime<S> {
             .map(|(_, scroll)| scroll)
             .or(self.measured_scroll.as_ref())
             .or(self.scroll.as_ref());
+        let mut culled = None;
         let drawn = with_frame(
             host,
             ir,
@@ -1400,6 +1392,16 @@ impl<S: 'static> Runtime<S> {
                     }
                 }
                 placement.pose = motion.place(&frame, order, cx.reduced, dt, self.drawn.is_none());
+                // A rebuild can retarget motion before the next drag. Keep the
+                // held row's fallback bounds with the last successful draw.
+                if let Some(held) = &self.down {
+                    culled = frame
+                        .screen
+                        .nodes
+                        .iter()
+                        .position(|node| node.event.parse() == Ok(held.index))
+                        .and_then(|i| motion.culled_target(i));
+                }
                 placement
                     .pose
                     .paint(frame, painter, motion.running, |frame| {
@@ -1415,6 +1417,9 @@ impl<S: 'static> Runtime<S> {
             },
         )?;
         if drawn.is_ok() {
+            if let Some(held) = &mut self.down {
+                held.culled = culled;
+            }
             // Only the column being drawn advances. A returning key resumes
             // its own curve, including its velocity, from the last visible step.
             if let Some(scroll) = &mut placement.scroll
@@ -3656,10 +3661,10 @@ fn wheel_keeps_batched_taps_on_the_painted_row() {
 
 #[test]
 fn a_held_press_tracks_motion_not_the_keyboard_reveal() {
-    use inuit::Input::{Drag, Key, PressDown, PressUp, Tap};
+    use inuit::Input::{Drag, PressDown, PressUp, Tap, Text};
     use inuit_window::Frames;
 
-    let tab = Key(inuit::Key::Tab);
+    let tab = Input::Key(inuit::Key::Tab);
     let away = Drag(40., 21.);
     let back = Drag(40., 20.);
     for (tabs, before, after, up, expected) in [
@@ -3671,6 +3676,13 @@ fn a_held_press_tracks_motion_not_the_keyboard_reveal() {
         (2, vec![away.clone()], vec![back.clone()], 20., "B"),
         (2, vec![away.clone(), back.clone()], vec![], 20., "AB"),
         // Once A leaves the retained paint band Rune uses its layout target.
+        (
+            4,
+            vec![],
+            vec![Text("r".into()), away.clone(), back.clone()],
+            20.,
+            "rAD",
+        ),
         (4, vec![], vec![away, back], 20., "AD"),
         (4, vec![], vec![], 60., "D"),
     ] {
@@ -3691,6 +3703,13 @@ fn a_held_press_tracks_motion_not_the_keyboard_reveal() {
             (80., 40.),
             Env::new(false, 2.),
         );
+        rt.on_key = Some(|s, event, _| {
+            let Key::Text(text) = &event.key else {
+                return false;
+            };
+            s.push_str(text);
+            true
+        });
         rt.set_system_reduced_motion(true);
         for events in [
             vec![],
