@@ -409,12 +409,28 @@ rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-and
 
 The NDK is found in the Android SDK; set `ANDROID_NDK` to its root when it is
 elsewhere. An Android project puts the folder of the script into `jniLibs` and
-adds `InuitView.kt` to its module. Gradle does the rest. The host app under
-`examples/phone/android` does this. It has no Gradle wrapper of its own, so it
-is built with Gradle 8.10 and JDK 17:
+adds `InuitView.kt` to its module. The example host uses the default folder
+and has no Gradle wrapper. Build it with Gradle 8.10 and JDK 17. If any ABI
+fails to rebuild, stop. Gradle can still package an old library from that folder.
 
 ```sh
+sh scripts/inuit-android.sh &&
 gradle -p examples/phone/android :app:assembleDebug
+```
+
+The script links `arm64-v8a` and `x86_64` for 16 KiB pages. Check the APK's
+uncompressed library offsets with `zipalign` from Android Build Tools 35 or
+later. Separately, use the NDK's `llvm-readelf` on each extracted library.
+Every ELF `LOAD` segment must have `Align` of at least `0x4000` on these two
+ABIs. The archive check alone cannot tell you that.
+
+```sh
+apk=examples/phone/android/app/build/outputs/apk/debug/app-debug.apk
+zipalign -c -P 16 -v 4 "$apk"
+for abi in arm64-v8a x86_64; do
+    echo "$abi"
+    unzip -p "$apk" "lib/$abi/libinuit_android.so" | llvm-readelf -lW -
+done
 ```
 
 ## What was checked, and what was not

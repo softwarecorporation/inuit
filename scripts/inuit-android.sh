@@ -36,8 +36,13 @@ build() {
     # crates of the picture decoder that are written in C.
     upper=$(echo "$target" | tr 'a-z-' 'A-Z_')
     lower=$(echo "$target" | tr '-' '_')
+    # NDK r27 and earlier default to 4 KiB segments even on 64-bit targets.
+    set --
+    if [ "$abi" != armeabi-v7a ]; then
+        set -- -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384
+    fi
     env "CARGO_TARGET_${upper}_LINKER=$prebuilt/$linker" "CC_${lower}=$prebuilt/$linker" "AR_${lower}=$prebuilt/llvm-ar" \
-        sh scripts/build-slot.sh "$cargo" build --release -j 2 -p inuit-android --target "$target" --target-dir target
+        sh scripts/build-slot.sh "$cargo" rustc --lib --release -j 2 -p inuit-android --target "$target" --target-dir target -- "$@"
     mkdir -p "$out/$abi"
     cp "target/$target/release/libinuit_android.so" "$out/$abi/"
 }
