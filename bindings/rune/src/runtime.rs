@@ -79,6 +79,49 @@ struct Scroll {
     translation: f32,
     offset: f32,
     max: f32,
+    notch: Option<Notch>,
+}
+
+#[cfg(target_os = "linux")]
+struct LinuxScroll {
+    index: usize,
+    lines: Option<f32>,
+    continuous: bool,
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxScroll {
+    fn points(&self, axis: f32) -> (f32, bool) {
+        match self.lines {
+            Some(lines) => (lines * 120., !self.continuous),
+            None if self.continuous => (axis * 12., false),
+            None => (axis, false),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Reveal {
+    node: u32,
+    port: u32,
+    top: f32,
+    bottom: f32,
+    max: f32,
+}
+
+impl Reveal {
+    fn offset(self, current: f32) -> f32 {
+        // Stay put both when the row fits inside the viewport and when
+        // the viewport fits inside a tall row (Rune scroll/edge.rs).
+        if current > self.top && current > self.bottom {
+            self.top
+        } else if current < self.top && current < self.bottom {
+            self.bottom
+        } else {
+            current
+        }
+        .clamp(0., self.max)
+    }
 }
 
 struct WheelRun {
@@ -87,6 +130,65 @@ struct WheelRun {
     idle: f64,
     down: bool,
     moved: bool,
+}
+
+// Native detents move the destination, not the most recently painted offset.
+// Keep the continuous curve separate from Inuit's pixel-rounded layout.
+#[derive(Clone, Copy)]
+struct Notch {
+    from: f64,
+    to: f64,
+    elapsed: f64,
+    duration: f64,
+    y1: f32,
+    fresh: bool,
+}
+
+impl Notch {
+    fn sample(self) -> (f64, f64) {
+        if self.elapsed >= self.duration {
+            return (self.to, 0.);
+        }
+        let (progress, slope) = ease((self.elapsed / self.duration) as f32, self.y1);
+        let distance = self.to - self.from;
+        (
+            self.from + distance * f64::from(progress),
+            distance * f64::from(slope) / self.duration,
+        )
+    }
+
+    fn aim(previous: Option<Self>, scroll: &Scroll, to: f64) -> Option<Self> {
+        let scale = f64::from(scroll.scale);
+        if let Some(old) = previous
+            && (old.to - to).abs() * scale < 0.01
+        {
+            return Some(Self { to, ..old });
+        }
+        let (from, velocity) = previous.map_or((f64::from(scroll.offset), 0.), Self::sample);
+        let distance = to - from;
+        let pixels = distance.abs() * scale;
+        if pixels < 0.01 {
+            return None;
+        }
+        // Rune's default inverse-distance ease lasts 6–12 frames at 60 Hz.
+        // A fast continuation shortens the segment. A reversal keeps the
+        // incoming tangent and briefly travels in the old direction.
+        let mut duration = (14. - pixels / 60.).clamp(6., 12.) / 60.;
+        if velocity * distance > 0. && velocity.abs() * scale >= 0.01 {
+            duration = duration.min(2.5 * (distance / velocity));
+        }
+        if duration < 0.01 {
+            return None;
+        }
+        Some(Self {
+            from,
+            to,
+            elapsed: 0.,
+            duration,
+            y1: 0.42 * (velocity * duration / distance).clamp(-1000., 1000.) as f32,
+            fresh: previous.is_none_or(|old| old.fresh),
+        })
+    }
 }
 
 /// The viewport and environment a view is laid out with. The view that was
@@ -230,35 +332,46 @@ impl Presence {
 impl Segment {
     const FADE: f32 = 0.18;
 
-    // Rune's ease-in-out Bézier (0.42, 0, 0.58, 1). Its x derivative
-    // stays positive, so Newton's method needs no vertical-tangent guard.
     fn fade(&self, t: f32) -> (f32, f32) {
         if t >= Self::FADE {
             return (0., 0.);
         }
         let inv = 1. / Self::FADE;
         let u = t * inv;
-        let c = 3. * 0.42;
-        let b = 3. * (0.58 - 0.42) - c;
-        let a = 1. - c - b;
-        let dx = |s: f32| (3. * a * s + 2. * b) * s + c;
-        let mut s = u;
-        for _ in 0..8 {
-            let err = ((a * s + b) * s + c) * s - u;
-            if err.abs() < 1e-7 {
-                break;
-            }
-            s -= err / dx(s);
-        }
-        let y = (3. - 2. * s) * s * s;
-        let slope = (6. - 6. * s) * s / dx(s);
+        let (y, slope) = ease(u, 0.);
         let w = 1. - u;
         (
             self.offset * (1. - y) + self.velocity * (t * w * w),
             -self.offset * slope * inv + self.velocity * (w * (1. - 3. * u)),
         )
     }
+}
 
+// Bézier (0.42, y1, 0.58, 1). Its x derivative stays positive, so
+// Newton's method needs no vertical-tangent guard.
+fn ease(u: f32, y1: f32) -> (f32, f32) {
+    let c = 3. * 0.42;
+    let b = 3. * (0.58 - 0.42) - c;
+    let a = 1. - c - b;
+    let dx = |s: f32| (3. * a * s + 2. * b) * s + c;
+    let mut s = u;
+    for _ in 0..8 {
+        let err = ((a * s + b) * s + c) * s - u;
+        if err.abs() < 1e-7 {
+            break;
+        }
+        s -= err / dx(s);
+    }
+    let c = 3. * y1;
+    let b = 3. * (1. - y1) - c;
+    let a = 1. - c - b;
+    (
+        ((a * s + b) * s + c) * s,
+        ((3. * a * s + 2. * b) * s + c) / dx(s),
+    )
+}
+
+impl Segment {
     // Match the precision of Rune's six-term decay. A libm exp rounded
     // differently at a reversal can move retirement across a frame boundary.
     fn decay(x: f32) -> f32 {
@@ -412,14 +525,14 @@ impl FocusOrder {
         let scope = request.and_then(|r| r.scope.as_deref());
         let mut wanted = request.filter(|_| scope != Some(""));
         let first = frame.screen.nodes[0].children().next()?;
-        let mut stack = vec![(root, first, scope.is_none(), None, false)];
+        let mut stack = vec![(root, first, scope.is_none(), None, None)];
         if let Some(names) = &mut self.named {
             names.resize(frame.screen.nodes.len(), false);
         }
         let mut found = None;
         let mut target = 0;
         let mut preorder = 0;
-        while let Some((node, index, in_scope, mut ring, mut inside_scroll)) = stack.pop() {
+        while let Some((node, index, in_scope, mut ring, mut viewport)) = stack.pop() {
             preorder += 1;
             let key = node["style"]["id"].as_str();
             if let Some(names) = &mut self.named {
@@ -442,13 +555,15 @@ impl FocusOrder {
                 .is_some_and(|t| t.preorder == preorder)
             {
                 self.targets[target].collapsed = !shown;
-                if inside_scroll && let Some(s) = measured.as_ref() {
-                    // Offsets in points that fit this target. Keep the destination
-                    // layout, independent of the row's animated paint position.
-                    let top = s.offset + (rect.y - s.bounds.y) / s.scale;
-                    let bottom = s.offset + (rect.bottom() - s.bounds.bottom()) / s.scale;
-                    self.targets[target].reveal =
-                        Some((bottom.min(top).clamp(0., s.max), top.clamp(0., s.max)));
+                if let (Some(port), Some(s)) = (viewport, measured.as_ref()) {
+                    // Keep both alignments: a tall row can cover both edges.
+                    self.targets[target].reveal = Some(Reveal {
+                        node: index,
+                        port,
+                        top: s.offset + (rect.y - s.bounds.y) / s.scale,
+                        bottom: s.offset + (rect.bottom() - s.bounds.bottom()) / s.scale,
+                        max: s.max,
+                    });
                 }
                 if shown && let Some(ring) = ring {
                     found.get_or_insert((target, ring));
@@ -461,12 +576,12 @@ impl FocusOrder {
             if let Some(children) = node["children"].as_array() {
                 if frame.screen.nodes[index as usize].kind == inuit_core::tree::Kind::Scroll {
                     *measured = Some(Scroll::from_frame(frame, index as usize, 0.));
-                    inside_scroll = true;
+                    viewport = Some(index);
                 }
                 let inside = in_scope || key == scope;
                 let indices = frame.screen.nodes[index as usize].children();
                 for (child, i) in children.iter().zip(indices).rev() {
-                    stack.push((child, i, inside, ring, inside_scroll));
+                    stack.push((child, i, inside, ring, viewport));
                 }
             }
         }
@@ -503,6 +618,7 @@ pub struct Runtime<S> {
     painter: Painter,
     scroll: Option<Scroll>,
     measured_scroll: Option<Scroll>,
+    pending_reveal: Option<Vec<PathPart>>,
     exiting_scroll: Option<(Vec<PathPart>, Scroll)>,
     wheel_run: Option<WheelRun>,
     ir: Rc<Vec<u8>>,
@@ -521,6 +637,8 @@ pub struct Runtime<S> {
     shift: bool,
     #[cfg(target_os = "linux")]
     commands: Vec<(usize, char)>,
+    #[cfg(target_os = "linux")]
+    scrolls: Vec<LinuxScroll>,
     queued: Vec<Pending>,
     /// Why the view being rebuilt could not be laid out for a focus
     /// measurement. The frame reports it and draws nothing.
@@ -653,6 +771,7 @@ impl Scroll {
             translation,
             offset: laid.scroll / scale,
             max: laid.scroll_max / scale,
+            notch: None,
         }
     }
 }
@@ -728,6 +847,7 @@ impl<S: 'static> Runtime<S> {
             painter: Painter::new(font),
             scroll: None,
             measured_scroll: None,
+            pending_reveal: None,
             exiting_scroll: None,
             wheel_run: None,
             ir: Rc::new(vec![]),
@@ -746,6 +866,8 @@ impl<S: 'static> Runtime<S> {
             shift: false,
             #[cfg(target_os = "linux")]
             commands: vec![],
+            #[cfg(target_os = "linux")]
+            scrolls: vec![],
             queued: vec![],
             unmeasured: None,
             shown: None,
@@ -896,14 +1018,29 @@ impl<S: 'static> Runtime<S> {
 
     /// Points, positive downwards for the content (opposite Inuit's offset).
     pub fn wheel(&mut self, x: f32, y: f32, dy: f32) {
+        self.native_wheel(x, y, dy, false);
+    }
+
+    fn native_wheel(&mut self, x: f32, y: f32, dy: f32, notch: bool) {
+        if !x.is_finite() || !y.is_finite() || !dy.is_finite() {
+            return;
+        }
+        // Rune drops the reveal before picking a viewport, even at zero delta.
+        self.pending_reveal = None;
         let Some(scroll) = &mut self.scroll else {
             return;
         };
-        if !x.is_finite() || !y.is_finite() || !dy.is_finite() || dy == 0. {
+        if dy == 0. {
             return;
         }
-        let next = (scroll.offset - dy).clamp(0., scroll.max);
-        let moved = next != scroll.offset;
+        let (next, ease) = if notch && !self.cx.reduced {
+            let base = scroll.notch.map_or(f64::from(scroll.offset), |n| n.to);
+            let to = (base - f64::from(dy)).clamp(0., f64::from(scroll.max));
+            (scroll.offset, Notch::aim(scroll.notch, scroll, to))
+        } else {
+            ((scroll.offset - dy).clamp(0., scroll.max), None)
+        };
+        let moved = ease.is_some() || next != scroll.offset;
         // Rune measures drift from the first point and idle time from the
         // last delta. A run blocked at an edge lets go on reversal.
         if let Some(run) = &mut self.wheel_run
@@ -931,25 +1068,115 @@ impl<S: 'static> Runtime<S> {
                 self.down = None;
             }
         }
+        scroll.notch = ease;
         scroll.offset = next;
     }
 
     fn navigate(&mut self, index: usize) {
         self.focused = Some(Focused::Live(index));
-        let Some((min, max)) = self.order.targets[index].reveal else {
+        // Any later navigation supersedes the request, even outside a column.
+        self.pending_reveal = None;
+        let Some(row) = self.order.targets[index].reveal else {
             return;
         };
+        self.pending_reveal = Some(self.order.path(index).cloned().collect());
         // A key may target a returning or not-yet-drawn column. Leave the
         // displayed placement and any pointer capture alone until presentation.
-        let scroll = self
-            .exiting_scroll
+        let Some(s) = self.next_scroll() else { return };
+        s.notch = None;
+        // Keys share the layout offset across rebuilds. Only the last
+        // request follows the moving row when the frame is drawn.
+        s.offset = row.offset(s.offset);
+    }
+
+    // Return the translation in pixels so culling sees the pre-reveal viewport.
+    fn follow_row(&mut self, index: usize, mut row: Reveal, dt: f64) -> f32 {
+        if self.motion.settle || self.cx.reduced {
+            return 0.;
+        }
+        let Some(s) = self.next_scroll() else {
+            return 0.;
+        };
+        let (offset, scale, bounds) = (s.offset, s.scale, s.bounds);
+        let old = match &self.shown {
+            Some(view) => view
+                .order
+                .find_target(&self.order, index)
+                .and_then(|i| view.order.targets[i].reveal),
+            None if self.motion.running => Some(row),
+            None => None,
+        };
+        let Some(old) = old else { return 0. };
+        let delta = [old.top - row.top, old.bottom - row.bottom];
+        let rebuilt = self.shown.as_ref().map(|_| {
+            (
+                bounds,
+                bounds.y + (row.top - offset) * scale,
+                bounds.bottom() + (row.bottom - offset) * scale,
+            )
+        });
+        let [dy, db] = self
+            .motion
+            .reveal_shift(old.node, old.port, delta, scale, rebuilt, dt);
+        // Rune follows the presented edges after revealing the layout box.
+        // Snap in content space, then ignore corrections below 1/64 point.
+        let q = 64. * scale;
+        let grid = |y: f32| (y * q).round() / q;
+        let y = bounds.y / scale;
+        let end = bounds.bottom() / scale;
+        row.top = grid(y + row.top + dy) - y;
+        row.bottom = grid(end + row.bottom + db) - end;
+        let next = row.offset(offset);
+        if (next - offset).abs() >= 1. / 64.
+            && let Some(s) = self.next_scroll()
+        {
+            s.offset = next;
+            // Rune paints the layout reveal and its correction at the same
+            // clock time, even when the correction returns to the old offset.
+            self.motion.reveal_pan(offset * scale);
+            return (next - offset) * scale;
+        }
+        0.
+    }
+
+    fn next_scroll(&mut self) -> Option<&mut Scroll> {
+        self.exiting_scroll
             .as_mut()
             .filter(|(path, _)| self.order.scroll_path.as_ref() == Some(path))
             .map(|(_, s)| s)
             .or(self.measured_scroll.as_mut())
-            .or(self.scroll.as_mut());
-        if let Some(s) = scroll {
-            s.offset = s.offset.clamp(min, max);
+            .or(self.scroll.as_mut())
+    }
+
+    fn advance_notch(&mut self, catch_up: f64, dt: f64) {
+        let reduced = self.cx.reduced;
+        let Some(scroll) = self.next_scroll() else {
+            return;
+        };
+        let Some(n) = &mut scroll.notch else {
+            return;
+        };
+        // Dispatch uses the painted offset. Only an already running curve
+        // owns the earlier part of this redraw gap, even after a retarget.
+        if !n.fresh {
+            n.elapsed += f64::from(catch_up as f32);
+        }
+        if dt > 0. {
+            n.fresh = false;
+            n.elapsed += f64::from(dt as f32);
+        }
+        let max = f64::from(scroll.max);
+        if reduced || n.elapsed >= n.duration {
+            let scale = f64::from(scroll.scale);
+            let end = (n.to * scale).round() / scale;
+            scroll.offset = if (max - end) * scale < 1. {
+                scroll.max
+            } else {
+                end as f32
+            };
+            scroll.notch = None;
+        } else {
+            scroll.offset = n.sample().0.clamp(0., max) as f32;
         }
     }
 
@@ -1037,11 +1264,13 @@ impl<S: 'static> Runtime<S> {
     }
 
     fn headless_frame(&mut self, dt: f64) -> bool {
-        self.motion.headless();
+        self.motion.headless(dt);
         let dirty = self.update() || self.scrolled();
         self.step_presence(dt.max(0.));
         if dirty || self.motion.running || self.motion.settle {
             self.drawn(dt, |_, _| ()).expect("cannot lay out Rune view");
+        } else {
+            self.pending_reveal = None;
         }
         dirty || self.motion.running
     }
@@ -1089,6 +1318,29 @@ impl<S: 'static> Runtime<S> {
         if let Some(error) = self.unmeasured.take() {
             return Err(error);
         }
+        // A reveal follows the requested path, not the current focus. The user
+        // can blur while a row moves, or restore a sibling before it lands.
+        let mut follow_delta = 0.;
+        if let Some(path) = &self.pending_reveal {
+            if let Some((i, row)) = self.order.targets.iter().enumerate().find_map(|(i, t)| {
+                t.reveal
+                    .filter(|_| self.order.path(i).eq(path))
+                    .map(|row| (i, row))
+            }) {
+                if let Some(scroll) = self
+                    .measured_scroll
+                    .as_mut()
+                    .or(self.scroll.as_mut().filter(|_| self.cx.reduced))
+                {
+                    scroll.offset = row.offset(scroll.offset);
+                } else if self.shown.is_some() || self.motion.viewport_moving {
+                    follow_delta = self.follow_row(i, row, dt);
+                }
+            } else {
+                self.pending_reveal = None;
+            }
+        }
+        let direct = self.pending_reveal.is_some() || self.scrolled();
         let Self {
             host,
             motion,
@@ -1106,19 +1358,39 @@ impl<S: 'static> Runtime<S> {
             scroll: None,
             pose: Pose::default(),
         };
+        let scroll = self
+            .exiting_scroll
+            .as_ref()
+            .filter(|(path, _)| order.scroll_path.as_ref() == Some(path))
+            .map(|(_, scroll)| scroll)
+            .or(self.measured_scroll.as_ref())
+            .or(self.scroll.as_ref());
         let drawn = with_frame(
             host,
             ir,
             placement.viewport,
             placement.env,
-            self.exiting_scroll
-                .as_ref()
-                .filter(|(path, _)| order.scroll_path.as_ref() == Some(path))
-                .map(|(_, scroll)| scroll)
-                .or(self.measured_scroll.as_ref())
-                .or(self.scroll.as_ref()),
+            scroll,
             |frame| {
-                placement.pose = motion.place(&frame, order, cx.reduced, dt, self.drawn.is_none());
+                // Layout clamping isn't input. Never carry direct speed
+                // between columns or into a native wheel curve.
+                if let Some(s) = scroll {
+                    if s.notch.is_some()
+                        || self.scroll.as_ref().is_none_or(|old| old.path != s.path)
+                    {
+                        motion.direct_pan(None);
+                    } else if direct {
+                        motion.direct_pan(Some(s.offset * s.scale));
+                    }
+                }
+                placement.pose = motion.place(
+                    &frame,
+                    order,
+                    cx.reduced,
+                    dt,
+                    self.drawn.is_none(),
+                    follow_delta,
+                );
                 placement
                     .pose
                     .paint(frame, painter, motion.running, |frame| {
@@ -1134,6 +1406,21 @@ impl<S: 'static> Runtime<S> {
             },
         )?;
         if drawn.is_ok() {
+            // Only the column being drawn advances. A returning key resumes
+            // its own curve, including its velocity, from the last visible step.
+            if let Some(scroll) = &mut placement.scroll
+                && let Some(previous) = self.next_scroll()
+                && previous.path == scroll.path
+                && let Some(n) = previous.notch
+            {
+                scroll.notch = if n.to <= f64::from(scroll.max) {
+                    Some(n)
+                } else if scroll.offset >= scroll.max {
+                    None
+                } else {
+                    Notch::aim(Some(n), scroll, f64::from(scroll.max))
+                };
+            }
             // This view is the one a press hits from now on.
             if self.scroll.as_ref().map(|s| &s.path) != placement.scroll.as_ref().map(|s| &s.path) {
                 self.wheel_run = None;
@@ -1145,10 +1432,13 @@ impl<S: 'static> Runtime<S> {
                     .and_then(|view| view.order.scroll_path.as_ref())
                     .filter(|path| self.exiting(path) || self.order.has_path(*path))
                     .cloned()
-                    .zip(self.scroll.take().filter(|s| s.offset > 0.));
+                    .zip(self.scroll.take());
             }
             self.scroll = placement.scroll.clone();
             self.measured_scroll = None;
+            if !self.motion.viewport_moving {
+                self.pending_reveal = None;
+            }
             self.drawn = Some(placement);
             self.shown = None;
             self.stale = false;
@@ -1632,6 +1922,18 @@ impl<S: 'static> Runtime<S> {
 
 #[cfg(target_os = "linux")]
 impl<S: 'static> inuit_window::LinuxFrames for Runtime<S> {
+    fn linux_scroll_metadata(&self) -> bool {
+        true
+    }
+
+    fn linux_scroll(&mut self, index: usize, lines: Option<f32>, continuous: bool) {
+        self.scrolls.push(LinuxScroll {
+            index,
+            lines,
+            continuous,
+        });
+    }
+
     fn linux_press(&mut self, _: usize, _: u32, _: u32, _: bool, _: bool, _: bool) {}
 
     fn linux_command(&mut self, index: usize, symbol: Option<char>) -> bool {
@@ -1653,7 +1955,9 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
     }
 
     fn needs_frame(&self) -> bool {
-        self.motion.running || !self.presence.is_empty()
+        self.scroll.as_ref().is_some_and(|s| s.notch.is_some())
+            || self.motion.running
+            || !self.presence.is_empty()
     }
 
     fn frame(
@@ -1754,6 +2058,14 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
                 Input::Key(inuit::Key::Delete) => key(Key::Delete, self.shift),
                 Input::Key(inuit::Key::Escape) => key(Key::Escape, self.shift),
                 Input::Scroll { x, y, dy, .. } => {
+                    #[cfg(target_os = "linux")]
+                    let (dy, notch) = self
+                        .scrolls
+                        .binary_search_by_key(&index, |event| event.index)
+                        .map_or((dy, false), |i| self.scrolls[i].points(dy));
+                    #[cfg(target_os = "linux")]
+                    self.native_wheel(x / scale, y / scale, -dy, notch);
+                    #[cfg(not(target_os = "linux"))]
                     self.wheel(x / scale, y / scale, -dy);
                     continue;
                 }
@@ -1794,7 +2106,10 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
             }
         }
         #[cfg(target_os = "linux")]
-        self.commands.clear();
+        {
+            self.commands.clear();
+            self.scrolls.clear();
+        }
         self.step_presence(dt);
         let mut present = |frame: Frame<'_>| {
             draw(inuit_gpu::Source {
@@ -1804,6 +2119,7 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
                 marks: &frame.marks,
             })
         };
+        self.advance_notch(catch_up, dt);
         // Window damage can request the last settled draw again. A rebuild
         // takes `drawn` and invalidates the matching records together.
         let drawn = if self.drawn.is_some()
@@ -1812,6 +2128,7 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
             && !self.motion.settle
             && !self.refused
         {
+            self.pending_reveal = None;
             with_frame(
                 &mut self.host,
                 &self.ir,
@@ -2007,7 +2324,13 @@ fn replay<S: 'static>(rt: &mut Runtime<S>, steps: &[Value]) {
                         None => (point("x"), point("y")),
                     };
                     match action {
-                        "wheel" => rt.wheel(x, y, point("dy")),
+                        "wheel" => {
+                            // Script replay dispatches only nonzero axes.
+                            let dy = point("dy");
+                            if dy != 0. {
+                                rt.wheel(x, y, dy);
+                            }
+                        }
                         "up" => rt.pointer_up(x, y),
                         _ => {
                             down = (x, y);
@@ -2365,6 +2688,145 @@ fn nested_scroll_viewports_are_rejected() {
 }
 
 #[test]
+fn keyboard_reveal_leaves_a_tall_row_covering_the_viewport() {
+    for (start, expected) in [
+        (0., 168.),
+        (96., 96.),
+        (130., 130.),
+        (168., 168.),
+        (220., 96.),
+    ] {
+        let mut rt = Runtime::new(
+            (),
+            |_, _| {
+                crate::col()
+                    .size(80., 120.)
+                    .scroll(crate::ScrollSpec::default())
+                    .children([
+                        crate::row().size(80., 96.),
+                        crate::row().key("card").size(80., 192.).focusable(true),
+                        crate::row().size(80., 100.),
+                    ])
+            },
+            (80., 120.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        rt.wheel(10., 10., -start);
+        rt.frame(0.);
+        rt.key(Key::Tab.into());
+        rt.frame(0.);
+        assert_eq!(
+            rt.find("card"),
+            Some((40., 192. - expected)),
+            "from {start}"
+        );
+    }
+}
+
+#[test]
+fn keyboard_reveal_follows_the_moving_row_after_removal() {
+    enum Step {
+        Forward,
+        Reverse,
+        Restore,
+        RestoreAndReverse,
+        RestoreThenReverse,
+        Wheel(f32, f32),
+    }
+    use Step::*;
+    for (reduced, age, step, offset, hit) in [
+        (false, 1. / 60., Forward, 52.28125, 2),
+        (true, 1. / 60., Forward, 32., 1),
+        (false, 1., Forward, 32., 1),
+        (false, 1. / 60., Reverse, 32., 1),
+        (false, 1. / 60., Restore, 56., 3),
+        (true, 1. / 60., Restore, 32., 2),
+        (false, 1. / 60., RestoreAndReverse, 32., 3),
+        (false, 1., RestoreThenReverse, 33.15625, 4),
+        (false, 1. / 60., Wheel(10., 0.), 52.28125, 2),
+        (false, 1. / 60., Wheel(-1., -1.), 52.28125, 2),
+    ] {
+        let mut rt = Runtime::new(
+            (false, None),
+            |state: &(bool, Option<usize>), _| {
+                let rows = [24., 32., 32., 24., 20., 36., 52., 28.]
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != 3 || !state.0)
+                    .map(|(i, h)| {
+                        crate::row()
+                            .key(i.to_string())
+                            .size(80., h)
+                            .focusable(true)
+                            .on_press(move |state: &mut (bool, Option<usize>)| state.1 = Some(i))
+                    });
+                crate::col()
+                    .size(80., 120.)
+                    .scroll(crate::ScrollSpec::default())
+                    .child(
+                        crate::col()
+                            .child(crate::row().size(80., 8.))
+                            .children(rows),
+                    )
+            },
+            (80., 120.),
+            Env::new(false, 1.),
+        );
+        rt.on_key = Some(|state, event, _| {
+            let Key::Text(key) = &event.key else {
+                return false;
+            };
+            state.0 = key == "d";
+            true
+        });
+        rt.set_system_reduced_motion(reduced);
+        rt.frame(0.);
+        for _ in 0..4 {
+            rt.key(Key::Tab.into());
+        }
+        rt.frame(1. / 60.);
+        rt.key(Key::Text("d".into()).into());
+        rt.frame(age);
+        rt.key(Key::Tab.into());
+        if matches!(step, RestoreAndReverse | RestoreThenReverse) {
+            rt.key(Key::Text("r".into()).into());
+            if matches!(step, RestoreThenReverse) {
+                rt.frame(1. / 60.);
+            }
+        }
+        if matches!(step, Reverse | RestoreAndReverse | RestoreThenReverse) {
+            rt.key(KeyEvent {
+                key: Key::Tab,
+                mods: Mods::SHIFT,
+            });
+        }
+        rt.frame(1. / 60.);
+        if let Wheel(y, dy) = step {
+            rt.wheel(10., y, dy);
+        }
+        if matches!(step, Restore | Wheel(..)) {
+            rt.key(Key::Text("r".into()).into());
+            rt.frame(1. / 60.);
+        }
+        if !matches!(step, Forward | Reverse) {
+            rt.frame(1.);
+        }
+        assert_eq!(rt.find("0"), Some((40., 20. - offset)));
+        let y = match step {
+            RestoreAndReverse => 72.,
+            RestoreThenReverse => 87.,
+            Restore | Wheel(..) => 42.,
+            _ => 16.,
+        };
+        rt.pointer_down(10., y);
+        rt.pointer_up(10., y);
+        rt.frame(0.);
+        assert_eq!(rt.state.1, Some(hit));
+    }
+}
+
+#[test]
 fn keyboard_reveal_tracks_each_stop_and_preserves_the_displayed_press() {
     use inuit_window::Frames;
     for reduced in [false, true] {
@@ -2417,6 +2879,74 @@ fn keyboard_reveal_tracks_each_stop_and_preserves_the_displayed_press() {
 }
 
 #[test]
+fn a_pending_reveal_survives_rebuilds_only_until_the_next_draw() {
+    for (seen, steps, replace, draw_between, last_y) in [
+        (false, 1, false, false, 30.),
+        (false, 1, false, true, 110.),
+        (false, 2, false, false, 50.),
+        (false, 1, true, false, 110.),
+        (true, 1, true, false, 30.),
+    ] {
+        let mut rt = Runtime::new(
+            "a",
+            |page, _| {
+                crate::col()
+                    .key(*page)
+                    .size(80., 40.)
+                    .scroll(crate::ScrollSpec::default())
+                    .children((0..6).map(|i| {
+                        crate::row()
+                            .key(i.to_string())
+                            .size(80., 20.)
+                            .focusable(true)
+                    }))
+            },
+            (80., 40.),
+            Env::default(),
+        );
+        rt.on_key = Some(|page, event, tx| {
+            match event.key {
+                Key::Home => *page = "a",
+                Key::End => *page = "b",
+                Key::Escape => tx.blur(),
+                _ => return false,
+            }
+            true
+        });
+        rt.frame(0.);
+        if seen {
+            rt.key(Key::End.into());
+            rt.frame(1. / 60.);
+            rt.key(Key::Home.into());
+            rt.frame(1. / 60.);
+        }
+        rt.key(Key::End.into());
+        for _ in 0..steps {
+            rt.key(KeyEvent {
+                key: Key::Tab,
+                mods: Mods::SHIFT,
+            });
+        }
+        rt.key(Key::Escape.into());
+        rt.key(Key::Home.into());
+        if replace {
+            rt.key(Key::Tab.into());
+            rt.key(Key::Escape.into());
+        }
+        if draw_between {
+            rt.frame(0.);
+        }
+        rt.key(Key::End.into());
+        rt.frame(0.);
+        assert_eq!(
+            rt.find("5"),
+            Some((40., last_y)),
+            "seen={seen}, steps={steps}, replace={replace}, draw={draw_between}"
+        );
+    }
+}
+
+#[test]
 fn keyboard_reveal_stays_with_the_column_that_received_navigation() {
     let mut rt = Runtime::new(
         (),
@@ -2446,6 +2976,26 @@ fn keyboard_reveal_stays_with_the_column_that_received_navigation() {
     rt.set_system_dark(false);
     rt.frame(0.);
     assert_eq!(rt.find("0"), Some((40., -5.)));
+
+    // The detent pauses while the other column is drawn. A reveal on
+    // return must also cancel the remaining travel, even on a visible row.
+    rt.native_wheel(10., 10., -120., true);
+    rt.advance_notch(0., 0.05);
+    rt.frame(0.05);
+    rt.set_system_dark(true);
+    rt.frame(0.016);
+    rt.advance_notch(0.2, 0.01);
+    rt.set_system_dark(false);
+    rt.frame(0.016);
+    rt.advance_notch(0., 0.05);
+    rt.frame(0.05);
+    assert!((rt.find("0").unwrap().1 + 22.5).abs() < 0.01);
+    rt.key(Key::Tab.into());
+    rt.key(Key::Home.into());
+    rt.frame(0.);
+    rt.advance_notch(0.2, 0.01);
+    rt.frame(0.01);
+    assert_eq!(rt.find("0"), Some((40., 10.)));
 }
 
 #[test]
@@ -2544,6 +3094,54 @@ fn wheel_settles_paint_and_press_together_without_moving_find() {
 }
 
 #[test]
+fn fast_pan_snaps_the_column_but_keeps_fractional_hit_edges() {
+    for (scale, gap, painted, picks) in [
+        (1., 1. / 60., 3., "ABBC"),
+        (1., 0.051, 2., "BBCC"),
+        (2., 1. / 60., 2., "BBCC"),
+    ] {
+        let mut rt = Runtime::new(
+            String::new(),
+            |_, _| {
+                crate::col()
+                    .size(80., 30.)
+                    .scroll(crate::ScrollSpec::default())
+                    .children([('A', 20.5), ('B', 20.), ('C', 20.)].map(|(id, h)| {
+                        crate::row()
+                            .key(id.to_string())
+                            .size(80., h)
+                            .fill(crate::Color::srgb_u8(id as u8, 87, 70))
+                            .on_press(move |log: &mut String| log.push(id))
+                    }))
+            },
+            (80., 30.),
+            Env::new(false, scale),
+        );
+        rt.frame(0.);
+        for (dy, dt) in [(6., 1. / 60.), (6., 1. / 60.), (6.5, gap)] {
+            rt.wheel(10., 10., -dy);
+            rt.frame(dt);
+        }
+        assert_eq!(rt.find("B"), Some((40., 12.)));
+        rt.drawn(0., |frame, _| {
+            let b = frame
+                .records
+                .iter()
+                .find(|r| r.color == 0x425746ff)
+                .unwrap();
+            assert_eq!((b.rect[1], b.rect[3]), (painted * scale, 20. * scale));
+        })
+        .unwrap();
+        for y in [2., 2.5, 22., 22.5] {
+            rt.pointer_down(10., y);
+            rt.pointer_up(10., y);
+        }
+        rt.frame(0.);
+        assert_eq!(rt.state, picks);
+    }
+}
+
+#[test]
 fn returning_scroll_restores_only_the_live_offset_not_a_removed_press() {
     for (reduced, frames, expected) in [
         (false, 17, 'C'),
@@ -2600,6 +3198,55 @@ fn returning_scroll_restores_only_the_live_offset_not_a_removed_press() {
         rt.frame(0.);
         assert_eq!(rt.state.1, expected.to_string());
     }
+}
+
+#[test]
+fn native_notches_retarget_from_the_painted_row_and_leave_no_idle_frames() {
+    use inuit_window::Frames;
+    let mut rt = Runtime::new(
+        String::new(),
+        |_, _| {
+            crate::col()
+                .size(80., 40.)
+                .scroll(crate::ScrollSpec::default())
+                .children(('A'..='P').map(|id| {
+                    crate::row()
+                        .size(80., 20.)
+                        .key(id.to_string())
+                        .on_press(move |s: &mut String| s.push(id))
+                }))
+        },
+        (80., 40.),
+        Env::default(),
+    );
+    rt.frame(0.);
+    rt.pointer_down(10., 10.);
+    rt.native_wheel(10., 10., -120., true);
+    rt.pointer_up(10., 10.);
+    assert!(rt.needs_frame());
+    let dt = 1. / 120.;
+    for i in 0..10 {
+        rt.advance_notch(if i == 0 { 0.24 } else { 0. }, dt);
+        rt.frame(dt);
+    }
+    // 43.059 points into the first notch. A reversal continues forward
+    // briefly, without redirecting a press made before the next redraw.
+    assert!((rt.find("C").unwrap().1 - 6.941).abs() < 0.02);
+    rt.native_wheel(10., 10., 120., true);
+    rt.pointer_down(10., 10.);
+    rt.advance_notch(0., dt);
+    rt.frame(dt);
+    assert!(rt.find("C").unwrap().1 < 0.);
+    rt.pointer_up(10., 10.);
+    rt.advance_notch(0.24, dt);
+    rt.frame(dt);
+    assert_eq!(rt.state, "C");
+    assert_eq!(rt.find("A"), Some((40., 10.)));
+    rt.frame(dt);
+    assert!(!rt.needs_frame());
+    rt.native_wheel(10., 10., -120., true);
+    rt.native_wheel(10., 10., 120., true);
+    assert!(!rt.needs_frame());
 }
 
 #[test]
@@ -2665,6 +3312,25 @@ fn scripted_wheel_uses_the_last_painted_row_until_the_tick_ends() {
         );
         assert_eq!(rt.state, expected, "tap at {at}");
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_scroll_distinguishes_detents_from_equal_point_distances() {
+    let points = |lines, continuous, axis| {
+        LinuxScroll {
+            index: 0,
+            lines,
+            continuous,
+        }
+        .points(axis)
+    };
+    assert_eq!(points(Some(1.), false, 15.), (120., true));
+    assert_eq!(points(Some(-1.), false, -16.), (-120., true));
+    assert_eq!(points(Some(0.125), false, 2.), (15., true));
+    assert_eq!(points(None, false, 15.), (15., false));
+    assert_eq!(points(None, true, 1.25), (15., false));
+    assert_eq!(points(Some(1.), true, 4.), (120., false));
 }
 
 #[test]

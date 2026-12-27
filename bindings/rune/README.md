@@ -64,19 +64,27 @@ cancels a held row; pushing against a limit does not. A new press before
 the redraw still hits the row on screen. A wheel run can continue just outside
 the clip within 10 points of its start and half a second of the last delta.
 
-Tab, Shift+Tab and focus-group navigation scroll just enough to show the
-destination row. A fully visible row leaves the offset alone. Keyboard
-navigation preserves a held press on a surviving row.
+Tab, Shift+Tab and focus-group navigation reveal the row where it appears
+in the next frame, including while it moves after a removal. A fully visible
+row or a tall row covering the viewport leaves the offset alone. Otherwise
+the column reveals the hidden edge. Navigation stops wheel easing and
+preserves a held press on a surviving row. If a new column vanishes
+and returns before its first draw, only the last navigation requests a
+reveal. The row's position in the final layout determines the offset.
 
-The immediately preceding keyed column can recover its offset if its full
-path returns before its exit animation ends. A different parent gives the
-column a different path. Removing a pressed row cancels the press even if
-the row returns before release.
+The immediately preceding keyed column can recover its offset and resume
+an interrupted wheel animation if its full path returns before its exit
+animation ends. A different parent gives the column a different path.
+Removing a pressed row cancels the press even if it returns before release.
 
 Use one bounded vertical column with ordinary rows. Drawing a view with
 nested or sibling scroll viewports panics. `stick_bottom`, touch scrolling,
-momentum and `Tx` scroll requests are outside this subset. Inuit's window host
-sets wheel distances (16 points per X11 notch). After a quiet frame, the column settles onto
+momentum and `Tx` scroll requests are outside this subset. Native Linux wheels
+move 120 points per X11 button notch or Wayland detent, including fractional
+Wayland detents. Without detent data, Wayland finger and continuous axes move
+12 points per unit and other axes move one. Wheel notches ease toward their
+accumulated destination unless motion is reduced. Continuous input interrupts
+that movement and scrolls directly. After a quiet frame, the column settles onto
 device pixels over 80 ms. Paint and presses follow that movement together;
 `find` and `--tree` keep logical coordinates. `find` can differ from Rune
 for offscreen rows during a reorder.

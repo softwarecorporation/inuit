@@ -81,6 +81,12 @@ struct Slot {
 }
 
 impl Slot {
+    fn hidden(&self, clip: Rect, top: f32, bottom: f32) -> bool {
+        self.unseen.is_some_and(|(start, end)| {
+            end.max(bottom) <= clip.y || start.min(top) >= clip.bottom()
+        })
+    }
+
     fn retarget(&mut self, to: [f32; 4], now: f64, eps: f32, reduced: bool) {
         if self.target == to {
             return;
@@ -147,8 +153,18 @@ enum ScrollPhase {
     },
 }
 
+// Rune measures direct travel in device pixels. The first change anchors the
+// clock; two consecutive speeds are needed before the column can snap.
+#[derive(Default)]
+struct DirectPan {
+    age: f64,
+    speed: Option<f32>,
+    fast: bool,
+}
+
 #[derive(Default)]
 struct ScrollGlide {
+    pan: Option<DirectPan>,
     raw: f32,
     correction: f32,
     phase: ScrollPhase,
@@ -157,13 +173,20 @@ struct ScrollGlide {
 }
 
 impl ScrollGlide {
+    fn translation(offset: f32) -> f32 {
+        (-offset * 64.).round() / 64.
+    }
+
     fn step(&mut self, offset: f32, now: f64, settle: bool) -> f32 {
         const EPS: f32 = 1. / 256.;
-        let raw = (-offset * 64.).round() / 64.;
+        let raw = Self::translation(offset);
         let distance = (raw - self.raw).abs();
         self.raw = raw;
         let rest = (raw + 0.5).floor() - raw;
         if settle {
+            self.pan = None;
+        }
+        if settle || self.pan.as_ref().is_some_and(|p| p.fast) {
             self.phase = ScrollPhase::Rest;
             self.correction = rest;
         } else if distance != 0. {
@@ -208,12 +231,51 @@ pub(super) struct Motion {
     now: f64,
     window: Option<Instant>,
     pub running: bool,
+    pub viewport_moving: bool,
     pub settle: bool,
 }
 
 impl Motion {
-    pub fn headless(&mut self) {
+    pub fn headless(&mut self, dt: f64) {
         self.window = None;
+        self.age_pan(dt.max(0.));
+    }
+
+    fn age_pan(&mut self, elapsed: f64) {
+        if let Some(pan) = &mut self.scroll.pan {
+            pan.age += elapsed;
+            if pan.age > 0.05 {
+                self.scroll.pan = None;
+            }
+        }
+    }
+
+    pub fn reveal_pan(&mut self, offset: f32) {
+        if ScrollGlide::translation(offset) != self.scroll.raw {
+            self.scroll.pan = Some(DirectPan::default());
+        }
+    }
+
+    pub fn direct_pan(&mut self, offset: Option<f32>) {
+        let Some(offset) = offset else {
+            self.scroll.pan = None;
+            return;
+        };
+        let raw = ScrollGlide::translation(offset);
+        let distance = (raw - self.scroll.raw).abs();
+        if distance == 0. {
+            return;
+        }
+        let pan = self.scroll.pan.get_or_insert_default();
+        if pan.age <= 1e-6 {
+            *pan = DirectPan::default();
+        } else {
+            let speed = (f64::from(distance) / pan.age) as f32;
+            let speed = pan.speed.map_or(speed, |last| last * 0.5 + speed * 0.5);
+            pan.fast = pan.speed.is_some() && speed >= if pan.fast { 200. } else { 320. };
+            pan.speed = Some(speed);
+            pan.age = 0.;
+        }
     }
 
     // Rune gives new motion at most one 120 Hz step. Only motion already
@@ -224,6 +286,7 @@ impl Motion {
             .window
             .replace(now)
             .map_or(0., |last| now.duration_since(last).as_secs_f64());
+        self.age_pan(elapsed);
         let gap = elapsed.min(0.25);
         let dt = gap.min(1. / 120.);
         if self.running {
@@ -236,6 +299,52 @@ impl Motion {
         self.scroll.raw + self.scroll.correction
     }
 
+    // Sample only the focused row and its ancestors inside the viewport.
+    // A rebuild in this batch has not retargeted the slots yet. Its change
+    // of destination adds a zero-velocity spring to the existing motion.
+    pub fn reveal_shift(
+        &self,
+        mut node: u32,
+        port: u32,
+        delta: [f32; 2],
+        scale: f32,
+        rebuilt: Option<(Rect, f32, f32)>,
+        dt: f64,
+    ) -> [f32; 2] {
+        if let Some((clip, top, bottom)) = rebuilt
+            && self
+                .slots
+                .get(node as usize)
+                .is_some_and(|slot| slot.hidden(clip, top, bottom))
+        {
+            return [0.; 2];
+        }
+        let end = self.now + dt.max(0.);
+        let eps = 1. / (128. * scale.clamp(1., 1e6));
+        let mut shift = delta.map(|a| {
+            Spring {
+                since: self.now,
+                a,
+                b: RATE * a,
+            }
+            .sample(end, eps)
+            .0
+        });
+        let mut bottom = 3;
+        while node != port && node != 0 {
+            let Some(slot) = self.slots.get(node as usize) else {
+                return [0.; 2];
+            };
+            if let Some(springs) = &slot.springs {
+                shift[0] += springs[1].sample(end, eps).0;
+                shift[1] += springs[bottom].sample(end, eps).0;
+            }
+            bottom = 1;
+            node = slot.parent;
+        }
+        shift
+    }
+
     pub fn place(
         &mut self,
         frame: &Frame<'_>,
@@ -243,6 +352,7 @@ impl Motion {
         reduced: bool,
         dt: f64,
         rebuilt: bool,
+        follow_delta: f32,
     ) -> Pose {
         let scale = frame.screen.scale;
         let eps = 1. / (128. * scale.clamp(1., 1e6));
@@ -344,6 +454,7 @@ impl Motion {
         let settle = std::mem::take(&mut self.settle);
         let end = self.now + dt.max(0.);
         self.running = false;
+        self.viewport_moving = false;
         let mut origins: Vec<([f64; 2], bool)> = Vec::with_capacity(nodes.len());
         let mut rects = Vec::new();
         let mut clips = Vec::new();
@@ -387,13 +498,11 @@ impl Motion {
             // not interrupt a row already travelling across the viewport.
             let hidden = rebuilt
                 && scrolled
-                && slot
-                    .unseen
-                    .zip(viewport)
-                    .is_some_and(|((top, bottom), port)| {
-                        let clip = layout[port].clip.unwrap_or(layout[port].rect);
-                        bottom.max(r.bottom()) <= clip.y || top.min(r.y) >= clip.bottom()
-                    });
+                && viewport.is_some_and(|port| {
+                    let clip = layout[port].clip.unwrap_or(layout[port].rect);
+                    // Test visibility before the reveal moved the viewport.
+                    slot.hidden(clip, r.y + follow_delta, r.bottom() + follow_delta)
+                });
             if settle || hidden {
                 slot.target = target;
                 slot.springs = None;
@@ -412,6 +521,7 @@ impl Motion {
                     slot.springs = None;
                 }
                 self.running |= moving;
+                self.viewport_moving |= moving && (scrolled || viewport == Some(i));
             }
             // Compose unsnapped parent origins in points. Rune rounds only
             // after translating the local box, with the size held steady
@@ -510,6 +620,7 @@ impl Motion {
                 rects,
                 clips,
                 shifts,
+                snapped: matches!(self.scroll.phase, ScrollPhase::Rest),
             })
         }))
     }
@@ -524,6 +635,7 @@ struct Projection {
     rects: Vec<Rect>,
     clips: Vec<(usize, Rect)>,
     shifts: Vec<f32>,
+    snapped: bool,
 }
 
 pub(super) enum Geometry {
@@ -563,6 +675,17 @@ impl Pose {
                 _ => projection.shifts.get(i).copied().unwrap_or(0.),
             };
             rect.y += shift;
+            // Once the translation lands on the grid, Rune paints filled
+            // boxes on whole pixels but still tests their exact edges.
+            if matches!(geometry, Geometry::Paint)
+                && projection.snapped
+                && shift != 0.
+                && node.style.background.is_some()
+            {
+                let bottom = (rect.bottom() + 0.5).floor();
+                rect.y = (rect.y + 0.5).floor();
+                rect.h = bottom - rect.y;
+            }
             laid.text_origin.0 += rect.x - laid.rect.x;
             laid.text_origin.1 += rect.y - laid.rect.y;
             laid.rect = rect;

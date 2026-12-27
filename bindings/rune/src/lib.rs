@@ -114,7 +114,7 @@ struct FocusTarget {
     repeated_key: bool,
     ambiguous_path: bool,
     collapsed: bool,
-    reveal: Option<(f32, f32)>,
+    reveal: Option<runtime::Reveal>,
 }
 
 #[derive(Default)]
