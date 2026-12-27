@@ -637,6 +637,15 @@ fn viewport_run<'a>(
         && run.iter().all(|r| matches!(r.operation(), op::RECT | op::BLIT) && r.clip == clip)).then_some(run)
 }
 
+// A zero-width label can still have shaped glyphs. Only the ink may overflow:
+// keep the box empty and apply the usual ancestor clip and mask bounds.
+fn zero_width_ink(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>) -> bool {
+    laid.rect.w == 0. && laid.rect.h >= 0.
+        && node.kind == Kind::Text && node.inline.is_empty() && node.style.font_size > 0.
+        && laid.text.is_some_and(|text| !text.glyphs.is_empty())
+        && node.classes.iter().any(|c| c.str() == Some("zero-width-ink"))
+}
+
 /// Pass the same pre-occlusion runs to reservation and `build_viewport_cached`.
 /// An unchanged empty run still needs its entry in the rounded clip table.
 pub fn viewport_record_buffer_cached<'a>(
@@ -672,10 +681,11 @@ pub fn viewport_record_buffer_cached<'a>(
         }
         if layer.is_none() && (node.style.transformed() || node.style.blur != 0) { layer = Some(index); }
         let total = total.checked_add(2 * usize::from(node.style.isolated()))?;
-        if laid.rect.is_empty() || (layer.is_none() && distant_row(node, laid, screen.scale, whole)) {
+        let empty = laid.rect.is_empty();
+        if (empty && !zero_width_ink(node, laid)) || (layer.is_none() && distant_row(node, laid, screen.scale, whole)) {
             return Some(total);
         }
-        let has_box = layer.is_some() || outer.is_some_and(|v| box_visible(node, laid.rect, screen.scale, v));
+        let has_box = !empty && (layer.is_some() || outer.is_some_and(|v| box_visible(node, laid.rect, screen.scale, v)));
         let has_ink = (laid.text.is_some() || laid.caret.is_some()) && (layer.is_some() || visible(whole, laid.clip).is_some());
         record_count(total, node, laid, screen, has_box, has_ink)
     }).ok_or(Full { needed: usize::MAX })?;
@@ -942,8 +952,10 @@ fn emit<'a, const VIEWPORT: bool>(
             }
         }
         let [x, y, w, h] = [laid.rect.x, laid.rect.y, laid.rect.w, laid.rect.h];
+        let empty = laid.rect.is_empty();
+        if empty && !(VIEWPORT && zero_width_ink(node, laid)) { continue; }
         if VIEWPORT {
-            if laid.rect.is_empty() || distant_row(node, laid, screen.scale, local_view) { continue; }
+            if distant_row(node, laid, screen.scale, local_view) { continue; }
         } else if offscreen(node, laid.rect, screen.scale, local_view) {
             continue;
         }
@@ -951,7 +963,7 @@ fn emit<'a, const VIEWPORT: bool>(
             inuit_layout::clipped(outer, laid.rect)
         } else { outer };
         let ink_view = if VIEWPORT { visible(local_view, local) } else { Some(Rect::ZERO) };
-        let has_box = !VIEWPORT || visible(local_view, outer).is_some_and(|v| box_visible(node, laid.rect, screen.scale, v));
+        let has_box = !empty && (!VIEWPORT || visible(local_view, outer).is_some_and(|v| box_visible(node, laid.rect, screen.scale, v)));
         if !has_box && (ink_view.is_none() || (laid.text.is_none() && laid.caret.is_none())) {
             continue;
         }
@@ -981,7 +993,6 @@ fn emit<'a, const VIEWPORT: bool>(
         let clip = local.map_or(local_view, |clip| [clip.x, clip.y, clip.w, clip.h]);
         let rect = laid.rect;
         let style = node.style;
-        if rect.w <= 0.0 || rect.h <= 0.0 { continue; }
         let short = rect.w.min(rect.h) / 2.0;
         let radii = style.corners.unwrap_or([style.corner_radius; 4])
             .map(|radius| radius.min(short).max(0.0));

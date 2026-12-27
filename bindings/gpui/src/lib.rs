@@ -474,7 +474,7 @@ impl IntoElement for AnyElement {
 impl IntoElement for &str {
     fn into_element(self) -> AnyElement {
         AnyElement(
-            json!({"kind":"text", "content":self}),
+            json!({"kind":"text", "content":self, "style":{"classes":["zero-width-ink"]}}),
             vec![],
             Keys::default(),
         )

@@ -16,6 +16,7 @@ pub(super) struct Scene {
 // Only larger multiples need recomputing when a descendant changes font size.
 fn resolve_lengths(
     node: &mut Value,
+    data: &mut serde_json::Map<String, Value>,
     rem: Pixels,
     mut font: f32,
     mut multiple: Option<f32>,
@@ -30,6 +31,25 @@ fn resolve_lengths(
     }
     if let Some(style) = node.get_mut("style").and_then(Value::as_object_mut) {
         style.values_mut().for_each(resolve);
+        // A numeric zero means Auto in View IR. A bound zero is a fixed
+        // length. GPUI still reserves space for padding and borders.
+        for (size, binding, start, end) in [
+            ("width", "widthBind", "paddingLeft", "paddingRight"),
+            ("height", "heightBind", "paddingTop", "paddingBottom"),
+        ] {
+            if style.get(size).and_then(Value::as_f64) != Some(0.) {
+                continue;
+            }
+            let px = |key: &str| style.get(key).and_then(Value::as_f64).unwrap_or(0.);
+            let edges = px(start) + px(end) + 2. * px("borderWidth");
+            if edges > 0. {
+                style.insert(size.into(), edges.into());
+            } else {
+                style.remove(size);
+                style.insert(binding.into(), "zero".into());
+                data.entry("zero").or_insert(0.into());
+            }
+        }
         let size = style.get("fontSize").and_then(Value::as_f64);
         if let Some(n) = size {
             font = n as f32;
@@ -69,7 +89,7 @@ fn resolve_lengths(
     }
     if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
         for child in children {
-            resolve_lengths(child, rem, font, multiple)?;
+            resolve_lengths(child, data, rem, font, multiple)?;
         }
     }
     Ok(())
@@ -107,7 +127,6 @@ impl<T: Render> Entity<T> {
         if style.get("lineHeight").is_none() {
             style["lineHeight"] = json!({"fraction": PHI});
         }
-        resolve_lengths(&mut root, window.rem_size(), window.rem_size().0, None)?;
         let mut clicks = HashMap::new();
         for (id, handler) in handlers {
             if id.is_empty() || clicks.insert(id, handler).is_some() {
@@ -118,6 +137,9 @@ impl<T: Render> Entity<T> {
         if !clicks.is_empty() || !keys.is_empty() {
             bind_text(&mut root, &mut data);
         }
+        // Number text bindings before adding any shared size binding.
+        let rem = window.rem_size();
+        resolve_lengths(&mut root, &mut data, rem, rem.0, None)?;
         Ok(Scene {
             ir: serde_json::to_vec(&json!({"version":7,"root":[root]}))
                 .map_err(|e| e.to_string())?,
@@ -460,6 +482,92 @@ impl<T: Render> Frames for Live<T> {
 mod tests {
     use super::*;
     use Input::{PressDown, PressUp};
+
+    #[test]
+    fn zero_width_preserves_label_ink_without_expanding_the_hit_box() {
+        struct Label(f32);
+        impl Render for Label {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().pl(px(7.)).pt(px(19.)).bg(rgb(0x19283a)).child(
+                    div()
+                        .id("label")
+                        .w(px(self.0))
+                        .h(px(6.))
+                        .flex_none()
+                        .text_size(px(24.))
+                        .line_height(px(0.25))
+                        .text_color(rgb(0xffffff))
+                        .on_click(|_, _, _| {})
+                        .child("g"),
+                )
+            }
+        }
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut host = inuit::Host::new(font.to_vec(), 0)
+            .unwrap()
+            .with_device_layout()
+            .with_aligned_baselines();
+        for scale in [1., 2.] {
+            let mut paint = |width| {
+                let view = Entity(Rc::new(RefCell::new(Label(width))));
+                let scene = view
+                    .scene(&mut Window::new(size(px(64.), px(48.))))
+                    .unwrap();
+                let frame = host.frame(&scene.ir, &scene.data, 64., 48., scale).unwrap();
+                let label = frame.screen.find("label").unwrap();
+                let rect = frame.layout.nodes[label as usize].rect;
+                assert_eq!((rect.w, rect.h), (width * scale, 6. * scale));
+                let hit = frame
+                    .hit(12. * scale, 21. * scale)
+                    .and_then(|n| frame.screen.pressable(n));
+                assert_eq!(hit, (width > 0.).then_some(label));
+                let pixels = inuit::software(&frame);
+                // The descender extends below the box, and the top of the
+                // glyph is above it. A filled or clipped box cannot pass.
+                let stride = 64 * scale as usize * 4;
+                let has_ink = |rows: &[u8]| rows.as_chunks::<4>().0.iter().any(|p| p[0] > 80);
+                assert!(has_ink(&pixels[..19 * scale as usize * stride]));
+                assert!(has_ink(&pixels[25 * scale as usize * stride..]));
+                pixels
+            };
+            let ink = paint(0.);
+            if scale == 2. {
+                assert!(ink == paint(32.));
+            }
+        }
+    }
+
+    #[test]
+    fn zero_dimensions_do_not_fit_the_child() {
+        struct Boxes;
+        impl Render for Boxes {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let item = || div().flex_none().child(div().size(px(12.)).flex_none());
+                let boxes = div()
+                    .flex_col()
+                    .items_start()
+                    .child(item().id("zero").w(px(0.)).h(rems(0.)))
+                    .child(item().id("padded").size(px(0.)).pl(rems(0.5)).py(px(2.)))
+                    .child(item().id("auto").min_w(px(0.)));
+                window.set_rem_size(px(20.));
+                boxes
+            }
+        }
+        let view = Entity(Rc::new(RefCell::new(Boxes)));
+        let scene = view
+            .scene(&mut Window::new(size(px(80.), px(60.))))
+            .unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        let frame = host.frame(&scene.ir, &scene.data, 80., 60., 1.).unwrap();
+        let dimensions = |id| {
+            let rect = frame.layout.nodes[frame.screen.find(id).unwrap() as usize].rect;
+            (rect.w, rect.h)
+        };
+        assert_eq!(dimensions("zero"), (0., 0.));
+        assert_eq!(dimensions("padded"), (10., 4.));
+        assert_eq!(dimensions("auto"), (12., 12.));
+    }
 
     #[test]
     fn labels_inherit_weight_and_line_units_after_render() {

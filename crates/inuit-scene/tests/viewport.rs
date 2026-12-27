@@ -44,6 +44,31 @@ fn placed(glyph: u16, x: f32, baseline: f32) -> Placed {
 }
 
 #[test]
+fn zero_width_ink_obeys_the_clip_without_drawing_a_box() {
+    let ir = br##"{"version":7,"root":[{"kind":"text","content":"X","style":{
+        "classes":["zero-width-ink"],"backgroundColor":"#ff0000"}}]}"##;
+    let face = Face::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let glyphs = [placed(1, 7., 9.), placed(2, 18., 9.)];
+    for (clip, count) in [(None, 1), (Some(Rect::ZERO), 0), (Some(Rect::new(20., 0., 8., 16.)), 0)] {
+        let mut bytes = vec![0; 65536];
+        let mut scratch = Scratch::new(&mut bytes);
+        let screen = read_view_ir(ir, None, 1., &mut scratch).unwrap();
+        let mut laid = layout(&screen, 64., 32., &mut SingleFace(&face), &mut scratch).unwrap();
+        let nodes = scratch.put_slice_mut(laid.nodes).unwrap();
+        nodes[1].text.as_mut().unwrap().glyphs = &glyphs;
+        nodes[1].rect = Rect::new(0., 0., 0., 1.);
+        nodes[1].clip = clip;
+        laid.nodes = nodes;
+        let out = record_buffer(&screen, &laid, &mut scratch).unwrap();
+        let n = build(&screen, &laid, &mut Masks::default(), &mut NoPictures, &mut scratch, out).unwrap();
+        assert_eq!(n, 1 + count);
+        if count == 1 {
+            assert_eq!((out[1].operation(), out[1].rect[0]), (op::BLIT, 7.));
+        }
+    }
+}
+
+#[test]
 fn transparent_fills_need_no_slots_but_their_borders_do() {
     let ir = br##"{"version":7,"root":[
         {"kind":"stack","axis":"row","style":{"height":8,"backgroundColor":"#12345600"}},
