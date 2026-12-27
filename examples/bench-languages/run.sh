@@ -3,7 +3,7 @@
 # See docs/benchmarks/languages.md for what it measures and what came of it.
 #
 #     sh examples/bench-languages/run.sh
-#     sh examples/bench-languages/run.sh --memory  # Linux, three full batches per language
+#     sh examples/bench-languages/run.sh --memory  # Linux, four full batches per language
 #
 # Needs Zig 0.17 or later. Zig is found through `ZIG`, or at ~/.local/bin/zig.
 set -eu
@@ -73,7 +73,7 @@ if [ "${1:-}" = --memory ]; then
     build cargo rustc --locked --offline --release -j 2 --bin bench-languages --features memory -- \
         -C link-dead-code=yes -C link-arg="$link"
     rustc --version; "$zig" version; "$compiler" --version
-    for row in mask discover reflow; do
+    for row in mask discover reflow wrapped; do
         for lang in Rust Zig Inauguration; do
             "$CARGO_TARGET_DIR/release/bench-languages" 1 100 "$row" "$lang"
         done

@@ -8,6 +8,7 @@ mod memory;
 mod reflow;
 mod shrink;
 mod springs;
+mod wrapped;
 
 use inuit_core::scratch::Scratch;
 use inuit_scene::DrawRecord;
@@ -461,6 +462,10 @@ fn main() {
 }
 
 fn benchmark(args: &[String], n: usize, percent: usize) {
+    if args[3] == "wrapped" {
+        wrapped::measure(n, 10 * percent);
+        return;
+    }
     if cfg!(feature = "memory") && args[3] == "reflow" {
         reflow::measure(n, 10 * percent);
         return;
@@ -568,6 +573,7 @@ fn benchmark(args: &[String], n: usize, percent: usize) {
         changed_paint(n, percent, &records, &pages, &full, &mut plain),
         layout(n, percent),
         reflow::measure(n, 10 * percent),
+        wrapped::measure(n, 10 * percent),
         shrink::measure(n, 100 * percent),
     ]
     .join("\n");

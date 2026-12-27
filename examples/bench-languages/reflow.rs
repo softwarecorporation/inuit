@@ -1,7 +1,7 @@
 use super::{Face, Instant, Scratch, black_box, languages, rounds};
 use inuit_text::{layout, shape};
 
-const PX: f32 = 18.;
+pub const PX: f32 = 18.;
 type Cluster = [u32; 2];
 unsafe extern "C" {
     fn zig_reflow(input: *const Cluster, count: usize, metrics: &[f32; 3], out: *mut u32);
@@ -61,37 +61,17 @@ fn reflow(mut input: &[Cluster], [height, ascent, room]: [f32; 3], out: &mut [u3
     ]);
 }
 
-pub fn measure(n: usize, cycles: usize) -> String {
-    let face = Face::new(include_bytes!("../fonts/Geist-Regular.ttf"), 0, 400).unwrap();
-    let height = face.line_height() * PX;
-    let ascent = face.ascent() * PX;
-    let mut memory = vec![0; 32 << 10];
-    let mut expected = Vec::new();
-    let run = |lang, input: &[Cluster], room, out: &mut [u32]| {
-        let metrics = black_box([height, ascent, room]);
-        let input = black_box(input);
-        if lang == 0 {
-            reflow(input, metrics, out);
-        } else {
-            let f = if lang == 1 { zig_reflow } else { in_reflow };
-            // Exactly one triple per non-space cluster, plus four metrics.
-            unsafe { f(input.as_ptr(), input.len(), &metrics, out.as_mut_ptr()) };
-        }
-    };
-    let labels = [
-        ("Read the trail guide", 88., 61., 5, [1, 1, 2, 2, 4]),
-        ("Save the route marker", 88., 61., 5, [1, 1, 2, 3, 4]),
-        ("13458 76029", 24., 8., 3, [1, 1, 2, 6, 10]),
-        // The original digit order can trigger contextual reshaping.
-        ("12345 67890", 24., 8., 0, [1, 1, 2, 6, 10]),
-    ]
-    .map(|(text, wrap, narrow, timed, lines)| {
+pub struct Packed {
+    input: Vec<Cluster>,
+    words: usize,
+}
+
+impl Packed {
+    pub fn new(face: &Face<'_>, text: &str) -> Self {
         // Pack shaping only. Neither pen positions nor break decisions cross the ABI.
-        let runs = shape(&face, &[], text, PX);
+        let runs = shape(face, &[], text, PX);
         assert_eq!(runs.clusters.len(), text.len());
         let mut input = Vec::new();
-        let mut exact = 0f32;
-        let mut probes = Vec::new();
         for (i, c) in runs.clusters.iter().enumerate() {
             assert_eq!(c.bytes, i..i + 1);
             assert_eq!(c.glyphs.len(), 1);
@@ -104,7 +84,49 @@ pub fn measure(n: usize, cycles: usize) -> String {
                 u32::from(g.id)
             };
             input.push([id, c.advance.to_bits()]);
-            exact += c.advance;
+        }
+        let words = 4 + 3 * input.iter().filter(|c| c[0] != 0).count();
+        Self { input, words }
+    }
+
+    pub fn advances(&self) -> impl Iterator<Item = f32> + '_ {
+        self.input.iter().map(|c| f32::from_bits(c[1]))
+    }
+
+    pub fn run(&self, lang: usize, metrics: [f32; 3], out: &mut [u32]) -> usize {
+        assert!(out.len() >= self.words);
+        let metrics = black_box(metrics);
+        let input = black_box(self.input.as_slice());
+        if lang == 0 {
+            reflow(input, metrics, out);
+        } else {
+            let f = if lang == 1 { zig_reflow } else { in_reflow };
+            // The size check covers one triple per non-space cluster, plus four metrics.
+            unsafe { f(input.as_ptr(), input.len(), &metrics, out.as_mut_ptr()) };
+        }
+        (self.words - 4) / 3
+    }
+}
+
+pub fn measure(n: usize, cycles: usize) -> String {
+    let face = Face::new(include_bytes!("../fonts/Geist-Regular.ttf"), 0, 400).unwrap();
+    let height = face.line_height() * PX;
+    let ascent = face.ascent() * PX;
+    let mut memory = vec![0; 32 << 10];
+    let mut expected = Vec::new();
+    let labels = [
+        ("Read the trail guide", 88., 61., 5, [1, 1, 2, 2, 4]),
+        ("Save the route marker", 88., 61., 5, [1, 1, 2, 3, 4]),
+        ("13458 76029", 24., 8., 3, [1, 1, 2, 6, 10]),
+        // The original digit order can trigger contextual reshaping.
+        ("12345 67890", 24., 8., 0, [1, 1, 2, 6, 10]),
+    ]
+    .map(|(text, wrap, narrow, timed, lines)| {
+        let input = Packed::new(&face, text);
+        let mut exact = 0f32;
+        let mut probes = Vec::new();
+        for advance in input.advances() {
+            exact += advance;
             if text == "13458 76029" {
                 let edge = exact - 0.01;
                 probes.extend([
@@ -125,7 +147,7 @@ pub fn measure(n: usize, cycles: usize) -> String {
             probes.retain(|room| !widths.contains(room));
             println!("{text:?}: {} extra untimed width checks", probes.len());
         }
-        let words = 4 + 3 * input.iter().filter(|c| c[0] != 0).count();
+        let words = input.words;
         for (i, &room) in widths.iter().chain(&probes).enumerate() {
             // Shape afresh through the public entry point, independent of the timed cache.
             let l = layout(&face, text, PX, room, &mut Scratch::new(&mut memory)).unwrap();
@@ -146,7 +168,7 @@ pub fn measure(n: usize, cycles: usize) -> String {
             }
             for (lang, name) in languages() {
                 let mut out = vec![u32::MAX; words];
-                run(lang, &input, room, &mut out);
+                input.run(lang, [height, ascent, room], &mut out);
                 assert_eq!(out, &expected[start..], "{name} {text:?} room={room}");
             }
             if i >= timed {
@@ -165,12 +187,9 @@ pub fn measure(n: usize, cycles: usize) -> String {
                 i < timed
             );
         }
-        (input, widths[..timed].to_vec(), words)
+        (input, widths[..timed].to_vec())
     });
-    let cases = labels
-        .iter()
-        .map(|(_, widths, _)| widths.len())
-        .sum::<usize>();
+    let cases = labels.iter().map(|(_, widths)| widths.len()).sum::<usize>();
     let mut out = vec![u32::MAX; cycles * expected.len()];
     rounds(
         n,
@@ -182,10 +201,10 @@ pub fn measure(n: usize, cycles: usize) -> String {
             let start = Instant::now();
             for set in out.chunks_exact_mut(expected.len()) {
                 let mut dst = black_box(set);
-                for (input, widths, words) in &labels {
+                for (input, widths) in &labels {
                     for &room in widths {
-                        let (out, rest) = dst.split_at_mut(*words);
-                        run(lang, input, room, out);
+                        let (out, rest) = dst.split_at_mut(input.words);
+                        input.run(lang, [height, ascent, room], out);
                         dst = rest;
                     }
                 }

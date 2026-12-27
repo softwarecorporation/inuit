@@ -95,6 +95,20 @@ median elapsed time, its ratio to Rust’s median for that workload and the
   Inauguration’s `Float` is 64-bit. The port passes pointers rather than
   floats through C and converts counts using the binary64 representation.
   All inputs are finite and in flight.
+- **Wrapped screens.** A column stacks `Read the trail guide` and `Save the
+  route marker` with a 5 px gap. Each language supplies the cached reflow
+  below through `TextMeasurer`. All three time the same Rust `inuit_layout::layout`,
+  including measurement, glyph conversion, sibling placement and frame writes.
+  The standalone and wrapped rows call the same unmodified reflow kernels.
+  Binding, shaping, packing and reference layout happen before timing.
+  Each label contributes its exact advance sum and three adjacent `f32`
+  widths centred on that sum minus 0.01 px. The lower neighbour must wrap,
+  and wrapping the first label must move the second. At 88 and 61 px both
+  labels wrap. Fresh `inuit_text::layout` supplies the reference measurements
+  printed for each width. These are fresh layouts, not incremental updates.
+  Every frame checks four rectangles, both text origins, line counts, widths,
+  minimum widths, heights and 35 glyph IDs, x positions and baselines by bits.
+  This excludes editing cells, contextual reshaping in the kernels and paint.
 - **Cached text reflow.** Geist Regular at 18 px shapes two companion labels
   and `13458 76029` for timing. All three benchmark kernels choose breaks
   and place glyphs from the same unwrapped IDs, space flags and advances.
@@ -167,7 +181,7 @@ Below a one-minute load average of 10 the default is 12 rounds at 100%:
 10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
 1,000 sets of eight masks, 100 frames per static paint or companion layout,
 20,000 four-transition discovery cycles, 100 four-frame cycles per repaint mode,
-13,000 cached text reflows
+13,000 cached text reflows, 10,000 wrapped screens
 and 10,000 cycles of 21 shrinking layouts.
 Under load the script limits the run to
 three rounds at 1%. To repeat this size append `{rounds} {percent}` (rounds and percent).

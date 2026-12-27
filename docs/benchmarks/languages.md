@@ -75,7 +75,7 @@ pass pointers and integers. The ports read and write 32-bit float bits in
 memory, so the comparison does not test passing floats in C registers.
 See [Inuit in Inauguration](../design/inauguration.md).
 
-## Memory of three full batches on x86-64 Linux
+## Memory of four full batches on x86-64 Linux
 
 With the same compilers and cached dependencies, run
 `sh examples/bench-languages/run.sh --memory`. This builds a separate binary
@@ -88,6 +88,7 @@ process. Repeat the command to see process variation.
 | 8,000 glyph masks | 2,949,000 bytes | Every frozen atlas coverage byte in the set |
 | 80,000 transitions | 1,280,000 bytes | All four coordinates from production repaint, checked against fresh paint |
 | 13,000 cached reflows | 2,668,000 bytes | Every metric and glyph word from fresh layout |
+| 10,000 wrapped screens | 5,320,000 bytes | Four rectangles, two text origins, metrics and glyphs from fresh layout |
 
 `baseline` includes arguments and stdout. `prepared` includes fixture creation,
 the selected implementation's preflight, reference data and poisoned output.
@@ -115,7 +116,7 @@ Below a one-minute load average of 10 the default is 12 rounds at 100%:
 10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
 1,000 sets of eight glyph masks, 100 frames per static paint or companion layout,
 20,000 four-transition discovery cycles, 100 four-frame cycles per repaint mode,
-13,000 cached text reflows
+13,000 cached text reflows, 10,000 wrapped screens
 and 10,000 cycles of 21 shrinking layouts.
 The mask row times coverage from flattened Geist outlines, excluding atlas
 packing and painting. The historical table above predates that row.
@@ -130,6 +131,11 @@ All three benchmark kernels choose their own breaks and glyph positions for
 the tested ASCII clusters. Production layout supplies the expected results
 outside timing, including extra within-word break checks. See the
 [current method](../../examples/bench-languages/report.md) for the checks.
+The [wrapped screen](../../examples/bench-languages/wrapped.rs) uses the same
+three kernels inside one production Rust layout engine. Two labels share a
+column at ten widths, including adjacent floats across each wrap threshold.
+Only the cached text computation varies by language. The batch includes the
+adapter and placement, but excludes binding, shaping and cache construction.
 The historical table above predates these cycles.
 Under load the script limits the run to
 three rounds at 1%. To repeat this size append `3 1` (rounds and percent).
