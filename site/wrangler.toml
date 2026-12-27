@@ -5,7 +5,7 @@ workers_dev = false
 routes = [{ pattern = "inuit.tsc.hk", custom_domain = true }]
 
 [build]
-command = "cargo build --locked --release --target wasm32-unknown-unknown --lib --example corners && cp target/wasm32-unknown-unknown/release/inuit_site.wasm public/field.wasm && cp target/wasm32-unknown-unknown/release/examples/corners.wasm public/benchmarks/"
+command = "sh build.sh"
 
 [assets]
 directory = "public"

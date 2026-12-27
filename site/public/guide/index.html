@@ -8,7 +8,8 @@
 <link rel="stylesheet" href="guide.css">
 <nav aria-label="Main">
   <a href="/">Home</a>
-  <a href="/guide/" aria-current="page">Guide</a><a href="/demos/">Demos</a><a href="/benchmarks/">Benchmarks</a>
+  <a href="/guide/" aria-current="page">Guide</a><a href="/sdks/">SDKs</a><a href="/platforms/">Platforms</a>
+  <a href="/demos/">Demos</a><a href="/benchmarks/">Benchmarks</a>
   <a href="https://github.com/softwarecorporation/inuit">GitHub ↗</a>
 </nav>
 <main>
@@ -33,10 +34,8 @@
   <p>Click <strong>View forecast</strong>. The terminal prints a <code>forecast</code> event. To save the same screen without opening a window, replace <code>window</code> with <code>render</code> and append <code>--snap snow.png</code>.</p>
   <h2>Handle a tap in your language</h2>
   <p>Inauguration uses <code>.in</code> files for program logic. In the <a href="https://github.com/softwarecorporation/inuit/tree/main/examples/settings/native">native settings example</a>, a tap changes the program’s model. Inuit draws the updated switches from that model.</p>
-  <p><a href="https://github.com/softwarecorporation/inuit/tree/main/bindings">Explore the language bindings ↗</a></p>
+  <p><a href="/sdks/">Follow a tap through the Inauguration SDK →</a></p>
   <h2>Choose a target</h2>
-  <details open><summary>Desktop</summary><p>Open native windows on macOS, Windows or Linux. Inuit can draw with Metal, Vulkan or its software painter. <a href="https://github.com/softwarecorporation/inuit/blob/main/docs/design/hosted.md">Embed with the host API ↗</a></p></details>
-  <details><summary>iOS and Android</summary><p>Attach Inuit to a UIKit view with Metal or an Android surface with Vulkan. Both libraries expose a C interface. <a href="https://github.com/softwarecorporation/inuit/blob/main/docs/design/phones.md">Read the mobile guide ↗</a></p></details>
-  <details><summary>Embedded and freestanding</summary><p>Supply memory for layout and a pixel buffer for the software painter. The freestanding guest needs neither a GPU nor an operating system. <a href="https://github.com/softwarecorporation/inuit/blob/main/docs/design/abi.md">Explore the guest API ↗</a></p></details>
+  <p><a href="/platforms/">Resize a screen</a> and see how Inuit draws it on desktops, phones and devices without an operating system.</p>
 </main>
 </html>

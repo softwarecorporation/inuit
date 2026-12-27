@@ -1,6 +1,6 @@
 # inuit.tsc.hk
 
-Run commands from `site/` with stable Rust and the `wasm32-unknown-unknown` target installed. `bunx wrangler dev` builds the gallery and benchmark WebAssembly modules and serves `public/`. Use `bunx wrangler deploy --dry-run` to check packaging.
+Run commands from `site/` with stable Rust and the `wasm32-unknown-unknown` target installed. `bunx wrangler dev` runs [`sh build.sh`](build.sh) and serves `public/`. Run the script first for standalone Cargo checks: it compiles the clock template with the repository’s native CLI before it builds the three WebAssembly modules. Use `bunx wrangler deploy --dry-run` to check packaging.
 
 ## The igloo and the demos
 
@@ -13,6 +13,10 @@ The home page and `/demos/` share springs and circle masks in [`src/lib.rs`](src
 ## Native output
 
 The inspector shows the native screen in `/guide/`. To refresh its image from the repository root, run `cargo run --locked -p inuit --bin inuit -- render site/public/guide/snow.inui --font examples/fonts/Geist-Regular.ttf --width 340 --height 180 --snap site/public/guide/snow.png`. Use `--tree` with a local output path to read the accessibility bounds for the inspector. Keep the guide’s listing in sync with the downloadable file.
+
+`/platforms/` sends the width and height to [the guest renderer](examples/resize.rs), which lays out [solstice.inui](public/platforms/solstice.inui) at 2× with [Geist Regular](public/platforms/OFL.txt). At 639 points the clock sits below the sun. At 640 it sits beside it. To refresh the fallback, use the guide command above with `site/public/platforms/solstice.inui`, `--width 760 --height 300 --scale 2` and `--snap site/public/platforms/solstice.png`.
+
+`/sdks/` replays two native images from [the Inauguration studio app](https://github.com/softwarecorporation/inuit/tree/117d59c87b0b2adca58cd5a0b79c3f4cbca3296a/examples/studio). On x86-64 GNU/Linux, follow its compiler setup. Build `snapshot.in` with the scale argument of both `inuit_snapshot` calls set to 2. Copy `open.png` and `booked.png` to `site/public/sdks/`. Check that a second `update` with the same event restores the first image.
 
 ## Renderer comparisons
 

@@ -14,6 +14,13 @@ crate-type = ["cdylib"]
 name = "corners"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "resize"
+crate-type = ["cdylib"]
+
+[dev-dependencies]
+inuit-abi = { path = "../crates/inuit-abi" }
+
 [dependencies]
 inuit-scene = { path = "../crates/inuit-scene" }
 inuit-soft = { path = "../crates/inuit-soft" }

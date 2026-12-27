@@ -83,6 +83,9 @@ dialog div { display: flex; flex-wrap: wrap; gap: 0 1.4em }
   #play { width: 88px }
   small { font-size: 13px }
 }
+@media (max-width: 480px) {
+  nav [aria-current=page] { display: none }
+}
 @media (max-width: 360px) {
   nav { inset-inline: 3vw }
 }

@@ -1,0 +1,40 @@
+main { margin-block-start: 0 }
+header {
+  width: min(90vw, 1440px);
+  margin-left: calc(50% - min(45vw, 720px));
+  min-height: calc(94svh - 44px);
+  padding-block: 4svh 10svh;
+  display: grid;
+  grid-template-columns: 39fr 56fr;
+  gap: min(5vw, 80px);
+  align-items: center;
+}
+h1 { font-size: min(6.7vw, 12svh, 102px) }
+h1 + p { color: #626262; font-size: clamp(18px, 1.55vw, 24px); max-width: 34ch }
+code { color: var(--ink); font-size: .9em }
+figure { display: block; min-width: 0; margin: 0; text-align: center }
+#stage { display: grid; place-items: center; height: min(52svh, 440px) }
+#stage :is(img, canvas) { max-width: 100%; height: auto; max-height: min(52svh, 440px); margin: 0; outline: none; object-fit: contain }
+figcaption { margin: 1.2em auto 0; width: min(100%, 460px); font-size: 16px }
+.sizes, label { display: flex; justify-content: center; align-items: center; gap: 1em }
+.sizes { gap: 2em; color: #626262 }
+.sizes :is([aria-pressed=true], button:hover) { text-decoration: underline; text-underline-offset: .32em; color: var(--ink) }
+label { font-size: 15px }
+input { margin: 0; flex: 1; min-width: 0; accent-color: var(--ink); height: 44px; cursor: ew-resize }
+output { width: 7.2em; text-align: right }
+@media (max-width: 860px) {
+  header { grid-template-columns: minmax(0, 1fr); padding-block: 3svh; gap: 4svh }
+  h1 { font-size: min(12vw, 74px) }
+  h1 + p { max-width: 43ch; margin-block: .85em }
+  #stage, #stage :is(img, canvas) { max-height: clamp(201px, 33svh, 360px) }
+  figcaption { margin-top: .8em; font-size: 15px }
+}
+@media (max-height: 520px) and (min-width: 561px) {
+  header { grid-template-columns: 39fr 56fr; padding-top: 0 }
+  h1 { font-size: 6vw }
+  h1 + p, header a { font-size: 15px }
+  #stage, #stage :is(img, canvas) { max-height: 43svh }
+  figcaption { margin: 0 auto; font-size: 14px }
+  .sizes { gap: 1em }
+  label { font-size: 13px }
+}

@@ -12,6 +12,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "inuit-abi"
+version = "0.1.0"
+dependencies = [
+ "inuit-core",
+ "inuit-inaug",
+ "inuit-layout",
+ "inuit-scene",
+ "inuit-soft",
+ "inuit-text",
+]
+
+[[package]]
 name = "inuit-anim"
 version = "0.1.0"
 dependencies = [
@@ -59,6 +71,7 @@ dependencies = [
 name = "inuit-site"
 version = "0.1.0"
 dependencies = [
+ "inuit-abi",
  "inuit-scene",
  "inuit-soft",
  "inuit-text",

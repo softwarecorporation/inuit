@@ -1,4 +1,5 @@
 /target/
 /public/field.wasm
 /public/benchmarks/corners.wasm
+/public/platforms/resize.wasm
 /.wrangler/
