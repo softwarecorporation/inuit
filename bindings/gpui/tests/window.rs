@@ -9,6 +9,19 @@ struct Palette;
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         assert_eq!(window.viewport_size(), size(px(128.), px(96.)));
+        if std::env::var("PALETTE_CHILD").as_deref() == Ok("padding") {
+            let rows = [
+                div().px_4().py_1().p(px(3.)),
+                div().p(px(3.)).px_4().py_1(),
+                div().p_1().px(px(8.)).pl(gpui::rems(0.5)).pb(px(0.)),
+                div().pt(px(9.)).py_1().pr(px(7.)).id("row").on_click(|_, _, _| {}),
+            ];
+            window.set_rem_size(px(20.));
+            return div().size_full().flex().flex_col().children(rows.into_iter().map(|row| {
+                row.flex().h(px(24.)).bg(gpui::blue())
+                    .child(div().flex_1().bg(gpui::red()))
+            }));
+        }
         if std::env::var("PALETTE_CHILD").as_deref() == Ok("wrap") {
             return div().size_full().flex().flex_col().items_start().text_size(px(17.))
                 .child(div().w(px(63.25)).child("red blue green"))
@@ -116,6 +129,17 @@ fn palette() {
                 image.pixels[start..start + 3].try_into().unwrap()
             }
         };
+        let padding = render("padding");
+        let insets = [(3, 3, 3, 3), (20, 5, 20, 5), (10, 5, 8, 0), (0, 5, 7, 5)];
+        for (row, (left, top, right, bottom)) in insets.into_iter().enumerate() {
+            for y in 0..24 {
+                for x in 0..128 {
+                    let inside = (left..128 - right).contains(&x) && (top..24 - bottom).contains(&y);
+                    let expected = if inside { [255, 0, 0] } else { [0, 0, 255] };
+                    assert_eq!(padding(x, row * 24 + y), expected, "row {row}, {x},{y}");
+                }
+            }
+        }
         // The marker follows two native lines or three GPUI lines of 17px × phi.
         let wrap = render("wrap");
         assert_eq!(wrap(4, 59) == [255, 0, 0], !cfg!(feature = "gpui-wrap"));

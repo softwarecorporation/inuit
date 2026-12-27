@@ -18,6 +18,8 @@ The comparison target is Linux. The binding shapes common Latin punctuation pair
 
 `Application::run` calls the launch closure once. `open_window` builds one entity with `cx.new`, calls `Render::render`, and converts nested `div()` and string children to Inuit View IR. Inuit lays out and paints that scene. The binding supports window size and title, pixel dimensions, row and column stacks, gaps, alignment, padding, colors, text sizes, borders, rounded corners and selected spacing presets. See `src/lib.rs` for the exact methods.
 
+Padding accepts `px()` and `rems()` lengths. `p` sets all four edges, `px` and `py` set an axis, and `pl`, `pr`, `pt` and `pb` set one edge. The last call affecting each edge wins, including presets. For example, `.px_4().p(px(3.))` leaves 3 px on every side, while `.p(px(3.)).px_4()` leaves 1 rem on the left and right.
+
 Run `cargo run --manifest-path bindings/gpui/counter/Cargo.toml` from the Inuit root for a two-button example. Give each clickable div a unique nonempty string `id` and one `on_click(cx.listener(...))`. Inuit handles hit testing and release cancellation. Call `cx.notify()` in the listener after changing the view. The binding renders again after each notified click or a resize. It dispatches queued clicks by ID against the latest listeners and skips removed IDs.
 
 For keyboard input, store a `cx.focus_handle()` in the view and attach `.track_focus(&handle)` to one div. Call `window.focus(&handle)` for initial focus. Otherwise the view starts unfocused. A left mouse press or tap focuses the nearest tracked div under the pointer, even without an ID or click listener. Releasing elsewhere cancels the click but keeps focus. Pressing an untracked sibling leaves focus unchanged.

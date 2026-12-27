@@ -508,14 +508,30 @@ impl Div {
     pub fn gap(self, n: impl Into<AbsoluteLength>) -> Self {
         self.field("spacing", length(n))
     }
+    // Write each edge in call order, independent of JSON field order.
     pub fn p(self, n: impl Into<AbsoluteLength>) -> Self {
-        self.style("padding", length(n))
+        let n = n.into();
+        self.px(n).py(n)
     }
     pub fn px(self, n: impl Into<AbsoluteLength>) -> Self {
-        self.style("paddingHorizontal", length(n))
+        let n = n.into();
+        self.pl(n).pr(n)
     }
     pub fn py(self, n: impl Into<AbsoluteLength>) -> Self {
-        self.style("paddingVertical", length(n))
+        let n = n.into();
+        self.pt(n).pb(n)
+    }
+    pub fn pl(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("paddingLeft", length(n))
+    }
+    pub fn pr(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("paddingRight", length(n))
+    }
+    pub fn pt(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("paddingTop", length(n))
+    }
+    pub fn pb(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("paddingBottom", length(n))
     }
     pub fn w(self, n: impl Into<AbsoluteLength>) -> Self {
         self.style("width", length(n))
