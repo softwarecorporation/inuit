@@ -618,6 +618,7 @@ impl FocusOrder {
 
 struct HeldPress {
     capture: Capture,
+    hit_button: bool,
     drawn_order: Option<Rc<FocusOrder>>,
     start: usize,
     pointer: (f32, f32),
@@ -945,7 +946,7 @@ impl<S: 'static> Runtime<S> {
         })
     }
 
-    fn target(&mut self, x: f32, y: f32, displayed: Option<&HitView>) -> Option<Capture> {
+    fn target(&mut self, x: f32, y: f32, displayed: Option<&HitView>) -> Option<HeldPress> {
         // A frame could not be drawn and no view has been drawn yet. A press
         // hits nothing until a view is drawn.
         if self.refused && self.drawn.is_none() && self.shown.is_none() {
@@ -1045,10 +1046,18 @@ impl<S: 'static> Runtime<S> {
                 event.parse().ok().map(Capture::Button)
             })
             .unwrap_or(None)?;
-        match hit {
-            Some(_) => self.order.remap_capture(order, capture),
-            None => Some(capture),
-        }
+        Some(HeldPress {
+            hit_button: matches!(capture, Capture::Button(_)),
+            capture: match hit {
+                Some(_) => self.order.remap_capture(order, capture)?,
+                None => capture,
+            },
+            drawn_order: None,
+            start: self.queued.len(),
+            pointer: (x, y),
+            inside: true,
+            culled: None,
+        })
     }
 
     /// Whether the current view can be laid out.
@@ -1237,14 +1246,7 @@ impl<S: 'static> Runtime<S> {
     fn pointer_down_in(&mut self, x: f32, y: f32, displayed: Option<&HitView>) {
         // The pointer changes mode immediately, even for keys waiting in the queue.
         self.focus_visible = false;
-        self.down = self.target(x, y, displayed).map(|capture| HeldPress {
-            capture,
-            drawn_order: None,
-            start: self.queued.len(),
-            pointer: (x, y),
-            inside: true,
-            culled: None,
-        });
+        self.down = self.target(x, y, displayed);
     }
 
     fn track_press(&mut self, x: f32, y: f32) {
@@ -1299,6 +1301,11 @@ impl<S: 'static> Runtime<S> {
             // Check the displayed path at release, including after refusal.
             let displayed = match &self.shown {
                 Some(view) => view.order.remap_capture(&self.order, held.capture),
+                // Before the first draw, use the hit before remapping. A pending
+                // measurement error already rules out drawing this batch.
+                None if self.drawn.is_none() && (!held.hit_button || self.unmeasured.is_some()) => {
+                    None
+                }
                 None => Some(held.capture),
             };
             if !matches!(displayed, Some(Capture::Button(_))) {

@@ -3,15 +3,14 @@ use rune::{Env, Runtime, col, el};
 
 #[test]
 fn a_fit_rebuild_after_failed_measurement_must_draw_before_release() {
-    use inuit_window::Frames;
-    type State = (usize, usize);
-    let mut presses = Vec::new();
-    for draw_before_up in [false, true] {
+    use inuit_window::{Frames, Input};
+    type State = (usize, usize, bool);
+    let new = |enabled| {
         let mut rt = Runtime::new(
-            (0, 0),
-            |&(step, _): &State, _| {
+            (0, 0, enabled),
+            |&(step, _, enabled): &State, _| {
                 let mut tile = el().key("tile").size(80., 40.).focusable(true);
-                if step > 0 {
+                if enabled || step > 0 {
                     tile = tile.on_press(|s: &mut State| s.1 += 1);
                 }
                 let mut root = col().size(80., 80.).child(tile);
@@ -32,6 +31,35 @@ fn a_fit_rebuild_after_failed_measurement_must_draw_before_release() {
             s.0 += 1;
             true
         });
+        rt
+    };
+    // The first tap is valid. Measurement fails between the two keys, so
+    // neither the later tap nor the tap during the retry may fire.
+    let mut rt = new(true);
+    let tap = Input::Tap(20., 20.);
+    let key = Input::Text("x".into());
+    let first = Frames::frame(
+        &mut rt,
+        80.,
+        80.,
+        1.,
+        &[tap.clone(), key.clone(), key, tap.clone()],
+        &mut |_| panic!(),
+    );
+    assert!(matches!(first, Err(e) if e.contains("TooDeep")));
+    assert_eq!(rt.state, (2, 1, true));
+    for count in [1, 2] {
+        let input = std::slice::from_ref(&tap);
+        assert_eq!(
+            Frames::frame(&mut rt, 80., 80., 1., input, &mut |_| {}),
+            Ok(())
+        );
+        assert_eq!(rt.state.1, count);
+    }
+
+    let mut presses = Vec::new();
+    for draw_before_up in [false, true] {
+        let mut rt = new(false);
         let draw = |rt: &mut Runtime<State>| {
             let mut drawn = false;
             let result = Frames::frame(rt, 80., 80., 1., &[], &mut |_| drawn = true);
@@ -54,9 +82,7 @@ fn a_fit_rebuild_after_failed_measurement_must_draw_before_release() {
     assert_eq!(presses, [0, 1]);
 }
 
-#[test]
-fn native_release_needs_a_drawn_button_but_uses_its_live_handler() {
-    use inuit_window::{Frames, Input};
+fn switchable_button() -> Runtime<(char, String)> {
     type State = (char, String);
     let mut rt = Runtime::new(
         ('f', String::new()),
@@ -77,7 +103,32 @@ fn native_release_needs_a_drawn_button_but_uses_its_live_handler() {
         }
         true
     });
-    let frame = |rt: &mut Runtime<State>, events: &[Input]| {
+    rt
+}
+
+#[test]
+fn the_first_batch_cannot_enable_its_own_pointer_hits() {
+    use inuit_window::{Frames, Input};
+    let mut rt = switchable_button();
+    let input = [
+        Input::PressDown(20., 20.),
+        Input::Text("a".into()),
+        Input::PressUp(20., 20.),
+        Input::Tap(20., 20.),
+        Input::Text("f".into()),
+    ];
+    assert_eq!(
+        Frames::frame(&mut rt, 80., 40., 1., &input, &mut |_| {}),
+        Ok(())
+    );
+    assert_eq!(rt.state.1, "");
+}
+
+#[test]
+fn native_release_needs_a_drawn_button_but_uses_its_live_handler() {
+    use inuit_window::{Frames, Input};
+    let mut rt = switchable_button();
+    let frame = |rt: &mut Runtime<_>, events: &[Input]| {
         Frames::frame(rt, 80., 40., 1., events, &mut |_| {}).unwrap();
     };
     let down = Input::PressDown(20., 20.);

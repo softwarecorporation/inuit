@@ -240,11 +240,15 @@ drawn view. If the displayed control already had a handler, intervening keys
 can replace it or restore a layout that fits. The release uses the current
 handler only if the path survived and the layout fits.
 
-Pointer downs in one native input batch, taps included, hit the layout from
-the start of that batch, even if a key or an earlier release rebuilds the
-view. Release uses the current handler at the captured path, never a
-replacement at the same point. The next batch uses the last frame drawn,
-even if a control is still moving.
+`Frames::frame` drains queued `Runtime` events before processing its native
+input batch. Pointer downs and taps hit the layout at the start of that batch,
+even if a key or an earlier release rebuilds the view. Before the first draw,
+only a button in that initial layout can fire. If measurement fails before
+that first draw, later releases have no effect until a draw succeeds.
+Earlier callbacks still count.
+Release uses the current handler at the captured path, never a replacement
+at the same point. The next batch uses the last frame drawn, even if a
+control is still moving.
 
 A queued pointer hit whose target has disappeared or collapsed can still
 name the focused key until the next rebuild, without routing keys to the old
