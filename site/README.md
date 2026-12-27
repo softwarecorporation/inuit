@@ -1,6 +1,6 @@
 # inuit.tsc.hk
 
-Run commands from `site/` with stable Rust and the `wasm32-unknown-unknown` target installed. `bunx wrangler dev` builds `public/field.wasm` and serves the site. Use `bunx wrangler deploy --dry-run` to check packaging.
+Run commands from `site/` with stable Rust and the `wasm32-unknown-unknown` target installed. `bunx wrangler dev` builds the gallery and benchmark WebAssembly modules and serves `public/`. Use `bunx wrangler deploy --dry-run` to check packaging.
 
 ## The igloo and the demos
 
@@ -14,4 +14,10 @@ The home page and `/demos/` share springs and circle masks in [`src/lib.rs`](src
 
 The inspector shows the native screen in `/guide/`. To refresh its image from the repository root, run `cargo run --locked -p inuit --bin inuit -- render site/public/guide/snow.inui --font examples/fonts/Geist-Regular.ttf --width 340 --height 180 --snap site/public/guide/snow.png`. Use `--tree` with a local output path to read the accessibility bounds for the inspector. Keep the guide’s listing in sync with the downloadable file.
 
-The charts use the [December 24 Metal comparison](../docs/benchmarks/renderers.md#december-24-comparison) and [capability studies](../docs/design/coverage.md), not timings from the browser.
+## Renderer comparisons
+
+The eight scroll positions on `/benchmarks/` read medians and ranges from the page’s table. Keep it in sync with the [December 24 Metal comparison](https://github.com/softwarecorporation/inuit/blob/117d59c87b0b2adca58cd5a0b79c3f4cbca3296a/docs/benchmarks/renderers.md#december-24-comparison). This measures submission on one M5 Pro, not display latency. Later Inuit-only runs use different inputs or conditions. The separate [coverage study](https://github.com/softwarecorporation/inuit/blob/117d59c87b0b2adca58cd5a0b79c3f4cbca3296a/docs/design/coverage.md) documents the source revisions for the capability tables.
+
+The live test builds [corners.rs](examples/corners.rs) as a separate WebAssembly example. It calls Inuit’s software distance function, adapts Rune’s [nonnegative rounded corners](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-cpu-boot/src/shade.rs#L54-L70) ([MIT](public/benchmarks/rune.txt)) and translates GPUI 0.2.2’s [Metal distance function](https://docs.rs/crate/gpui/0.2.2/source/src/platform/mac/shaders.metal#1032-1077) to scalar Rust ([Apache 2.0](public/benchmarks/gpui.txt)). These functions are not dependencies of Inuit or the gallery.
+
+Change the radius and run the test. A worker cycles which function draws first. Each call paints the same 16 outlines for that round. The worker times the call before copying its pixels for display. Six warm-up rounds precede 24 measured rounds. Try zero radius to see the effect of GPUI’s square-corner shortcut. This is a local CPU drawing exercise, not a ranking of the native renderers.

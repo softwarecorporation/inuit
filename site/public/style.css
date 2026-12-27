@@ -51,41 +51,20 @@ body[data-scene=beat] .field, #pads { width: min(86vw, 90svh); height: auto; asp
 #play:hover { background: #88d7ff }
 #tempo { width: clamp(85px, 15vw, 205px); accent-color: #88d7ff; cursor: pointer }
 output { width: 5em }
-#speed .shot { flex-direction: row; justify-content: space-evenly; gap: 5vw; text-align: left }
-.results .shot { position: static; min-height: 100svh; pointer-events: auto; padding-block: 12svh }
-.results section { height: auto }
-.results nav, .results footer { background: var(--paper) }
-#speed h1 { width: 7em; font-size: min(6vw, 12svh) }
-.plot { width: min(42vw, 680px) }
-select { width: 100%; border-bottom: 1px solid currentColor; border-radius: 0; font-size: clamp(18px, 2vw, 32px); font-weight: 570; letter-spacing: -.035em; background: var(--paper) }
 figure { margin-block: 28px; font-variant-numeric: tabular-nums }
-.plot figure div { display: grid; grid-template-columns: 3em 1fr 5.6em; align-items: center; gap: 10px; line-height: 3; text-align: right }
-.plot figure div:first-child, tbody tr:first-child > * { font-weight: 700 }
-.plot svg { width: 100%; height: 8px; background: #ededed; stroke: #777; stroke-width: 8px }
-.plot figure div:first-child svg { stroke: var(--ink) }
-small, .shot a { font-size: 15px; display: block }
-.shot a, dialog a { color: var(--accent); text-decoration: underline; text-underline-offset: 4px }
-#engines h2 { font-size: min(9vw, 7svh); margin-bottom: 1svh }
-#study { width: auto; font-size: 18px }
-#engines a { display: inline-block }
+small { font-size: 15px; display: block }
+dialog a { color: var(--accent); text-decoration: underline; text-underline-offset: 4px }
 canvas[hidden], [hidden] { display: none }
-table { width: min(90vw, 820px); margin-block: 3svh; font-size: clamp(14px, 2.5svh, 24px); line-height: 1.75 }
-td, th { padding: 0; text-align: center }
-th:first-child { text-align: left }
-th { font-weight: 550 }
-thead { font-size: .85em }
 dialog { max-width: min(90vw, 530px); border: none; padding: 28px; color: var(--ink); background: var(--paper) }
 dialog::backdrop { background: #172339a6 }
 dialog form { text-align: right }
 dialog h2 { font-size: 40px }
 dialog p { margin: 1em 0 }
 dialog div { display: flex; flex-wrap: wrap; gap: 0 1.4em }
-@keyframes ink { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
 @keyframes focus { from { opacity: 0 } }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth }
-  .visible line { stroke-dasharray: 1; animation: ink .7s ease-out both }
-  .visible h2, .visible .plot, .visible table { animation: focus .4s ease-out both }
+  .visible h2 { animation: focus .4s ease-out both }
 }
 @media (max-width: 720px) {
   nav, footer { font-size: clamp(12px, 3.4vw, 15px); gap: min(4vw, 22px) }
@@ -102,11 +81,7 @@ dialog div { display: flex; flex-wrap: wrap; gap: 0 1.4em }
   .transport { top: 74%; gap: 10px; font-size: 14px }
   .transport label { position: absolute; clip-path: inset(100%) }
   #play { width: 88px }
-  #speed .shot { flex-direction: column; justify-content: center; gap: 5svh }
-  #speed h1 { text-align: center; width: auto; font-size: min(10vw, 9svh) }
-  .plot { width: 88vw }
-  table { font-size: min(3.6vw, 2.55svh, 18px) }
-  small, .shot a { font-size: 13px }
+  small { font-size: 13px }
 }
 @media (max-width: 360px) {
   nav { inset-inline: 3vw }
@@ -116,15 +91,12 @@ dialog div { display: flex; flex-wrap: wrap; gap: 0 1.4em }
   footer { top: auto; bottom: 0 }
   .caption p { font-size: 17px; margin: 0 }
   .caption span, #wave p, #beat p { font-size: 13px }
-  #wave h2, #beat h2, #engines h2 { font-size: 7svh }
+  #wave h2, #beat h2 { font-size: 7svh }
   #wave .shot, #beat .shot { padding-top: 13svh }
   #beat p, #wave p { margin-top: 2px }
   #pads, body[data-scene=beat] .field { width: min(94vw, 80svh) }
-  table { font-size: min(12px, 3.25svh); line-height: 1.15; margin-block: 1svh }
-  #study, small, .shot a, select { padding: 2px 0; font-size: 12px }
+  small { padding: 2px 0; font-size: 12px }
   figure { margin: 8px 0; font-size: 14px }
-  .plot figure div { line-height: 2 }
-  #speed .shot { gap: 2svh }
   .transport { top: 77% }
   #play { padding: 5px }
 }

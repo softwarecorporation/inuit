@@ -1,0 +1,17 @@
+// One worker, one buffer, one drawing at a time. Only the call into WASM is timed.
+WebAssembly.instantiateStreaming(fetch('corners.wasm')).then(({instance}) => {
+  const {paint, memory} = instance.exports;
+  onmessage = ({data: {radius, round}}) => {
+    const times = [], frames = [];
+    const twist = round < 0 ? 1.6 : 1.6 + 1.45 * Math.sin((round + 1) * Math.PI / 12);
+    for (let i = 0; i < 3; i++) {
+      const id = (i + round + 6) % 3;
+      const start = performance.now();
+      const address = paint(id, radius, twist);
+      times[id] = performance.now() - start;
+      frames[id] = memory.buffer.slice(address, address + 256 * 256 * 4);
+    }
+    postMessage({frames, times, radius, round}, frames);
+  };
+  postMessage('ready');
+}).catch(() => postMessage('unavailable'));
