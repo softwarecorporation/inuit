@@ -82,7 +82,9 @@ nested or sibling scroll viewports panics. `stick_bottom`, touch scrolling,
 momentum and `Tx` scroll requests are outside this subset. Native Linux wheels
 move 120 points per X11 button notch or Wayland detent, including fractional
 Wayland detents. Without detent data, Wayland finger and continuous axes move
-12 points per unit and other axes move one. Wheel notches ease toward their
+12 points per unit and other axes move one. On macOS a wheel line moves 40
+points, including proportional travel for fractional lines. Precise AppKit
+events already give points. Wheel notches ease toward their
 accumulated destination unless motion is reduced. Continuous input interrupts
 that movement and scrolls directly. After a quiet frame, the column settles onto
 device pixels over 80 ms. Paint and presses follow that movement together;

@@ -8,6 +8,7 @@ license.workspace = true
 [features]
 linux-key-origin = []
 macos-escape = []
+macos-wheel-origin = []
 
 [dependencies]
 inuit-core = { path = "../inuit-core" }

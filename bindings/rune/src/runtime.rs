@@ -653,6 +653,8 @@ pub struct Runtime<S> {
     commands: Vec<(usize, char)>,
     #[cfg(target_os = "linux")]
     scrolls: Vec<LinuxScroll>,
+    #[cfg(target_os = "macos")]
+    wheel_lines: Vec<(usize, f32)>,
     queued: Vec<Pending>,
     /// Why the view being rebuilt could not be laid out for a focus
     /// measurement. The frame reports it and draws nothing.
@@ -884,6 +886,8 @@ impl<S: 'static> Runtime<S> {
             commands: vec![],
             #[cfg(target_os = "linux")]
             scrolls: vec![],
+            #[cfg(target_os = "macos")]
+            wheel_lines: vec![],
             queued: vec![],
             unmeasured: None,
             shown: None,
@@ -1971,6 +1975,16 @@ impl<S: 'static> inuit_window::LinuxFrames for Runtime<S> {
 
 impl<S: 'static> inuit_window::Frames for Runtime<S> {
     #[cfg(target_os = "macos")]
+    fn macos_wheel_metadata(&self) -> bool {
+        true
+    }
+
+    #[cfg(target_os = "macos")]
+    fn macos_wheel_lines(&mut self, lines: Vec<(usize, f32)>) {
+        self.wheel_lines = lines;
+    }
+
+    #[cfg(target_os = "macos")]
     fn handles_escape(&self) -> bool {
         self.on_key.is_some()
             || self
@@ -2029,6 +2043,8 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
             .rposition(|e| matches!(e, Input::PressDown(..) | Input::Tap(..)))
             .unwrap_or(0);
         let mut displayed: Option<HitView> = None;
+        #[cfg(target_os = "macos")]
+        let mut lines = std::mem::take(&mut self.wheel_lines).into_iter().peekable();
         for (index, event) in input.iter().enumerate() {
             let tx = || Tx {
                 key_repeat: repeats.binary_search(&index).is_ok(),
@@ -2088,15 +2104,19 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
                         .scrolls
                         .binary_search_by_key(&index, |event| event.index)
                         .map_or((dy, false), |i| self.scrolls[i].points(dy));
+                    // Rune treats even a fractional AppKit line as a notch.
+                    #[cfg(target_os = "macos")]
+                    let (dy, notch) = lines
+                        .next_if(|&(i, _)| i == index)
+                        .map_or((dy, false), |(_, count)| (count * 40., true));
+                    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                    let notch = false;
                     // A horizontal host event is not a direct vertical wheel call.
                     if dy == 0. {
                         self.pending_reveal = None;
                         continue;
                     }
-                    #[cfg(target_os = "linux")]
                     self.native_wheel(x / scale, y / scale, -dy, notch);
-                    #[cfg(not(target_os = "linux"))]
-                    self.wheel(x / scale, y / scale, -dy);
                     continue;
                 }
                 Input::PressDown(x, y) | Input::Tap(x, y) => {
@@ -3589,6 +3609,62 @@ fn linux_scroll_distinguishes_detents_from_equal_point_distances() {
     assert_eq!(points(None, false, 15.), (15., false));
     assert_eq!(points(None, true, 1.25), (15., false));
     assert_eq!(points(Some(1.), true, 4.), (120., false));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_lines_ease_but_equal_point_deltas_scroll_directly() {
+    use inuit_window::Frames;
+    let mut rt = Runtime::new(
+        String::new(),
+        |_, _| {
+            crate::col()
+                .size(80., 40.)
+                .scroll(crate::ScrollSpec::default())
+                .children(('A'..='F').map(|id| {
+                    crate::row()
+                        .key(id.to_string())
+                        .size(80., 20.)
+                        .on_press(move |s: &mut String| s.push(id))
+                }))
+        },
+        (80., 40.),
+        Env::new(false, 2.),
+    );
+    let draw = |rt: &mut Runtime<String>, input: &[Input]| {
+        Frames::frame(rt, 80., 40., 2., input, &mut |_| {}).unwrap();
+    };
+    let scroll = |dy| Input::Scroll {
+        x: 40.,
+        y: 20.,
+        dx: 0.,
+        dy,
+    };
+    rt.set_system_reduced_motion(true);
+    draw(&mut rt, &[]);
+    rt.macos_wheel_lines(vec![(1, 1.), (2, -0.5)]);
+    draw(&mut rt, &[scroll(16.), scroll(16.), scroll(-8.)]);
+    assert_eq!(rt.find("A"), Some((40., -26.)));
+    draw(&mut rt, &[scroll(0.), scroll(16.)]);
+    assert_eq!(rt.find("A"), Some((40., -42.)));
+
+    rt.set_system_reduced_motion(false);
+    draw(&mut rt, &[scroll(-100.)]);
+    // The first notch is just below 0.01 device pixel at 2×; the second moves.
+    for ticks in [8., 9.] {
+        let lines = ticks / 65536.;
+        rt.macos_wheel_lines(vec![(1, lines)]);
+        draw(
+            &mut rt,
+            &[
+                Input::PressDown(40., 20.),
+                scroll(16. * lines),
+                Input::PressUp(40., 20.),
+            ],
+        );
+        assert_eq!(rt.state, "A");
+        assert_eq!(rt.needs_frame(), ticks == 9.);
+    }
 }
 
 #[test]

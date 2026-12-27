@@ -16,5 +16,5 @@ inuit-gpu = { path = "../../crates/inuit-gpu" }
 inuit-layout = { path = "../../crates/inuit-layout" }
 inuit-scene = { path = "../../crates/inuit-scene" }
 inuit-text = { path = "../../crates/inuit-text" }
-inuit-window = { path = "../../crates/inuit-window", features = ["linux-key-origin", "macos-escape"] }
+inuit-window = { path = "../../crates/inuit-window", features = ["linux-key-origin", "macos-escape", "macos-wheel-origin"] }
 serde_json = "1"

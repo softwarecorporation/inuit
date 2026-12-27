@@ -94,6 +94,8 @@ pub struct Shared {
     /// What came in through the view since the last frame.
     input: Vec<Input>,
     repeats: Vec<usize>,
+    #[cfg(feature = "macos-wheel-origin")]
+    wheel_lines: Option<Vec<(usize, f32)>>,
     /// The caret in view points. The window can move between frames.
     caret: Option<NSRect>,
     /// What the system's text input is told about the field that has the
@@ -276,8 +278,19 @@ define_class!(
         fn scroll_wheel(&self, event: &NSEvent) {
             let (x, y) = self.point(event);
             // A trackpad reports points; a conventional wheel reports lines.
-            let unit = if event.hasPreciseScrollingDeltas() { 1.0 } else { 16.0 };
-            self.push(Input::Scroll { x, y, dx: -event.scrollingDeltaX() as f32 * unit, dy: -event.scrollingDeltaY() as f32 * unit });
+            let precise = event.hasPreciseScrollingDeltas();
+            let unit = if precise { 1.0 } else { 16.0 };
+            let dx = -event.scrollingDeltaX() as f32;
+            let dy = -event.scrollingDeltaY() as f32;
+            let mut shared = self.ivars().borrow_mut();
+            #[cfg(feature = "macos-wheel-origin")]
+            if !precise {
+                let index = shared.input.len();
+                if let Some(lines) = &mut shared.wheel_lines {
+                    lines.push((index, dy));
+                }
+            }
+            shared.input.push(Input::Scroll { x, y, dx: dx * unit, dy: dy * unit });
         }
 
         /// The release of a key is taken here and passed to no view above this
@@ -961,7 +974,12 @@ impl App {
         let layer = CAMetalLayer::new();
         layer.setDevice(Some(renderer.device()));
         layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-        let shared = Rc::new(RefCell::new(Shared { capture: frames.key_capture(), ..Shared::default() }));
+        let shared = Rc::new(RefCell::new(Shared {
+            capture: frames.key_capture(),
+            #[cfg(feature = "macos-wheel-origin")]
+            wheel_lines: frames.macos_wheel_metadata().then(Vec::new),
+            ..Shared::default()
+        }));
         let allocated = InputView::alloc(main).set_ivars(Rc::clone(&shared));
         // SAFETY: the rectangle is finite, this is the main thread, and the
         // signature is that of NSView's initializer.
@@ -1230,10 +1248,16 @@ fn draw(state: &Rc<RefCell<App>>, predicted: f64) -> bool {
         app.dirty = true;
         return false;
     };
-    let (input, repeats) = {
-        let mut shared = app.shared.borrow_mut();
-        (std::mem::take(&mut shared.input), std::mem::take(&mut shared.repeats))
-    };
+    let mut shared = app.shared.borrow_mut();
+    let input = std::mem::take(&mut shared.input);
+    let repeats = std::mem::take(&mut shared.repeats);
+    #[cfg(feature = "macos-wheel-origin")]
+    let wheel_lines = shared.wheel_lines.as_mut().map(std::mem::take);
+    drop(shared);
+    #[cfg(feature = "macos-wheel-origin")]
+    if let Some(lines) = wheel_lines {
+        app.frames.macos_wheel_lines(lines);
+    }
     let mut failure = app.failure.take();
     let mut commands = None;
     let renderer = &app.renderer;

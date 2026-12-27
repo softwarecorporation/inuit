@@ -210,6 +210,20 @@ pub trait Frames {
         false
     }
 
+    /// Request AppKit line counts for this window, independently of other
+    /// windows linked with the same adapter features.
+    #[cfg(all(target_os = "macos", feature = "macos-wheel-origin"))]
+    #[doc(hidden)]
+    fn macos_wheel_metadata(&self) -> bool {
+        false
+    }
+
+    /// Sorted (input index, vertical lines) for the next frame only. Signs
+    /// match `Input::Scroll`; precise events already carry points.
+    #[cfg(all(target_os = "macos", feature = "macos-wheel-origin"))]
+    #[doc(hidden)]
+    fn macos_wheel_lines(&mut self, _lines: Vec<(usize, f32)>) {}
+
     /// True when the host queued a change without a resize or input event.
     fn needs_frame(&self) -> bool {
         false
