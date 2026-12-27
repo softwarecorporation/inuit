@@ -143,7 +143,7 @@ impl<T: Render> Entity<T> {
         let rem = window.rem_size();
         resolve_lengths(&mut root, &mut data, rem, rem.0, None)?;
         Ok(Scene {
-            ir: serde_json::to_vec(&json!({"version":7,"root":[root]}))
+            ir: serde_json::to_vec(&json!({"version":7,"producer":"inuit-gpui","root":[root]}))
                 .map_err(|e| e.to_string())?,
             data: serde_json::to_vec(&data).map_err(|e| e.to_string())?,
             clicks,
@@ -639,7 +639,7 @@ impl<T: Render> Frames for Live<T> {
                         }
                     })?;
                 // This isolated input can emit only the native pointer click.
-                // Its visual feedback stays native; GPUI routes the click below.
+                // Keep the native press state; GPUI routes the click below.
                 self.events.borrow_mut().clear();
                 if !up {
                     self.pressed = (!hits.is_empty()).then_some(Press {
@@ -1853,6 +1853,7 @@ mod tests {
                     .id("count")
                     .w(px(60.))
                     .h(px(40.))
+                    .bg(rgb(0x4080a0))
                     .child(self.0.to_string())
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.0 += 1;
@@ -1885,8 +1886,11 @@ mod tests {
         }
         let mut frame = |width, input: &[Input], expected: &str| {
             let mut draws = 0;
-            live.frame(width, 60., 1., input, &mut |_| draws += 1)
-                .unwrap();
+            live.frame(width, 60., 1., input, &mut |scene| {
+                draws += 1;
+                assert!(scene.records.iter().any(|r| r.color == 0x4080a0ff));
+            })
+            .unwrap();
             assert_eq!(draws, 1);
             assert_eq!(live.accessibility()[0].name, expected);
         };

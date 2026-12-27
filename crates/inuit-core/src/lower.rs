@@ -197,6 +197,7 @@ fn read<'a>(
         return Err(ReadError::NotAnObject);
     }
 
+    let producer = ir.field("producer").and_then(Json::str);
     let mut lower = Lower {
         secure_field,
         points: if points.is_some() { Some(ScratchVec::with_capacity(scratch, 0)?) } else { None },
@@ -209,7 +210,8 @@ fn read<'a>(
         scale,
         tier: inuit_inaug::viewport_tier(width) as u8,
         dark: context.field("inuit").and_then(|v| v.field("appearance")).and_then(Model::str) == Some("dark"),
-        template: ir.field("producer").and_then(Json::str) == Some("inuit-crepus"),
+        template: producer == Some("inuit-crepus"),
+        gpui: cfg!(feature = "gpui-press") && producer == Some("inuit-gpui"),
         fixed_row: false,
         mesh_classes: false,
         #[cfg(not(target_os = "none"))]
@@ -434,6 +436,7 @@ struct Lower<'a, 'f> {
     tier: u8,
     dark: bool,
     template: bool,
+    gpui: bool,
     /// The first turn has not encountered anything that can change its node count.
     fixed_row: bool,
     mesh_classes: bool,
@@ -886,7 +889,8 @@ impl<'a> Lower<'a, '_> {
             (style_for("hover"), style_for("pressed"))
         };
         let (mut style, named) = self.style(base, [hover, focus, active], scope, at, kind, scratch)?;
-        if pressed && active.is_none() {
+        // Clickable GPUI divs use button input without a native pressed fill.
+        if pressed && active.is_none() && !(self.gpui && kind == Kind::Button) {
             style.background = Some(pressed_fill(base, hover));
         }
         if style.hidden {
@@ -3213,6 +3217,7 @@ mod tests {
             tier: 0,
             dark: false,
             template: false,
+            gpui: false,
             fixed_row: false,
             mesh_classes: false,
             #[cfg(not(target_os = "none"))]

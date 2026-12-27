@@ -58,6 +58,8 @@ The experimental `linux-key-origin` feature routes physical non-ASCII Linux keys
 
 Each auto-repeat delivers another key-down. As in GPUI 0.2.2, `KeyDownEvent.is_held` is `true` for Wayland timer repeats and `false` for X11 repeats. Initial presses and presses after release report `false`. Other hosts still report `false`; their upstream behavior has not been verified.
 
+Pressing a clickable div keeps its background color, as in GPUI 0.2.2. Native Inuit buttons still darken by default.
+
 Text and listener changes retain the screen. Changing styles, IDs or children replaces the document and resets Inuit control focus and pointer state. The binding keeps only pressed divs whose ID and path still match at the press point after each redraw. Removing, hiding or moving a target off that point cancels it even if it returns. Finger scrolling, a rejected scene or a key that changes focus cancels the press.
 
 Unlike GPUI 0.2.2 on X11, leaving the window cancels a press even if the pointer returns. A viewport or scale change also cancels a press begun with key routes, even when the button stays under the pointer. The native window, font, glyph cache and explicit focus handle stay in place. Only a matching `track_focus` in the current view receives keys.

@@ -7,6 +7,7 @@ license.workspace = true
 
 [features]
 gpui-layout-text = []
+gpui-press = []
 
 [dependencies]
 # The class names of a style are read through the readers written in

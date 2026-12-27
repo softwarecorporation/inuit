@@ -988,7 +988,11 @@ darkens the background of the control at `inuit.pressPath` by 12%, keeping
 its alpha. The [colour test](../../crates/inuit-core/tests/inauguration-color.rs)
 checks each channel at every opacity.
 For a missing or transparent background it darkens the hover fill instead,
-or uses 15% black when both are clear. A drag off the control, an exit or a
+or uses 15% black when both are clear. The GPUI binding enables `gpui-press`
+and identifies its documents with `producer: "inuit-gpui"`. Only buttons in
+those documents skip this default fill. They keep their pressed state and
+the styles resolved from hover, focus and active rules.
+A drag off the control, an exit or a
 different event at the same path cancels the press. A live screen checks the
 target again after a list update, even with a stationary pointer. A replacement
 row with a different reader ID cannot inherit a press at the same path with
