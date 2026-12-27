@@ -42,8 +42,18 @@ pictures the rules gave before they came.
 5. **A glyph and a picture are copied pixel by pixel.** A glyph takes its
    coverage from a mask and its colour from the record. A pixel with an empty
    mask is skipped. The transparency of the colour is applied to that coverage
-   once, as the shaders of Metal and Vulkan apply it. A picture takes its
-   nearest pixel, and its corners are rounded like the corners of a rectangle.
+   once, as the shaders of Metal and Vulkan apply it. Scene glyphs start on
+   whole pixels. For a fractional `BLIT` supplied directly, an unmapped copy
+   spans from the floored start to the ceiling of the end, testing the clip
+   at pixel centres. A span is empty when the rounded end is at or before
+   the rounded start. Even a zero or slightly negative extent can therefore
+   cover one pixel at a fractional origin. Truncate the destination origin
+   toward zero, subtract it from the pixel index and add the integer atlas
+   origin. The final row or column can sample a neighbour on the same page;
+   skip samples outside the page. A transformed copy instead tests the local
+   centre against the glyph and floors its local offset before adding the
+   atlas origin. A picture takes its nearest pixel, and its corners are
+   rounded like the corners of a rectangle.
 6. **Only what changed is painted again.** [`repaint`](../crates/inuit-soft/src/lib.rs)
    finds the records that differ from the list of the frame before, clears the
    rectangle that holds them all, and draws every record that meets that

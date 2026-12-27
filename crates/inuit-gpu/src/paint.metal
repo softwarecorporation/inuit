@@ -89,6 +89,12 @@ vertex VertexOut inuit_vertex(
         // fragment, not the rasterizer's top-left rule, owns their edges.
         float fringe = 0.5 * length(float4(mapping.toLocal.rowX, mapping.toLocal.rowY));
         point = mapped(mapping.toScreen, record.rect.xy - fringe + edge * (record.rect.zw + 2.0 * fringe));
+    } else if (op == 2u) {
+        // Round before testing for an empty span, as in software. A reversed
+        // quad would otherwise rasterize backwards instead of drawing nothing.
+        float2 start = floor(record.rect.xy);
+        float2 end = ceil(record.rect.xy + record.rect.zw);
+        point = mix(start, max(start, end), edge);
     } else if (op == 1u || op == 4u || op == 9u) {
         // A rectangle is drawn half a pixel larger on every side, so that its
         // antialiased edge or a mesh's half-open boundary is not cut off.
@@ -326,6 +332,13 @@ inline float4 paint(VertexOut in, const device Clip* clips, constant Mapping& ma
         float alpha = ring + inner * (1.0 - ring);
         float3 rgb = edge_colour.rgb * ring + fill_colour.rgb * inner * (1.0 - ring);
         return alpha > 0.0 ? float4(rgb / alpha, alpha) : float4(0.0);
+    }
+    if (in.op == 2u && mapping.transformed == 0u) {
+        // Like paint_blit, truncate both origins separately, even left of zero.
+        // A partial last column can fall beyond the page. Never clamp it back.
+        float2 texel = trunc(in.detail.xy) + floor(pixel) - trunc(in.rect.xy);
+        if (any(texel < 0.0) || any(texel >= float2(masks.get_width(), masks.get_height()))) discard_fragment();
+        return covered(rgba(in.color), coverage_byte(masks.read(uint2(texel)).r));
     }
     if (any(pixel < in.rect.xy) || any(pixel >= in.rect.xy + in.rect.zw)) discard_fragment();
     if (in.op == 2u) {

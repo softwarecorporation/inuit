@@ -56,6 +56,7 @@ fn metal_parity() {
         return;
     }
     let renderer = inuit_gpu::metal::Renderer::new().unwrap();
+    mask_destinations(&renderer);
     screens(|source, w, h| {
         let picture = renderer.render(source, w, h).unwrap();
         if inuit_scene::split_effects(source.records).1.is_empty() {
@@ -590,4 +591,32 @@ fn narrow_blur(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Pict
     assert_eq!(expected[red], 38);
     assert_eq!(gpu.pixels[red], 38);
     assert_eq!(compare(&gpu.pixels, &expected, TOLERANCE).1, 0);
+}
+
+#[cfg(target_os = "macos")]
+fn mask_destinations(renderer: &inuit_gpu::metal::Renderer) {
+    use inuit_scene::{DrawRecord, op};
+    let view = [0., 0., 8., 8.];
+    // Distinct neighbours expose a shifted copy and clamping at the page edge.
+    let atlas = std::array::from_fn::<_, 16, _>(|i| (i * 15 + 12) as u8);
+    let masks = [inuit_text::MaskPage { width: 4, height: 4, pixels: &atlas }];
+    for (rect, origin, clip) in [
+        ([1.75, 2.25, 2., 2.], 1., view), ([-0.75, -0.25, 2., 2.], 1., view),
+        ([1.75, 2.25, 2., 2.], 2., view), ([1.75, 2.25, 2., 2.], 1., [2., 2., 1., 2.]),
+        ([1., 2., 2., 2.], 1., view), ([-1., -1., 2., 2.], 1., view),
+        // Reversed spans are empty only after rounding the bounds outwards.
+        ([3., 3., -2., 2.], 2., view), ([3.75, 3.25, -0.25, 0.], 2., view),
+    ] {
+        let glyph = DrawRecord { op: op::BLIT, detail: [origin, origin, 2., 2.],
+            ..DrawRecord::fill(rect, clip, u32::MAX) };
+        let turned = [DrawRecord { op: op::BEGIN, detail: [0., 8., 0., 0.], border: 1.,
+            ..DrawRecord::fill([0., 1., -1., 0.], view, 2) }, glyph, DrawRecord::end()];
+        for records in [&turned[1..2], &turned[..]] {
+            let source = Source { records, masks: &masks, marks: &[], pictures: &[] };
+            let mut cpu = [0; 256];
+            inuit_soft::paint(records, &masks, &[], &mut inuit_soft::Target { width: 8, height: 8, stride: 32, pixels: &mut cpu });
+            let gpu = renderer.render(&source, 8, 8).unwrap();
+            assert_eq!(compare(&gpu.pixels, &cpu, 0), (0, 0), "{records:?}");
+        }
+    }
 }
