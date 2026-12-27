@@ -1,6 +1,7 @@
 mod data;
 mod edit;
 mod layout;
+mod mask;
 mod shrink;
 mod springs;
 
@@ -512,6 +513,7 @@ fn main() {
         editing,
         springs,
         points_row,
+        mask::measure(n, 10 * percent, &records),
         paint_row("Six rectangles", &rects),
         paint_row("Whole companion", &records),
         changed_paint(n, percent, &records, &pages, &full, &mut plain),

@@ -5,6 +5,7 @@ comptime {
     _ = @import("data.zig");
     _ = @import("springs.zig");
     _ = @import("layout.zig");
+    _ = @import("mask.zig");
     if (@sizeOf(painter.Record) != 64) @compileError("record layout");
 }
 const Point = extern struct { x: f32, y: f32, shape: u32 };

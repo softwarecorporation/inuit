@@ -10,6 +10,7 @@ fn main() {
         "libedit.a",
         "libdata.a",
         "libsprings.a",
+        "libmask.a",
         "libpaint.a",
         "liblayout.a",
     ] {

@@ -19,6 +19,23 @@ median elapsed time, its ratio to Rust’s median for that workload and the
   includes unpacking each shape into eight stack words, once per point
   in this batch and once per rectangle when painting. Straight sides
   skip the square root where that preserves the `f32` result.
+- **Glyph masks.** Each set converts eight Geist Regular outlines to 2,949
+  coverage bytes: A and s at 40 px, i at 24 px, o at 28 px and t, e, g and ?
+  at 34 px. Those atlas slots supply 36 of the 236 glyph draws. This is a
+  count of uses, not the fraction of frame time spent generating masks.
+  Rust flattens the font outlines once. Zig and high-level Inauguration get
+  copies of the same device-space segments and bounds. Like Rust’s production
+  rasterizer, both sort crossings, apply nonzero winding and average horizontal
+  overlap on four scans per row. The ports support at most 64 columns, 32
+  active edges per row and 16 crossings per scan. Inauguration builds a
+  first-row index inside each timed call for up to 255 segments and 64 rows.
+  It merges new edges with survivors in input order so equal crossings stay
+  stable. Above either threshold it scans all segments per row. Both paths
+  use the same 1,024-byte workspace. A capacity error returns zero and the
+  caller must discard any rows already written. The driver checks each
+  painter against the frozen atlas before timing and every output byte after
+  each batch. The timer excludes font setup, flattening, input packing, atlas
+  placement, painting and comparison. Every repetition has its own output.
 - **Painting.** All three CPU painters replay the six rectangles alone, then
   all {records} records in drawing order with a 256 × 256 byte mask atlas
   (pages: {pages}). Each pass starts with the opaque background. The check compares
@@ -117,7 +134,8 @@ sh examples/bench-languages/run.sh
 
 Below a one-minute load average of 10 the default is 12 rounds at 100%:
 10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
-100 frames per static paint or companion layout, 100 four-frame cycles per repaint mode
+1,000 sets of eight masks, 100 frames per static paint or companion layout,
+100 four-frame cycles per repaint mode
 and 10,000 cycles of 21 shrinking layouts.
 Under load the script limits the run to
 three rounds at 1%. To repeat this size append `{rounds} {percent}` (rounds and percent).

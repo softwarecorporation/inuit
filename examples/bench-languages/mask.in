@@ -1,0 +1,143 @@
+fn mask-number(value: Int) -> f32 {
+  let number: f32 = value;
+  return number;
+}
+
+// 1024 bytes: 64 packed f32, 64 bucket heads, 256 links, 32 addresses,
+// 16 crossings and 16 byte directions (1 or 0). Keep the full scan for
+// larger inputs. Bucket links are one-based edge indices, zero ends a list.
+fn in_mask(edges: Int, count: Int, bounds: Int, out: Int, work: Int) -> Int {
+  let l = bounds[0];
+  let t = bounds[1];
+  let left = mask-number(l);
+  let top = mask-number(t);
+  let width = bounds[2];
+  let height = bounds[3];
+  if width > 64 { return 0; }
+  let heads = work + 256;
+  let links = heads + 64;
+  let active = links + 256;
+  let hits = active + 256;
+  let dirs = hits + 128;
+  let indexed = count <= 255 && height <= 64;
+  if indexed {
+    for row in 0..height { store8(heads + row, 0); }
+    let i = count;
+    while i > 0 {
+      i = i - 1;
+      let e = edges + i * 16;
+      let low = f32_from_bits(load32(e + 4)).min(f32_from_bits(load32(e + 12)));
+      // Compare in device space, including at negative and fractional ties.
+      let lo = 0;
+      let hi = height;
+      while lo < hi {
+        let mid = (lo + hi) >> 1;
+        if low <= top + mask-number(mid) + 0.875 { hi = mid; }
+        else { lo = mid + 1; }
+      }
+      if lo < height {
+        store8(links + i, load8(heads + lo));
+        store8(heads + lo, i + 1);
+      }
+    }
+  }
+  let n = 0;
+  for row in 0..height {
+    for i in 0..width { store32(work + i * 4, 0); }
+    let j = mask-number(row);
+    let base = top + j;
+    let old = n;
+    n = 0;
+    if indexed {
+      for i in 0..old {
+        let e = active[i];
+        if f32_from_bits(load32(e + 4)) > base + 0.125 || f32_from_bits(load32(e + 12)) > base + 0.125 {
+          active[n] = e;
+          n = n + 1;
+        }
+      }
+      let id = load8(heads + row);
+      while id > 0 {
+        let e = edges + (id - 1) * 16;
+        let a = f32_from_bits(load32(e + 4));
+        let b = f32_from_bits(load32(e + 12));
+        if a.max(b) > base + 0.125 {
+          if n == 32 { return 0; }
+          // Address order is original segment order, including equal crossings.
+          let at = n;
+          while at > 0 && active[at - 1] > e {
+            active[at] = active[at - 1];
+            at = at - 1;
+          }
+          active[at] = e;
+          n = n + 1;
+        }
+        id = load8(links + id - 1);
+      }
+    } else {
+      // A full scan already visits edges in segment order.
+      for i in 0..count {
+        let e = edges + i * 16;
+        let a = f32_from_bits(load32(e + 4));
+        let b = f32_from_bits(load32(e + 12));
+        if a.min(b) <= base + 0.875 && a.max(b) > base + 0.125 {
+          if n == 32 { return 0; }
+          active[n] = e;
+          n = n + 1;
+        }
+      }
+    }
+    for scan in 0..4 {
+      let s = mask-number(scan);
+      let y = base + (s + 0.5) * 0.25;
+      let found = 0;
+      for i in 0..n {
+        let e = active[i];
+        let a = f32_from_bits(load32(e + 4));
+        let b = f32_from_bits(load32(e + 12));
+        if a.min(b) <= y && y < a.max(b) {
+          if found == 16 { return 0; }
+          let x0 = f32_from_bits(load32(e));
+          let x1 = f32_from_bits(load32(e + 8));
+          let x = x0 + ((y - a) / (b - a)) * (x1 - x0);
+          let at = found;
+          while at > 0 {
+            let prior: Int = hits[at - 1];
+            if !(f32_from_bits(prior) > x) { break; }
+            hits[at] = prior;
+            store8(dirs + at, load8(dirs + at - 1));
+            at = at - 1;
+          }
+          hits[at] = x.to_bits();
+          store8(dirs + at, 1);
+          if b < a { store8(dirs + at, 0); }
+          found = found + 1;
+        }
+      }
+      let winding = 0;
+      let start: f32 = 0.0;
+      for k in 0..found {
+        let hit: Int = hits[k];
+        let x = f32_from_bits(hit) - left;
+        if winding == 0 { start = x; }
+        winding = winding + load8(dirs + k) * 2 - 1;
+        if winding == 0 {
+          let i = start.max(0.0).to_int();
+          let p = mask-number(i);
+          while i < width && p < x {
+            let overlap = (p + 1.0).min(x) - p.max(start);
+            let slot = work + i * 4;
+            store32(slot, (f32_from_bits(load32(slot)) + overlap * 0.25).to_bits());
+            i = i + 1;
+            p = p + 1.0;
+          }
+        }
+      }
+    }
+    for i in 0..width {
+      let v = f32_from_bits(load32(work + i * 4)).max(0.0).min(1.0);
+      store8(out + row * width + i, (v * 255.0 + 0.5).to_int());
+    }
+  }
+  return width * height;
+}

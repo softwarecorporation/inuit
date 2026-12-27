@@ -42,7 +42,7 @@ if [ "${1:-}" = --extract ]; then
     build cargo run --locked --offline -j 2 --features inuit-crepus --bin extract
     exit
 fi
-for part in edit data springs paint layout; do
+for part in edit data springs mask paint layout; do
     build "$compiler" compile --path "$part.in" --target native --target-triple "$triple" \
         --linkage static-lib --profile lean --entry "in_$part" --out "$BENCH_NATIVE/lib$part.a"
 done

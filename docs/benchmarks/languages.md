@@ -83,8 +83,11 @@ sh examples/bench-languages/run.sh
 
 Below a one-minute load average of 10 the default is 12 rounds at 100%:
 10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
-100 frames per static paint or companion layout, 100 four-frame cycles per repaint mode
+1,000 sets of eight glyph masks, 100 frames per static paint or companion layout,
+100 four-frame cycles per repaint mode
 and 10,000 cycles of 21 shrinking layouts.
+The mask row times coverage from flattened Geist outlines, excluding atlas
+packing and painting. The historical table above predates that row.
 The driver compares full and retained painting after a tint, a label shift,
 a clip and a restore. All three painters use the same fixed masks and damage
 from Rust. The timer excludes finding damage and preparing clips. See the
@@ -92,6 +95,32 @@ from Rust. The timer excludes finding damage and preparing clips. See the
 The historical table above predates these cycles.
 Under load the script limits the run to
 three rounds at 1%. To repeat this size append `3 1` (rounds and percent).
+
+### Indexing the eight masks on Linux
+
+In a separate Linux x86-64 run, indexing the first possible row of each
+segment and packing the scratch arrays reduced Inauguration’s median thread
+CPU time by 34.6%. Each call built its own index. All eight outlines fit
+the index. Above 255 segments or 64 rows the kernel scans all edges per row.
+This run predates the separate full-scan loop and named crossing words.
+Its timings and stack sizes describe those earlier builds. It did not
+measure the fallback or predict frame time.
+
+| 8,000 masks per batch | Median CPU ms [min–max] | Direct stack bytes | Caller workspace bytes beyond output |
+| --- | ---: | ---: | ---: |
+| Rust | 61.50 [58.86–64.10] | 936 | 0 |
+| Zig | 67.03 [59.39–70.14] | 984 | 0 |
+| Inauguration, previous scan | 808.60 [781.68–843.98] | 816 | 1,024 |
+| Inauguration, indexed | 528.97 [501.09–549.94] | 864 | 1,024 |
+
+The isolated comparison rotated all four implementations for 12 rounds on
+one CPU with Rust 1.101.0, Zig 0.17.0 and `in` 0.9.322 using the driver’s
+release settings. All 2,949,000 bytes per batch matched the frozen atlas.
+Stack figures come from the linked functions and exclude callees and return
+addresses. Rust used the exact output slice as scratch. The standard driver
+times elapsed time and includes only the current Inauguration implementation.
+
+### Running on Apple Silicon
 
 On an Apple Silicon Mac with the Cargo dependencies cached, use an `in`
 compiler with `f64_from_bits` and `to_bits` for spring samples. Set
