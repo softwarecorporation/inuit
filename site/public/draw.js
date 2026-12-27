@@ -2,7 +2,7 @@ import {bindField} from './field.js';
 
 const $ = selector => document.querySelector(selector);
 const canvas = $('canvas');
-const present = bindField(canvas, point);
+const {layout, present} = bindField(canvas, $('#model'), point);
 const sections = [...document.querySelectorAll('section')];
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 let inuit, stage = 0, scene = -1, paused = reduce.matches;
@@ -87,9 +87,11 @@ function sync() {
     point();
   }
   canvas.hidden = !inuit;
+  $('#model').hidden = !inuit || scene === 2;
   $('#status').hidden = !!inuit;
   $('#pause').hidden = !inuit || scene >= 2;
   $('#pause').textContent = paused ? 'Animate' : 'Pause';
+  if (inuit) layout(inuit, scene === 2 ? null : 'nav a, .caption, .visible h2, .visible p, footer > *');
   requestFrame();
 }
 $('#pause').onclick = () => { paused = !paused; elapsed = Math.max(elapsed, 1.3); sync(); };

@@ -8,9 +8,7 @@ button, select, a { color: inherit; font: inherit; cursor: pointer; text-decorat
 a:hover, button:hover { color: var(--accent) }
 nav [aria-current], :is(nav, footer) :is(a, button):hover { text-decoration: underline; text-underline-offset: .32em; text-decoration-thickness: 1px }
 nav, footer { z-index: 5; position: fixed; inset-inline: 5vw; display: flex; align-items: center; gap: clamp(20px, 2.6vw, 44px); font-size: 14px; letter-spacing: -.018em; font-weight: 480 }
-nav { top: 3svh }
-.brand { display: flex; align-items: center; gap: 8px; font-size: 21px; letter-spacing: -.04em; font-weight: 630; margin-right: auto }
-.brand::before { content: ''; width: 28px; height: 23px; background: currentColor; clip-path: path('M0 21a14 15 0 0 1 28 0h-9v-4a5 5 0 0 0-10 0v4Z') }
+nav { top: 3svh; justify-content: end; white-space: nowrap }
 footer { bottom: 3svh; justify-content: space-between; font-variant-numeric: tabular-nums; pointer-events: none; color: color-mix(in srgb, var(--ink) 70%, var(--paper)) }
 footer > * { pointer-events: auto }
 #next { position: absolute; left: 50%; transform: translateX(-50%) }
@@ -19,13 +17,15 @@ section { height: 100svh; scroll-snap-align: start }
 .shot { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; visibility: hidden; pointer-events: none; padding: 0 5vw }
 .visible .shot { visibility: visible }
 .shot :is(a,button,input,select), #pads { pointer-events: auto }
-canvas, #pads, #status { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%) }
+#model, #pads, #status, body[data-scene=beat] .field { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%) }
 .artwork { pointer-events: none }
-canvas { cursor: grab; touch-action: pan-y; outline-offset: -5px; z-index: 1; pointer-events: auto }
+.fabric { isolation: isolate; touch-action: pan-y pinch-zoom }
+.field { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; outline-offset: -5px }
+.fabric :is(.drawing, #intro, #wave) { cursor: grab }
+.fabric.pulling, .fabric.pulling * { cursor: grabbing }
 body[data-scene=intro] .artwork { position: fixed; inset: 12svh 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(8px, 2svh, 28px) }
-body[data-scene=intro] :is(canvas, #status) { position: static; transform: none; width: min(100%, 115svh, 1320px); aspect-ratio: 2; min-height: 0; object-fit: contain }
+body[data-scene=intro] :is(#model, #status) { position: static; transform: none; width: min(100%, 115svh, 1320px); aspect-ratio: 2; min-height: 0 }
 body[data-scene=intro] #status:not([hidden]) { display: grid; place-items: center }
-canvas:active { cursor: grabbing }
 #status { text-align: center; z-index: 3 }
 h1, h2, p, figure { margin: 0 }
 .caption h1 { position: absolute; font-size: 1px; clip-path: inset(100%) }
@@ -38,8 +38,8 @@ body[data-scene=intro] .caption { display: block }
 h1, h2 { margin: 0; font-size: min(10vw, 8.5svh, 108px); font-weight: 500; letter-spacing: -.04em; line-height: 1.06 }
 #wave .shot { justify-content: flex-start; padding-top: 12svh; z-index: 2 }
 #wave p, #beat p { font-size: clamp(17px, 1.5vw, 24px); margin-top: .6em; letter-spacing: -.02em }
-body[data-scene=wave] canvas { width: 100%; height: 58svh; top: 61% }
-body[data-scene=beat] canvas, #pads { width: min(86vw, 90svh); aspect-ratio: 2; top: 53%; pointer-events: none }
+body[data-scene=wave] #model { width: 100%; height: 58svh; top: 61% }
+body[data-scene=beat] .field, #pads { width: min(86vw, 90svh); height: auto; aspect-ratio: 2; top: 53%; pointer-events: none }
 #beat .shot { z-index: 2; justify-content: flex-start; padding-top: 12svh }
 #beat h2 { font-size: min(9vw, 9svh) }
 #pads { display: grid; grid-template-columns: repeat(8, 1fr); pointer-events: auto }
@@ -89,17 +89,16 @@ dialog div { display: flex; flex-wrap: wrap; gap: 0 1.4em }
 }
 @media (max-width: 720px) {
   nav, footer { font-size: clamp(12px, 3.4vw, 15px); gap: min(4vw, 22px) }
-  .brand { font-size: 19px; gap: 4px }
-  .brand::before { zoom: .75 }
+  nav { justify-content: space-between; gap: 1vw }
   #count { display: none }
   #code { margin-left: auto }
   .caption p { max-width: 23ch }
   .caption span { font-size: 14px }
   #wave .shot { padding-top: 16svh }
   #wave p { max-width: 25ch }
-  body[data-scene=wave] canvas { height: min(49svh, 88vw) }
+  body[data-scene=wave] #model { height: min(49svh, 88vw) }
   #beat .shot { padding-top: 21svh }
-  #pads, body[data-scene=beat] canvas { width: min(94vw, 80svh) }
+  #pads, body[data-scene=beat] .field { width: min(94vw, 80svh) }
   .transport { top: 74%; gap: 10px; font-size: 14px }
   .transport label { position: absolute; clip-path: inset(100%) }
   #play { width: 88px }
@@ -110,8 +109,7 @@ dialog div { display: flex; flex-wrap: wrap; gap: 0 1.4em }
   small, .shot a { font-size: 13px }
 }
 @media (max-width: 360px) {
-  nav { inset-inline: 3vw; white-space: nowrap }
-  .brand::before { display: none }
+  nav { inset-inline: 3vw }
 }
 @media (max-height: 570px) {
   nav,footer { font-size: 12px; top: 0 }
@@ -119,10 +117,9 @@ dialog div { display: flex; flex-wrap: wrap; gap: 0 1.4em }
   .caption p { font-size: 17px; margin: 0 }
   .caption span, #wave p, #beat p { font-size: 13px }
   #wave h2, #beat h2, #engines h2 { font-size: 7svh }
-  nav .brand { font-size: 18px; padding-block: 4px }
   #wave .shot, #beat .shot { padding-top: 13svh }
   #beat p, #wave p { margin-top: 2px }
-  #pads, body[data-scene=beat] canvas { width: min(94vw, 80svh) }
+  #pads, body[data-scene=beat] .field { width: min(94vw, 80svh) }
   table { font-size: min(12px, 3.25svh); line-height: 1.15; margin-block: 1svh }
   #study, small, .shot a, select { padding: 2px 0; font-size: 12px }
   figure { margin: 8px 0; font-size: 14px }

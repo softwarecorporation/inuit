@@ -4,9 +4,9 @@ Run commands from `site/` with stable Rust and the `wasm32-unknown-unknown` targ
 
 ## The igloo and the demos
 
-[`src/snow.rs`](src/snow.rs) projects the igloo onto a grid of dots. Scroll to unfold the same dots into a snowfield. Hover to scatter them, drag to pull them or use the arrow keys and Space. Reduced motion starts the scene paused. The night switch reverses the ink and paper.
+[`src/snow.rs`](src/snow.rs) projects the igloo onto a grid of dots. Scroll to unfold the same dots into a snowfield. Hover to lift the fabric, drag it across the page or use the arrow keys and Space. Vertical swipes still scroll. Reduced motion starts the scene paused. The night switch reverses the ink and paper.
 
-The poster stays visible until the first frame is ready, or indefinitely if WebAssembly fails. After changing the model, call `snow_points()` on a fresh instance of `public/field.wasm`, then `snow(0, 0, 0, 1, 0)`. Save the 1440 × 1080 RGBA frame at the returned address in `memory` as a lossless `public/igloo.webp`. On narrow, low-density displays, the last argument selects a 720 × 540 surface to reduce moiré without changing the input coordinates.
+The poster stays visible until the first frame is ready, or indefinitely if WebAssembly fails. After changing the model, call `snow_points()` on a fresh instance of `public/field.wasm`, then `snow(0, 0, 0, 1)`. Save the 1440 × 1080 RGBA frame at the returned address in `memory` as a lossless `public/igloo.webp`. In the browser, `viewport` sizes the full drawing surface, `artwork` places the model using the poster’s layout box and `protect` fades the ink behind text and controls.
 
 The home page and `/demos/` share springs and circle masks in [`src/lib.rs`](src/lib.rs). Inuit builds draw records and paints them in software. The browser forwards gestures and scroll progress and presents the RGBA frames. WebAssembly uses the Rust path because [the Inauguration binding](../crates/inuit-inaug/build.rs) requires 64-bit targets. In the sequencer, toggle notes, play the loop and change tempo. Leaving the instrument stops playback.
 

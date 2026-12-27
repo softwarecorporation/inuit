@@ -1,8 +1,6 @@
 //! Sample the igloo once. The same points unfold into a moving snowfield.
-use super::{Dot, SCENE, W, mark, render};
+use super::{Dot, SCENE, W, render};
 use std::f32::consts::{FRAC_PI_2, TAU};
-
-const H: usize = 1080;
 
 // A narrow white joint followed by the shaded edge of a block.
 fn joint(course: f32) -> f32 {
@@ -113,12 +111,14 @@ pub extern "C" fn snow_points() -> usize {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn snow(blend: f32, time: f32, dt: f32, still: bool, half: bool) -> *const u8 {
+pub extern "C" fn snow(blend: f32, time: f32, dt: f32, still: bool) -> *const u8 {
     SCENE.with_borrow_mut(|scene| {
         scene.records.clear();
-        let (width, height) = if half { (W / 2, H / 2) } else { (W, H) };
-        let scale = width as f32 / W as f32;
-        let clip = [0., 0., width as f32, height as f32];
+        scene.weave(dt, still, 0x101010ff);
+        let surface = &scene.surface;
+        let (width, height) = surface.size;
+        let [left, top, span, _] = surface.art;
+        let scale = span / W as f32;
         let count = scene.dots.len() as f32;
         let wind = (time % 8.) * 700. - 360.;
         for (i, dot) in scene.dots.iter_mut().enumerate() {
@@ -134,25 +134,37 @@ pub extern "C" fn snow(blend: f32, time: f32, dt: f32, still: bool, half: bool) 
                 y -= lift * (11. - d) * (1. + 2.5 * v);
                 d *= 1. - 0.25 * lift;
             }
+            x = left + x * scale;
+            y = top + y * scale;
             if blend > 0. {
                 let t = blend + 1.6 * blend * (1. - blend) * (0.5 - v);
                 let curl = 4. * t * (1. - t);
                 let crest = (7. * u + 3.6 * v + time * 0.58).sin();
                 let gust = (13. * u - 2. * v - time * 0.41).cos();
-                let across = 720. + (u - 0.5) * (1140. + 80. * v) + (v - 0.5) * 126. + 34. * crest;
-                let down = 304. + v * 490. + 146. * crest + 65. * gust;
-                x += (across - x) * t + curl * (v - 0.5) * (92. - 68. * u);
-                y += (down - y) * t - curl * (1. - v) * 98.;
-                let edge = (16. * u.min(1. - u)).min(1.);
-                d += ((1.6 + 4.9 * v) * edge - d) * t * (2. - t);
+                let across = width as f32 * (0.5 + (u - 0.5) * 1.18)
+                    + ((v - 0.5) * 126. + 34. * crest) * scale;
+                // On wide screens the left bank dips below the copy.
+                let bank = ((0.65 - u) * 2.6).clamp(0., 1.) * (left / span).min(1.);
+                let down = 304. + v * 490. + 146. * crest + 65. * gust + bank * 530.;
+                x += (across - x) * t + curl * (v - 0.5) * (92. - 68. * u) * scale;
+                y += (top + down * scale - y) * t - curl * (1. - v) * 98. * scale;
+                d += (2.1 + 5.1 * v - d) * t * (2. - t);
             }
-            let (x, y, energy) = dot.displace([x, y], scene.cursor, scene.anchor, dt, still);
-            d += energy * 2.;
-            scene
-                .records
-                .push(mark(x * scale, y * scale, d * scale, clip, 0x101010ff));
+            let (x, y, energy) = dot.displace(
+                [x, y],
+                scene.cursor,
+                scene.anchor,
+                surface.radius(),
+                dt,
+                still,
+            );
+            if y > -8. && y < height as f32 + 8. {
+                scene
+                    .records
+                    .push(surface.dot(x, y, d * (1. - energy * 0.15) * scale, 0x101010ff));
+            }
         }
-        // Both the ink and the background are opaque, with equal RGB channels.
+        // Equal RGB channels let us present the opaque BGRX buffer as RGBA.
         render(scene, width, height, [255; 4]);
         scene.pixels.as_ptr()
     })

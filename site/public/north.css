@@ -58,14 +58,14 @@ html { scroll-snap-type: none }
   grid-template-columns: minmax(0, 1fr);
   place-items: center;
 }
-.drawing :is(img, canvas) {
+.drawing img {
   position: static;
   width: min(100%, 102svh, 1440px);
   height: auto;
   aspect-ratio: 4 / 3;
   transform: none;
 }
-.night .drawing :is(img, canvas) { filter: invert(1) }
+.night .field { filter: invert(1) }
 .drawing figcaption:not([hidden]) {
   display: flex;
   position: absolute;
@@ -83,8 +83,7 @@ html { scroll-snap-type: none }
 #night[aria-pressed=false] g, #night[aria-pressed=true] svg > path { display: none }
 #pause[data-paused=true] path:first-child, #pause[data-paused=false] path:last-child { display: none }
 
-#layout { align-items: center; background: #f5f5f4; padding-block: max(72px, 10svh); padding-right: var(--inset); gap: 4vw }
-.night #layout { background: #191919 }
+#layout { align-items: center; padding-block: max(72px, 10svh); padding-right: var(--inset); gap: 4vw }
 #layout .down { position: absolute; bottom: var(--edge); left: var(--inset); font-size: 14px; font-weight: 460 }
 #layout figure { width: min(100%, 680px); margin: 0; justify-self: center }
 #layout svg { display: block; width: 100% }
@@ -123,7 +122,7 @@ html { scroll-snap-type: none }
   .north p { max-width: 38ch; margin-top: clamp(16px, 2.4svh, 24px); line-height: 1.45 }
   .actions { margin-top: clamp(8px, 1.8svh, 20px); gap: 0 6vw }
   .drawing { position: relative; height: var(--art); padding-bottom: calc(48px + var(--edge)) }
-  .drawing :is(img, canvas) { width: min(100%, (var(--art) - 48px - var(--edge)) * 4 / 3) }
+  .drawing img { width: min(100%, (var(--art) - 48px - var(--edge)) * 4 / 3) }
   .drawing figcaption:not([hidden]) { inset-inline: var(--inset); gap: 1.3em; font-size: 13px }
   .hint { margin-right: auto }
   .story #motion:not([hidden]) { margin-top: 0; scroll-margin-top: var(--art); min-height: auto; padding-block: min(6svh, 72px) min(10svh, 100px) }
@@ -146,6 +145,6 @@ html { scroll-snap-type: none }
   .north p { margin-top: 1em; font-size: 14px; line-height: 1.4 }
   .actions { margin-top: 8px; gap: 0 2vw }
   .actions a, .down, .drawing figcaption:not([hidden]), #layout figcaption { font-size: 12px; gap: .5em }
-  .drawing :is(img, canvas) { width: min(100%, (100svh - 96px) * 4 / 3) }
+  .drawing img { width: min(100%, (100svh - 96px) * 4 / 3) }
   .drawing figcaption:not([hidden]) { gap: 1.2em }
 }

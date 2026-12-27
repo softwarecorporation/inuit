@@ -7,19 +7,21 @@
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/draw.js"></script>
+<body class="fabric">
 <nav aria-label="Main">
-  <a href="/" class="brand">Inuit</a>
+  <a href="/">Home</a>
   <a href="/guide/">Guide</a><a href="/demos/" aria-current="page">Demos</a><a href="/benchmarks/">Benchmarks</a>
   <a href="https://github.com/softwarecorporation/inuit">GitHub ↗</a>
 </nav>
 <main>
+  <canvas class="field" tabindex="0" hidden aria-label="Interactive dots. Use arrow keys to move the pointer, hold Space to pull."></canvas>
   <div class="artwork">
-    <canvas width="1440" height="720" tabindex="0" aria-label="Interactive dots. Use arrow keys to move the pointer, hold Space to pull."></canvas>
+    <div id="model" hidden></div>
     <span id="status" role="status">Loading Inuit…</span>
     <div class="caption">
       <h1>Inuit</h1>
       <p>Type in motion.</p>
-      <span class="mouse">Hover to scatter. Drag to stretch.</span><span class="touch">Drag across the letters to stretch them.</span>
+      <span class="mouse">Hover to lift. Drag to stretch.</span><span class="touch">Drag across the letters to stretch them.</span>
     </div>
   </div>
   <section id="intro" aria-label="Inuit"></section>
@@ -55,4 +57,5 @@
     <a href="https://github.com/softwarecorporation/inuit/tree/main/crates">Explore the crates ↗</a>
   </div>
 </dialog>
+</body>
 </html>

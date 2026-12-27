@@ -5,6 +5,8 @@ use inuit_text::MaskPage;
 use std::cell::RefCell;
 
 mod snow;
+mod surface;
+use surface::Surface;
 
 const W: usize = 1440;
 const H: usize = 720;
@@ -17,7 +19,7 @@ struct Dot {
     depth: f32,
     offset: [f32; 2],
     velocity: [f32; 2],
-    grip: f32,
+    grip: Option<[f32; 2]>,
 }
 
 // Construct the word from stems and circular shoulders on a five-pixel lattice.
@@ -57,6 +59,8 @@ fn lettering() -> Vec<Dot> {
 
 struct Scene {
     dots: Vec<Dot>,
+    net: Vec<Dot>,
+    surface: Surface,
     records: Vec<DrawRecord>,
     pixels: Vec<u8>,
     masks: Vec<u8>,
@@ -67,7 +71,8 @@ struct Scene {
 
 thread_local! {
     static SCENE: RefCell<Scene> = const { RefCell::new(Scene {
-        dots: Vec::new(), records: Vec::new(), pixels: Vec::new(), masks: Vec::new(),
+        dots: Vec::new(), net: Vec::new(), surface: Surface::POSTER,
+        records: Vec::new(), pixels: Vec::new(), masks: Vec::new(),
         cursor: [-1000.;2], anchor: None, pads: 0x11224488,
     }) };
 }
@@ -79,8 +84,8 @@ pub extern "C" fn pointer(x: f32, y: f32, down: bool) {
         if down && scene.anchor.is_none() {
             scene.anchor = Some([x, y]);
         } else if !down && scene.anchor.take().is_some() {
-            for dot in &mut scene.dots {
-                dot.grip = 0.;
+            for dot in scene.dots.iter_mut().chain(&mut scene.net) {
+                dot.grip = None;
             }
         }
     });
@@ -107,22 +112,26 @@ impl Dot {
         [x, y]: [f32; 2],
         [mx, my]: [f32; 2],
         anchor: Option<[f32; 2]>,
+        radius: f32,
         dt: f32,
         still: bool,
     ) -> (f32, f32, f32) {
         let dx = x - mx;
         let dy = y - my;
-        let distance = dx.hypot(dy).max(0.1);
-        let near = (1. - distance / 168.).max(0.);
-        let mut target = [dx, dy].map(|d| d / distance * 90. * near * near);
+        // Foreshorten the sheet towards the pointer. Even at rest the centre is filled.
+        let r2 = (dx * dx + dy * dy) / (radius * radius);
+        let lift = (1. - r2).max(0.).powi(3);
+        let mut target = [-dx * 0.22 * lift, -(dy * 0.34 + radius * 0.075) * lift];
+        let mut tension = lift;
         if let Some([ax, ay]) = anchor {
-            let weight = (1. - (x - ax).hypot(y - ay) / 255.).max(0.);
-            self.grip = self.grip.max(weight * weight).max(near * near * 0.45);
-            let pull = self.grip.sqrt();
-            target = [
-                (mx - x) * pull - dy * near * 0.45,
-                (my - y) * pull + dx * near * 0.45,
-            ];
+            // Remember the patch we picked up, not the points we pass over. The inner
+            // patch travels intact; the rest of the cloth stretches away from it.
+            let [gx, gy] = *self.grip.get_or_insert([x - ax, y - ay]);
+            let edge = ((gx.hypot(gy) / radius - 0.23) / 1.35).clamp(0., 1.);
+            let pull = 1. - edge * edge * (3. - 2. * edge);
+            target[0] += (gx * 0.93 - dx - target[0]) * pull;
+            target[1] += (gy * 0.84 - dy - target[1]) * pull;
+            tension = tension.max(pull);
         }
         // Damped springs preserve momentum on release. Reduced motion tracks input directly.
         for (k, goal) in target.into_iter().enumerate() {
@@ -135,12 +144,14 @@ impl Dot {
                 self.offset[k] += self.velocity[k] * dt;
             }
         }
-        let energy = (near + self.grip + self.offset[0].abs() / 200.).min(1.);
+        let energy = tension.max(((self.offset[0].abs() + self.offset[1].abs()) / radius).min(1.));
         (x + self.offset[0], y + self.offset[1], energy)
     }
 }
 
 fn particles(scene: &mut Scene, blend: f32, time: f32, dt: f32, still: bool, night: bool) {
+    let surface = &scene.surface;
+    let [left, top, width, height] = surface.art;
     let cols = scene.dots.len().div_ceil(58);
     for (i, dot) in scene.dots.iter_mut().enumerate() {
         let u = (i / 58) as f32 / cols as f32;
@@ -154,12 +165,22 @@ fn particles(scene: &mut Scene, blend: f32, time: f32, dt: f32, still: bool, nig
         } else {
             (1. - time * 1.65 + u * 0.92).clamp(0., 1.)
         };
-        let y = y + arrival * arrival * 600.;
-        let (x, y, energy) = dot.displace([x, y], scene.cursor, scene.anchor, dt, still);
+        let position = [
+            left + x * width / W as f32,
+            top + (y + arrival * arrival * 600.) * height / H as f32,
+        ];
+        let (x, y, energy) = dot.displace(
+            position,
+            scene.cursor,
+            scene.anchor,
+            surface.radius(),
+            dt,
+            still,
+        );
         // A halftone crest runs across the lettering before it opens into the tide.
         let depth = (dot.home[1] - 345. - 80. * (u * 8.).sin()) / 180.;
         let letter = 4.6 - 2.3 * (1. - depth.abs()).max(0.).powi(2);
-        let d = letter + blend * (2.25 + v * 4. - letter) + energy * 3.;
+        let d = (letter + blend * (2.25 + v * 4. - letter)) * (1. - 0.14 * energy);
         let color = match (night, energy > 0.23) {
             (true, true) => 0xffc083ff,
             (true, false) => {
@@ -172,7 +193,9 @@ fn particles(scene: &mut Scene, blend: f32, time: f32, dt: f32, still: bool, nig
             (false, true) => 0x0689dfff,
             (false, false) => 0x101824ff,
         };
-        scene.records.push(mark(x, y, d, CLIP, color));
+        scene
+            .records
+            .push(surface.dot(x, y, d * width / W as f32, color));
     }
 }
 
@@ -251,20 +274,23 @@ pub extern "C" fn frame(stage: f32, time: f32, dt: f32, still: bool, step: i32) 
     SCENE.with_borrow_mut(|scene| {
         scene.records.clear();
         let night = stage >= 0.5;
-        if stage >= 1.5 {
+        let (width, height) = if stage >= 1.5 {
             pads(scene, step);
+            (W, H)
         } else {
             if scene.dots.is_empty() {
                 scene.dots = lettering();
             }
+            scene.weave(dt, still, if night { 0x80cbf0ff } else { 0x101824ff });
             particles(scene, stage.min(1.), time, dt.min(0.04), still, night);
-        }
+            scene.surface.size
+        };
         let paper = if night {
             [0x20, 0x14, 0x0b, 255]
         } else {
             [255; 4]
         };
-        render(scene, W, H, paper);
+        render(scene, width, height, paper);
         // Inuit's BGRX buffer becomes the browser's RGBA frame.
         for pixel in scene.pixels.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
