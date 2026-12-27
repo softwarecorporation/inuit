@@ -542,23 +542,7 @@ impl<'a> Scene<'a> {
                 && style.stroke_alpha > 0.
                 && let Some(stroke) = brush(style.stroke)?
             {
-                let mut pattern = stroke::Pattern::parse(style.dashes, style.dash_offset)?;
-                if pattern.is_some() && node.name == "rect" {
-                    // Rounded rectangles are sampled from the right, but SVG
-                    // measures dashes from the left end of the top edge.
-                    for path in &mut paths {
-                        if let Some((start, _)) = path.points.iter().enumerate().min_by(|(_, a), (_, b)| {
-                            a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0]))
-                        }) {
-                            path.points.rotate_left(start);
-                        }
-                    }
-                }
-                if let Some(pattern) = &mut pattern
-                    && let Some(value) = node.attr("pathLength")
-                {
-                    pattern.calibrate(&paths, value)?;
-                }
+                let pattern = stroke::Pattern::parse(node, &style, self.shape_viewport, &mut paths)?;
                 let outline = stroke::outline(
                     &paths,
                     style.width,

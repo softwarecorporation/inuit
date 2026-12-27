@@ -1,6 +1,7 @@
 //! Offset in local coordinates. Only the flatness of round edges depends on scale.
 
-use super::{INVALID, Point, length, path::Contour};
+use super::path::{self, Contour};
+use super::{INVALID, Node, Point, Style, length};
 use crate::ImageError;
 use alloc::vec::Vec;
 use core::f64::consts::PI;
@@ -8,11 +9,20 @@ use core::f64::consts::PI;
 const TOO_LARGE: ImageError = ImageError::NotSupported("an SVG stroke too large");
 const MAX_POINTS: usize = 1 << 20;
 
-fn dash_length(value: &str) -> Result<f64, ImageError> {
+fn dash_length(value: &str, viewport: Point, diagonal: &mut Option<f64>) -> Result<f64, ImageError> {
+    if let Some(number) = value.strip_suffix('%') {
+        let percent = number.parse().map_err(|_| INVALID)?;
+        let base = *diagonal.get_or_insert_with(|| path::normalized_diagonal(viewport));
+        let span = path::percentage(percent, base)?;
+        if span == 0. && percent != 0. {
+            return Err(TOO_LARGE);
+        }
+        return Ok(span);
+    }
     let number = value.strip_suffix("px").unwrap_or(value);
     if number.ends_with('%') || number.ends_with(|c: char| c.is_ascii_alphabetic()) {
         return Err(ImageError::NotSupported(
-            "SVG dash units other than numbers or px",
+            "SVG dash units other than numbers, px or percentages",
         ));
     }
     length(value)
@@ -24,18 +34,24 @@ pub(super) struct Pattern {
 }
 
 impl Pattern {
-    pub(super) fn parse(text: &str, offset: &str) -> Result<Option<Self>, ImageError> {
+    pub(super) fn parse(
+        node: &Node, style: &Style, viewport: Point, paths: &mut [Contour],
+    ) -> Result<Option<Self>, ImageError> {
+        let (text, offset) = (style.dashes, style.dash_offset);
         if text.eq_ignore_ascii_case("none") {
             return Ok(None);
         }
+        let path_length = node.attr("pathLength");
+        let mut diagonal = None;
         let mut lengths = Vec::new();
         let mut period = 0.;
+        let mut percentages = false;
         for group in text.split(',') {
             if group.trim().is_empty() {
                 return Err(INVALID);
             }
             for token in group.split_ascii_whitespace() {
-                let span = dash_length(token)?;
+                let span = dash_length(token, viewport, &mut diagonal)?;
                 if span < 0. {
                     return Err(INVALID);
                 }
@@ -43,28 +59,61 @@ impl Pattern {
                     return Err(TOO_LARGE);
                 }
                 lengths.try_reserve(1).map_err(|_| TOO_LARGE)?;
-                lengths.push(span);
+                // Spans cannot be negative. Mark resolved percentages in place
+                // until the cycle is in local units, without a second buffer.
+                let relative = path_length.is_some() && token.ends_with('%') && span != 0.;
+                lengths.push(if relative { -span } else { span });
+                percentages |= relative;
                 period += span;
             }
-        }
-        if lengths.len() % 2 == 1 {
-            period *= 2.;
-        }
-        if !period.is_finite() {
-            return Err(TOO_LARGE);
         }
         if period == 0. {
             return Ok(None);
         }
-        let mut phase = libm::fmod(dash_length(offset)?, period);
+        if node.name == "rect" {
+            // Rounded rectangles are sampled from the right, but SVG
+            // measures dashes from the left end of the top edge.
+            for path in paths.iter_mut() {
+                if let Some((start, _)) = path.points.iter().enumerate().min_by(|(_, a), (_, b)| {
+                    a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0]))
+                }) {
+                    path.points.rotate_left(start);
+                }
+            }
+        }
+        let mut offset_value = dash_length(offset, viewport, &mut diagonal)?;
+        percentages |= offset.ends_with('%') && offset_value != 0.;
+        let mut calibration = path_length.map(|v| Self::measure(paths, v)).transpose()?;
+        // SVG 2 §9.6.1 exempts percentages. Mixed cycles need one common
+        // unit before offset reduction; numeric cycles retain author phase.
+        if percentages && let Some((measured, author)) = calibration.take() {
+            let factor = if measured == 0. { 1. } else { measured / author.abs() };
+            if !offset.ends_with('%') && offset_value != 0. {
+                offset_value *= factor;
+                if !offset_value.is_finite() || offset_value == 0. {
+                    return Err(TOO_LARGE);
+                }
+            }
+            period = inuit_inaug::svg_dash_cycle(&mut lengths, factor);
+        } else if lengths.len() % 2 == 1 {
+            period *= 2.;
+        }
+        if !period.is_finite() || period <= 0. {
+            return Err(TOO_LARGE);
+        }
+        let mut phase = libm::fmod(offset_value, period);
         if phase < 0. {
             phase += period;
         }
         let start = inuit_inaug::svg_dash_phase(&lengths, phase);
-        Ok(Some(Self { lengths, start }))
+        let mut pattern = Self { lengths, start };
+        if let Some((measured, author)) = calibration {
+            pattern.calibrate(measured, author)?;
+        }
+        Ok(Some(pattern))
     }
 
-    pub(super) fn calibrate(&mut self, paths: &[Contour], value: &str) -> Result<(), ImageError> {
+    fn measure(paths: &[Contour], value: &str) -> Result<(f64, f64), ImageError> {
         let author = value.trim().parse::<f64>().map_err(|_| INVALID)?;
         if !author.is_finite() || author < 0. {
             return Err(INVALID);
@@ -84,6 +133,10 @@ impl Pattern {
         if !measured.is_finite() {
             return Err(TOO_LARGE);
         }
+        Ok((measured, author))
+    }
+
+    fn calibrate(&mut self, measured: f64, author: f64) -> Result<(), ImageError> {
         if measured == 0. {
             return Ok(());
         }

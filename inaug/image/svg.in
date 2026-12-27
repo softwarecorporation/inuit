@@ -119,6 +119,28 @@ fn inuit-svg-inherit(chain: Int, count: Int, sources: Int) -> void {
   }
 }
 
+// The reader marks viewport distances negative. Only author distances
+// scale with pathLength. Resolve one whole list before reducing the offset.
+fn inuit-svg-dash-cycle(lengths: Int, count: Int, bits: Int) -> Int {
+  let scale = coordinate(bits);
+  let period = 0.0;
+  let i = 0;
+  while i < count {
+    let span = coordinate(lengths[i]);
+    if span < 0.0 {
+      span = 0.0 - span;
+    } else if span > 0.0 {
+      span = span * scale;
+      if span == 0.0 { return 0; }
+    }
+    lengths[i] = span.to_bits();
+    period = period + span;
+    i = i + 1;
+  }
+  if (count & 1) != 0 { period = period * 2.0; }
+  return period.to_bits();
+}
+
 // Locate the first partial dash or gap once for all subpaths. On the second
 // lap of an odd list the same lengths have the opposite paint parity.
 fn inuit-svg-dash-phase(lengths: Int, count: Int, bits: Int, out: Int) -> Int {

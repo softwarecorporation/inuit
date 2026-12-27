@@ -112,6 +112,34 @@ pub fn svg_inherit(chain: &[[u8; 2]]) -> [u8; 8] {
     sources
 }
 
+/// Resolve a nonzero cycle in place. Negative spans mark viewport distances;
+/// positive spans use the author's scale. Zero signals underflow.
+pub fn svg_dash_cycle(lengths: &mut [f64], scale: f64) -> f64 {
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-svg-dash-cycle"]
+            fn cycle(lengths: *mut f64, count: usize, bits: u64) -> u64;
+        }
+        // SAFETY: the call reads and replaces only the count borrowed words.
+        return f64::from_bits(unsafe { cycle(lengths.as_mut_ptr(), lengths.len(), scale.to_bits()) });
+    }
+    let mut period = 0.;
+    for span in lengths.iter_mut() {
+        if *span < 0. {
+            *span = -*span;
+        } else if *span > 0. {
+            *span *= scale;
+            if *span == 0. {
+                return 0.;
+            }
+        }
+        period += *span;
+    }
+    if lengths.len() % 2 == 1 { period *= 2.; }
+    period
+}
+
 /// First slot (including the opposite lap of an odd list) and distance
 /// left in it, given a phase reduced to one full cycle.
 pub fn svg_dash_phase(lengths: &[f64], mut phase: f64) -> (usize, f64) {

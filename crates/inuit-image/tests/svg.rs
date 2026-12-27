@@ -114,12 +114,12 @@ fn zero_length_dashes_keep_the_tangent_and_the_final_cap() {
 #[test]
 fn unused_dash_offsets_do_not_block_visible_art() {
     let render = |body: &str| {
-        decode(format!("<svg width='8' height='2'><g stroke-dashoffset='25%'>{body}</g></svg>").as_bytes())
+        decode(format!("<svg width='8' height='2'><g stroke-dashoffset='1em'>{body}</g></svg>").as_bytes())
     };
     let red = [255, 0, 0, 255].repeat(16);
     assert_eq!(render("<rect width='8' height='2' fill='red'/>").unwrap().pixels, red);
     let line = |attrs: &str| render(&format!("<path stroke='red' stroke-width='2' d='M0 1H8' {attrs}/>"));
-    for attrs in ["", "stroke-dasharray='none'", "stroke-dasharray='0 0'"] {
+    for attrs in ["", "stroke-dasharray='none'", "stroke-dasharray='0 0'", "stroke-dasharray='0% 0px'"] {
         assert_eq!(line(attrs).unwrap().pixels, red);
     }
     let dashed = line("stroke-dasharray='2 2' style='stroke-dashoffset:1px'").unwrap();
@@ -129,14 +129,33 @@ fn unused_dash_offsets_do_not_block_visible_art() {
 }
 
 #[test]
+fn dash_percentages_follow_the_viewbox_not_the_path_length() {
+    // The normalized diagonal is 100. The second line doubles only px distances.
+    let render = |list: &str, offset: &str, calibrated: &str| {
+        let svg = format!("<svg width='210' height='60' viewBox='0 0 140 20' preserveAspectRatio='none'>
+            <g stroke='red' stroke-width='2' stroke-dasharray='{list}' stroke-dashoffset='{offset}'>
+                <path d='M4 4h80'/><path d='M4 10h80' {calibrated}/>
+                <path d='M4 16h80' stroke-dasharray='8 4'/>
+            </g></svg>");
+        decode(svg.as_bytes()).unwrap()
+    };
+    let actual = render("10%, 4px 2%", "-5%", "pathLength='40'");
+    let expected = render("10 4 2", "-5", "stroke-dasharray='10 8 2'");
+    assert!(actual == expected);
+    let actual = render("10% 5%", "2px", "pathLength='40'");
+    assert!(actual == render("10 5", "2", "stroke-dashoffset='4'"));
+    assert!(render("10% 5%", "5%", "pathLength='40'") == render("10 5", "5", ""));
+}
+
+#[test]
 fn invalid_or_excessive_dashes_fail_without_painting_a_solid_line() {
     let render = |list: &str, offset: &str| {
         decode(format!("<svg width='10' height='4'><path stroke='red' stroke-dasharray='{list}' stroke-dashoffset='{offset}' d='M0 2H10'/></svg>").as_bytes())
     };
-    for list in ["-1 2", "1,,2", "3,", ",3", "1e999", "1px2"] {
+    for list in ["-1 2", "1,,2", "3,", ",3", "1e999", "1px2", "-2% 1", "2%%", "2px%"] {
         assert!(render(list, "0").is_err(), "{list}");
     }
-    for (list, offset) in [("1em 3", "0"), ("2", "50%"), ("1e308", "0"), ("0 1e-8", "0")] {
+    for (list, offset) in [("1em 3", "0"), ("2", "5pt"), ("1e308", "0"), ("0 1e-8", "0")] {
         assert!(matches!(render(list, offset), Err(ImageError::NotSupported(_))));
     }
 }

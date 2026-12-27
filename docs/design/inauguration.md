@@ -2318,7 +2318,7 @@ circle radii its diagonal divided by √2. Without a viewBox the bases are
 the unrounded picture dimensions or the glyph em square. A missing `rx` or
 `ry` copies the other resolved length. Fitting, transforms and clipping happen
 after resolution. This does not add nested viewports, root percentage sizes,
-CSS expressions or percentages in path data, point lists or stroke lengths.
+CSS expressions or percentages in path data, point lists or stroke width.
 
 For ordinary decimal percentages the reader forms an exact integer product
 and divides once. Dividing 7 by 100 first would move 7% of 6.25 just above
@@ -2352,20 +2352,33 @@ the list holds at most 262,144 numbers. Unrepresentable progress fails.
 
 The [dash fixture](../../crates/inuit-image/tests/fixtures/dashes.svg) uses
 inherited `stroke-dasharray` and `stroke-dashoffset` in user units or `px`.
+Both also accept percentages, including mixed lists and signed offsets.
+They use the same unrounded normalized diagonal as circle radii, before
+transforms and viewport fitting ([SVG 2 §8.9](https://www.w3.org/TR/SVG2/coords.html#Units)).
+Nested `svg` subtrees remain unsupported, including numeric strokes.
 `none` and all-zero lists keep a solid stroke. Only a painted stroke with
-a nonzero dash cycle resolves its inherited offset. Percentages and other
-units are unsupported when used. Non-scaling strokes are unsupported.
+a nonzero dash cycle resolves its inherited offset. Other units and
+non-scaling strokes are unsupported.
 
-A dashed shape's unitless `pathLength` scales the dash list and remaining
-phase in place by measured length divided by author length, never the width.
+A dashed shape's unitless `pathLength` scales numbers and `px` by measured
+length divided by author length, never the width or percentage distances.
+For cycles with percentages, `inuit-svg-dash-cycle` converts the other spans
+in place before phase reduction. A mixed cycle requiring an infinite numeric
+span or offset returns `NotSupported`.
 One pass sums the local flattened edges of all subpaths before transforms,
 including closing edges but not moves. Curves follow the stroker's subdivision.
 Each subpath restarts at the same calibrated phase. The attribute does not
 inherit. A zero author length leaves zero spans alone and makes positive
-spans unbounded; a point-only shape retains its cap behavior. Negative or
+non-percentage spans unbounded; a point-only shape retains its cap behavior. Negative or
 malformed values fail only when a nonzero dash cycle uses them.
 
-Inuit normalizes the offset before scaling. With `pathLength="0"` and
+**Chromium 159 interoperability limit.** In `viewBox="0 0 112 16"`, the
+normalized diagonal is 80. On `M8 8H104` with `pathLength="48"`, Inuit
+renders `stroke-dasharray="10% 5%" stroke-dashoffset="5%"` like `8 4`
+with offset `4` and no calibration, following [SVG 2 §9.6.1](https://www.w3.org/TR/SVG2/paths.html#PathLengthAttribute).
+Chromium scales percentages too and matches `16 8` with offset `8` instead.
+
+For numeric cycles Inuit normalizes the offset before scaling. With `pathLength="0"` and
 `stroke-dasharray="2 1"`, `stroke-dashoffset="-1"` becomes 2, the start
 of the unbounded gap. A butt-capped line stays blank. Chromium 159 paints
 the same line solid.

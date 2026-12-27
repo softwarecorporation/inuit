@@ -377,10 +377,16 @@ fn rounded(out: &mut Path, [x, y]: Point, [w, h]: Point, radii: Point) -> Result
     out.finish(true)
 }
 
+pub(super) fn normalized_diagonal([w, h]: Point) -> f64 {
+    // Normalize before squaring, even for very large viewBoxes.
+    let ratio = w.min(h) / w.max(h);
+    w.max(h) * libm::sqrt((1. + ratio * ratio) / 2.)
+}
+
 // Dividing first moves 7% of 6.25 above an exact scan sample. Even
 // multiplying first can do that for .07% of 625. Use integer factors when
 // they round-trip to both inputs and the product and divisor fit exactly.
-fn percentage(percent: f64, base: f64) -> Result<f64, ImageError> {
+pub(super) fn percentage(percent: f64, base: f64) -> Result<f64, ImageError> {
     if !percent.is_finite() {
         return Err(INVALID);
     }
@@ -423,11 +429,7 @@ pub(super) fn shape(node: &Node<'_>, scale: f64, [w, h]: Point) -> Result<Vec<Co
             let base = match name {
                 "x" | "x1" | "x2" | "cx" | "width" | "rx" => w,
                 "y" | "y1" | "y2" | "cy" | "height" | "ry" => h,
-                "r" => {
-                    // Normalize before squaring, even for very large viewBoxes.
-                    let ratio = w.min(h) / w.max(h);
-                    w.max(h) * libm::sqrt((1. + ratio * ratio) / 2.)
-                }
+                "r" => normalized_diagonal([w, h]),
                 _ => return Err(INVALID),
             };
             return percentage(number.parse().map_err(|_| INVALID)?, base);
