@@ -462,7 +462,7 @@ pub fn black() -> Rgba {
     rgb(0)
 }
 
-pub struct AnyElement(Option<Value>, Vec<(String, Click)>, Keys);
+pub struct AnyElement(Option<Value>, Vec<(String, Vec<Click>)>, Keys);
 pub trait IntoElement {
     fn into_element(self) -> AnyElement;
 }
@@ -495,8 +495,8 @@ pub struct Div {
     node: Value,
     hidden: bool,
     children: Vec<Value>,
-    clicks: Vec<(String, Click)>,
-    click: Option<Click>,
+    clicks: Vec<(String, Vec<Click>)>,
+    listeners: Vec<Click>,
     keys: Keys,
     tab: Option<(isize, bool)>,
 }
@@ -506,7 +506,7 @@ pub fn div() -> Div {
         hidden: false,
         children: vec![],
         clicks: vec![],
-        click: None,
+        listeners: vec![],
         keys: Keys::default(),
         tab: None,
     }
@@ -526,12 +526,12 @@ impl IntoElement for Div {
         if self.node.get("axis").is_none() {
             self.node["axis"] = "column".into();
         }
-        if let Some(click) = self.click {
+        if !self.listeners.is_empty() {
             let id = self.node["style"]["id"]
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
-            self.clicks.push((id, click));
+            self.clicks.push((id, self.listeners));
             self.node["kind"] = "button".into();
             self.node["onClick"] = "click".into();
             // A clickable div keeps its own styling rather than Inuit button defaults.
@@ -584,7 +584,7 @@ impl Div {
         mut self,
         click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.click = Some(Box::new(click));
+        self.listeners.push(Box::new(click));
         self
     }
     pub fn child(mut self, child: impl IntoElement) -> Self {

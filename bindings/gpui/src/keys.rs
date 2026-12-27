@@ -222,7 +222,7 @@ type Handler = Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 
 #[derive(Default)]
 pub(super) struct Keys {
-    focus: Option<FocusHandle>,
+    pub(super) focus: Option<FocusHandle>,
     group: Option<isize>,
     capture: Vec<Handler>,
     handlers: Vec<Handler>,

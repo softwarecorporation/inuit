@@ -1,6 +1,6 @@
 use super::*;
 use inuit_window::{Frames, Input};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
 mod origin;
@@ -8,7 +8,7 @@ mod origin;
 pub(super) struct Scene {
     pub ir: Vec<u8>,
     pub data: Vec<u8>,
-    pub clicks: HashMap<String, Click>,
+    pub clicks: HashMap<String, Vec<Click>>,
     pub keys: Keys,
 }
 
@@ -157,13 +157,100 @@ pub(super) struct Live<T> {
     window: Window,
     screen: inuit::ScreenFrames,
     ir: Vec<u8>,
-    clicks: HashMap<String, Click>,
+    clicks: HashMap<String, Vec<Click>>,
+    pressed: Option<Press>,
+    deferred: Vec<Input>,
+    deferred_repeats: Vec<usize>,
     keys: Keys,
     shift: bool,
     wayland: bool,
     #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
     origin: origin::Keyboard,
     events: Rc<RefCell<Vec<String>>>,
+}
+
+#[derive(Eq, Hash, PartialEq)]
+struct Target {
+    id: String,
+    path: String,
+}
+
+// Keep the route's order. Most releases have exactly the press's hit list.
+fn intersect(route: &mut Vec<Target>, other: &[Target]) {
+    if route == other {
+        return;
+    }
+    if route.len() <= 1 || other.len() <= 1 {
+        route.retain(|hit| other.contains(hit));
+    } else {
+        let index: HashSet<_> = other.iter().collect();
+        route.retain(|hit| index.contains(hit));
+    }
+}
+
+struct Press {
+    targets: Vec<Target>,
+    point: (f32, f32),
+    scale: f32,
+    tracked: bool,
+}
+
+// GPUI divs don't occlude each other. Visit later siblings first, then
+// their parents, even when an overflowing child misses its parent's bounds.
+fn hit_boxes(
+    frame: &inuit::Frame<'_>,
+    x: f32,
+    y: f32,
+    wayland: bool,
+    keys: Option<&Keys>,
+) -> (Vec<Target>, Option<FocusHandle>) {
+    fn visit(
+        frame: &inuit::Frame<'_>,
+        i: u32,
+        point: (f32, f32),
+        keys: Option<&Keys>,
+        hits: &mut Vec<Target>,
+        focus: &mut Option<FocusHandle>,
+    ) {
+        let node = &frame.screen.nodes[i as usize];
+        if node.disabled || node.style.hidden {
+            return;
+        }
+        for child in node.children().rev() {
+            visit(frame, child, point, keys, hits, focus);
+        }
+        let (x, y) = point;
+        let contains =
+            |r: inuit_core::math::Rect| x >= r.x && x <= r.right() && y >= r.y && y <= r.bottom();
+        let layout = &frame.layout.nodes[i as usize];
+        if !contains(layout.rect) || !layout.clip.is_none_or(contains) {
+            return;
+        }
+        if focus.is_none()
+            && let Some(keys) = keys
+        {
+            *focus = keys.hit(frame, i).0.and_then(|k| k.focus.clone());
+        }
+        if node.is_pressable() {
+            hits.push(Target {
+                id: node.key.to_owned(),
+                path: node.path.to_owned(),
+            });
+        }
+    }
+    let mut hits = vec![];
+    let mut focus = None;
+    // GPUI 0.2.2 uses inclusive bounds. Its X11 client divides 16.16
+    // coordinates by 65535, putting positive integers just past an edge.
+    let (x, y) = if cfg!(target_os = "linux") && !wayland {
+        (x * 65536. / 65535., y * 65536. / 65535.)
+    } else {
+        (x, y)
+    };
+    if x >= 0. && x < frame.layout.width && y >= 0. && y < frame.layout.height {
+        visit(frame, 0, (x, y), keys, &mut hits, &mut focus);
+    }
+    (hits, focus)
 }
 
 impl<T: Render> Live<T> {
@@ -192,6 +279,9 @@ impl<T: Render> Live<T> {
             screen,
             ir: scene.ir,
             clicks: scene.clicks,
+            pressed: None,
+            deferred: Vec::new(),
+            deferred_repeats: Vec::new(),
             keys: scene.keys,
             shift: false,
             wayland: false,
@@ -201,10 +291,11 @@ impl<T: Render> Live<T> {
         })
     }
 
-    fn refresh(&mut self) -> Result<bool, String> {
+    fn refresh(&mut self) -> Result<(), String> {
+        // Only restore a press after the entire replacement scene was accepted.
+        let held = self.pressed.take();
         let scene = self.view.scene(&mut self.window)?;
-        let replaced = scene.ir != self.ir;
-        if replaced {
+        if scene.ir != self.ir {
             self.screen.replace_ir(scene.ir.clone(), &scene.data)?;
             self.ir = scene.ir;
         } else {
@@ -212,35 +303,77 @@ impl<T: Render> Live<T> {
         }
         self.clicks = scene.clicks;
         self.keys = scene.keys;
-        Ok(replaced)
+        // A redraw may remove or move a target. Never re-arm it if a later
+        // render brings it back before release.
+        if let Some(mut press) = held {
+            let size = self.window.size;
+            self.screen.show(
+                &[],
+                size.width.0,
+                size.height.0,
+                press.scale,
+                &mut |frame| {
+                    let (x, y) = press.point;
+                    let (hits, _) = hit_boxes(frame, x, y, self.wayland, None);
+                    intersect(&mut press.targets, &hits);
+                },
+            )?;
+            if !press.targets.is_empty() {
+                self.pressed = Some(press);
+            }
+        }
+        Ok(())
     }
 
-    fn dispatch_key(&mut self, event: &KeyDownEvent) -> Result<bool, String> {
+    fn dispatch_key(&mut self, event: &KeyDownEvent, redraw: &mut bool) -> Result<bool, String> {
         let mut app = App {
             opened: true,
             notified: false,
             stopped: false,
         };
+        let focus = self.window.focus.clone();
         let routed = self.keys.dispatch(event, &mut self.window, &mut app);
         if app.notified {
+            *redraw |= !self.clicks.is_empty();
             self.refresh()?;
+            *redraw |= !self.clicks.is_empty();
+        }
+        if focus
+            .as_ref()
+            .map_or(self.window.focus.is_some(), |f| !f.is_focused(&self.window))
+        {
+            self.pressed = None;
         }
         Ok(routed)
     }
 
-    fn dispatch_clicks(&mut self) -> Result<(), String> {
-        let events = std::mem::take(&mut *self.events.borrow_mut());
-        for id in events {
-            if let Some(click) = self.clicks.get(&id) {
-                let mut app = App {
-                    opened: true,
-                    notified: false,
-                    stopped: false,
-                };
+    fn dispatch_click<'a>(&mut self, route: impl IntoIterator<Item = &'a str>) -> bool {
+        let mut app = App {
+            opened: true,
+            notified: false,
+            stopped: false,
+        };
+        for key in route {
+            let Some(listeners) = self.clicks.get(key) else {
+                break;
+            };
+            for click in listeners {
                 click(&ClickEvent, &mut self.window, &mut app);
-                if app.notified {
-                    self.refresh()?;
-                }
+            }
+            if app.stopped {
+                break;
+            }
+        }
+        app.notified
+    }
+
+    fn flush_clicks(&mut self, pending: &mut bool) -> Result<(), String> {
+        if std::mem::take(pending) {
+            self.refresh()?;
+            // A second down may already have followed the click that added
+            // or removed key routes. Adopt those routes for this new press.
+            if let Some(press) = &mut self.pressed {
+                press.tracked = !self.keys.is_empty();
             }
         }
         Ok(())
@@ -256,6 +389,13 @@ impl<T: Render> Live<T> {
     ) -> Result<(), String> {
         let mut pending = input;
         loop {
+            if self.pressed.is_some()
+                && pending
+                    .iter()
+                    .any(|item| matches!(item, Input::Hover(None) | Input::FingerScroll { .. }))
+            {
+                self.pressed = None;
+            }
             self.screen
                 .frame(width, height, scale, pending, &mut |source| {
                     if self.events.borrow().is_empty() {
@@ -265,7 +405,12 @@ impl<T: Render> Live<T> {
             if self.events.borrow().is_empty() {
                 return Ok(());
             }
-            self.dispatch_clicks()?;
+            let events = std::mem::take(&mut *self.events.borrow_mut());
+            for id in events {
+                if self.dispatch_click([id.as_str()]) {
+                    self.refresh()?;
+                }
+            }
             pending = &[];
         }
     }
@@ -282,8 +427,14 @@ impl<T: Render> inuit_window::LinuxFrames for Live<T> {
         pending: bool,
         prefix: bool,
     ) {
-        self.origin
-            .press(index, evdev, keysym, shift, pending, prefix);
+        self.origin.press(
+            self.deferred.len() + index,
+            evdev,
+            keysym,
+            shift,
+            pending,
+            prefix,
+        );
     }
 }
 
@@ -318,12 +469,43 @@ impl<T: Render> Frames for Live<T> {
         repeats: &[usize],
         draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
     ) -> Result<(), String> {
+        let mut queued = std::mem::take(&mut self.deferred);
+        let mut indices = std::mem::take(&mut self.deferred_repeats);
+        let (input, repeats) = if queued.is_empty() {
+            (input, repeats)
+        } else {
+            indices.extend(repeats.iter().map(|i| queued.len() + i));
+            queued.extend_from_slice(input);
+            (queued.as_slice(), indices.as_slice())
+        };
         let viewport = size(px(width), px(height));
+        if self
+            .pressed
+            .as_ref()
+            .is_some_and(|p| p.tracked && (p.scale != scale || self.window.size != viewport))
+        {
+            self.pressed = None;
+        }
+        let mut pending = false;
         if self.window.size != viewport {
             self.window.size = viewport;
-            self.refresh()?;
+            // A queued pointer burst still addresses the visible divs, even
+            // when the host coalesced a resize into the same batch.
+            if !self.clicks.is_empty() && input.iter().any(|e| matches!(e, Input::PressDown(..))) {
+                pending = true;
+            } else {
+                self.refresh()?;
+            }
         }
-        if self.keys.is_empty() {
+        if self.keys.is_empty()
+            && (self.clicks.is_empty()
+                || !input.iter().any(|item| {
+                    matches!(
+                        item,
+                        Input::PressDown(..) | Input::PressUp(..) | Input::Tap(..)
+                    )
+                }))
+        {
             #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
             {
                 // A resize can restore listeners mid-repeat. Remember which
@@ -350,14 +532,17 @@ impl<T: Render> Frames for Live<T> {
                     .is_some_and(|(i, _)| *i == input.len()),
             );
         let mut start = 0;
+        let mut redraw = false;
         for i in 0..=input.len() {
             #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
             while let Some(prefix) = self.origin.take_prefix(i) {
+                redraw |= pending;
+                self.flush_clicks(&mut pending)?;
                 if start < i {
                     self.screen_frame(width, height, scale, &input[start..i], &mut |_| {})?;
                     start = i;
                 }
-                self.dispatch_key(&prefix)?;
+                self.dispatch_key(&prefix, &mut redraw)?;
             }
             let Some(item) = input.get(i) else { break };
             let held = self.wayland && repeats.binary_search(&i).is_ok();
@@ -373,7 +558,16 @@ impl<T: Render> Frames for Live<T> {
             if let Some(key) = &mut event {
                 key.is_held = held;
             }
-            if event.is_none() && !matches!(item, Input::PressDown(..) | Input::Tap(..)) {
+            if event.is_some() || matches!(item, Input::Tap(..)) {
+                redraw |= pending;
+                self.flush_clicks(&mut pending)?;
+            }
+            if (event.is_none() || self.keys.is_empty())
+                && !matches!(
+                    item,
+                    Input::PressDown(..) | Input::PressUp(..) | Input::Tap(..)
+                )
+            {
                 continue;
             }
             // Earlier clicks can move focus or replace the listeners. Present only
@@ -382,30 +576,54 @@ impl<T: Render> Frames for Live<T> {
                 self.screen_frame(width, height, scale, &input[start..i], &mut |_| {})?;
                 start = i;
             }
-            if let Input::PressDown(x, y) | Input::Tap(x, y) = item {
+            if let Input::PressDown(x, y) | Input::PressUp(x, y) | Input::Tap(x, y) = item {
                 let tap = matches!(item, Input::Tap(..));
+                let up = matches!(item, Input::PressUp(..));
+                // A key can replace the click map. Draw it before letting a
+                // physical event use it, preserving order across host batches.
+                if redraw && !tap && (!up || self.pressed.is_some()) {
+                    self.screen_frame(width, height, scale, &[], draw)?;
+                    self.deferred.extend_from_slice(&input[i..]);
+                    self.deferred_repeats
+                        .extend(repeats.iter().filter_map(|r| r.checked_sub(i)));
+                    #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
+                    for (index, _) in &mut self.origin.queued {
+                        *index -= i;
+                    }
+                    return Ok(());
+                }
+                // Drain queued accessibility activations before isolating the
+                // native single-target event generated by this pointer input.
+                if !self.clicks.is_empty()
+                    && (self.screen.needs_frame() || !self.events.borrow().is_empty())
+                {
+                    self.screen_frame(width, height, scale, &[], &mut |_| {})?;
+                }
+                let tracked = !self.keys.is_empty();
+                let mut hits = vec![];
                 let mut target = None;
-                let mut held = None;
                 let mut presented = false;
                 start = i + 1;
                 self.screen
                     .show(&input[i..start], width, height, scale, &mut |frame| {
-                        if let Some(index) = frame.hit(*x, *y) {
-                            target = self
-                                .keys
-                                .hit(frame, index)
-                                .1
-                                .filter(|h| !h.is_focused(&self.window));
-                            if target.is_some() {
-                                held = frame
-                                    .screen
-                                    .pressable(index)
-                                    .map(|id| frame.screen.nodes[id as usize].key.to_owned());
+                        if self.clicks.is_empty() {
+                            if !up && let Some(index) = frame.hit(*x, *y) {
+                                target = self.keys.hit(frame, index).1.cloned();
                             }
+                        } else {
+                            (hits, target) = hit_boxes(
+                                frame,
+                                *x,
+                                *y,
+                                self.wayland,
+                                (!up && tracked).then_some(&self.keys),
+                            );
                         }
+                        target = target.take().filter(|h| !h.is_focused(&self.window));
                         if target.is_none()
+                            && !pending
                             && start == last_input
-                            && self.events.borrow().is_empty()
+                            && (!(tap || up) || hits.is_empty())
                         {
                             presented = true;
                             draw(inuit_gpu::Source {
@@ -416,46 +634,48 @@ impl<T: Render> Frames for Live<T> {
                             });
                         }
                     })?;
-                if presented {
-                    return Ok(());
-                }
-                if let Some(handle) = target {
-                    self.window.focus(handle);
-                    let replaced = self.refresh()?;
-                    if (replaced || tap)
-                        && let Some(held) = held
-                    {
-                        // Even a text-only refresh can move a button before release.
-                        let mut same = false;
-                        self.screen.show(&[], width, height, scale, &mut |frame| {
-                            same = frame
-                                .hit(*x, *y)
-                                .and_then(|n| frame.screen.pressable(n))
-                                .is_some_and(|id| frame.screen.nodes[id as usize].key == held);
-                        })?;
-                        if tap && !same {
-                            // show processes queued activations before our single tap.
-                            // Cancel only its trailing click, even if IDs repeat.
-                            self.events.borrow_mut().pop_if(|id| *id == held);
-                        } else if !tap && same {
-                            // Replacing the document cleared the original press.
-                            start = i;
+                // This isolated input can emit only the native pointer click.
+                // Its visual feedback stays native; GPUI routes the click below.
+                self.events.borrow_mut().clear();
+                if !up {
+                    self.pressed = (!hits.is_empty()).then_some(Press {
+                        targets: hits,
+                        point: (*x, *y),
+                        scale,
+                        tracked,
+                    });
+                    if let Some(handle) = target {
+                        self.window.focus(&handle);
+                        // Focus is live, but drawing it must not publish a
+                        // replacement requested by an earlier queued click.
+                        if !pending {
+                            self.refresh()?;
                         }
                     }
+                    if tap
+                        && let Some(press) = self.pressed.take()
+                        && self.dispatch_click(press.targets.iter().map(|hit| hit.id.as_str()))
+                    {
+                        self.refresh()?;
+                    }
+                } else if let Some(press) = self.pressed.take() {
+                    intersect(&mut hits, &press.targets);
+                    pending |= self.dispatch_click(hits.iter().map(|hit| hit.id.as_str()));
                 }
-                if tap {
-                    self.dispatch_clicks()?;
+                if presented {
+                    return Ok(());
                 }
                 continue;
             }
             // An unfocused Tab must not give an Inuit button a separate focus
             // that Enter or Space can activate behind the view's back.
             if let Some(event) = event
-                && (self.dispatch_key(&event)? || event.keystroke.key == "tab")
+                && (self.dispatch_key(&event, &mut redraw)? || event.keystroke.key == "tab")
             {
                 start = i + 1;
             }
         }
+        self.flush_clicks(&mut pending)?;
         self.screen_frame(width, height, scale, &input[start..], draw)
     }
 
@@ -464,7 +684,7 @@ impl<T: Render> Frames for Live<T> {
         if !self.origin.queued.is_empty() {
             return true;
         }
-        self.screen.needs_frame()
+        !self.deferred.is_empty() || self.screen.needs_frame()
     }
     fn accessibility(&self) -> &[inuit_window::Control] {
         self.screen.accessibility()
@@ -1250,6 +1470,9 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
+        assert_eq!(live.view.0.borrow().log, "aAR");
+        assert!(live.needs_frame());
+        live.frame(100., 100., 2., &[], &mut |_| {}).unwrap();
         assert_eq!(live.view.0.borrow().log, "aARdownup");
         // A focus style change replaces the document but leaves the button in place.
         live.frame(100., 100., 1., &[Input::Tap(10., 10.)], &mut |_| {})
@@ -1330,6 +1553,254 @@ mod tests {
         assert_eq!(live.view.0.borrow().1, "ba");
     }
 
+    #[test]
+    fn held_press_survives_sibling_refreshes_but_not_cancellation() {
+        struct Row {
+            focus: FocusHandle,
+            mode: String,
+            clicks: String,
+        }
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let mode = self.mode.clone();
+                let id = if mode == "r" { "replacement" } else { "target" };
+                let button = div().id(id).size(px(40.));
+                let button = match mode.as_str() {
+                    "h" => button.hidden(),
+                    "i" => button.invisible(),
+                    "n" => button,
+                    "d" => button.field("disabled", true).on_click(|_, _, _| panic!()),
+                    _ => button.on_click(cx.listener(move |v, _, _, _| v.clicks.push_str(&mode))),
+                };
+                let other = div().size(px(30.)).bg(blue());
+                let other = match self.mode.as_str() {
+                    "j" => other.invisible(),
+                    "k" => other.hidden(),
+                    "g" => other.bg(green()),
+                    "a" => other.id("target").on_click(|_, _, _| panic!()),
+                    _ => other,
+                };
+                div()
+                    .size_full()
+                    .flex()
+                    .track_focus(&self.focus)
+                    .child(button)
+                    .child(other)
+                    .on_key_down(cx.listener(|v, key: &KeyDownEvent, w, cx| {
+                        v.mode = key.keystroke.key.clone();
+                        if v.mode == "f" {
+                            w.focus(&cx.focus_handle());
+                        }
+                        cx.notify();
+                    }))
+            }
+        }
+        let mut app = App {
+            opened: true,
+            notified: false,
+            stopped: false,
+        };
+        let view = app.new(|cx| Row {
+            focus: cx.focus_handle(),
+            mode: "v".into(),
+            clicks: String::new(),
+        });
+        let mut window = Window::new(size(px(100.), px(40.)));
+        let scene = view.scene(&mut window).unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut live = Live::new(
+            inuit::Host::new(font.to_vec(), 0).unwrap(),
+            view,
+            window,
+            scene,
+        )
+        .unwrap();
+        let mut send = |w, scale, input: &[Input]| {
+            live.frame(w, 40., scale, input, &mut |_| {})?;
+            while live.needs_frame() {
+                live.frame(w, 40., scale, &[], &mut |_| {})?;
+            }
+            Ok::<_, String>(std::mem::take(&mut live.view.0.borrow_mut().clicks))
+        };
+        const DOWN: Input = PressDown(10., 10.);
+        const UP: Input = PressUp(10., 10.);
+        let key = |s: &str| Input::Text(s.into());
+        let mut frame = |input: &[Input]| send(100., 1., input).unwrap();
+        assert_eq!(frame(&[DOWN, key("j")]), "");
+        assert_eq!(frame(&[key("v"), UP, key("k"), UP]), "v");
+        assert_eq!(frame(&[DOWN, key("g"), UP]), "g");
+        for mode in ["h", "i", "d", "n", "r", "f"] {
+            assert_eq!(frame(&[DOWN, key(mode), key("v"), UP]), "", "{mode}");
+        }
+        for mode in ["h", "i", "d"] {
+            assert_eq!(frame(&[DOWN, key(mode), UP, key("v"), DOWN, UP]), "v");
+        }
+        assert_eq!(
+            frame(&[DOWN, key("j"), Input::Hover(None), key("v"), UP]),
+            ""
+        );
+        assert_eq!(
+            frame(&[
+                DOWN,
+                Input::Drag(80., 10.),
+                Input::Drag(10., 10.),
+                key("g"),
+                UP
+            ]),
+            "g"
+        );
+        assert_eq!(
+            frame(&[DOWN, key("k"), PressUp(90., 10.), key("v"), UP]),
+            ""
+        );
+        assert_eq!(
+            frame(&[DOWN, key("g"), PressDown(90., 10.), key("v"), UP]),
+            ""
+        );
+        assert_eq!(frame(&[DOWN, key("j")]), "");
+        assert_eq!(send(101., 1., &[UP]).unwrap(), "");
+        assert_eq!(send(101., 1., &[DOWN, key("v")]).unwrap(), "");
+        assert_eq!(send(101., 2., &[UP]).unwrap(), "");
+        assert!(send(100., 1., &[DOWN, key("a")]).is_err());
+        assert_eq!(send(100., 1., &[UP]).unwrap(), "");
+    }
+
+    #[test]
+    fn first_click_enables_keys_before_the_next_queued_press() {
+        struct Row {
+            focus: FocusHandle,
+            log: String,
+        }
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let mut row = div().size_full().flex();
+                if !self.log.is_empty() {
+                    row = row.track_focus(&self.focus).on_key_down(cx.listener(
+                        |v, key: &KeyDownEvent, _, cx| {
+                            v.log.push_str(&key.keystroke.key);
+                            cx.notify();
+                        },
+                    ));
+                }
+                let changed = self.log.ends_with('g');
+                row.child(div().id("stable").size(px(40.)).on_click(cx.listener(
+                    move |v, _, w, cx| {
+                        if v.log.is_empty() {
+                            v.log.push_str("enable ");
+                            v.focus.focus(w);
+                            cx.notify();
+                        } else {
+                            v.log.push_str(if changed { " green" } else { " blue" });
+                        }
+                    },
+                )))
+                .child(
+                    div()
+                        .size(px(30.))
+                        .bg(if changed { green() } else { blue() }),
+                )
+            }
+        }
+        const DOWN: Input = PressDown(10., 10.);
+        const UP: Input = PressUp(10., 10.);
+        for burst in [false, true] {
+            let mut app = App {
+                opened: true,
+                notified: false,
+                stopped: false,
+            };
+            let view = app.new(|cx| Row {
+                focus: cx.focus_handle(),
+                log: String::new(),
+            });
+            let mut window = Window::new(size(px(100.), px(40.)));
+            let scene = view.scene(&mut window).unwrap();
+            let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+            let host = inuit::Host::new(font.to_vec(), 0).unwrap();
+            let mut live = Live::new(host, view, window, scene).unwrap();
+            let mut send = |input: &[Input], expected: &str| {
+                let mut draws = 0;
+                live.frame(100., 40., 1., input, &mut |_| draws += 1)
+                    .unwrap();
+                assert_eq!(draws, 1);
+                if burst && !input.is_empty() {
+                    assert!(live.needs_frame());
+                    assert_eq!(live.view.0.borrow().log, "enable g");
+                    live.frame(100., 40., 1., &[], &mut |_| draws += 1).unwrap();
+                    assert_eq!(draws, 2);
+                    assert!(!live.needs_frame());
+                }
+                assert_eq!(live.view.0.borrow().log, expected, "burst={burst}");
+            };
+            send(&[], "");
+            let key = Input::Text("g".into());
+            if burst {
+                send(&[DOWN, UP, DOWN, key, UP], "enable g green");
+            } else {
+                send(&[DOWN, UP, DOWN], "enable ");
+                send(&[key], "enable g");
+                send(&[UP], "enable g green");
+            }
+        }
+    }
+
+    #[test]
+    fn removing_key_routes_does_not_cancel_the_next_press_on_resize() {
+        struct Button(Option<FocusHandle>, usize);
+        impl Render for Button {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let button = div()
+                    .id("stable")
+                    .size(px(40.))
+                    .on_click(cx.listener(|v, _, _, _| v.1 += 1));
+                let row = div().size_full().child(button);
+                match &self.0 {
+                    Some(handle) => row.track_focus(handle).on_key_down(cx.listener(
+                        |v, _: &KeyDownEvent, _, cx| {
+                            v.0 = None;
+                            cx.notify();
+                        },
+                    )),
+                    None => row,
+                }
+            }
+        }
+        const DOWN: Input = PressDown(10., 10.);
+        const UP: Input = PressUp(10., 10.);
+        for queued in [false, true] {
+            let mut app = App {
+                opened: true,
+                notified: false,
+                stopped: false,
+            };
+            let view = app.new(|cx| Button(Some(cx.focus_handle()), 0));
+            let mut window = Window::new(size(px(360.), px(140.)));
+            let scene = view.scene(&mut window).unwrap();
+            let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+            let host = inuit::Host::new(font.to_vec(), 0).unwrap();
+            let mut live = Live::new(host, view, window, scene).unwrap();
+            let mut send = |width, input: &[Input], clicks| {
+                live.frame(width, 140., 1., input, &mut |_| {}).unwrap();
+                if live.needs_frame() {
+                    live.frame(width, 140., 1., &[], &mut |_| {}).unwrap();
+                }
+                assert_eq!(live.view.0.borrow().1, clicks, "queued={queued}");
+            };
+            let key = Input::Text("n".into());
+            if queued {
+                send(360., &[DOWN, key, UP, DOWN], 1);
+            } else {
+                send(360., &[DOWN, key], 0);
+                send(360., &[UP], 1);
+                send(360., &[DOWN], 1);
+            }
+            send(410., &[], 1);
+            send(410., &[UP], 2);
+            send(360., &[DOWN], 2);
+            send(410., &[UP], 3);
+        }
+    }
+
     struct Count(u32);
     impl Render for Count {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1349,6 +1820,12 @@ mod tests {
 
     #[test]
     fn release_updates_the_current_button_in_one_frame() {
+        check_release(false);
+        #[cfg(target_os = "linux")]
+        check_release(true);
+    }
+
+    fn check_release(wayland: bool) {
         use inuit_window::Key;
         let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
         let mut window = Window::new(size(px(100.), px(60.)));
@@ -1358,6 +1835,10 @@ mod tests {
             .unwrap()
             .with_rounded_layout();
         let mut live = Live::new(host, view, window, scene).unwrap();
+        #[cfg(target_os = "linux")]
+        if wayland {
+            live.wayland_keyboard();
+        }
         let mut frame = |width, input: &[Input], expected: &str| {
             let mut draws = 0;
             live.frame(width, 60., 1., input, &mut |_| draws += 1)
@@ -1375,14 +1856,290 @@ mod tests {
         frame(300., &[Input::Key(Key::Tab)], "2");
         frame(300., &[Input::Key(Key::Enter)], "3");
         frame(300., &[Input::Key(Key::Enter)], "4");
-        // A centered button at [20.5, 80.5) rounds to [21, 81). Check
-        // both edges again after a retained update changes the label.
+        // The centered button rounds from x=20.5 to x=21. GPUI includes
+        // both endpoints, but X11 converts positive integers just past them.
         frame(101., &[], "4");
-        frame(101., &[PressDown(20.75, 20.), PressUp(20.75, 20.)], "4");
-        frame(101., &[PressDown(80.75, 20.), PressUp(80.75, 20.)], "5");
-        frame(101., &[PressDown(21., 20.), PressUp(21., 20.)], "6");
-        frame(101., &[PressDown(81., 20.), PressUp(81., 20.)], "6");
+        let inclusive = !cfg!(target_os = "linux") || wayland;
+        let mut count = 4;
+        for (x, y, hit) in [
+            (20.75, 20., false),
+            (80.75, 20., true),
+            (21., 20., true),
+            (81., 20., inclusive),
+            (81.25, 20., false),
+            (45., 39.75, true),
+            (45., 40., inclusive),
+            (45., 40.25, false),
+            (81., 40., inclusive),
+            (81., 40.25, false),
+        ] {
+            count += u32::from(hit);
+            frame(101., &[PressDown(x, y), PressUp(x, y)], &count.to_string());
+        }
         assert_eq!(live.accessibility()[0].rect, [21., 0., 60., 40.]);
+    }
+
+    #[test]
+    fn pointer_intersects_hits_in_front_to_back_order() {
+        struct Row(FocusHandle, FocusHandle, String);
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let button = |id: &'static str| {
+                    div()
+                        .id(id)
+                        .flex_none()
+                        .size(px(60.))
+                        .on_click(cx.listener(move |view, _, _, _| view.2.push_str(id)))
+                };
+                // The first button overflows a 20px wrapper behind the second.
+                div()
+                    .id("row")
+                    .size_full()
+                    .flex()
+                    .on_click(cx.listener(|view, _, _, _| view.2.push('r')))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(20.))
+                            .child(button("a").track_focus(&self.0)),
+                    )
+                    .child(button("b").track_focus(&self.1))
+            }
+        }
+        let mut app = App {
+            opened: true,
+            notified: false,
+            stopped: false,
+        };
+        let view = app.new(|cx| Row(cx.focus_handle(), cx.focus_handle(), String::new()));
+        let mut window = Window::new(size(px(100.), px(60.)));
+        let scene = view.scene(&mut window).unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut live = Live::new(
+            inuit::Host::new(font.to_vec(), 0).unwrap(),
+            view,
+            window,
+            scene,
+        )
+        .unwrap();
+        let mut frame = |width, input: &[Input], expected: &str| {
+            let mut draws = 0;
+            live.frame(width, 60., 1., input, &mut |_| draws += 1)
+                .unwrap();
+            assert_eq!(draws, 1);
+            let mut view = live.view.0.borrow_mut();
+            assert_eq!(view.2, expected);
+            view.2.clear();
+            view.1.is_focused(&live.window)
+        };
+        assert!(frame(100., &[Input::Tap(30., 10.)], "bar"));
+        assert!(frame(100., &[PressDown(30., 10.), PressUp(10., 10.)], "ar"));
+        assert!(!frame(100., &[PressDown(10., 10.), PressUp(70., 10.)], "r"));
+        frame(100., &[PressDown(30., 10.), Input::Drag(90., 10.)], "");
+        frame(100., &[PressUp(30., 10.)], "bar");
+        frame(
+            100.,
+            &[PressDown(30., 10.), Input::Hover(None), PressUp(30., 10.)],
+            "",
+        );
+        frame(100., &[PressDown(30., 10.)], "");
+        frame(110., &[PressUp(30., 10.)], "");
+    }
+
+    #[test]
+    fn passive_overflow_does_not_extend_the_listeners_hitbox() {
+        #[derive(Default)]
+        struct Panel(Vec<&'static str>);
+        impl Render for Panel {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let parent = div()
+                    .id("parent")
+                    .flex_none()
+                    .w(px(0.))
+                    .h(px(18.))
+                    .on_click(cx.listener(|view, _, _, _| view.0.push("parent")))
+                    .child(div().flex_none().size(px(12.)));
+                div()
+                    .id("outer")
+                    .size_full()
+                    .flex()
+                    .flex_row()
+                    .on_click(cx.listener(|view, _, _, _| view.0.push("outer")))
+                    .child(parent)
+            }
+        }
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut window = Window::new(size(px(60.), px(40.)));
+        let view = Entity(Rc::new(RefCell::new(Panel::default())));
+        let scene = view.scene(&mut window).unwrap();
+        let host = inuit::Host::new(font.to_vec(), 0)
+            .unwrap()
+            .with_device_layout();
+        let mut live = Live::new(host, view, window, scene).unwrap();
+        let input = [
+            Input::Tap(0., 5.),
+            Input::Tap(5., 5.),
+            PressDown(5., 0.),
+            PressUp(5., 0.),
+        ];
+        live.frame(60., 40., 1., &input, &mut |_| {}).unwrap();
+        assert_eq!(
+            live.view.0.borrow().0,
+            ["parent", "outer", "outer", "outer"]
+        );
+    }
+
+    #[test]
+    fn clicks_finish_each_div_before_bubbling_and_refresh_between_events() {
+        #[derive(Default)]
+        struct Panel {
+            revision: usize,
+            log: Vec<(&'static str, usize, usize)>,
+        }
+        impl Render for Panel {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let revision = self.revision;
+                let record = |name| {
+                    cx.listener(move |view, _, _, _| {
+                        view.log.push((name, revision, view.revision));
+                    })
+                };
+                let child = div()
+                    .id("child")
+                    .flex_none()
+                    .w(px(60.))
+                    .h(px(40.))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.revision += 1;
+                        if revision == 1 {
+                            cx.stop_propagation();
+                        }
+                        cx.notify();
+                    }))
+                    .on_click(record("second"));
+                let parent = div().id("parent").size(px(30.)).on_click(record("parent"));
+                div()
+                    .id("root")
+                    .size_full()
+                    .on_click(record("root"))
+                    .child(parent.child(div().size_full().child(child)))
+            }
+        }
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut window = Window::new(size(px(60.), px(40.)));
+        let view = Entity(Rc::new(RefCell::new(Panel::default())));
+        let scene = view.scene(&mut window).unwrap();
+        let host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        let mut live = Live::new(host, view, window, scene).unwrap();
+        live.frame(
+            60.,
+            40.,
+            1.,
+            &[
+                Input::Tap(20., 10.),
+                Input::Tap(20., 10.),
+                // The child overflows its parent, but not the root.
+                PressDown(40., 10.),
+                PressUp(20., 10.),
+                // A second mouse click before drawing keeps the same snapshot.
+                PressDown(20., 10.),
+                PressUp(40., 10.),
+            ],
+            &mut |_| {},
+        )
+        .unwrap();
+        live.frame(
+            60.,
+            40.,
+            1.,
+            &[PressDown(20., 10.), PressUp(40., 10.)],
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            live.view.0.borrow().log,
+            [
+                ("second", 0, 1),
+                ("parent", 0, 1),
+                ("root", 0, 1),
+                ("second", 1, 2),
+                ("second", 2, 3),
+                ("root", 2, 3),
+                ("second", 2, 4),
+                ("root", 2, 4),
+                ("second", 4, 5),
+                ("root", 4, 5),
+            ]
+        );
+    }
+
+    #[test]
+    fn focusing_the_second_click_keeps_the_drawn_listener() {
+        struct Row(FocusHandle, bool, Vec<(bool, bool, bool)>);
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let changed = self.1;
+                div()
+                    .flex()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("start")
+                            .size(px(40.))
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.1 = true;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id(if changed { "new" } else { "old" })
+                            .track_focus(&self.0)
+                            .size(px(40.))
+                            .on_click(cx.listener(move |v, _, w, _| {
+                                v.2.push((changed, v.1, v.0.is_focused(w)));
+                            })),
+                    )
+            }
+        }
+        let mut app = App {
+            opened: true,
+            notified: false,
+            stopped: false,
+        };
+        let view = app.new(|cx| Row(cx.focus_handle(), false, Vec::new()));
+        let mut window = Window::new(size(px(100.), px(40.)));
+        let scene = view.scene(&mut window).unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        let mut live = Live::new(host, view, window, scene).unwrap();
+        let clicks = [
+            PressDown(10., 10.),
+            PressUp(10., 10.),
+            PressDown(50., 10.),
+            PressUp(50., 10.),
+        ];
+        live.frame(100., 40., 1., &clicks, &mut |_| {}).unwrap();
+        live.frame(100., 40., 1., &clicks[2..], &mut |_| {})
+            .unwrap();
+        assert_eq!(
+            live.view.0.borrow().2,
+            [(false, true, true), (true, true, true)]
+        );
+        // Synthetic taps are discrete actions. The first publishes the new
+        // listener before the second, even when both arrive in one call.
+        live.view.0.borrow_mut().1 = false;
+        live.window.focus = None;
+        live.refresh().unwrap();
+        live.frame(
+            100.,
+            40.,
+            1.,
+            &[Input::Tap(10., 10.), Input::Tap(50., 10.)],
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(live.view.0.borrow().2[2], (true, true, true));
     }
 
     #[test]
@@ -1458,5 +2215,19 @@ mod tests {
         );
         stale();
         assert_eq!(frame(&mut live, &[]), ["Close", "Extra"]);
+        assert_eq!(frame(&mut live, &[Input::Tap(30., 20.)]), ["Open"]);
+        // The second click lands where Extra will appear, before it is drawn.
+        assert_eq!(
+            frame(
+                &mut live,
+                &[
+                    PressDown(30., 20.),
+                    PressUp(30., 20.),
+                    PressDown(110., 20.),
+                    PressUp(110., 20.),
+                ]
+            ),
+            ["Close", "Extra"]
+        );
     }
 }
