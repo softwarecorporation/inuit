@@ -53,7 +53,7 @@ function update() {
   $('#previous').href = jumps[index - 1]?.hash || '#speed';
   $('#previous').hidden = !index;
   $('#forward').href = jumps[index + 1]?.hash || '#live';
-  $('#forward').textContent = index === tests.length - 1 ? 'Live test ↓' : 'Scroll ↓';
+  $('#forward').textContent = index === tests.length - 1 ? 'Pixels ↓' : 'Scroll ↓';
 }
 $('.pin').hidden = false;
 update();
@@ -62,9 +62,10 @@ addEventListener('resize', update);
 
 // docs/design/coverage.md. An unstudied capability is not a missing one.
 const studies = [
-  ['B1', ['CPU','Metal','Vulkan','D3D','GL'], 'Rune and GPUI support Direct3D. Inuit uses Vulkan or software on Windows. GL includes OpenGL ES.', {
-    Inuit: 'SSSMP', Rune: 'SSSSM', GPUI: 'PSSSS', Slint: 'SSSSS', Makepad: 'MSSSS',
-    Skia: 'SSSSS', Impeller: 'MSS?S', Rive: 'MSSSS', WebRender: 'S???S', 'tiny-skia': 'SMMMM',
+  // B5, B1, B2, B4
+  ['B1', ['CPU','Metal','Vulkan','GL'], 'Inuit draws directly with Metal and Vulkan. Its software painter runs without a GPU. GL includes OpenGL ES, optional on x86-64 Linux.', {
+    Inuit: 'SSSP', Rune: 'SSSM', GPUI: 'PSSS', Slint: 'SSSS', Makepad: 'MSSS',
+    Skia: 'SSSS', Impeller: 'MSSS', Rive: 'MSSS', WebRender: 'S??S', 'tiny-skia': 'SMMM',
   }],
   // D3, D4, D6, D8, D9
   ['D3', ['Paths','Gradients','Images','Glyphs','Shaping'], 'Inuit shapes text on native hosts. Its freestanding guest still needs the caller to supply memory for shaping.', {

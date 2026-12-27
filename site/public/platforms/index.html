@@ -44,7 +44,7 @@
   <p>The live preview runs Inuit’s guest renderer in WebAssembly. It lays out the template and paints the pixels in software each time you change the size. The presets change the dimensions, not the graphics hardware.</p>
   <details open><summary>Desktop</summary>
     <p>On macOS, Inuit draws with Metal. On <a href="https://github.com/softwarecorporation/inuit/blob/main/docs/design/linux-display.md">Linux</a>, it opens a Wayland or X11 window and uses Vulkan or software. There’s also an optional OpenGL ES 3.1 path on x86-64 GNU/Linux.</p>
-    <p>On <a href="https://github.com/softwarecorporation/inuit/blob/main/docs/design/windows-display.md">Windows</a>, Inuit presents through Vulkan and can fall back to software. It has no Direct3D backend. <a href="https://github.com/softwarecorporation/inuit/blob/main/docs/research/windows-graphics.md#what-direct3d-12-would-buy">Direct3D 12</a> would need a second way to manage commands and GPU resources. The study found no evidence it would be faster.</p>
+    <p>On <a href="https://github.com/softwarecorporation/inuit/blob/main/docs/design/windows-display.md">Windows</a>, Inuit presents through Vulkan and can fall back to software.</p>
   </details>
   <details id="phones"><summary>iOS and Android</summary>
     <p>Attach Inuit to a UIKit view on iOS or a native surface on Android. The app sends touches and keystrokes through a C interface. Inuit keeps the text and draws with Metal on iOS or Vulkan on Android.</p>

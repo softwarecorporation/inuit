@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; connect-src 'self'; font-src 'self'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; base-uri 'none'; form-action 'none'">
-<meta name="description" content="Compare Inuit, Rune and GPUI on a 320-row Metal screen. Scroll through eight measurements and run their corner math on your own device.">
+<meta name="description" content="Inuit submitted a label edit in 322 µs in our 320-row Metal test. Compare eight measurements and inspect live drawings pixel by pixel.">
 <title>Inuit · Renderer benchmarks</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/style.css">
@@ -24,7 +24,7 @@
       <div class="copy">
         <p class="note">320 rows · M5 Pro · Metal · 24 Dec 2026</p>
         <div id="story" aria-live="polite" aria-atomic="true"><h1></h1><p></p></div>
-        <div class="links"><a href="#live">Run a live test ↓</a><a href="#method">How we tested</a><a href="#engines">Capabilities</a></div>
+        <div class="links"><a href="#live">Compare pixels ↓</a><a href="#method">How we tested</a><a href="#engines">Capabilities</a></div>
       </div>
       <figure aria-label="Native benchmark results">
         <div class="columns"></div>
@@ -38,22 +38,23 @@
     </div>
   </section>
   <section id="live" aria-labelledby="live-title">
-    <h2 id="live-title">Round the corners.</h2>
-    <p>Give three drawing functions the same 16 outlines. Change the radius, then time each drawing on this device.</p>
+    <h2 id="live-title">Pixel for pixel.</h2>
+    <p>Three formulas draw the same 16 outlines. Change the radius to see where their pixels agree.</p>
     <div id="lab" hidden>
       <div class="columns">
-        <figure><canvas width="256" height="256" aria-label="Inuit rounded outlines"></canvas><figcaption>Inuit</figcaption><span></span></figure>
-        <figure><canvas width="256" height="256" aria-label="Rune rounded outlines"></canvas><figcaption>Rune</figcaption><span></span></figure>
-        <figure><canvas width="256" height="256" aria-label="GPUI rounded outlines"></canvas><figcaption>GPUI</figcaption><span></span></figure>
+        <figure><canvas width="256" height="256" aria-label="Inuit rounded outlines"></canvas><figcaption>Inuit</figcaption></figure>
+        <figure><canvas width="256" height="256" aria-label="Rune rounded outlines"></canvas><figcaption>Rune</figcaption></figure>
+        <figure><canvas width="256" height="256" aria-label="GPUI rounded outlines"></canvas><figcaption>GPUI</figcaption></figure>
       </div>
       <div class="controls">
         <label for="radius">Radius <output for="radius">57%</output></label>
         <input id="radius" type="range" min="0" max="100" value="57">
-        <button id="run">Run test</button>
+        <button id="run">Time all three</button>
       </div>
+      <div class="comparison"><output id="match" for="radius"></output><label><input id="locate" type="checkbox"> Mark differences</label></div>
     </div>
-    <p id="progress" role="status">This test needs JavaScript and WebAssembly. The native results are below.</p>
-    <p class="note">These are CPU drawings in WebAssembly, not full engines or display latency.</p>
+    <p id="progress" role="status">This demo needs JavaScript and WebAssembly. The native results are below.</p>
+    <p class="note">The timer covers all three WebAssembly drawings together. It doesn’t measure native renderer speed.</p>
     <details>
       <summary>What runs here?</summary>
       <p>Each function finds the distance from a pixel to a rounded rectangle. The same Rust loop turns that distance into ink on a 256 × 256 image. At zero radius, GPUI takes a shortcut that can change the very tips of the corners.</p>
@@ -62,7 +63,8 @@
         <li>Rune uses the nonnegative radius branch of <a href="https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-cpu-boot/src/shade.rs#L54-L70">sd_rounded</a> from its CPU renderer. <a href="rune.txt">MIT</a></li>
         <li>GPUI uses a scalar Rust translation of the <a href="https://docs.rs/crate/gpui/0.2.2/source/src/platform/mac/shaders.metal#1032-1077">0.2.2 Metal shader’s corner selection and quad_sdf_impl</a>. <a href="gpui.txt">Apache 2.0</a></li>
       </ul>
-      <p>After six warm-up rounds, each function draws 24 times in rotating order. Every round gives all three the same twist. The median includes the drawing loop and pixel writes. It excludes the canvas copy, layout and display. Other tabs, timer precision and the device can change the result.</p>
+      <p>We compare the four bytes of every pixel across all three images before marking any differences. The count describes these outlines only.</p>
+      <p>After six warm-ups, a worker draws 24 rounds, rotating the order. Each round uses the same twist for all three. We add the time spent in the three drawing calls and report the median of those sums. Copying, comparing and displaying pixels are outside the timer.</p>
     </details>
   </section>
   <section id="method" aria-labelledby="method-title">

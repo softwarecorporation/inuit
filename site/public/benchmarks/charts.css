@@ -40,7 +40,7 @@ figure { margin: 0; text-align: center }
 .columns > :first-child .bar { background-image: radial-gradient(circle, #101010 2.45px, transparent 2.95px) }
 .pin .columns span, #lab figcaption { display: block; font-weight: 500; font-size: clamp(16px, 1.45vw, 24px) }
 .pin .columns span { padding-top: .8em; border-top: 1px solid #d7d7d7 }
-.columns strong, #lab span { display: block; font-weight: 500; font-size: min(2.45vw, 46px); letter-spacing: -.045em; white-space: nowrap }
+.columns strong { display: block; font-weight: 500; font-size: min(2.45vw, 46px); letter-spacing: -.045em; white-space: nowrap }
 .pin figcaption { margin-top: 2em }
 .rail { position: absolute; bottom: 3svh; inset-inline: var(--pad); font-size: 15px; font-variant-numeric: tabular-nums }
 .rail a { min-height: 44px; text-align: center }
@@ -61,9 +61,13 @@ h2 + p, #finding { font-size: clamp(17px, 1.55vw, 22px); max-width: 58ch; margin
 .controls { margin: 4svh auto 0; gap: 1.3em; width: min(100%, 500px); font-size: 16px; font-weight: 510 }
 .controls output { display: inline-block; width: 2.8em; text-align: right; font-variant-numeric: tabular-nums }
 #radius { accent-color: var(--ink); flex: 1; min-width: 0; height: 44px; cursor: ew-resize }
-#run { width: 7em; min-height: 44px; background: var(--ink); color: var(--paper); border-radius: 2px; font-weight: 540 }
+#run { width: 7.6em; min-height: 44px; background: var(--ink); color: var(--paper); border-radius: 2px; font-weight: 540 }
 #run:hover { background: #383838 }
 #run:active { transform: scale(.98) }
+.comparison { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 1.5em; margin-top: .8em; font-size: clamp(14px, 1.15vw, 18px) }
+.comparison label { display: flex; align-items: center; gap: .4em; min-height: 44px; cursor: pointer }
+#match { width: auto; font-variant-numeric: tabular-nums }
+#locate { width: 16px; height: 16px; margin: 0; accent-color: var(--ink) }
 #progress { margin-block: .6em; color: var(--ink); font-variant-numeric: tabular-nums }
 #live details { max-width: 65ch; margin: 1em auto 0 }
 #live details:not([open]) { text-align: center }
@@ -106,7 +110,7 @@ caption { text-align: left; padding-bottom: 1em }
   .copy .note { margin-bottom: 1.3svh }
   #story p { margin-block: 1.8svh .7svh; max-width: 44ch; font-size: clamp(16px, 2.15svh, 20px) }
   .bar { height: min(24svh, 48vw); background-size: 6px 6px }
-  .columns strong, #lab span { font-size: min(5.15vw, 30px) }
+  .columns strong { font-size: min(5.15vw, 30px) }
   .pin figcaption { margin-top: 1.3em }
   .rail { bottom: 1.2svh; font-size: clamp(12px, 3.3vw, 15px) }
   #previous, #jump a { min-width: 24px; width: min(7.2vw, 44px) }
