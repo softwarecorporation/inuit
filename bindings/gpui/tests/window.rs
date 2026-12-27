@@ -54,6 +54,12 @@ impl Render for Palette {
                     .child(div().flex_1().bg(gpui::red()))
             }));
         }
+        if std::env::var("PALETTE_CHILD").as_deref() == Ok("margin") {
+            let tile = div().flex_1().my(px(9.)).m(px(5.)).mx(gpui::rems(0.5))
+                .ml(px(0.)).mb(px(7.)).bg(gpui::red());
+            window.set_rem_size(px(20.));
+            return div().size_full().flex().bg(gpui::blue()).child(tile);
+        }
         if std::env::var("PALETTE_CHILD").as_deref() == Ok("wrap") {
             return div().size_full().flex().flex_col().items_start().text_size(px(17.))
                 .child(div().w(px(63.25)).child("red blue green"))
@@ -177,6 +183,12 @@ fn palette() {
                 }
             }
         }
+        let margin = render("margin");
+        assert_eq!(margin(0, 4), [0, 0, 255]);
+        assert_eq!(margin(0, 5), [255, 0, 0]);
+        assert_eq!(margin(117, 88), [255, 0, 0]);
+        assert_eq!(margin(118, 88), [0, 0, 255]);
+        assert_eq!(margin(117, 89), [0, 0, 255]);
         // The marker follows two native lines or three GPUI lines of 17px × phi.
         let wrap = render("wrap");
         assert_eq!(wrap(4, 59) == [255, 0, 0], !cfg!(feature = "gpui-wrap"));

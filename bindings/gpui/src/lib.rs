@@ -691,6 +691,30 @@ impl Div {
     pub fn pb(self, n: impl Into<AbsoluteLength>) -> Self {
         self.style("paddingBottom", length(n))
     }
+    pub fn m(self, n: impl Into<AbsoluteLength>) -> Self {
+        let n = n.into();
+        self.mx(n).my(n)
+    }
+    pub fn mx(self, n: impl Into<AbsoluteLength>) -> Self {
+        let n = n.into();
+        self.ml(n).mr(n)
+    }
+    pub fn my(self, n: impl Into<AbsoluteLength>) -> Self {
+        let n = n.into();
+        self.mt(n).mb(n)
+    }
+    pub fn ml(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("marginLeft", length(n))
+    }
+    pub fn mr(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("marginRight", length(n))
+    }
+    pub fn mt(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("marginTop", length(n))
+    }
+    pub fn mb(self, n: impl Into<AbsoluteLength>) -> Self {
+        self.style("marginBottom", length(n))
+    }
     pub fn w(self, n: impl Into<AbsoluteLength>) -> Self {
         self.style("width", length(n))
     }

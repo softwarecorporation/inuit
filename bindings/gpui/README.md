@@ -24,6 +24,10 @@ Convert with `Hsla::from(rgb(0x336699))` or `color.to_rgb()`. Like [GPUI 0.2.2](
 
 Padding accepts `px()` and `rems()` lengths. `p` sets all four edges, `px` and `py` set an axis, and `pl`, `pr`, `pt` and `pb` set one edge. The last call affecting each edge wins, including presets. For example, `.px_4().p(px(3.))` leaves 3 px on every side, while `.p(px(3.)).px_4()` leaves 1 rem on the left and right.
 
+Margins reserve space outside the box. Use `m` for all edges, `mx` and `my` for an axis, or `ml`, `mr`, `mt` and `mb` for one edge. The last call on each edge wins. For example, `.m(px(3.)).mx(rems(0.5)).ml(px(0.))` leaves no left margin, half a rem on the right and 3 px above and below.
+
+Use nonnegative `px()` and `rems()` margins. Unlike GPUI, Inuit rejects negative margins when reading the scene. If fixed children and their margins exceed the available space, `justify_end()` starts them at the leading edge instead of shifting them backwards as GPUI does.
+
 Run `cargo run --manifest-path bindings/gpui/counter/Cargo.toml` from the Inuit root for a two-button example. Give each clickable div a unique nonempty string `id`. Each div containing both the press and release receives a click, even if the pointer left it in between. Overlapping divs run front to back (later siblings first, children before parents). Each div's `on_click` listeners run in registration order. `cx.stop_propagation()` finishes the current div and skips the rest of the hit list.
 
 `hidden()` removes a div from layout, including its gap. Its own tab stop and key listeners remain, but its descendants leave the focus route. `flex()` restores display without changing an explicit row or column direction. `visible()` alone does not undo `hidden()`.
