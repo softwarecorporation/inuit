@@ -74,7 +74,7 @@ function showSnow(inuit) {
     if (!paused && inView) time += dt;
     letters = paused ? to : from + (to - from) * ease((now - start) / 900);
     const blend = reduce.matches && paused ? Math.round(unfold) : unfold;
-    present(canvas, inuit.memory, inuit.snow(blend, time, Math.min(dt, .04), paused, letters));
+    present(canvas, inuit.memory, inuit.snow(blend, time, dt, paused, letters));
     if (paused) return;
     // Sleep between gusts, and while the visitor is reading the rest of the page.
     if (now < settle || (inView && (letters !== to || (unfold > 0 && letters !== 1)))) requestFrame();

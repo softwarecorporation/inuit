@@ -131,15 +131,21 @@ impl Dot {
             target[1] += (gy * 0.84 - dy - target[1]) * pull;
             tension = tension.max(pull);
         }
-        // Damped springs preserve momentum on release. Reduced motion tracks input directly.
-        for (k, goal) in target.into_iter().enumerate() {
-            if still {
-                self.offset[k] = goal;
-                self.velocity[k] = 0.;
-            } else {
-                self.velocity[k] += (goal - self.offset[k]) * dt * 360.;
-                self.velocity[k] *= 1. / (1. + 23. * dt);
-                self.offset[k] += self.velocity[k] * dt;
+        if still {
+            self.offset = target;
+            self.velocity = [0.; 2];
+        } else {
+            // Catch up on slow frames without taking a single unstable spring step.
+            // After a long idle period, limit the work to eight steps.
+            let mut ticks = (dt * 60.).min(8.);
+            while ticks > 0. {
+                let step = ticks.min(1.) / 60.;
+                for (k, goal) in target.into_iter().enumerate() {
+                    self.velocity[k] += (goal - self.offset[k]) * step * 360.;
+                    self.velocity[k] *= 1. / (1. + 23. * step);
+                    self.offset[k] += self.velocity[k] * step;
+                }
+                ticks -= 1.;
             }
         }
         let energy = tension.max(((self.offset[0].abs() + self.offset[1].abs()) / radius).min(1.));
