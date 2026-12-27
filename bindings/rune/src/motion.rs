@@ -742,7 +742,15 @@ impl Pose {
         running: bool,
         use_frame: impl FnOnce(Frame<'_>) -> R,
     ) -> Result<R, String> {
-        if self.0.is_none() && painter.focus.is_none() {
+        // A branch whose children aren't stored immediately after it must
+        // paint before its next sibling, even when no outline is visible.
+        let reorder = frame
+            .screen
+            .nodes
+            .iter()
+            .enumerate()
+            .any(|(i, node)| node.child_count != 0 && node.first_child as usize != i + 1);
+        if self.0.is_none() && painter.focus.is_none() && !reorder {
             if !running {
                 painter.room = Vec::new();
                 painter.rebuild();
@@ -750,7 +758,7 @@ impl Pose {
             return Ok(use_frame(frame));
         }
         self.apply(frame, Geometry::Paint, |frame| {
-            painter.paint(frame, running, use_frame)
+            painter.paint(frame, running, reorder, use_frame)
         })
     }
 }
@@ -909,7 +917,12 @@ impl Ink {
     // A clip can change which letters survive culling. Draw order is only
     // a hint: share a host mask only after checking every row of coverage.
     // This host never changes fonts, so packed glyphs don't move.
-    fn share(&mut self, frame: &Frame<'_>, records: &mut [DrawRecord]) {
+    fn share(
+        &mut self,
+        frame: &Frame<'_>,
+        records: &mut [DrawRecord],
+        ordered: Option<&mut [DrawRecord]>,
+    ) {
         if self.local.is_empty() {
             return;
         }
@@ -923,7 +936,6 @@ impl Ink {
                 continue;
             };
             let page = &mut self.local[slot as usize];
-            page.visible = true;
             let Some(original) = original else {
                 continue;
             };
@@ -946,6 +958,14 @@ impl Ink {
                 *glyph = Glyph::Shared(AtlasMask::pack(mask));
                 // The slot still remaps earlier draws, but its copy is redundant.
                 page.pixels = Box::default();
+            }
+        }
+        // Compare in host order, but only the final paint order tells us
+        // which glyphs survive occlusion, including newly exposed letters.
+        let records = ordered.unwrap_or(records);
+        for draw in records.iter().filter(|r| r.operation() == op::BLIT) {
+            if let Some(slot) = draw.extra.checked_sub(self.base) {
+                self.local[slot as usize].visible = true;
             }
         }
         // Assign pages only to the visible misses. Multiple draws of the
@@ -1031,6 +1051,7 @@ impl Painter {
         &mut self,
         frame: Frame<'_>,
         running: bool,
+        reorder: bool,
         use_frame: impl FnOnce(Frame<'_>) -> R,
     ) -> Result<R, String> {
         let ring = self.focus.and_then(|(preorder, color)| {
@@ -1040,7 +1061,7 @@ impl Painter {
             if rect.is_empty() {
                 return None;
             }
-            // An outline is outside its owner, clipped only by ancestors.
+            // A scroll viewport clips its contents, not its own outline.
             let mut parent = nodes[i].parent as usize;
             let clip = frame.layout.nodes[parent].clip.unwrap_or(Rect::new(
                 0.,
@@ -1075,7 +1096,11 @@ impl Painter {
             }
             Some((i, draw))
         });
-        let mut starts = ring.map_or_else(Vec::new, |_| vec![0; frame.screen.nodes.len()]);
+        let mut starts = if reorder || ring.is_some() {
+            vec![0; frame.screen.nodes.len()]
+        } else {
+            Vec::new()
+        };
         self.ink.base = frame.pages.len() as u32;
         let mut masks = Masks {
             ink: &mut self.ink,
@@ -1083,6 +1108,7 @@ impl Painter {
         };
         loop {
             let mut scratch = Scratch::new(&mut self.room);
+            let mut decorated = None;
             let records =
                 inuit_scene::viewport_record_buffer(&frame.screen, &frame.layout, &mut scratch)
                     .and_then(|out| {
@@ -1095,33 +1121,45 @@ impl Painter {
                             out,
                             &[],
                             &mut starts,
-                            |_, _| {},
+                            |starts, draws| {
+                                if starts.is_empty() {
+                                    return;
+                                }
+                                // Storage-order culling can discard a later sibling under
+                                // an overflowing child. Replay the original runs first.
+                                debug_assert!(frame.layout.paint_indices.is_empty());
+                                let mut ordered =
+                                    Vec::with_capacity(draws.len() + usize::from(ring.is_some()));
+                                for (j, _) in inuit_layout::paint_order(frame.screen.nodes, true) {
+                                    let end = starts.get(j + 1).copied().unwrap_or(draws.len());
+                                    ordered.extend_from_slice(&draws[starts[j]..end]);
+                                    if let Some((i, draw)) = ring
+                                        && i == j
+                                    {
+                                        ordered.push(draw);
+                                    }
+                                }
+                                let kept = inuit_scene::compact(&mut ordered, &mut []);
+                                ordered.truncate(kept);
+                                decorated = Some(ordered);
+                            },
                         )?;
                         Ok(&mut out[..n])
                     });
             match records {
                 Ok(records) => {
-                    self.ink.share(&frame, records);
-                    // Later siblings paint over the ring. Keep clip data at the end.
-                    let decorated = ring.map(|(i, draw)| {
-                        let at = starts
-                            .get(i + 1)
-                            .copied()
-                            .unwrap_or_else(|| inuit_scene::split_effects(records).0.len());
-                        let mut decorated = Vec::with_capacity(records.len() + 1);
-                        decorated.extend_from_slice(&records[..at]);
-                        decorated.push(draw);
-                        decorated.extend_from_slice(&records[at..]);
-                        decorated.into_boxed_slice()
-                    });
-                    let changed = !running && frame.records != records;
-                    let output = use_frame(
-                        self.ink
-                            .scene(frame, decorated.as_deref().unwrap_or(records)),
-                    );
+                    if let Some(ordered) = &mut decorated {
+                        ordered.extend_from_slice(inuit_scene::split_effects(records).1);
+                    }
+                    self.ink.share(&frame, records, decorated.as_deref_mut());
+                    let draws = decorated.as_deref().unwrap_or(records);
+                    let changed = !running && decorated.is_none() && frame.records != draws;
+                    let output = use_frame(self.ink.scene(frame, draws));
                     self.saved = None;
                     if !running {
-                        self.saved = decorated.or_else(|| changed.then(|| Box::from(&*records)));
+                        self.saved = decorated
+                            .map(Vec::into_boxed_slice)
+                            .or_else(|| changed.then(|| Box::from(&*records)));
                         self.room = Vec::new();
                         self.ink.local.retain(|p| p.visible);
                         self.ink.local.shrink_to_fit();

@@ -972,7 +972,25 @@ impl<S: 'static> Runtime<S> {
             .read(&mut self.host, ir, |frame| {
                 let (x, y) = placement.point(x, y, frame.screen.scale);
                 // Rune clips the ink to rounded corners but hits the rectangular clip.
-                let hit = frame.layout.hit(x, y);
+                let layout = &frame.layout;
+                let hit = if Rect::new(0., 0., layout.width, layout.height).contains(x, y) {
+                    inuit_layout::paint_order(frame.screen.nodes, true)
+                        .enumerate()
+                        .filter_map(|(preorder, (i, _))| {
+                            // Passive ink must not hide a control in an earlier branch.
+                            let node = &frame.screen.nodes[i];
+                            (layout.nodes[i].contains(x, y)
+                                && (node.is_pressable()
+                                    || order
+                                        .targets
+                                        .binary_search_by_key(&(preorder as u32), |t| t.preorder)
+                                        .is_ok()))
+                            .then_some(i as u32)
+                        })
+                        .last()
+                } else {
+                    None
+                };
                 let press = hit.and_then(|hit| frame.screen.pressable(hit));
                 if !order.targets.is_empty() || self.focused.is_some() {
                     let mut target = None;
@@ -1276,7 +1294,7 @@ impl<S: 'static> Runtime<S> {
             return None;
         };
         let target = &self.order.targets[i];
-        if !self.focus_visible || target.collapsed {
+        if !self.focus_visible || target.collapsed || target.clips_outline {
             return None;
         }
         Some((
@@ -2769,16 +2787,18 @@ fn keyboard_ring_paints_outside_the_row_until_pointer_down() {
     let mut rt = Runtime::new(
         "",
         |_, _| {
-            crate::col()
-                .size(80., 60.)
-                .children(["a", "b", "c"].map(|key| {
-                    crate::row()
-                        .key(key)
-                        .size(80., 20.)
-                        .focusable(true)
-                        .on_press(move |hit: &mut &'static str| *hit = key)
-                        .fill(crate::Color::srgb_u8(120, 130, 117))
-                }))
+            let [a, b, c] = ["a", "b", "c"].map(|key| {
+                crate::row()
+                    .key(key)
+                    .size(80., 20.)
+                    .focusable(true)
+                    .on_press(move |hit: &mut &'static str| *hit = key)
+                    .fill(crate::Color::srgb_u8(120, 130, 117))
+            });
+            crate::col().size(80., 60.).children([
+                crate::col().child(a),
+                crate::col().children([b, c.clip_rounded(0.)]),
+            ])
         },
         (80., 60.),
         Env::new(false, 2.),
@@ -2808,6 +2828,10 @@ fn keyboard_ring_paints_outside_the_row_until_pointer_down() {
     {
         assert_eq!(a != b, (34..40).contains(&y), "row {y}");
     }
+    rt.key(Key::Tab.into());
+    rt.frame(0.);
+    // The target's own clip hides its exterior outline.
+    assert_eq!(pixels(&mut rt), plain);
     rt.key(Key::Escape.into());
     rt.frame(0.);
     assert_eq!(pixels(&mut rt), plain);
@@ -2822,6 +2846,85 @@ fn keyboard_ring_paints_outside_the_row_until_pointer_down() {
     rt.pointer_up(20., 19.);
     rt.frame(0.);
     assert_eq!(rt.state, "a");
+}
+
+#[test]
+fn later_branch_covers_overflow_for_paint_and_press_with_or_without_focus() {
+    for (height, tab) in [(60., false), (60., true), (120., false), (120., true)] {
+        let mut rt = Runtime::new(
+            (height, ""),
+            |&(height, _), _| {
+                let target = |key, height, red| {
+                    crate::row()
+                        .key(key)
+                        .size(80., height)
+                        .focusable(true)
+                        .fill(crate::Color::srgb_u8(red, 0, 0))
+                        .on_press(move |hit: &mut (f32, &'static str)| hit.1 = key)
+                };
+                crate::col().size(80., 100.).children([
+                    target("header", 20., 0),
+                    crate::row()
+                        .size(80., 40.)
+                        .center()
+                        .child(target("early", height, 50)),
+                    // At 120 the earlier child covers the entire later fill in storage order.
+                    target("late", 40., 200),
+                ])
+            },
+            (80., 100.),
+            Env::default(),
+        );
+        rt.frame(0.);
+        if tab {
+            rt.key(Key::Tab.into());
+            rt.frame(0.);
+        }
+        let pixels = rt.drawn(0., |frame, _| inuit::software(&frame)).unwrap();
+        for (y, red, key) in [(60, 200, "late"), (59, 50, "early"), (69, 200, "late")] {
+            assert_eq!(pixels[(y * 80 + 40) * 4 + 2], red);
+            rt.pointer_down(40., y as f32);
+            rt.frame(0.);
+            rt.pointer_up(40., y as f32);
+            rt.frame(0.);
+            assert_eq!(rt.state.1, key);
+        }
+    }
+}
+
+#[test]
+fn passive_siblings_let_overflow_receive_presses_until_a_focus_target_blocks_it() {
+    for (focusable, expected) in [(false, "early"), (true, "")] {
+        let mut rt = Runtime::new(
+            (focusable, ""),
+            |&(focusable, _), _| {
+                crate::col()
+                    .size(80., 80.)
+                    .on_press(|s: &mut (bool, &'static str)| s.1 = "root")
+                    .children([
+                        crate::row().size(80., 40.).center().child(
+                            crate::row()
+                                .size(80., 60.)
+                                .on_press(|s: &mut (bool, &'static str)| s.1 = "early"),
+                        ),
+                        crate::row().size(80., 40.).child(
+                            crate::row()
+                                .key("later")
+                                .size(80., 40.)
+                                .focusable(focusable),
+                        ),
+                    ])
+            },
+            (80., 80.),
+            Env::default(),
+        );
+        rt.frame(0.);
+        rt.pointer_down(40., 44.);
+        rt.frame(0.);
+        rt.pointer_up(40., 44.);
+        rt.frame(0.);
+        assert_eq!(rt.state.1, expected);
+    }
 }
 
 #[test]

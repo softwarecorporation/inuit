@@ -180,8 +180,12 @@ repeated keys on press-only controls keep them pointer-only. A handlerless
 target with a repeated nonempty key keeps a Tab stop by sibling position
 without displacing an `.on_key(...)` target.
 
+Each branch paints before its next sibling. Where branches overlap, the last
+painted element with a press handler or a focus stop receives the pointer.
+Passive elements let presses through, even when their fill is opaque.
 Keyboard focus paints a three-point outline outside the target. Ancestors
-clip it and later siblings can cover it. Pointer-down hides the outline.
+clip it and later siblings can cover it. `.clip_rounded(...)` on the target
+hides its outline, but scrolling alone does not. Pointer-down hides the outline.
 
 Pointer-down inside the target or its children gives it focus. The target
 blocks presses on ancestors, even if it has no press handler. Pressing outside

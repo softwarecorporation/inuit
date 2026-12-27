@@ -114,6 +114,7 @@ struct FocusTarget {
     repeated_key: bool,
     ambiguous_path: bool,
     collapsed: bool,
+    clips_outline: bool,
     reveal: Option<runtime::Reveal>,
 }
 
@@ -683,6 +684,7 @@ impl El {
                     repeated_key: !self.unique_focus_key,
                     ambiguous_path: self.ambiguous_path,
                     collapsed: false,
+                    clips_outline: self.node["style"]["overflowHidden"] == true,
                     reveal: None,
                 });
             }
