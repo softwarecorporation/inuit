@@ -29,12 +29,22 @@ build examples/trails/declared.in declared
 cat > "$probe/probe.in" <<'IN'
 import "../../../../bindings/inauguration/inuit.in";
 fn view(state: Int) -> void { inuit_number("value", state); }
+fn flags(state: Int) -> void {
+  inuit_rows("items");
+  inuit_row();
+  inuit_flag("active", state != 1);
+  inuit_row();
+  inuit_flag("active", state == 1);
+  inuit_end_rows();
+  if state != 2 { inuit_flag("active", state == 1); }
+}
 fn invalid(state: Int) -> void {
   if state == 0 { inuit_row(); }
   if state == 1 { inuit_end_rows(); }
   if state == 2 { inuit_rows("items"); }
   if state == 3 { inuit_rows("items"); inuit_rows("nested"); inuit_end_rows(); }
   if state == 4 { inuit_rows("items"); inuit_text("label", "missing row"); inuit_end_rows(); }
+  if state == 5 { inuit_flag_bit("active", 2); }
 }
 fn update(state: Int, event: String) -> Int { return state; }
 fn missing() -> void { inuit_on("réservation", "absent"); }
@@ -55,7 +65,7 @@ fn main() -> Int {
   if inuit_declared_window(path, 360, 240, 0, view, duplicate) != 1 { return 43; }
   if inuit_declared_window(path, 360, 240, 0, view, null_action) != 1 { return 44; }
   let i = 0;
-  while i < 5 {
+  while i < 6 {
     if inuit_snapshot(path, "bad.png", 360, 240, 1, i, invalid) != 1 { return 30 + i; }
     i = i + 1;
   }
@@ -66,14 +76,30 @@ fn main() -> Int {
   if inuit_render_file(path, "[]", "bad.png", 360, 240, 1) != 1 { return 12; }
   if inuit_render_file(path, "{", "bad.png", 360, 240, 1) != 1 { return 13; }
   if inuit_render_file(path, "{}", "bad.png", 0, 240, 1) != 1 { return 14; }
+  if inuit_snapshot("flags.inui", "off.png", 360, 160, 1, 0, flags) != 0 { return 51; }
+  if inuit_snapshot("flags.inui", "on.png", 360, 160, 1, 1, flags) != 0 { return 52; }
+  if inuit_snapshot("flags.inui", "absent.png", 360, 160, 1, 2, flags) != 0 { return 53; }
   return inuit_render_file(path, "{\"status\":\"Café · été\",\"action\":\"Réserver\"}", "café.png", 360, 240, 2);
 }
 IN
 build "$probe/probe.in" probe
 cd "$work"
 cp examples/studio/studio.inui café.inui
+cat > flags.inui <<'INUI'
+div flex flex-col
+  if {active == false}
+    p "Off"
+  if {active == true}
+    p "On"
+  for item in {items}
+    if {item.active == true}
+      p "Selected"
+    if {item.active == false}
+      p "Unselected"
+INUI
 timeout 10 ./probe 2>probe.log || { cat probe.log; exit 1; }
 cat probe.log
+grep -qx 'inuit: invalid flag bit' probe.log
 test "$(grep -cx 'inuit: null window callback' probe.log)" = 2
 grep -qx 'inuit: null snapshot callback' probe.log
 grep -qx 'inuit: null action' probe.log
@@ -92,6 +118,13 @@ reference() {
     --width 360 --height "$3" --scale "$4" --snap "$5.png" --tree "$5.json"
   jq -e '.warnings == []' "$5.json" >/dev/null
 }
+reference '{"active":false,"items":[{"active":true},{"active":false}]}' flags.inui 160 1 false
+reference '{"active":true,"items":[{"active":false},{"active":true}]}' flags.inui 160 1 true
+reference '{"items":[{"active":true},{"active":false}]}' flags.inui 160 1 missing
+cmp off.png false.png
+cmp on.png true.png
+cmp absent.png missing.png
+if cmp -s off.png absent.png || cmp -s off.png on.png; then exit 1; fi
 for count in 10 17 24; do
   reference "{\"state\":$count}" examples/window/counter.inui 160 1 "$count"
 done

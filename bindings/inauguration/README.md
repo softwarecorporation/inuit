@@ -8,8 +8,11 @@ source, renderer process or JIT. The [native check](#check-the-native-apps)
 requires the Inauguration engine by default.
 
 Use `inuit_window(path, width, height, initial, view, update)` on the main thread.
-`view(state: Int) -> void` calls `inuit_number` and `inuit_text` with the field
-names used in the template. Each synchronous view starts with an empty object.
+`view(state: Int) -> void` calls `inuit_number`, `inuit_text` and `inuit_flag`
+with the field names used in the template. Each synchronous view starts with
+an empty object. `inuit_flag("active", state == 1)` binds a `Bool` for
+`if {active}`. A false flag is present as JSON `false`; omit the call to leave
+the field absent. Only the C bridge uses an `Int` bit (0 or 1).
 `update(state: Int, event: String) -> Int` receives a named action and returns
 the next state. The event is borrowed only until the callback returns.
 
@@ -30,7 +33,7 @@ The [trail example](../../examples/trails/trails.in) supplies typed `Trail`
 records to the existing `for item in {items}` loop in
 [CompanionScreen.inui](../../examples/companion/CompanionScreen.inui).
 In `view`, call `inuit_rows("items")`, then `inuit_row()` for each record.
-`inuit_text` and `inuit_number` set fields on that row. `inuit_end_rows()`
+`inuit_text`, `inuit_number` and `inuit_flag` set fields on that row. `inuit_end_rows()`
 returns to the root object. With no rows, the loop gets an empty list.
 Nested lists, missing rows and unmatched starts or ends fail the whole view.
 

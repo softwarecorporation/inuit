@@ -116,6 +116,18 @@ pub unsafe extern "C" fn inuit_number(key: InString, value: i64) {
     bind(key, Ok(value.into()));
 }
 
+/// # Safety
+/// The key must be a live native String during a view callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inuit_flag_bit(key: InString, bit: i64) {
+    let value = match bit {
+        0 => Ok(Value::Bool(false)),
+        1 => Ok(Value::Bool(true)),
+        _ => Err("invalid flag bit".into()),
+    };
+    bind(key, value);
+}
+
 fn model(view: View, state: i64) -> Result<Vec<u8>, String> {
     if FIELDS.with_borrow(Option::is_some) {
         return Err("nested view".into());

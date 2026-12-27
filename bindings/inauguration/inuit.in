@@ -14,6 +14,12 @@ extern c fn inuit_snapshot(path: String, output: String, width: Int, height: Int
 extern c fn inuit_render_file(path: String, context: String, output: String, width: Int, height: Int, scale: Int) -> Int;
 extern c fn inuit_text(key: String, value: String) -> void;
 extern c fn inuit_number(key: String, value: Int) -> void;
+extern c fn inuit_flag_bit(key: String, bit: Int) -> void;
 extern c fn inuit_rows(key: String) -> void;
 extern c fn inuit_row() -> void;
 extern c fn inuit_end_rows() -> void;
+
+fn inuit_flag(key: String, value: Bool) -> void {
+  if value { inuit_flag_bit(key, 1); }
+  else { inuit_flag_bit(key, 0); }
+}
