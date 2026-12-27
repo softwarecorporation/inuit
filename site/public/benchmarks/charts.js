@@ -35,6 +35,7 @@ const columns = [...$('#readings thead tr').cells].slice(1).map(cell => {
 let active = -1;
 function update() {
   const {top, height} = stops.getBoundingClientRect();
+  if (!height) return; // Print uses the table instead of the scrolling chart.
   const index = Math.max(0, Math.min(tests.length - 1, Math.round(-top * tests.length / height)));
   if (index === active) return;
   active = index;
@@ -58,7 +59,7 @@ function update() {
 $('.pin').hidden = false;
 update();
 addEventListener('scroll', update, {passive: true});
-addEventListener('resize', update);
+new ResizeObserver(update).observe(stops);
 
 // docs/design/coverage.md. An unstudied capability is not a missing one.
 const studies = [
