@@ -31,13 +31,20 @@ median elapsed time, its ratio to Rust’s median for that workload and the
   On one side of the rectangle’s centre, distance varies monotonically.
   If both ends of a 32-pixel block have the same distance, Inauguration
   computes coverage once and still blends each covered pixel separately.
-- **Changed companion (full repaint).** Each cycle tints the first panel,
+- **Changed companion (full repaint and retained damage).** Each cycle tints the first panel,
   moves the last label 17 pixels right, clips the third panel at x = 530,
   then restores the original. Each edit starts from the original records.
-  Before timing, the driver checks where pixels changed and compares all four
-  pictures with Rust. Each timed call repaints the entire opaque scene. The
-  driver sums draw time only, clearing before and comparing every pixel after
-  each call. This measures neither retained damage nor partial presentation.
+  The retained destination starts with the original picture and carries each
+  result forward. Production Rust repaint gives the damage from the preceding
+  state, including the ink that must disappear. All three painters replay the
+  same rectangles and fixed atlas glyphs with record clips intersected with
+  that damage. The opaque background replaces every pixel inside it.
+  Before timing, the driver checks all four pictures against full Rust paints,
+  verifies the footprint on zeroed pixels and checks how many pixels a
+  deliberately short tint misses. It compares every pixel after each draw.
+  The timer covers drawing only. Damage discovery, clip preparation, clearing
+  the full destination, comparison and presentation are outside it. Pixel
+  counts describe target area, not overdraw or mask generation.
   The checker saves only the affected rows and uses the original picture
   elsewhere. The driver reports record, mask, picture and saved row bytes.
 - **Data.** Each call parses the companion JSON, looks up four headings,
@@ -110,7 +117,7 @@ sh examples/bench-languages/run.sh
 
 Below a one-minute load average of 10 the default is 12 rounds at 100%:
 10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
-100 frames per static paint or companion layout, 100 four-frame changed cycles
+100 frames per static paint or companion layout, 100 four-frame cycles per repaint mode
 and 10,000 cycles of 21 shrinking layouts.
 Under load the script limits the run to
 three rounds at 1%. To repeat this size append `{rounds} {percent}` (rounds and percent).

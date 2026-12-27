@@ -83,10 +83,13 @@ sh examples/bench-languages/run.sh
 
 Below a one-minute load average of 10 the default is 12 rounds at 100%:
 10,000 data calls, 100,000 edits, 100,000 moments, ten million points and
-100 frames per static paint or companion layout, 100 four-frame changed cycles
+100 frames per static paint or companion layout, 100 four-frame cycles per repaint mode
 and 10,000 cycles of 21 shrinking layouts.
-The changed cycles repaint the whole companion after a tint, a label shift,
-a clip and a restore. The historical table above predates these cycles.
+The driver compares full and retained painting after a tint, a label shift,
+a clip and a restore. All three painters use the same fixed masks and damage
+from Rust. The timer excludes finding damage and preparing clips. See the
+[current method](../../examples/bench-languages/report.md) for the checks.
+The historical table above predates these cycles.
 Under load the script limits the run to
 three rounds at 1%. To repeat this size append `3 1` (rounds and percent).
 

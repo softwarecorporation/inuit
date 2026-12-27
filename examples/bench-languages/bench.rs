@@ -125,23 +125,18 @@ fn draw(lang: usize, records: &[DrawRecord], pages: &[MaskPage], pixels: &mut [u
             }
         }
     } else {
-        let bytes = unsafe {
-            std::slice::from_raw_parts_mut(
-                pixels.as_mut_ptr().cast(),
-                std::mem::size_of_val(pixels),
-            )
-        };
-        paint(
-            records,
-            pages,
-            &[],
-            &mut Target {
-                pixels: bytes,
-                stride: 780 * 4,
-                width: 780,
-                height: 1688,
-            },
-        );
+        paint(records, pages, &[], &mut target(pixels));
+    }
+}
+
+fn target(pixels: &mut [u32]) -> Target<'_> {
+    Target {
+        pixels: unsafe {
+            std::slice::from_raw_parts_mut(pixels.as_mut_ptr().cast(), size_of_val(pixels))
+        },
+        stride: 780 * 4,
+        width: 780,
+        height: 1688,
     }
 }
 
@@ -199,8 +194,21 @@ fn checked<T: Copy + Eq>(
     })
 }
 
-// The ports replay whole record lists. Reuse the original companion picture
-// as the fourth reference and the rectangle-only buffer as the destination.
+// All three painters already understand rectangular record clips. Keep the
+// original geometry and atlas coordinates, including for partially cut glyphs.
+fn restrict(scene: &[DrawRecord], [l, t, r, b]: [u32; 4], out: &mut [DrawRecord]) {
+    use inuit_core::math::Rect;
+    let damage = Rect::new(l as f32, t as f32, (r - l) as f32, (b - t) as f32);
+    out.copy_from_slice(scene);
+    for record in out {
+        let [x, y, w, h] = record.clip;
+        let clip = Rect::new(x, y, w, h)
+            .intersect(damage)
+            .unwrap_or(Rect::ZERO);
+        record.clip = [clip.x, clip.y, clip.w, clip.h];
+    }
+}
+
 fn changed_paint(
     n: usize,
     cycles: usize,
@@ -265,22 +273,99 @@ fn changed_paint(
         ("clip", clip.as_slice(), clipped),
         ("restore", records, (0, Vec::new())),
     ];
-    let mut replay = |lang: usize, repeats| {
+    let mismatches = |pixels: &[u32], (offset, band): &(usize, Vec<u32>)| {
+        original[..*offset]
+            .iter()
+            .chain(band)
+            .chain(&original[*offset + band.len()..])
+            .zip(pixels)
+            .filter(|(a, b)| a != b)
+            .count()
+    };
+
+    // Damage comes from the actual preceding frame, not the original picture
+    // or the reference bands. Mask bytes stay fixed throughout the cycle.
+    pixels.copy_from_slice(original);
+    let mut previous = records;
+    let mut area = 0;
+    let regions = frames.each_ref().map(|(name, scene, reference)| {
+        let region = inuit_soft::repaint_region_with_scratch(
+            Some(previous),
+            scene,
+            &(pages, &[][..]),
+            &mut target(pixels),
+            &mut [],
+        )
+        .unwrap();
+        assert_eq!(
+            mismatches(pixels, reference),
+            0,
+            "production damage: {name}"
+        );
+        let [l, t, r, b] = region;
+        assert!(l < r && r <= 780 && t < b && b <= 1688);
+        area += (r - l) * (b - t);
+        println!("retained {name}: {region:?}");
+        previous = scene;
+        region
+    });
+    let mut clipped = records.to_vec();
+    println!(
+        "retained pixels/cycle={area} full={} clip buffer bytes={}",
+        frames.len() * original.len(),
+        size_of_val(clipped.as_slice())
+    );
+
+    // Drop the right half of the tinted panel. A full repaint masquerading
+    // as a clipped draw must fail this control, as must a blind comparator.
+    let [l, t, r, b] = regions[0];
+    let middle = (l + r) / 2;
+    let (offset, band) = &frames[0].2;
+    let missed = band
+        .iter()
+        .enumerate()
+        .filter(|(i, pixel)| i % 780 >= middle as usize && **pixel != original[offset + i])
+        .count();
+    assert!(missed > 0);
+    for (lang, name) in LANGS.iter().enumerate() {
+        restrict(&tint, [l, t, middle, b], &mut clipped);
+        pixels.copy_from_slice(original);
+        draw(lang, &clipped, pages, pixels);
+        let wrong = mismatches(pixels, &frames[0].2);
+        assert_eq!(wrong, missed, "{name}: bad region undetected");
+        println!("{name} deliberately short tint: {wrong} wrong pixels");
+
+        // Equal final pictures can hide redundant writes outside damage.
+        // The opaque backdrop must replace exactly the damaged area.
+        for ((state, scene, _), region) in frames.iter().zip(regions) {
+            restrict(scene, region, &mut clipped);
+            pixels.fill(0);
+            draw(lang, &clipped, pages, pixels);
+            let [l, t, r, b] = region.map(|v| v as usize);
+            for (i, &pixel) in pixels.iter().enumerate() {
+                let inside = (l..r).contains(&(i % 780)) && (t..b).contains(&(i / 780));
+                assert_eq!(pixel != 0, inside, "{name} {state}: footprint at {i}");
+            }
+        }
+    }
+
+    let mut replay = |lang: usize, repeats, retained: bool| {
+        pixels.copy_from_slice(original);
         let mut elapsed = std::time::Duration::ZERO;
         let mut differences = 0;
         for _ in 0..repeats {
-            for &(name, scene, (offset, ref band)) in &frames {
-                pixels.fill(0);
+            for ((name, scene, reference), region) in frames.iter().zip(regions) {
+                let input = if retained {
+                    restrict(scene, region, &mut clipped);
+                    clipped.as_slice()
+                } else {
+                    pixels.fill(0);
+                    *scene
+                };
                 let start = Instant::now();
-                draw(lang, black_box(scene), pages, black_box(&mut *pixels));
+                draw(lang, black_box(input), pages, black_box(&mut *pixels));
                 elapsed += start.elapsed();
-                let wrong = original[..offset]
-                    .iter()
-                    .chain(band)
-                    .chain(&original[offset + band.len()..])
-                    .zip(&*pixels)
-                    .filter(|(a, b)| a != b)
-                    .count();
+                let wrong = mismatches(pixels, reference);
                 if wrong != 0 {
                     eprintln!("{} {name}: {wrong} wrong pixels", LANGS[lang]);
                 }
@@ -290,16 +375,19 @@ fn changed_paint(
         (elapsed.as_secs_f64() * 1000., differences)
     };
     for lang in 0..LANGS.len() {
-        assert_eq!(replay(lang, 1).1, 0, "changed paint preflight");
+        for retained in [false, true] {
+            assert_eq!(replay(lang, 1, retained).1, 0, "changed paint preflight");
+        }
     }
-    rounds(
-        n,
-        &format!(
-            "Changed companion (full repaint) × {}",
-            cycles * frames.len()
-        ),
-        |lang| replay(lang, cycles),
-    )
+    [("full repaint", false), ("retained damage", true)]
+        .map(|(mode, retained)| {
+            rounds(
+                n,
+                &format!("Changed companion ({mode}) × {}", cycles * frames.len()),
+                |lang| replay(lang, cycles, retained),
+            )
+        })
+        .join("\n")
 }
 
 fn layout(n: usize, frames: usize) -> String {
