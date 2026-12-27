@@ -47,7 +47,7 @@
       <div class="modes" role="group" aria-label="Shape the dots">
         <button id="tide" aria-pressed="true">Tide</button>
         <button id="type" aria-pressed="false">Lettering</button>
-        <a href="#beat">Make music ↓</a>
+        <a href="#beat">Play the sky ↓</a>
       </div>
     </section>
     <div class="tools" hidden>
@@ -68,20 +68,27 @@
   </div>
 
   <section id="beat" class="dark" aria-labelledby="beat-title">
-    <h2 id="beat-title">Draw a melody.</h2>
-    <p aria-live="polite">Tap the pads to write an eight-step loop.</p>
+    <div class="fjord">
+      <canvas id="aurora" width="1440" height="720" aria-hidden="true"></canvas>
+      <div>
+        <h2 id="beat-title">Play the sky.</h2>
+        <p aria-live="polite">Drag the lights. Draw notes below.</p>
+      </div>
+    </div>
     <div class="instrument">
-      <canvas width="1440" height="720" aria-hidden="true"></canvas>
+      <div class="pitches" aria-hidden="true"><span>E5</span><span>C5</span><span>G4</span><span>C4</span></div>
+      <canvas width="1440" height="320" aria-hidden="true"></canvas>
       <div id="pads" role="group" aria-label="Eight-step sequencer. Use arrow keys to move and Space to toggle a note."></div>
     </div>
     <div class="transport">
       <button id="play" disabled>▶ Play</button>
       <label for="tempo">Tempo</label><input type="range" id="tempo" min="60" max="180" value="110"><output for="tempo">110 BPM</output>
+      <button id="reset" disabled>Reset</button>
     </div>
     <div class="actions">
       <a href="#inside">Inside a screen ↓</a>
-      <details><summary>How it works</summary>
-        <p>Rust tracks the position and velocity of each dot. The same program remembers the notes. Inuit’s software painter draws both demos in WebAssembly. The browser plays the sound.</p>
+      <details><summary>How Inuit draws it</summary>
+        <p>Each pitch has a color. Play a note and watch that color rise over the mountains. A Rust program bends two ribbons of light to your score. Inuit paints the ribbons one ray at a time, then the program reflects them in the water.</p>
       </details>
     </div>
   </section>

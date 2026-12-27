@@ -10,7 +10,9 @@ The site has one [page](public/index.html). The [Worker redirects](public/_redir
 
 The poster stays visible until the first frame is ready, or indefinitely if WebAssembly fails. After changing the model, call `snow_points()` on a fresh instance of `public/field.wasm`, then `snow(0, 0, 0, 1, 0)`. Save the 1440 × 1080 RGBA frame at the returned address in `memory` as a lossless `public/igloo.webp`. In the browser, `viewport` sizes the canvas, `artwork` places the igloo and tide, and `protect` fades the ink behind text and controls.
 
-[`src/lib.rs`](src/lib.rs) tracks springs and sequencer notes. Inuit builds draw records and paints them in software. The browser forwards gestures and scroll progress and presents the RGBA frames. WebAssembly uses the Rust path because [the Inauguration binding](../crates/inuit-inaug/build.rs) requires 64-bit targets. In `#beat`, toggle notes, play the loop and change tempo. The pads still light up without an audio device. Leaving the instrument stops playback.
+[`src/lib.rs`](src/lib.rs) tracks springs and sequencer notes. Inuit builds draw records and paints them in software. The browser forwards gestures and scroll progress and presents the RGBA frames. WebAssembly uses the Rust path because [the Inauguration binding](../crates/inuit-inaug/build.rs) requires 64-bit targets.
+
+In `#beat`, drag through the sky or across the score. Each row has a pitch and a color. [The Rust scene](src/aurora.rs) bends two ribbons to the notes, draws them with Inuit masks and reflects the result in the water. It caches the landscape until the aspect ratio changes. [The score](public/score.js) plays through Web Audio. Arrow keys move between notes, Space toggles a note, and Reset restores the melody and tempo. Without an audio device the score still lights up. Reduced motion skips the entrance and holds the sky still during playback. Leaving the instrument stops the loop.
 
 ## Native output
 

@@ -38,11 +38,17 @@ export function bindField(canvas, inuit, point) {
       }
     }
   }
-  const control = 'a,button,label,input,select,summary,pre,table,details,output';
+  const control = 'a,button,label,input,select,summary,pre,table,details,output,#aurora';
+  let hovering = false;
   function move(event) {
     if (!event.isPrimary || canvas.tabIndex < 0 || canvas.hidden) return;
     if (pointer == null && event.buttons) return;
-    if (pointer == null && event.target.closest(control)) return point();
+    if (pointer == null && event.target.closest(control)) {
+      if (hovering) point();
+      hovering = false;
+      return;
+    }
+    hovering = true;
     point(event.clientX * scale, event.clientY * scale, pointer === event.pointerId);
   }
   document.addEventListener('pointerdown', event => {

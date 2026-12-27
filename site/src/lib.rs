@@ -1,16 +1,16 @@
-//! Inuit draws the snow, lettering and sequencer. The browser presents the pixels.
+//! Inuit draws the snow, lettering, aurora and score. The browser presents the pixels.
 use inuit_scene::{DrawRecord, op};
 use inuit_soft::{Target, paint};
 use inuit_text::MaskPage;
 use std::cell::RefCell;
 
+mod aurora;
 mod snow;
 mod surface;
 use surface::Surface;
 
 const W: usize = 1440;
-const H: usize = 720;
-const CLIP: [f32; 4] = [0., 0., W as f32, H as f32];
+const NOTE_INK: [u32; 4] = [0xffcf94ff, 0xb9faa3ff, 0x5ce2cfff, 0x80aaffff];
 
 #[derive(Default)]
 struct Dot {
@@ -65,13 +65,14 @@ struct Scene {
     cursor: [f32; 2],
     anchor: Option<[f32; 2]>,
     pads: u32,
+    sky: Option<aurora::Sky>,
 }
 
 thread_local! {
     static SCENE: RefCell<Scene> = const { RefCell::new(Scene {
         dots: Vec::new(), net: Vec::new(), surface: Surface::POSTER,
         records: Vec::new(), pixels: Vec::new(), masks: Vec::new(),
-        cursor: [-1000.;2], anchor: None, pads: 0x11224488,
+        cursor: [-1000.;2], anchor: None, pads: 0x11224488, sky: None,
     }) };
 }
 
@@ -197,45 +198,44 @@ fn mark(x: f32, y: f32, d: f32, clip: [f32; 4], color: u32) -> DrawRecord {
     }
 }
 
-fn pads(scene: &mut Scene, step: i32) {
-    for i in 0..32 {
-        let x = (i % 8) as f32 * 180.;
-        let y = (i / 8) as f32 * 180.;
-        let on = scene.pads & (1 << i) != 0;
-        let playing = step == i % 8;
-        let color = match (on, playing) {
-            (true, true) => 0xffffffff,
-            (true, false) => [0xffad80ff, 0xf3d78cff, 0x7adacbff, 0x76aeffff][i as usize / 8],
-            (false, true) => 0x394557ff,
-            _ => 0x202a39ff,
-        };
-        let mut pad = DrawRecord::fill([x + 8., y + 8., 164., 164.], CLIP, color);
-        pad.detail = [30.; 4];
-        scene.records.push(pad);
-        let d = if on { 54. } else { 12. };
-        let mut note = DrawRecord::fill(
-            [x + 90. - d / 2., y + 90. - d / 2., d, d],
-            CLIP,
-            if on { 0x101824ff } else { 0x667891ff },
-        );
-        note.detail = [d / 2.; 4];
-        scene.records.push(note);
-    }
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn sequencer(step: i32) -> *const u8 {
+    const H: usize = 320;
+    const CLIP: [f32; 4] = [0., 0., W as f32, H as f32];
     SCENE.with_borrow_mut(|scene| {
         scene.records.clear();
-        pads(scene, step);
-        render(scene, W, H, [0x16, 0x11, 0x11, 255]);
-        // Inuit's BGRX buffer becomes the browser's RGBA frame.
-        for pixel in scene.pixels.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
-            pixel[3] = 255;
+        for i in 0..32 {
+            let x = (i % 8) as f32 * 180.;
+            let y = (i / 8) as f32 * 80. + 40.;
+            let on = scene.pads & (1 << i) != 0;
+            let playing = step == i % 8;
+            let color = match (on, playing) {
+                (true, true) => 0xffffffff,
+                (true, false) => NOTE_INK[i as usize / 8],
+                (false, true) => 0xb4c6daff,
+                _ => 0x516072ff,
+            };
+            let h = if on {
+                if playing { 28. } else { 18. }
+            } else {
+                3.
+            };
+            let mut note = DrawRecord::fill([x + 8., y - h / 2., 164., h], CLIP, color);
+            note.detail = [h / 2.; 4];
+            scene.records.push(note);
         }
-        scene.pixels.as_ptr()
+        render(scene, W, H, [0x19, 0x0e, 0x09, 255]);
+        rgba(&mut scene.pixels)
     })
+}
+
+// Inuit's BGRX buffer becomes the browser's RGBA frame.
+fn rgba(pixels: &mut [u8]) -> *const u8 {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+        pixel[3] = 255;
+    }
+    pixels.as_ptr()
 }
 
 fn render(scene: &mut Scene, width: usize, height: usize, paper: [u8; 4]) {
