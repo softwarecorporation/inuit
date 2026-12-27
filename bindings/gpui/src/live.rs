@@ -116,8 +116,10 @@ impl<T: Render> Entity<T> {
             notified: false,
             stopped: false,
         };
-        let AnyElement(mut root, handlers, keys) =
+        let AnyElement(root, handlers, keys) =
             self.0.borrow_mut().render(window, &mut cx).into_element();
+        let mut root =
+            root.unwrap_or_else(|| json!({"kind":"stack","axis":"column","children":[]}));
         window.update_tabs(&keys);
         let style = &mut root["style"];
         if style.get("fontSize").is_none() {
@@ -485,21 +487,24 @@ mod tests {
 
     #[test]
     fn zero_width_preserves_label_ink_without_expanding_the_hit_box() {
-        struct Label(f32);
+        struct Label(f32, bool);
         impl Render for Label {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div().pl(px(7.)).pt(px(19.)).bg(rgb(0x19283a)).child(
-                    div()
-                        .id("label")
-                        .w(px(self.0))
-                        .h(px(6.))
-                        .flex_none()
-                        .text_size(px(24.))
-                        .line_height(px(0.25))
-                        .text_color(rgb(0xffffff))
-                        .on_click(|_, _, _| {})
-                        .child("g"),
-                )
+                let label = div()
+                    .id("label")
+                    .w(px(self.0))
+                    .h(px(6.))
+                    .flex_none()
+                    .text_size(px(24.))
+                    .line_height(px(0.25))
+                    .text_color(rgb(0xffffff))
+                    .on_click(|_, _, _| {})
+                    .child("g");
+                div()
+                    .pl(px(7.))
+                    .pt(px(19.))
+                    .bg(rgb(0x19283a))
+                    .child(if self.1 { label.invisible() } else { label })
             }
         }
         let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
@@ -508,8 +513,8 @@ mod tests {
             .with_device_layout()
             .with_aligned_baselines();
         for scale in [1., 2.] {
-            let mut paint = |width| {
-                let view = Entity(Rc::new(RefCell::new(Label(width))));
+            let mut paint = |width, invisible| {
+                let view = Entity(Rc::new(RefCell::new(Label(width, invisible))));
                 let scene = view
                     .scene(&mut Window::new(size(px(64.), px(48.))))
                     .unwrap();
@@ -520,8 +525,12 @@ mod tests {
                 let hit = frame
                     .hit(12. * scale, 21. * scale)
                     .and_then(|n| frame.screen.pressable(n));
-                assert_eq!(hit, (width > 0.).then_some(label));
+                assert_eq!(hit, (width > 0. && !invisible).then_some(label));
                 let pixels = inuit::software(&frame);
+                if invisible {
+                    assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[..3] == [0x3a, 0x28, 0x19]));
+                    return pixels;
+                }
                 // The descender extends below the box, and the top of the
                 // glyph is above it. A filled or clipped box cannot pass.
                 let stride = 64 * scale as usize * 4;
@@ -530,9 +539,11 @@ mod tests {
                 assert!(has_ink(&pixels[25 * scale as usize * stride..]));
                 pixels
             };
-            let ink = paint(0.);
+            let ink = paint(0., false);
+            paint(0., true);
+            paint(32., true);
             if scale == 2. {
-                assert!(ink == paint(32.));
+                assert!(ink == paint(32., false));
             }
         }
     }
@@ -567,6 +578,126 @@ mod tests {
         assert_eq!(dimensions("zero"), (0., 0.));
         assert_eq!(dimensions("padded"), (10., 4.));
         assert_eq!(dimensions("auto"), (12., 12.));
+    }
+
+    #[test]
+    fn display_and_visibility_keep_distinct_focus_routes_and_gaps() {
+        struct Strip {
+            mode: usize,
+            handles: [FocusHandle; 3],
+            log: String,
+        }
+        impl Render for Strip {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let tile = |i: usize, id: &'static str| {
+                    div()
+                        .id(id)
+                        .size(px(16.))
+                        .track_focus(&self.handles[i])
+                        .on_key_down(cx.listener(move |s, _, _, _| s.log.push_str(id)))
+                };
+                let child = tile(1, "c")
+                    .visible()
+                    .bg(red())
+                    .on_click(cx.listener(|s, _, _, _| s.log.push('c')));
+                let middle = tile(0, "p").child(child);
+                let middle = match self.mode {
+                    0 => middle.visible().invisible(),
+                    1 => middle.hidden().visible(),
+                    _ => middle.hidden().flex().invisible().visible(),
+                };
+                let root = div()
+                    .size_full()
+                    .flex()
+                    .gap(px(3.))
+                    .bg(black())
+                    .child(div().size(px(8.)))
+                    .child(middle)
+                    .child(div().w(px(0.)).h(px(16.)).bg(red()))
+                    .child(
+                        tile(2, "s")
+                            .bg(blue())
+                            .on_click(cx.listener(|s, _, _, _| s.log.push('s'))),
+                    )
+                    .capture_key_down(cx.listener(|s, _, _, _| s.log.push('a')))
+                    .on_key_down(cx.listener(|s, _, _, _| s.log.push('b')));
+                if self.mode == 3 { root.hidden() } else { root }
+            }
+        }
+        let mut app = App {
+            opened: true,
+            notified: false,
+            stopped: false,
+        };
+        let view = app.new(|cx| Strip {
+            mode: 0,
+            handles: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            log: String::new(),
+        });
+        let mut window = Window::new(size(px(64.), px(20.)));
+        let scene = view.scene(&mut window).unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let host = || {
+            inuit::Host::new(font.to_vec(), 0)
+                .unwrap()
+                .with_device_layout()
+        };
+        let mut live = Live::new(host(), view, window, scene).unwrap();
+        let handles = live.view.0.borrow().handles.clone();
+        live.view.0.borrow_mut().mode = 3;
+        live.refresh().unwrap();
+        live.frame(64., 20., 1., &[Input::Tap(15., 4.)], &mut |_| {})
+            .unwrap();
+        assert!(live.view.0.borrow().log.is_empty());
+        assert!(live.accessibility().is_empty());
+        for (mode, left, route, tap, next) in [
+            (0, 33, "ab", "", 2),
+            (1, 14, "", "s", 0),
+            (2, 33, "acpb", "c", 0),
+            (0, 33, "ab", "", 2),
+        ] {
+            live.view.0.borrow_mut().mode = mode;
+            live.refresh().unwrap();
+            handles[1].focus(&mut live.window);
+            live.frame(64., 20., 1., &[Input::Text("x".into())], &mut |_| {})
+                .unwrap();
+            assert_eq!(std::mem::take(&mut live.view.0.borrow_mut().log), route);
+            handles[2].focus(&mut live.window);
+            live.window.focus_next();
+            assert!(handles[next].is_focused(&live.window));
+            if mode == 1 {
+                live.frame(64., 20., 1., &[Input::Text("x".into())], &mut |_| {})
+                    .unwrap();
+                assert_eq!(std::mem::take(&mut live.view.0.borrow_mut().log), "apb");
+            }
+            live.frame(64., 20., 1., &[Input::Tap(15., 4.)], &mut |_| {})
+                .unwrap();
+            assert_eq!(std::mem::take(&mut live.view.0.borrow_mut().log), tap);
+            assert!(handles[if mode == 2 { 1 } else { 2 }].is_focused(&live.window));
+
+            let scene = live.view.scene(&mut live.window).unwrap();
+            let mut fresh = host();
+            let pixels =
+                inuit::software(&fresh.frame(&scene.ir, &scene.data, 64., 20., 1.).unwrap());
+            let mut retained = vec![];
+            live.screen
+                .show(&[], 64., 20., 1., &mut |frame| {
+                    retained = inuit::software(frame)
+                })
+                .unwrap();
+            assert!(pixels == retained, "stale pixels in mode {mode}");
+            for x in 0..64 {
+                let expected = if (left..left + 16).contains(&x) {
+                    [255, 0, 0] // BGRA
+                } else if mode == 2 && (11..27).contains(&x) {
+                    [0, 0, 255]
+                } else {
+                    [0; 3]
+                };
+                let at = (64 * 4 + x) * 4;
+                assert_eq!(pixels[at..at + 3], expected, "mode {mode}, x={x}");
+            }
+        }
     }
 
     #[test]

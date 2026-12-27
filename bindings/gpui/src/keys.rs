@@ -226,7 +226,9 @@ pub(super) struct Keys {
     group: Option<isize>,
     capture: Vec<Handler>,
     handlers: Vec<Handler>,
-    pub children: Vec<(usize, Keys)>,
+    pub invisible: bool,
+    // Hidden divs retain a key route but occupy no layout slot.
+    pub children: Vec<(Option<usize>, Keys)>,
 }
 
 impl Div {
@@ -306,6 +308,9 @@ impl Keys {
 
     // Keep the common ungrouped case on the window's reusable handle buffer.
     fn collect_flat(&self, tabs: &mut Vec<FocusHandle>) -> bool {
+        if self.invisible {
+            return true;
+        }
         if self.group.is_some() {
             return false;
         }
@@ -318,6 +323,9 @@ impl Keys {
     }
 
     fn visit_paths(&self, prefix: &mut Vec<isize>, visit: &mut impl FnMut(&[isize], &FocusHandle)) {
+        if self.invisible {
+            return;
+        }
         // The group's own handle belongs to its parent order. Only descendants
         // inherit the group index, even when the group has no focusable ID.
         if let Some(handle) = &self.focus {
@@ -345,6 +353,9 @@ impl Keys {
 
     #[cfg(target_os = "macos")]
     pub(super) fn has_listeners(&self) -> bool {
+        if self.invisible {
+            return false;
+        }
         !self.capture.is_empty()
             || !self.handlers.is_empty()
             || self.children.iter().any(|(_, child)| child.has_listeners())
@@ -361,7 +372,7 @@ impl Keys {
         frame: &inuit::Frame<'_>,
         index: u32,
     ) -> (Option<&Self>, Option<&FocusHandle>) {
-        if index == 0 {
+        if index == 0 || self.invisible {
             return (None, None);
         }
         let nodes = frame.screen.nodes;
@@ -374,10 +385,18 @@ impl Keys {
         let child = ancestor.and_then(|keys| {
             keys.children
                 .iter()
-                .find(|(i, _)| *i == slot)
+                .find(|(i, child)| *i == Some(slot) && !child.invisible)
                 .map(|(_, child)| child)
         });
         (child, child.and_then(|keys| keys.focus.as_ref()).or(focus))
+    }
+
+    fn contains_focus(&self, window: &Window) -> bool {
+        self.focus.as_ref().is_some_and(|h| h.is_focused(window))
+            || self
+                .children
+                .iter()
+                .any(|(_, child)| child.contains_focus(window))
     }
 
     fn route(
@@ -387,6 +406,16 @@ impl Keys {
         app: &mut App,
         parent: Option<&Capture<'_>>,
     ) -> bool {
+        // Focus is recorded in prepaint. Only visible ancestors install listeners.
+        if self.invisible {
+            if !self.contains_focus(window) {
+                return false;
+            }
+            if let Some(parent) = parent {
+                parent.run(event, window, app);
+            }
+            return true;
+        }
         let capture = Capture {
             parent,
             listeners: &self.capture,

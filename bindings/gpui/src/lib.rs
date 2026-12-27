@@ -462,7 +462,7 @@ pub fn black() -> Rgba {
     rgb(0)
 }
 
-pub struct AnyElement(Value, Vec<(String, Click)>, Keys);
+pub struct AnyElement(Option<Value>, Vec<(String, Click)>, Keys);
 pub trait IntoElement {
     fn into_element(self) -> AnyElement;
 }
@@ -474,7 +474,7 @@ impl IntoElement for AnyElement {
 impl IntoElement for &str {
     fn into_element(self) -> AnyElement {
         AnyElement(
-            json!({"kind":"text", "content":self, "style":{"classes":["zero-width-ink"]}}),
+            Some(json!({"kind":"text", "content":self, "style":{"classes":["zero-width-ink"]}})),
             vec![],
             Keys::default(),
         )
@@ -493,6 +493,7 @@ impl IntoElement for SharedString {
 
 pub struct Div {
     node: Value,
+    hidden: bool,
     children: Vec<Value>,
     clicks: Vec<(String, Click)>,
     click: Option<Click>,
@@ -502,6 +503,7 @@ pub struct Div {
 pub fn div() -> Div {
     Div {
         node: json!({"kind":"stack", "style":{"flexShrink":1}}),
+        hidden: false,
         children: vec![],
         clicks: vec![],
         click: None,
@@ -515,6 +517,11 @@ impl IntoElement for Div {
             && let Some(id) = self.node["style"]["id"].as_str()
         {
             self.keys.index_div(id, index, stop);
+        }
+        if self.hidden {
+            // GPUI registers the div itself but skips its children in prepaint.
+            self.keys.children.clear();
+            return AnyElement(None, vec![], self.keys);
         }
         if self.node.get("axis").is_none() {
             self.node["axis"] = "column".into();
@@ -539,7 +546,26 @@ impl IntoElement for Div {
             }
         }
         self.node["children"] = Value::Array(self.children);
-        AnyElement(self.node, self.clicks, self.keys)
+        if self.keys.invisible {
+            self.node["style"]["opacity"] = 0.into();
+            if !self.clicks.is_empty() {
+                remove_buttons(&mut self.node);
+                self.clicks.clear();
+            }
+        }
+        AnyElement(Some(self.node), self.clicks, self.keys)
+    }
+}
+
+// Opacity alone leaves buttons pressable. Preserve the layout and let a
+// press reach the nearest visible clickable ancestor instead.
+fn remove_buttons(node: &mut Value) {
+    if node["kind"] == "button" {
+        node["kind"] = "stack".into();
+        node.as_object_mut().unwrap().remove("onClick");
+    }
+    if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+        children.iter_mut().for_each(remove_buttons);
     }
 }
 
@@ -563,9 +589,10 @@ impl Div {
         let AnyElement(node, clicks, keys) = child.into_element();
         self.clicks.extend(clicks);
         if !keys.is_empty() {
-            self.keys.children.push((self.children.len(), keys));
+            let slot = node.as_ref().map(|_| self.children.len());
+            self.keys.children.push((slot, keys));
         }
-        self.children.push(node);
+        self.children.extend(node);
         self
     }
     pub fn children(self, children: impl IntoIterator<Item = impl IntoElement>) -> Self {
@@ -579,7 +606,20 @@ impl Div {
         self.node["style"][key] = value.into();
         self
     }
-    pub fn flex(self) -> Self {
+    pub fn hidden(mut self) -> Self {
+        self.hidden = true;
+        self
+    }
+    pub fn invisible(mut self) -> Self {
+        self.keys.invisible = true;
+        self
+    }
+    pub fn visible(mut self) -> Self {
+        self.keys.invisible = false;
+        self
+    }
+    pub fn flex(mut self) -> Self {
+        self.hidden = false;
         if self.node.get("axis").is_some() {
             self
         } else {

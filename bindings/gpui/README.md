@@ -26,6 +26,10 @@ Padding accepts `px()` and `rems()` lengths. `p` sets all four edges, `px` and `
 
 Run `cargo run --manifest-path bindings/gpui/counter/Cargo.toml` from the Inuit root for a two-button example. Give each clickable div a unique nonempty string `id` and one `on_click(cx.listener(...))`. Inuit handles hit testing and release cancellation. Call `cx.notify()` in the listener after changing the view. The binding renders again after each notified click or a resize. It dispatches queued clicks by ID against the latest listeners and skips removed IDs.
 
+`hidden()` removes a div from layout, including its gap. Its own tab stop and key listeners remain, but its descendants leave the focus route. `flex()` restores display without changing an explicit row or column direction. `visible()` alone does not undo `hidden()`.
+
+`invisible()` keeps the space but suppresses paint, pointer targets, tab stops and listeners throughout the subtree. A focused handle inside still routes keys to visible ancestors. `visible()` reverses `invisible()` on the same div, but cannot reveal a child under an invisible parent. Display and visibility each follow the last setting on that div.
+
 For keyboard input, store a `cx.focus_handle()` in the view and attach `.track_focus(&handle)` to one div. Call `window.focus(&handle)` for initial focus. Otherwise the view starts unfocused. A left mouse press or tap focuses the nearest tracked div under the pointer, even without an ID or click listener. Releasing elsewhere cancels the click but keeps focus. Pressing an untracked sibling leaves focus unchanged.
 
 As in GPUI 0.2.2 on X11, Tab does not move focus automatically. In an `on_key_down` listener on a target or its ancestor, handle `event.keystroke.key == "tab"`. Call `window.focus_prev()` if `event.keystroke.modifiers.shift` is set, otherwise `window.focus_next()`. Call `cx.notify()` to redraw. Without a focused target neither key reaches a listener. Calling the methods directly starts at the last or first stop, respectively.
