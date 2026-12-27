@@ -786,9 +786,13 @@ impl<'a> Lower<'a, '_> {
             _ => return Err(unknown_kind(at, kind)),
         };
 
-        let key = match id_of(node).or(named) {
-            Some(id) => id,
-            None => unnamed_through(scratch, index, turn)?,
+        let key = match (id_of(node).or(named), turn, scope) {
+            (Some(id), _, _) => id,
+            // A conditional may still yield one child. Its item address is
+            // the display key only for the same list and bracket notation.
+            (None, Some(Turn { list, alone: true, .. }), Some(item))
+                if item.path.ends_with(']') && item.path.rsplit_once('[').is_some_and(|(base, _)| base == list) => item.path,
+            _ => unnamed_through(scratch, index, turn)?,
         };
         let outer = self.inherited;
         let Some((semantics, spoken)) = self.push_node(node, scope, parent, at, kind, role, key, scratch)? else {
@@ -3394,6 +3398,31 @@ mod tests {
         assert_eq!(button.event, "choose:1");
         assert_eq!(screen.node(button.first_child).unwrap().text, "Ridge map");
         assert_eq!(screen.pressable(button.first_child), Some(second));
+    }
+
+    #[test]
+    fn a_conditional_reuses_only_an_item_address_that_spells_the_key() {
+        let ir = r#"{"version":7,"root":[
+            {"kind":"forEach","bind":"rows","itemBody":[{"kind":"if","condition":"item",
+                "thenChildren":[{"kind":"input","bind":"item"}],
+                "elseChildren":[{"kind":"spacer"},{"kind":"spacer"}]}]},
+            {"kind":"forEach","bind":"groups","itemBody":[
+                {"kind":"forEach","bind":"tags","itemBody":[{"kind":"if","condition":"item",
+                    "thenChildren":[{"kind":"input","bind":"item"}]}]}]},
+            {"kind":"forEach","bind":"grid[0]","itemBody":[{"kind":"if","condition":"item",
+                "thenChildren":[{"kind":"input","bind":"item"}]}]},
+            {"kind":"forEach","bind":"tags","itemBody":[{"kind":"if","condition":"item",
+                "thenChildren":[{"kind":"input","bind":"item","style":{"id":"editor"}}]}]}
+        ]}"#;
+        let screen = read(ir, r#"{"rows":["","b"],"groups":[1,2],"tags":["x"],"grid":[["y"]]}"#, 1.0);
+        let [_, first, second, single, left, right, nested, named] = screen.nodes else { panic!() };
+        assert_eq!((first.key, second.key), ("rows[0].#0", "rows[0].#1"));
+        assert_eq!(single.key, "rows[1]");
+        assert!(core::ptr::eq(single.key, single.bind), "one copy in the caller's scratch");
+        assert_eq!((left.key, right.key), ("groups[0].tags[0]", "groups[1].tags[0]"));
+        assert_eq!((left.bind, right.bind), ("tags[0]", "tags[0]"));
+        assert_eq!((nested.key, nested.bind), ("grid[0][0]", "grid[0].0"));
+        assert_eq!((named.key, named.bind), ("editor", "tags[0]"));
     }
 
     #[test]

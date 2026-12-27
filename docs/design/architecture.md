@@ -915,8 +915,10 @@ Adjacent styled runs of one anchor still count as one link.
 Every node of a screen has a key and a path of its own. A node with an `id`
 has it for its key. An unnamed child is `#` and its place among the children
 it is read with, as `#1` is. The only child of a `forEach` body takes the name
-of the item of its turn, as `rows[1]` is. The reader reuses the model address
-when it already spells that key. In [nested arrays](../../crates/inuit/tests/paths.rs),
+of the item of its turn, as `rows[1]` is. Even through a conditional, a lone
+unnamed child can borrow that turn's model address instead of writing the
+same key twice in scratch. The address must use brackets for the position
+and name the same list as the display key. In [nested arrays](../../crates/inuit/tests/paths.rs),
 `rows[0][1]` names the control and `rows[0].1` names the value it edits.
 When the body has several children,
 each is named from the item and its own place, as `rows[1].#0` is. A
