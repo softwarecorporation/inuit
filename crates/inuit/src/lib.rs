@@ -1066,14 +1066,16 @@ struct Retained {
     scroll: Option<bindings::Scroll>,
     independent: Option<bool>,
     presented: bool,
+    updating: bool,
     viewport: (f32, f32, f32),
     // Layout borrows the saved runs, never the inputs. Keep just one input
     // per node even when a scroll replaces every placement at once.
     inputs: Vec<inuit_core::Node<'static>>,
     nodes: Vec<Saved>,
-    // Unchanged runs can still be borrowed by the returned frame. Install
-    // replacements only once that frame has been released.
-    pending: Vec<Saved>,
+    // Even moved nodes can lend their slices to the returned frame. Keep
+    // those buffers separate from the metadata we can overwrite during save.
+    runs: Vec<SavedRun>,
+    pending: Vec<SavedRun>,
     memo: Vec<Memo>,
     starts: Vec<usize>,
 }
@@ -1082,10 +1084,16 @@ struct Saved {
     index: u32,
     uses_layout_classes: bool,
     inline: Vec<inuit_core::tree::Inline<'static>>,
-    cells: Vec<inuit_text::Cell>,
-    plain_cells: Vec<inuit_text::Cell>,
     text: String,
     layout: LayoutNode<'static>,
+}
+
+#[derive(Default)]
+struct SavedRun {
+    index: u32,
+    paint_only: bool,
+    cells: Vec<inuit_text::Cell>,
+    plain_cells: Vec<inuit_text::Cell>,
     glyphs: Vec<inuit_text::Placed>,
     records: Option<Vec<DrawRecord>>,
 }
@@ -1107,13 +1115,17 @@ impl Retained {
     fn install(&mut self) {
         // A cold frame replaces every node. Do not retain a second tree's
         // worth of staging space for subsequent single-row changes.
-        if self.nodes.is_empty() && !self.pending.is_empty() {
-            self.nodes = std::mem::take(&mut self.pending);
+        if self.runs.is_empty() && !self.pending.is_empty() {
+            self.runs = std::mem::take(&mut self.pending);
             return;
         }
         for saved in self.pending.drain(..) {
             let index = saved.index as usize;
-            self.nodes[index] = saved;
+            if saved.paint_only {
+                self.runs[index].records = saved.records;
+            } else {
+                self.runs[index] = saved;
+            }
         }
     }
 
@@ -1131,11 +1143,13 @@ impl Retained {
             // A resize invalidates every placement. No frame can borrow these
             // nodes now, so stage the new tree in the old tree's storage.
             if self.nodes.len() == count {
-                self.pending = std::mem::take(&mut self.nodes);
+                self.nodes.clear();
+                self.pending = std::mem::take(&mut self.runs);
                 self.pending.clear();
             } else {
                 self.inputs = Vec::with_capacity(count);
-                self.nodes = Vec::new();
+                self.nodes = Vec::with_capacity(count);
+                self.runs = Vec::new();
                 self.pending = Vec::with_capacity(count);
             }
             self.memo.clear();
@@ -1182,37 +1196,56 @@ impl Retained {
         }
     }
 
-    fn save(pending: &mut Vec<Saved>, prior: &mut Vec<inuit_core::Node<'static>>, memo: &[Memo], starts: &[usize], screen: &Screen<'_>, layout: &Layout<'_>, records: &[DrawRecord]) {
+    fn save(
+        nodes: &mut Vec<Saved>, runs: &[SavedRun], pending: &mut Vec<SavedRun>,
+        prior: &mut Vec<inuit_core::Node<'static>>, memo: &[Memo], starts: &[usize],
+        screen: &Screen<'_>, layout: &Layout<'_>, records: &[DrawRecord],
+    ) {
         for (i, (&node, &laid)) in screen.nodes.iter().zip(layout.nodes).enumerate() {
             if memo[i].reused() { continue; }
-            // Count only on growth. Keep room for larger edits, but a scroll
-            // can never need more replacements than there are nodes.
-            if pending.len() == pending.capacity() {
-                let needed = pending.len() + memo[i..].iter().filter(|m| !m.reused()).count();
-                let capacity = needed.next_power_of_two().min(memo.len());
-                pending.reserve_exact(capacity - pending.len());
-            }
+            let saved = Saved {
+                index: i as u32,
+                uses_layout_classes: inuit_layout::uses_layout_classes(&node, screen.scale),
+                text: match nodes.get_mut(i) {
+                    Some(old) if old.text == node.text => std::mem::take(&mut old.text),
+                    _ => node.text.to_owned(),
+                },
+                inline: paint_runs(node).collect(),
+                layout: LayoutNode { plain_cells: &[], text: laid.text.map(|t| TextLayout { glyphs: &[], cells: &[], ..t }), ..laid },
+            };
+            if i == nodes.len() { nodes.push(saved); } else { nodes[i] = saved; }
+            if i == prior.len() { prior.push(inputs(node)); } else { prior[i] = inputs(node); }
             let end = starts.get(i + 1).copied().unwrap_or(records.len());
             // The mesh paints its children's fills. Their empty runs would
             // hide ordinary boxes if a branch later drops the triangles.
             let mesh_fill = starts[i] == end && node.style.background.is_some() && node.is_mesh_object();
-            let saved = Saved {
-                index: i as u32,
-                uses_layout_classes: inuit_layout::uses_layout_classes(&node, screen.scale),
-                text: node.text.to_owned(),
-                inline: paint_runs(node).collect(),
-                cells: laid.text.map_or_else(Vec::new, |t| t.cells.to_vec()),
-                plain_cells: laid.plain_cells.to_vec(),
-                layout: LayoutNode { plain_cells: &[], text: laid.text.map(|t| TextLayout { glyphs: &[], cells: &[], ..t }), ..laid },
-                glyphs: laid.text.map_or_else(Vec::new, |t| t.glyphs.to_vec()),
-                records: (layout.paint_indices.is_empty() && !mesh_fill).then(|| records[starts[i]..end].to_vec()),
-            };
-            pending.push(saved);
-            // Stage the replacement before changing its input. The next pass
-            // installs pending before reading these inputs again.
-            if i == prior.len() { prior.push(inputs(node)); } else { prior[i] = inputs(node); }
+            let draws = (layout.paint_indices.is_empty() && !mesh_fill).then(|| &records[starts[i]..end]);
+            let (glyphs, cells) = laid.text.map_or((&[][..], &[][..]), |t| (t.glyphs, t.cells));
+            // A scroll can move a row without changing any of its text.
+            // Keep the borrowed buffers even when the draw positions change.
+            let mut run = SavedRun { index: i as u32, ..SavedRun::default() };
+            if let Some(old) = runs.get(i) && same_slice(&old.glyphs, glyphs)
+                && same_slice(&old.cells, cells) && same_slice(&old.plain_cells, laid.plain_cells)
+            {
+                if draws.is_none_or(|r| r.is_empty()) && old.records.as_deref() == draws { continue; }
+                run.paint_only = true;
+            } else {
+                run.glyphs = glyphs.to_vec();
+                run.cells = cells.to_vec();
+                run.plain_cells = laid.plain_cells.to_vec();
+            }
+            run.records = draws.map(<[_]>::to_vec);
+            if pending.len() == pending.capacity() {
+                let capacity = (pending.len() + 1).next_power_of_two().max(8).min(memo.len());
+                pending.reserve_exact(capacity - pending.len());
+            }
+            pending.push(run);
         }
     }
+}
+
+fn same_slice<T>(old: &[T], new: &[T]) -> bool {
+    (old.is_empty() && new.is_empty()) || std::ptr::eq(old, new)
 }
 
 impl<'f> BorrowedHost<'f> {
@@ -1584,9 +1617,9 @@ impl<'f> BorrowedHost<'f> {
         let saved_pages = measurer.pictures.len();
         let layout = if let Some(cache) = cache {
             cache.prepare(&screen, width, height, first, scroll_rebound, measurer.shaped);
-            let previous: Vec<_> = cache.nodes.iter().map(|old| LayoutNode {
-                text: old.layout.text.map(|t| TextLayout { glyphs: &old.glyphs, cells: &old.cells, ..t }),
-                plain_cells: &old.plain_cells,
+            let previous: Vec<_> = cache.nodes.iter().zip(&cache.runs).map(|(old, run)| LayoutNode {
+                text: old.layout.text.map(|t| TextLayout { glyphs: &run.glyphs, cells: &run.cells, ..t }),
+                plain_cells: &run.plain_cells,
                 ..old.layout
             }).collect();
             let layout = inuit_layout::layout_cached_borrowed(&view, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous);
@@ -1602,7 +1635,7 @@ impl<'f> BorrowedHost<'f> {
                 }
             }
             if reused { rebound = &cache.memo; }
-            update = Some((&cache.nodes, &cache.memo, &mut cache.starts, &mut cache.pending, &mut cache.inputs));
+            update = Some((&cache.runs, &cache.memo, &mut cache.starts, &mut cache.pending, &mut cache.inputs, &mut cache.nodes));
             layout
         } else {
             inuit_layout::layout(&view, width * scale, height * scale, &mut measurer, scratch)
@@ -1635,9 +1668,9 @@ impl<'f> BorrowedHost<'f> {
         let mut pictures = Pictures { held: screen.images, next_inline: 0, read: &self.pictures, next: 0 };
         let mut masks = masks::prepare(&mut self.atlas, &screen, &layout);
         if self.align_baselines { masks.align_baselines(); }
-        let count = if let Some((_, memo, starts, pending, prior)) = update {
+        let count = if let Some((old, memo, starts, pending, prior, nodes)) = update {
             inuit_scene::build_viewport_cached(&screen, &layout, &mut masks, &mut pictures, scratch, records, &runs, starts,
-                |starts, draws| Retained::save(pending, prior, memo, starts, &screen, &measured, draws))?
+                |starts, draws| Retained::save(nodes, old, pending, prior, memo, starts, &screen, &measured, draws))?
         } else {
             inuit_scene::build_viewport(&screen, &layout, &mut masks, &mut pictures, scratch, records)?
         };
@@ -2512,7 +2545,14 @@ mod live {
         ) -> Result<(), String> {
             let mut published = self.readers.published();
             let had_editor = self.fields.focused_path().is_some();
+            // A caught panic can leave inputs, layout and staged runs from
+            // different passes. Discard them together before any reuse.
+            if let Some(cache) = &mut self.retained {
+                if cache.updating { *cache = Retained::default(); }
+                cache.updating = true;
+            }
             let result = self.try_show(input, width, height, scale, draw, &mut published);
+            if let Some(cache) = &mut self.retained { cache.updating = false; }
             if result.is_err() {
                 if had_editor {
                     if let Some(editor) = published.editor.take() { self.fields.restore_editor(*editor); }
@@ -2971,7 +3011,7 @@ mod live {
             draw: &mut dyn FnMut(inuit_gpu::Source<'_>),
         ) -> Result<(), String> {
             if input.is_empty() && !self.needs_frame() && !self.autofocus && self.layout.is_none()
-                && !self.redraw.is_empty() && self.retained.as_ref().is_some_and(|r| r.viewport == (width, height, scale)) {
+                && !self.redraw.is_empty() && self.retained.as_ref().is_some_and(|r| !r.updating && r.viewport == (width, height, scale)) {
                 if let Some(program) = &mut self.handlers { program.begin()?; }
                 let pages: Vec<_> = self.host.atlas.pages().iter().map(|p| MaskPage {
                     width: p.width, height: p.height, pixels: &p.data,
