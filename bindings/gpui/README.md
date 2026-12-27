@@ -56,7 +56,9 @@ Each auto-repeat delivers another key-down. As in GPUI 0.2.2, `KeyDownEvent.is_h
 
 Text and listener changes retain the screen. Changing styles, IDs or children replaces the document and resets Inuit control focus and pointer state. The binding keeps only pressed divs whose ID and path still match at the press point after each redraw. Removing, hiding or moving a target off that point cancels it even if it returns. Finger scrolling, a rejected scene or a key that changes focus cancels the press.
 
-Unlike GPUI 0.2.2 on X11, leaving the window cancels a press even if the pointer returns. A viewport or scale change also cancels a press begun with key routes, even when the button stays under the pointer. The native window, font, glyph cache and explicit focus handle stay in place. Only a matching `track_focus` in the current view receives keys. Static views and PNG output render once.
+Unlike GPUI 0.2.2 on X11, leaving the window cancels a press even if the pointer returns. A viewport or scale change also cancels a press begun with key routes, even when the button stays under the pointer. The native window, font, glyph cache and explicit focus handle stay in place. Only a matching `track_focus` in the current view receives keys.
+
+Reading `window.viewport_size()` during the first render keeps the view live on resize, even if its first button appears only at a different size. Without that read, click listeners or key routes, the desktop window lays out the initial snapshot on resize. Reading the size only in the window builder does not keep the view live. PNG output always renders once.
 
 The window starts at 16 px per rem. `window.set_rem_size(px(20.))` changes the base font, `rems()` lengths and presets for spacing, size, text and corner radius. Explicit `px()` values and border widths stay fixed. As in GPUI 0.2.2, the default line height is 1.618034 times the effective font size.
 

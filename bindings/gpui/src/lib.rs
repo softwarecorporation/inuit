@@ -1,7 +1,7 @@
 //! Single-window GPUI source compatibility. See the README for the supported lifecycle.
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
 
@@ -146,6 +146,7 @@ pub struct TitlebarOptions {
 }
 pub struct Window {
     size: Size<Pixels>,
+    viewport_read: Cell<bool>,
     rem_size: Pixels,
     focus: Option<FocusHandle>,
     tabs: Vec<FocusHandle>,
@@ -154,6 +155,7 @@ impl Window {
     fn new(size: Size<Pixels>) -> Self {
         Self {
             size,
+            viewport_read: Cell::new(false),
             rem_size: px(16.),
             focus: None,
             tabs: Vec::new(),
@@ -167,6 +169,7 @@ impl Window {
         self.rem_size = size.into();
     }
     pub fn viewport_size(&self) -> Size<Pixels> {
+        self.viewport_read.set(true);
         self.size
     }
 }
@@ -264,6 +267,8 @@ impl App {
         self.opened = true;
         let mut window = Window::new(viewport);
         let view = build(&mut window, self);
+        // Only render runs again on resize, not the one-time builder.
+        window.viewport_read.set(false);
         let scene = view.scene(&mut window)?;
         let (font, index) = match std::env::var_os("INUIT_GPUI_FONT") {
             Some(path) => (
@@ -303,7 +308,7 @@ impl App {
                 .titlebar
                 .and_then(|bar| bar.title)
                 .map_or_else(|| "Inuit".into(), |s| s.to_string());
-            if scene.clicks.is_empty() && scene.keys.is_empty() {
+            if scene.clicks.is_empty() && scene.keys.is_empty() && !window.viewport_read.get() {
                 return inuit::show_in_window(host, scene.ir, scene.data, (w, h), title);
             }
             let live = live::Live::new(host, view, window, scene)?;
