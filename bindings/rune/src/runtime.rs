@@ -132,7 +132,8 @@ impl Reveal {
 struct WheelRun {
     x: f32,
     y: f32,
-    idle: f64,
+    last_frame: f64,
+    window_idle: f64,
     down: bool,
     moved: bool,
 }
@@ -631,6 +632,7 @@ pub struct Runtime<S> {
     measured_scroll: Option<Scroll>,
     pending_reveal: Option<Vec<PathPart>>,
     exiting_scroll: Option<(Vec<PathPart>, Scroll)>,
+    frame_clock: f64,
     wheel_run: Option<WheelRun>,
     ir: Rc<Vec<u8>>,
     dirty: bool,
@@ -868,6 +870,7 @@ impl<S: 'static> Runtime<S> {
             measured_scroll: None,
             pending_reveal: None,
             exiting_scroll: None,
+            frame_clock: 0.,
             wheel_run: None,
             ir: Rc::new(vec![]),
             dirty: true,
@@ -1063,11 +1066,12 @@ impl<S: 'static> Runtime<S> {
         // Rune measures drift from the first point and idle time from the
         // last delta. A run blocked at an edge lets go on reversal.
         if let Some(run) = &mut self.wheel_run
-            && run.idle <= 0.5
+            && self.frame_clock - run.last_frame + run.window_idle <= 0.5
             && (x - run.x).hypot(y - run.y) < 10.
             && (run.moved || run.down == (dy < 0.))
         {
-            run.idle = 0.;
+            run.last_frame = self.frame_clock;
+            run.window_idle = 0.;
         } else {
             let (px, py) = hit_point(x, y, scroll.scale);
             // Only a fresh pick needs room at the intended destination.
@@ -1084,7 +1088,8 @@ impl<S: 'static> Runtime<S> {
             self.wheel_run = Some(WheelRun {
                 x,
                 y,
-                idle: 0.,
+                last_frame: self.frame_clock,
+                window_idle: 0.,
                 down: dy < 0.,
                 moved,
             });
@@ -1272,13 +1277,8 @@ impl<S: 'static> Runtime<S> {
     }
 
     pub fn frame(&mut self, dt: f64) -> bool {
-        if let Some(run) = &mut self.wheel_run {
-            run.idle += dt.max(0.);
-        }
-        self.headless_frame(dt)
-    }
-
-    fn headless_frame(&mut self, dt: f64) -> bool {
+        // Subtract absolute frame times like Rune: (0.6 + 0.5) - 0.6 > 0.5.
+        self.frame_clock += dt.max(0.);
         self.motion.headless(dt);
         let dirty = self.update() || self.scrolled();
         self.step_presence(dt.max(0.));
@@ -2002,7 +2002,7 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
     ) -> Result<(), String> {
         let (catch_up, dt, elapsed) = self.motion.begin_window();
         if let Some(run) = &mut self.wheel_run {
-            run.idle += elapsed;
+            run.window_idle += elapsed;
         }
         // Retarget at the caught-up time, but keep exiting paths available
         // to this input batch until the post-dispatch step.
@@ -2314,8 +2314,6 @@ fn replay<S: 'static>(rt: &mut Runtime<S>, steps: &[Value]) {
         let k = (at / DT) as u64;
         k.saturating_add(u64::from(at > k as f64 * DT + 1e-9))
     };
-    let mut clock = 0.;
-    let mut last_wheel = 0.;
     let mut next = 1;
     let mut down = (0., 0.);
     for batch in events.chunk_by(|a, b| timed && tick(a.0) == tick(b.0)) {
@@ -2324,13 +2322,11 @@ fn replay<S: 'static>(rt: &mut Runtime<S>, steps: &[Value]) {
         // Tick zero has no duration. Even skipped draws must add DT one at
         // a time: rounding changes which side of the 0.5 s cutoff we land on.
         for _ in next..frame {
-            clock += DT;
             if inuit_window::Frames::needs_frame(rt) {
-                rt.headless_frame(DT);
+                rt.frame(DT);
+            } else {
+                rt.frame_clock += DT;
             }
-        }
-        if let Some(run) = &mut rt.wheel_run {
-            run.idle = clock - last_wheel;
         }
         for &(_, step) in batch {
             let Some(step) = step else {
@@ -2405,12 +2401,7 @@ fn replay<S: 'static>(rt: &mut Runtime<S>, steps: &[Value]) {
                 _ => panic!("unsupported Rune script action: {}", step["type"]),
             }
         }
-        if rt.wheel_run.as_ref().is_some_and(|run| run.idle == 0.) {
-            last_wheel = clock;
-        }
-        let dt = if frame == 0 { 0. } else { DT };
-        rt.headless_frame(dt);
-        clock += dt;
+        rt.frame(if frame == 0 { 0. } else { DT });
         next = frame + 1;
     }
 }
@@ -3456,9 +3447,9 @@ fn a_fresh_wheel_pick_needs_both_a_hit_and_room_to_scroll() {
 }
 
 #[test]
-fn scripted_wheel_expiry_uses_the_accumulated_frame_clock() {
-    for (start, end, offset) in [(0., 0.501, 52.), (0.1, 0.599, 40.), (5.007, 5.508, 52.)] {
-        let mut rt = Runtime::new(
+fn wheel_expiry_uses_the_accumulated_frame_clock() {
+    let viewport = || {
+        Runtime::new(
             (),
             |_, _| {
                 crate::col()
@@ -3473,7 +3464,25 @@ fn scripted_wheel_expiry_uses_the_accumulated_frame_clock() {
             },
             (80., 80.),
             Env::default(),
-        );
+        )
+    };
+    for (start, gap, offset) in [
+        (0., 0.5, 52.),
+        (0.6, 0.5 - 1e-9, 52.),
+        (0.6, 0.5, 40.),
+        (0.6, 0.5 + 1e-9, 40.),
+    ] {
+        let mut rt = viewport();
+        rt.frame(0.);
+        rt.frame(start);
+        rt.wheel(40., 21., -40.);
+        rt.frame(gap);
+        rt.wheel(40., 19., -12.);
+        rt.frame(0.);
+        assert_eq!(rt.find("row"), Some((40., 80. - offset)), "{start} + {gap}");
+    }
+    for (start, end, offset) in [(0., 0.501, 52.), (0.1, 0.599, 40.), (5.007, 5.508, 52.)] {
+        let mut rt = viewport();
         rt.frame(0.);
         replay(
             &mut rt,
