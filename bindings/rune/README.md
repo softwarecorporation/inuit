@@ -226,9 +226,13 @@ only if both steps are live-only.
 before each key and at the end of the queue. Pointer-down uses the last
 built view. For example, if an appearance change is pending, `pointer_down`
 and `pointer_up` queued before the first key still use the old press handler.
-If the key runs before the release, the binding looks up the captured path
-in the rebuilt view. It calls the handler there or drops the press if no
-unique match remains. It does not pick a new button by the old coordinates.
+Each rebuild between down and up must keep the captured path unique and
+pressable or focusable. If it disappears even once, restoring the path in
+the same frame cannot revive the release. A fresh down after restoration can
+start a new press in that same frame, provided it hit the drawn control.
+If the restoring key's rebuild is pending, a hold spanning the next key or
+frame boundary checks the drawn path against that rebuild.
+The binding does not pick a new button by the old coordinates.
 
 Pointer downs in one native input batch, taps included, hit the layout from
 the start of that batch, even if a key or an earlier release rebuilds the

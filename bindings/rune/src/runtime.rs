@@ -67,6 +67,9 @@ enum Pending {
     /// A pointer hit. Its index belongs to the current view, or to the focus
     /// order of the view that received the hit when that is another view.
     Focus(Option<usize>, Option<Rc<FocusOrder>>),
+    // Keep a hold's tracking data out of every queued key and click.
+    Down(Box<HeldPress>),
+    Release,
     Press(usize),
     Key(KeyEvent, Tx),
 }
@@ -615,6 +618,8 @@ impl FocusOrder {
 
 struct HeldPress {
     capture: Capture,
+    drawn_order: Option<Rc<FocusOrder>>,
+    start: usize,
     pointer: (f32, f32),
     inside: bool,
     culled: Option<Rect>,
@@ -1234,6 +1239,8 @@ impl<S: 'static> Runtime<S> {
         self.focus_visible = false;
         self.down = self.target(x, y, displayed).map(|capture| HeldPress {
             capture,
+            drawn_order: None,
+            start: self.queued.len(),
             pointer: (x, y),
             inside: true,
             culled: None,
@@ -1290,7 +1297,15 @@ impl<S: 'static> Runtime<S> {
             && held.inside
             && (self.drawn.is_some() || self.drawable())
         {
-            self.queued.push(Pending::Press(index));
+            if held.start == self.queued.len() {
+                self.queued.push(Pending::Press(index));
+            } else {
+                // Only events between down and up can retire this hold. These
+                // intervals never overlap, so each queued event moves at most once.
+                self.queued
+                    .insert(held.start, Pending::Down(Box::new(held)));
+                self.queued.push(Pending::Release);
+            }
         }
     }
 
@@ -1587,6 +1602,14 @@ impl<S: 'static> Runtime<S> {
         // All queued pointer indices refer to the view that received the hits.
         // Keys see pending changes, so retain that first view's paths, not its callbacks.
         let mut queue = std::mem::take(&mut self.queued);
+        // A down still held at the end of the queue must also start in order.
+        if let Some(held) = self.down.take() {
+            if held.start == 0 {
+                self.down = Some(held);
+            } else {
+                queue.insert(held.start, Pending::Down(Box::new(held)));
+            }
+        }
         // Whether a hit that named another view was dispatched.
         let mut named = false;
         let last_hit = queue
@@ -1612,6 +1635,29 @@ impl<S: 'static> Runtime<S> {
                                 index: i,
                             }),
                     });
+                }
+                Pending::Down(mut held) => {
+                    held.start = 0;
+                    if self.dirty {
+                        // The preceding key may have restored the drawn path.
+                        // Check it at the rebuild due before the next key or
+                        // frame, rather than against the state before that key.
+                        held.drawn_order = hit_view.clone();
+                    } else if let Some(old) = &hit_view {
+                        let Some(capture) = self.order.remap_capture(old, held.capture) else {
+                            continue;
+                        };
+                        held.capture = capture;
+                    }
+                    self.down = Some(*held);
+                }
+                Pending::Release => {
+                    if let Some(held) = self.down.take()
+                        && let Capture::Button(index) = held.capture
+                    {
+                        self.handlers[index](&mut self.state);
+                        self.dirty = true;
+                    }
                 }
                 Pending::Press(index) => {
                     let index = match &hit_view {
@@ -2032,7 +2078,10 @@ impl<S: 'static> Runtime<S> {
             (0, 0),
         );
         self.down = self.down.take().and_then(|mut held| {
-            held.capture = self.order.remap_capture(&previous, held.capture)?;
+            let source = held.drawn_order.take();
+            held.capture = self
+                .order
+                .remap_capture(source.as_deref().unwrap_or(&previous), held.capture)?;
             Some(held)
         });
         self.ir = Rc::new(json!({"version":7, "root":[root]}).to_string().into_bytes());

@@ -97,4 +97,78 @@ fn a_same_key_replacement_needs_a_fresh_press() {
     rt.pointer_up(20., 6.);
     rt.frame(0.);
     assert_eq!(rt.state.1, "B");
+
+    // The third key forces the rebuilt C into the same dispatch as the release.
+    rt.on_key = Some(|s, k, _| {
+        s.0 = match k.key {
+            rune::Key::Left => None,
+            _ => Some('C'),
+        };
+        true
+    });
+    rt.pointer_down(20., 6.);
+    rt.key(rune::Key::Left.into());
+    rt.key(rune::Key::Right.into());
+    rt.key(rune::Key::Right.into());
+    rt.pointer_up(20., 6.);
+    rt.frame(0.);
+    assert_eq!(rt.state.1, "B");
+    rt.pointer_down(20., 6.);
+    rt.pointer_up(20., 6.);
+    rt.frame(0.);
+    assert_eq!(rt.state.1, "BC");
+}
+
+#[test]
+fn queued_releases_keep_the_surviving_neighbor_when_one_path_retires() {
+    type State = (bool, String);
+    let mut rt = Runtime::new(
+        (true, String::new()),
+        |s, _| {
+            let mut root = col().size(80., 80.);
+            if s.0 {
+                root = root.child(
+                    el().key("a")
+                        .size(80., 40.)
+                        .on_press(|s: &mut State| s.1.push('A')),
+                );
+            }
+            root.child(
+                el().key("b")
+                    .size(80., 40.)
+                    .on_press(|s: &mut State| s.1.push('B')),
+            )
+        },
+        (80., 80.),
+        Env::default(),
+    );
+    rt.on_key = Some(|s, k, _| {
+        s.0 = k.key != rune::Key::Left;
+        true
+    });
+    rt.frame(0.);
+    // A retires during the first hold. B survives the same index shift.
+    for y in [20., 60.] {
+        rt.pointer_down(20., y);
+        rt.key(rune::Key::Left.into());
+        rt.key(rune::Key::Right.into());
+        rt.key(rune::Key::Right.into());
+        rt.pointer_up(20., y);
+    }
+    // Both fresh downs happen after restoration, before the next frame.
+    for y in [20., 60.] {
+        rt.pointer_down(20., y);
+        rt.pointer_up(20., y);
+    }
+    rt.frame(0.);
+    assert_eq!(rt.state.1, "BAB");
+
+    // The second key restores A in state, but its view is still pending at down.
+    rt.key(rune::Key::Left.into());
+    rt.key(rune::Key::Right.into());
+    rt.pointer_down(20., 20.);
+    rt.key(rune::Key::Right.into());
+    rt.pointer_up(20., 20.);
+    rt.frame(0.);
+    assert_eq!(rt.state.1, "BABA");
 }
