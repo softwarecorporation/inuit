@@ -548,24 +548,26 @@ impl IntoElement for Div {
         self.node["children"] = Value::Array(self.children);
         if self.keys.invisible {
             self.node["style"]["opacity"] = 0.into();
-            if !self.clicks.is_empty() {
-                remove_buttons(&mut self.node);
-                self.clicks.clear();
-            }
+            suppress_interaction(&mut self.node);
+            self.clicks.clear();
         }
         AnyElement(Some(self.node), self.clicks, self.keys)
     }
 }
 
-// Opacity alone leaves buttons pressable. Preserve the layout and let a
-// press reach the nearest visible clickable ancestor instead.
-fn remove_buttons(node: &mut Value) {
+// Keep the layout, but neither expose text to readers nor intercept a
+// press meant for the nearest visible clickable ancestor.
+fn suppress_interaction(node: &mut Value) {
+    if node["kind"] == "text" {
+        node["_gpuiLayoutOnly"] = true.into();
+        return;
+    }
     if node["kind"] == "button" {
         node["kind"] = "stack".into();
         node.as_object_mut().unwrap().remove("onClick");
     }
     if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
-        children.iter_mut().for_each(remove_buttons);
+        children.iter_mut().for_each(suppress_interaction);
     }
 }
 

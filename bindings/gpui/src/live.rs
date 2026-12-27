@@ -486,6 +486,101 @@ mod tests {
     use Input::{PressDown, PressUp};
 
     #[test]
+    fn invisible_text_keeps_its_width_but_leaves_the_readout() {
+        struct Panel {
+            mode: usize,
+            clicks: String,
+        }
+        impl Render for Panel {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let button = |id: &'static str| {
+                    div()
+                        .id(id)
+                        .flex()
+                        .on_click(cx.listener(move |v, _, _, _| v.clicks.push_str(id)))
+                };
+                let child = button("c")
+                    .child("Child")
+                    .child(div().visible().child("Leaf"));
+                let child = match self.mode {
+                    1 => child.invisible(),
+                    2 => child.hidden(),
+                    _ => child,
+                };
+                let root = div()
+                    .size_full()
+                    .flex()
+                    .child(button("p").child("Parent").child(child))
+                    .child(button("s").child("Sibling"))
+                    .child(div().invisible().child("Passive"));
+                if self.mode == 3 {
+                    root.invisible()
+                } else {
+                    root
+                }
+            }
+        }
+        let view = Entity(Rc::new(RefCell::new(Panel {
+            mode: 0,
+            clicks: String::new(),
+        })));
+        let mut window = Window::new(size(px(320.), px(60.)));
+        let scene = view.scene(&mut window).unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        let mut live = Live::new(host, view, window, scene).unwrap();
+        let frame = |live: &mut Live<Panel>| live.frame(320., 60., 1., &[], &mut |_| {}).unwrap();
+        frame(&mut live);
+        let sibling = &live.accessibility()[5];
+        let (path, x) = (sibling.path.clone(), sibling.rect[0]);
+        let stale = live.accessibility()[2].activate.clone();
+        for mode in [1, 2, 3, 0] {
+            live.view.0.borrow_mut().mode = mode;
+            live.refresh().unwrap();
+            stale();
+            frame(&mut live);
+            assert!(live.view.0.borrow().clicks.is_empty());
+            let controls = live.accessibility();
+            if mode == 3 {
+                assert!(controls.is_empty());
+                continue;
+            }
+            let names: Vec<_> = controls.iter().map(|c| c.name.as_str()).collect();
+            if mode == 0 {
+                assert_eq!(
+                    names,
+                    [
+                        "Parent Child Leaf",
+                        "Parent",
+                        "Child Leaf",
+                        "Child",
+                        "Leaf",
+                        "Sibling",
+                        "Sibling"
+                    ]
+                );
+                (controls[2].activate)();
+            } else {
+                assert_eq!(names, ["Parent", "Parent", "Sibling", "Sibling"]);
+            }
+            let sibling = &controls[controls.len() - 2];
+            assert_eq!(sibling.path, path);
+            if mode == 2 {
+                assert!(sibling.rect[0] < x);
+            } else {
+                assert_eq!(sibling.rect[0], x);
+            }
+            (controls[0].activate)();
+            (sibling.activate)();
+            frame(&mut live);
+            assert_eq!(
+                std::mem::take(&mut live.view.0.borrow_mut().clicks),
+                if mode == 0 { "cps" } else { "ps" }
+            );
+        }
+    }
+
+    #[test]
     fn zero_width_preserves_label_ink_without_expanding_the_hit_box() {
         struct Label(f32, bool);
         impl Render for Label {

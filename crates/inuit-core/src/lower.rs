@@ -754,6 +754,10 @@ impl<'a> Lower<'a, '_> {
 
         let (kind, role) = match kind.as_bytes() {
             b"stack" => (Kind::Stack, Role::Group),
+            // GPUI's invisible leaves still measure as text, but contribute
+            // neither a reader row nor a name to an enclosing button.
+            #[cfg(feature = "gpui-layout-text")]
+            b"text" if node.field("_gpuiLayoutOnly").and_then(Json::bool) == Some(true) => (Kind::Text, Role::Group),
             b"text" => (Kind::Text, Role::Text),
             b"button" => (Kind::Button, Role::Button),
             b"spacer" => (Kind::Spacer, Role::Group),

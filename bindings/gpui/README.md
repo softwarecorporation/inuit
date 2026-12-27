@@ -28,7 +28,7 @@ Run `cargo run --manifest-path bindings/gpui/counter/Cargo.toml` from the Inuit 
 
 `hidden()` removes a div from layout, including its gap. Its own tab stop and key listeners remain, but its descendants leave the focus route. `flex()` restores display without changing an explicit row or column direction. `visible()` alone does not undo `hidden()`.
 
-`invisible()` keeps the space but suppresses paint, pointer targets, tab stops and listeners throughout the subtree. A focused handle inside still routes keys to visible ancestors. `visible()` reverses `invisible()` on the same div, but cannot reveal a child under an invisible parent. Display and visibility each follow the last setting on that div.
+`invisible()` keeps the space but suppresses paint, pointer targets, tab stops and listeners throughout the subtree. Screen readers skip its text, including when naming a visible ancestor button. A focused handle inside still routes keys to visible ancestors. `visible()` reverses `invisible()` on the same div, but cannot reveal a child under an invisible parent. Display and visibility each follow the last setting on that div.
 
 For keyboard input, store a `cx.focus_handle()` in the view and attach `.track_focus(&handle)` to one div. Call `window.focus(&handle)` for initial focus. Otherwise the view starts unfocused. A left mouse press or tap focuses the nearest tracked div under the pointer, even without an ID or click listener. Releasing elsewhere cancels the click but keeps focus. Pressing an untracked sibling leaves focus unchanged.
 
