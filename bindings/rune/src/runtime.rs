@@ -3327,7 +3327,12 @@ fn wheel_settles_paint_and_press_together_without_moving_find() {
     rt.wheel(10., 10., -0.25);
     // A negative half-pixel translation settles towards zero. Reversing by
     // a quarter pixel releases only a quarter of the previous correction.
-    for (dt, bottom, picked) in [(0., 39.5, "B"), (0., 39.5, "BB"), (0.08, 40., "BBA")] {
+    let samples = if cfg!(target_os = "macos") {
+        [(0., 40., "A"), (0., 40., "AA"), (0.08, 40., "AAA")]
+    } else {
+        [(0., 39.5, "B"), (0., 39.5, "BB"), (0.08, 40., "BBA")]
+    };
+    for (dt, bottom, picked) in samples {
         let edge = rt
             .drawn(dt, |frame, _| {
                 let r = frame
@@ -3351,14 +3356,25 @@ fn wheel_settles_paint_and_press_together_without_moving_find() {
     rt.pointer_down(10., 20.03125);
     rt.pointer_up(10., 20.03125);
     rt.frame(0.);
-    assert_eq!(rt.state, "BBAA");
+    assert_eq!(
+        rt.state,
+        if cfg!(target_os = "macos") {
+            "AAAB"
+        } else {
+            "BBAA"
+        }
+    );
 }
 
 #[test]
 fn fast_pan_snaps_the_column_but_keeps_fractional_hit_edges() {
     for (scale, gap, painted, picks) in [
         (1., 1. / 60., 3., "ABBC"),
-        (1., 0.051, 2., "BBCC"),
+        if cfg!(target_os = "macos") {
+            (1., 0.051, 3., "ABBC")
+        } else {
+            (1., 0.051, 2., "BBCC")
+        },
         (2., 1. / 60., 2., "BBCC"),
     ] {
         let mut rt = Runtime::new(

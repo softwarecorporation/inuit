@@ -529,7 +529,13 @@ impl Motion {
             if nodes[i].kind == Kind::Scroll {
                 viewport = Some(i);
                 let port = layout[i].clip.unwrap_or(layout[i].rect);
-                let shift = self.scroll.step(layout[i].scroll, end, settle || reduced);
+                // Rune's default macOS font smoothing uses atlas masks. Its
+                // rigid scroll translation snaps even during a slow pan.
+                let shift = self.scroll.step(
+                    layout[i].scroll,
+                    end,
+                    settle || reduced || cfg!(target_os = "macos"),
+                );
                 self.running |= !matches!(self.scroll.phase, ScrollPhase::Rest);
                 self.scroll
                     .retain_band(port, scale, self.scroll.raw + shift);

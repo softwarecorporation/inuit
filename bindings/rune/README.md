@@ -90,8 +90,10 @@ events already give points. Wheel notches ease toward their
 accumulated destination unless motion is reduced. On Wayland, opposite detents
 queued together can briefly move the list even when it settles back at its
 starting position. Continuous input interrupts that movement and scrolls
-directly. After a quiet frame, the column settles onto
-device pixels over 80 ms. Paint and presses follow that movement together;
+directly. On macOS the column translation snaps to whole device pixels on
+each frame, matching Rune's default font smoothing. Elsewhere the column
+settles onto device pixels over 80 ms after a quiet frame. Paint and presses
+follow that movement together;
 `find` and `--tree` keep logical coordinates. `find` can differ from Rune
 for offscreen rows during a reorder.
 
