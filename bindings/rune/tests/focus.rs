@@ -132,6 +132,67 @@ fn only_the_consuming_key_handler_decides_whether_to_rebuild() {
 }
 
 #[test]
+fn a_detached_hit_hands_focus_back_from_its_exit_until_it_fades() {
+    fn view(_: &String, cx: &mut Cx<String>) -> El {
+        let button = |id: &'static str| {
+            el().key(id)
+                .size(100., 30.)
+                .focusable(true)
+                .on_press(move |s: &mut String| s.push_str(id))
+        };
+        let mut row = col().key("row").size(100., 30.);
+        if !cx.system_dark() {
+            row = row.child(button("old"));
+        }
+        col()
+            .key("root")
+            .size(100., 90.)
+            .child(row)
+            .child(button("peer"))
+            .child(button("last"))
+    }
+    for (reduced, interrupt, idle, expected) in [
+        (false, false, 0., "old:last"),
+        (false, false, 0.2, "old:last"),
+        (false, true, 0.2, "old:-:app"),
+        (true, false, 0.171, "old:last"),
+        (true, false, 0.172, "old:-:app"),
+        (true, true, 0.03, "old:-:app"),
+    ] {
+        let mut rt = Runtime::new(String::new(), view, (100., 90.), Env::new(false, 1.));
+        rt.set_system_reduced_motion(reduced);
+        rt.on_key = Some(|s, event, tx| {
+            if event.key == Key::Right {
+                tx.live_only();
+            } else {
+                s.push_str(tx.focused().unwrap_or("-"));
+                s.push(':');
+                if event.key == Key::Text(" ".into()) {
+                    s.push_str("app");
+                }
+            }
+            true
+        });
+        rt.frame(0.);
+        if interrupt {
+            rt.set_system_dark(true);
+            rt.frame(0.15);
+            rt.set_system_dark(false);
+            rt.frame(0.);
+        }
+        rt.set_system_dark(true);
+        rt.key(Key::Right.into());
+        rt.pointer_down(20., 15.);
+        rt.frame(0.);
+        rt.frame(idle);
+        rt.key(Key::Text("z".into()).into());
+        rt.key(Key::Text(" ".into()).into());
+        rt.frame(0.);
+        assert_eq!(rt.state, expected);
+    }
+}
+
+#[test]
 fn queued_presses_follow_the_hit_path_across_a_key_rebuild() {
     type State = (bool, String);
     let view = |(reparent, _): &State, cx: &mut Cx<State>| {

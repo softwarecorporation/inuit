@@ -1,7 +1,7 @@
 # Third-party code
 
 Every crate that Cargo builds with Inuit is listed here with the licence its
-manifest declares, as read from `cargo metadata` on 2026-12-26. `scripts/third_party.py`
+manifest declares, as read from `cargo metadata` on 2026-12-27. `scripts/third_party.py`
 rewrites this file when a dependency changes. Inuit's own crates (`inuit`, `inuit-abi`, `inuit-android`, `inuit-anim`, `inuit-core`, `inuit-crepus`, `inuit-gpu`, `inuit-host`, `inuit-image`, `inuit-inaug`, `inuit-ios`, `inuit-layout`, `inuit-scene`, `inuit-soft`, `inuit-text`, `inuit-window`)
 are under the ISC licence, as `LICENSE` in the root of the repository says.
 
@@ -130,6 +130,13 @@ whose licence is none of the four would be listed at the end.
 | `zmij` | 1.0.23 | MIT | through serde_json |
 | `zune-core` | 0.5.5 | MIT OR Apache-2.0 OR Zlib | through zune-jpeg |
 | `zune-jpeg` | 0.5.17 | MIT OR Apache-2.0 OR Zlib | inuit-image |
+
+## Rune layout motion
+
+The [Rune binding](bindings/rune/src/motion.rs) adapts the default spring
+and exponential approximation from `spring.rs` and `math.rs` in
+[Anomaly Rune's `rune-motion`](https://github.com/anomalyco/rune/tree/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-motion/src).
+Copyright (c) 2026 Anomaly. See the [MIT licence](bindings/rune/RUNE-LICENSE).
 
 ## Optional Linux graphics libraries
 

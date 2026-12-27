@@ -63,6 +63,11 @@ def main(metadata_path, output_path):
         "| --- | --- | --- | --- |",
     ]
     lines += [f"| `{name}` | {version} | {licence} | {via} |" for name, version, licence, via in rows]
+    lines += ["", "## Rune layout motion", "",
+              "The [Rune binding](bindings/rune/src/motion.rs) adapts the default spring",
+              "and exponential approximation from `spring.rs` and `math.rs` in",
+              "[Anomaly Rune's `rune-motion`](https://github.com/anomalyco/rune/tree/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-motion/src).",
+              "Copyright (c) 2026 Anomaly. See the [MIT licence](bindings/rune/RUNE-LICENSE)."]
     lines += ["", "## Optional Linux graphics libraries", "",
               "The [desktop GLES backend](docs/design/linux-display.md#desktop-gles) links",
               "the system's `libEGL.so.1` and `libGLESv2.so.2`. The tested Debian packages",

@@ -37,17 +37,65 @@ captures the button. After a drag, releasing inside that button activates it,
 even over a nested control or after leaving and returning. Releasing outside
 the button or window cancels the press. `frame` runs queued handlers and
 rebuilds the view.
-Desktop windows present Inuit drawing records. `--snap` paints them with Inuit's
-software renderer. Neither path needs the Rune repository at build or run time.
+Desktop windows on Linux (Wayland or X11), macOS and Windows present Inuit
+drawing records. Headless runs can replay scripts, export the tree or paint
+a PNG with `--snap` using Inuit's software renderer. Neither path needs the
+Rune repository at build or run time.
 
 The [signals example](examples/signals.rs) uses the app-level `on_key` pattern
 from Rune's `matched` example. `Runtime::key` queues a `KeyEvent` until the next
 frame. Returning `true` handles the key and rebuilds the view by default.
 Returning `false` keeps state mutations but does not itself refresh the view.
-A held press follows a keyed button across a rebuild if its path stays the
-same. A resize or scale change cancels the press. The script applies
-channel 2, previews 1, ignores 9, then cancels. The final Enter has no preview
-to apply, so the tree reads `Live: 2   Preview: 0`.
+The script applies channel 2, previews 1, ignores 9, then cancels. The final
+Enter has no preview to apply, so the tree reads `Live: 2   Preview: 0`.
+
+### When a held press ends
+
+A held press follows a keyed button while its path stays present and unique
+through every rebuild. A resize, scale change or removal cancels the press.
+Even one missing frame with `frame(0.)` is enough. If you press A, remove it
+and put B at the same path, releasing activates neither button. B needs a
+[fresh press](tests/capture.rs). The pinned Rune runtime can activate B on
+that release. Inuit deliberately cancels because a reused key cannot tell
+the original button from a replacement.
+
+### Moving controls
+
+When a live control moves or changes size, `Runtime::frame(dt)` advances its
+four edges by `dt` seconds after dispatch. The first frame starts at rest.
+Changing the destination mid-flight preserves the current position and speed.
+Give siblings distinct keys to follow them across a reorder. Unkeyed children
+follow their positions. A resize or scale change settles the layout.
+
+Inuit draws and picks the same boxes, snapped to 1/64 of a device pixel.
+`find` reports the center of the whole moving box. `.clip_rounded(radius)`
+clips the ink to rounded corners, while input uses the rectangular clip.
+`click` settles the layout and presses the center of the visible part. It
+panics if the control is missing, fully clipped or has no area. To press a
+control in motion, use `pointer_down` and `pointer_up` with points instead.
+See the [motion tests](tests/motion.rs) for a return trip between two rows.
+
+Windows request frames until motion stops. A gap advances existing
+motion by at most 250 ms. New motion gets at most 1/120 of a second on
+its first window frame. A host can call `Runtime::set_system_reduced_motion`
+to make new layout changes immediate. The default is false. The window
+host does not read this preference from the OS. `cx.system_reduced_motion()`
+reports the host setting. `cx.reduced_motion(on)` overrides it for this
+view build. `Runtime::reduced_motion()` reads the result.
+
+When the window asks for the same settled frame again, the binding reuses
+the last placement and Inuit's drawing records. It keeps separate records
+only if snapping changed the draw. Text shares Inuit's glyph masks when
+their coverage matches. A moving clip or a small change in font size can
+require a different mask. The binding keeps those pixels for the current
+view and remembers which size it painted first, without a second atlas.
+
+Removed controls leave the scene immediately. A control that returns with
+the same key starts at its destination, like a new control. It does not
+resume its old spring as it can in Rune. A fresh tap uses the new box.
+The binding does not draw entrance or exit fades or implement custom
+transitions. The spring calculations adapt Rune's default motion under
+its [MIT license](RUNE-LICENSE).
 
 ### Focused keyboard input
 
@@ -105,13 +153,12 @@ and `pointer_up` queued before the first key still use the old press handler.
 If the key runs before the release, the binding looks up the captured path
 in the rebuilt view. It calls the handler there or drops the press if no
 unique match remains. It does not pick a new button by the old coordinates.
-The `click` helper runs a frame before looking up the button by key.
 
 Pointer downs in one native input batch, taps included, hit the layout from
 the start of that batch, even if a key or an earlier release rebuilds the
 view. Release uses the current handler at the captured path, never a
-replacement at the same point. A down in a subsequent batch uses the new
-layout.
+replacement at the same point. The next batch uses the last frame drawn,
+even if a control is still moving.
 
 A queued pointer hit whose target has disappeared or collapsed can still
 name the focused key until the next rebuild, without routing keys to the old
@@ -121,10 +168,17 @@ can pass focus to a neighbor only until Rune's default exit would retire it.
 frames. A disabled control still has a path. Focus that was already live
 when its control disappeared follows the usual recovery rules below.
 
-Inuit uses the final layout immediately. It does not draw or hit-test
-intermediate animation frames. The timing rule assumes a fully visible
-control and default motion. It does not model interrupted entrances,
-reduced motion or how Rune orders exiting nodes among moving siblings.
+For a detached hit, rescue searches the live order followed by exiting paths
+in their former order. A surviving group peer still has priority. The binding
+tracks entrance and exit opacity and velocity across reversals for focus
+paths in the current and preceding structural views. New transitions use
+the view's effective preference: default springs or a 180 ms ease-in-out
+fade under reduced motion. Native frames use the window gap limits above.
+An explicit `Runtime::frame(dt)` uses only the supplied time and resets
+the window clock. Both routes retire exits after input dispatch.
+While a control shrinks to zero, a press on its visible box can still name
+it as the focus and anchor Tab. The collapsed destination cannot receive
+key handlers or Space.
 
 After bubbling, Tab and Shift+Tab cycle in view order. The focused target
 consumes unmodified Space (`Text(" ")`) even without a press handler. The
@@ -216,8 +270,10 @@ program can be drawn, so it never activates a control that was not drawn. A
 later frame is drawn once the view fits, and no handler runs a second time on
 the way.
 
-The 64 MiB is scratch memory for laying out one frame. It is not the whole
-memory a program uses: fonts, glyph masks, the view and its state take more.
+The 64 MiB limit applies to layout scratch space. When snapped or moving
+boxes differ from their destinations, Inuit builds drawing records again
+from the shown boxes. That pass uses a separate buffer capped at 64 MiB
+and its own glyph masks. Fonts, the view and its state also take memory.
 
 This is source compatibility for the subset above, not binary or pixel parity.
 Centered rows use Inuit's `inuit-center-overflow` class to center the measured
@@ -226,7 +282,8 @@ width. This adds no extra nodes to the hit or accessibility tree.
 The binding embeds [Geist](../../examples/fonts/README.md) instead of Rune's
 default font. Distribute its [OFL](../../examples/fonts/OFL.txt) with binaries.
 `--tree` writes Inuit JSON. `--script` runs keyed taps, clicks and key events in
-file order without timing or animation. A key step takes a `name` of `Enter`,
+file order. The final tree and snapshot show the settled layout. A key step
+takes a `name` of `Enter`,
 `Escape`, `Backspace`, `Delete`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`,
 `Tab` or one character. `Backspace` and `Delete` reach `on_key` as distinct
 keys. The application decides what to remove; the binding edits no text.
@@ -279,7 +336,7 @@ A change marks the view dirty without resetting state. The next `frame`
 applies it before the first queued key, or at the end if there are no keys.
 The view chooses its own colors. Changing appearance does not recolor fixed fills.
 
-The binding has no assistive technology bridge, motion, text editing, scrolling,
-advanced layout, GPU effects, additional Rune crates, feature flags or mobile
-host. Unsupported builders fail at compile time. Unknown command options and
-script actions fail at run time.
+The binding has no mobile, web or embedded host. It does not support an
+assistive technology bridge, text editing, scrolling, advanced layout, GPU
+effects, additional Rune crates or feature flags. Unsupported builders fail
+at compile time. Unknown command options and script actions fail at run time.

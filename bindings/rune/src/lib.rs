@@ -4,6 +4,7 @@
 use serde_json::{Value, json};
 use std::{any::Any, borrow::Cow, collections::HashMap, marker::PhantomData};
 
+mod motion;
 mod runtime;
 pub use runtime::{Runtime, run};
 
@@ -221,7 +222,7 @@ impl FocusOrder {
         })
     }
 
-    fn restore(&self, old: &Self, i: usize) -> Option<usize> {
+    fn restore(&self, old: &Self, i: usize, middle: Option<&Self>) -> Option<usize> {
         if self.targets.is_empty() {
             None
         } else if let Some(same) = self.find_target(old, i) {
@@ -230,15 +231,28 @@ impl FocusOrder {
         } else {
             // Rank newly eligible targets by their paths in the old view.
             // A new path or an ambiguous path in either view cannot inherit focus.
-            let paths: HashMap<_, _> = old
+            let mut paths: HashMap<_, _> = middle
+                .unwrap_or(old)
                 .slots
                 .as_ref()?
                 .iter()
                 .map(|(at, parent, id)| ((*parent, id), *at))
                 .collect();
-            let lost = old.targets[i].preorder;
+            // Rune appends exiting nodes in their previous order, after the
+            // live tree. A path that returned can still be a later neighbour.
+            let mut remap = Vec::new();
+            if let Some(live) = middle {
+                remap.resize(old.node_count as usize + 1, 0);
+                for (at, parent, id) in old.slots.as_ref()? {
+                    remap[*at as usize] = *paths
+                        .entry((remap[*parent as usize], id))
+                        .or_insert(live.node_count + at);
+                }
+            }
+            let rank = |at: u32| remap.get(at as usize).copied().unwrap_or(at);
+            let lost = rank(old.targets[i].preorder);
             let scopes: Vec<_> = old.parents(i).collect();
-            let home = scopes.iter().find(|s| s.group).map(|s| s.nodes.start);
+            let home = scopes.iter().find(|s| s.group).map(|s| rank(s.nodes.start));
             let independent = old.run_at(i).is_none();
             // Walk both lists backwards: scopes close in postorder, so each
             // parent arrives before its children. Visit each scope only once.
@@ -267,7 +281,13 @@ impl FocusOrder {
                         }
                     }
                     let at = *paths.get(&(at, &target.id))?;
-                    let depth = scopes.iter().position(|s| s.nodes.contains(&at))?;
+                    let depth = scopes.iter().position(|s| match middle {
+                        None => s.nodes.contains(&at),
+                        // The backward scan starts at the appended exit, even
+                        // when live siblings follow the container's subtree.
+                        Some(_) if at < lost => rank(s.nodes.start) <= at,
+                        Some(live) => s.nodes.contains(&at.saturating_sub(live.node_count)),
+                    })?;
                     let pass = match self.run_at(k) {
                         Some(_) if home.is_some() && group == home => 0,
                         None if independent => 1,
@@ -424,6 +444,11 @@ impl El {
     pub fn radius(mut self, radius: f32) -> Self {
         self.node["style"]["cornerRadius"] = json!(radius);
         self
+    }
+
+    pub fn clip_rounded(mut self, radius: f32) -> Self {
+        self.node["style"]["overflowHidden"] = json!(true);
+        self.radius(radius.max(0.))
     }
 
     pub fn fill(mut self, color: Color) -> Self {
@@ -712,6 +737,8 @@ impl Default for Env {
 
 pub struct Cx<S> {
     env: Env,
+    system_reduced: bool,
+    reduced: bool,
     state: PhantomData<S>,
 }
 
@@ -721,6 +748,13 @@ impl<S> Cx<S> {
     }
     pub fn system_dark(&self) -> bool {
         self.env.system_dark
+    }
+    pub fn system_reduced_motion(&self) -> bool {
+        self.system_reduced
+    }
+    /// Override the host preference for this view build only.
+    pub fn reduced_motion(&mut self, on: bool) {
+        self.reduced = on;
     }
 }
 
