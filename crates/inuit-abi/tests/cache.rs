@@ -31,6 +31,95 @@ fn cold_cache_reuses_scratch_between_glyphs() {
 }
 
 #[test]
+fn mixed_rows_redraw_a_long_selection_in_frame_scratch() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+        "style":{"width":144,"height":120,"fontSize":16,"lineHeight":21,"padding":2.5}}]}"#;
+    let text = format!("aאב{}", "aב".repeat(103));
+    let mut bytes = vec![0; 256 * 1024];
+    let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, font_revision: 1, ..Default::default() };
+    let mut scratch = vec![0; 1 << 20];
+    let mut pixels = vec![0; 160 * 128 * 4];
+    let mut expected = vec![0; pixels.len()];
+    let end = text.len();
+    let selections = [(0, 1, [0, 1]), (end, 0, [1, end]), (end, 0, [1, end]),
+        (end, 1, [0, end]), (0, 1, [0, 1])];
+    let frames = selections.into_iter().map(|(anchor, caret, marked)| {
+        (48, serde_json::json!({"s": text, "inuit": {"fields": {"#0": {
+            "anchor": anchor, "caret": caret, "marked": marked
+        }}}}))
+    });
+    // Replacing the marked text needs a new glyph mask. More room for
+    // records must not take away the workspace for that mask.
+    let replacement = format!("zגא{}", "zג".repeat(103));
+    for (kib, context) in frames.chain([
+        (32, serde_json::json!({"s": text})),
+        (38, serde_json::json!({"s": replacement})),
+    ]) {
+        let data = context.to_string();
+        let mut req = RenderRequest {
+            view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32, context: data.as_ptr(), context_len: data.len() as u32,
+            font: font.as_ptr(), font_len: font.len() as u32, font_index: 0,
+            width: 160., height: 128., scale: 1., pixels: expected.as_mut_ptr(), stride: 640,
+            scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32,
+        };
+        let mut report = RenderReport::default();
+        // SAFETY: disjoint live buffers; only the cache and target persist between frames.
+        assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
+        req.pixels = pixels.as_mut_ptr();
+        req.scratch_len = kib * 1024;
+        scratch.fill(0xa5);
+        assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
+        assert!(pixels == expected);
+    }
+}
+
+#[test]
+fn scaled_highlights_survive_an_oversized_frame_and_retry() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"row","style":{"scaleX":0.875},"children":[
+        {"kind":"input","bind":"s","multiline":true,"style":{"width":144,"height":120,
+        "fontSize":16,"lineHeight":21,"padding":2.5}}]}]}"#;
+    let text = format!("aאב{}", "aב".repeat(103));
+    let end = text.len();
+    let mut bytes = vec![0; 256 * 1024];
+    let mut cache = RenderCache { data: bytes.as_mut_ptr(), len: bytes.len() as u32, font_revision: 1, ..Default::default() };
+    let mut scratch = vec![0; 1 << 20];
+    let mut pixels = vec![0; 160 * 128 * 4];
+    let mut expected = pixels.clone();
+    for (anchor, caret, marked) in [(0, 1, [0, 1]), (end, 0, [1, end]), (end, 1, [0, end]), (0, 1, [0, 1])] {
+        let data = serde_json::json!({"s": text, "inuit": {"fields": {"#0": {
+            "anchor": anchor, "caret": caret, "marked": marked
+        }}}}).to_string();
+        expected.fill(0);
+        let mut req = RenderRequest {
+            view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32, context: data.as_ptr(), context_len: data.len() as u32,
+            font: font.as_ptr(), font_len: font.len() as u32, font_index: 0,
+            width: 160., height: 128., scale: 1., pixels: expected.as_mut_ptr(), stride: 640,
+            scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32,
+        };
+        let mut report = RenderReport::default();
+        // SAFETY: all buffers are disjoint and live across each call.
+        assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
+        let records = report.records;
+        req.pixels = pixels.as_mut_ptr();
+        if marked == [0, end] {
+            let prior = pixels.clone();
+            req.scratch_len = 256;
+            assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, NO_ROOM);
+            assert!(report.needed > req.scratch_len && cache.needed == 0 && pixels == prior);
+        }
+        for kib in [48, 0] {
+            req.scratch_len = kib * 1024;
+            scratch.fill(0xa5);
+            assert_eq!(unsafe { inuit_render_cached(&req, &mut report, &mut cache) }, OK);
+            assert_eq!((report.records, cache.reused), (records, u32::from(kib == 0)));
+            assert!(pixels == expected);
+        }
+    }
+}
+
+#[test]
 fn growing_the_cache_never_loses_a_frame_at_a_partition_boundary() {
     let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let ir = br#"{"root":[{"content":"AAAA","kind":"text"}],"version":7}"#;
@@ -544,6 +633,19 @@ fn clearing_a_mark_after_reuse_erases_the_rotated_ink() {
     let marked = br##"{"s":"ab","inuit":{"fields":{"#0":{"anchor":0,"caret":0,"marked":[0,2]}}}}"##;
     let areas = check_rows(ir, &[plain, marked, marked, plain, plain], false);
     assert_eq!((areas[2], areas[4]), (0, 0));
+}
+
+#[test]
+fn growing_a_label_keeps_the_unfocused_field_out_of_damage() {
+    let ir = br##"{"version":7,"root":[{"kind":"stack","axis":"column","children":[
+        {"kind":"text","bind":"x","style":{"width":32,"height":8,"fontSize":3}},
+        {"kind":"input","bind":"s","multiline":true,"style":{"width":32,"height":14,"fontSize":4}},
+        {"kind":"stack","axis":"row","style":{"width":24,"height":8,"rotate":12,"backgroundColor":"#00ff00"}}
+    ]}]}"##;
+    let field = "aב".repeat(26);
+    let frames = ["A", "AAAAAAAAAAAA"].map(|x| serde_json::json!({"x": x, "s": field}).to_string());
+    let areas = check_rows(ir, &[frames[0].as_bytes(), frames[1].as_bytes()], false);
+    assert!((1..=32 * 8).contains(&areas[1]), "{areas:?}");
 }
 
 #[test]

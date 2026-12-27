@@ -178,8 +178,11 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     };
     let (data, saved_context) = pool.split_at_mut(pool.len() - context.len());
     let face = Face::new(font, req.font_index, 400).map_err(|_| BAD_FONT)?;
-    let old_count = header.records as usize;
-    let old = &previous[..old_count];
+    // A grouped list can outgrow the record bank. Its pixels still qualify
+    // for the exact hit above, but the next edit needs a full repaint.
+    let retained = header.records as usize <= previous.len();
+    let same_target = same_target && retained;
+    let old_count = if retained { header.records as usize } else { 0 };
     let count = screen.nodes.len();
     let reuse = valid && header.nodes as usize == count;
     let capacity = snapshot.len();
@@ -213,12 +216,42 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     let mut measure = WithPictures(&mut text, Held(screen.images, 0));
     let laid = layout_cached(&view, req.width * req.scale, req.height * req.scale, &mut measure, scratch, memo, prior)
         .map_err(|e| no_room(e, report))?;
-    let out = record_buffer(&screen, &laid, scratch).map_err(|e| no_room(e, report))?;
+    // Keep frame scratch available for the mixed row cells and glyphs.
+    // Lend only the unused cache tail, without touching the old frame.
+    let capacity = inuit_scene::record_capacity(&screen, &laid).map_err(|e| no_room(e, report))?;
+    let limit = previous.len();
     // Overlays and collapsed groups can produce no markers but still have
     // no per-node record ranges. Both frames need independent runs.
     let grouped = !laid.paint_indices.is_empty();
-    let starts = scratch.filled(if grouped { 0 } else { count }, 0usize).map_err(|e| no_room(e, report))?;
-    let runs = if reuse_runs && !grouped {
+    let start_count = if grouped { 0 } else { count };
+    let reuse_runs = reuse_runs && !grouped;
+    // Staging can fit while the next glyph outline cannot. More scratch
+    // must not move the records back into the glyphs' working space.
+    let lend = capacity <= limit - old_count
+        && screen.nodes.iter().any(|n| n.multiline && n.text.as_bytes().contains(&0xd7));
+    let (prefix, spare) = previous.split_at_mut(if lend { limit - capacity } else { limit });
+    let old = &prefix[..old_count];
+    let transient = grouped && screen.nodes.iter().any(|n| {
+        n.multiline && n.caret.is_some_and(|c| !c.selection.is_empty() || c.marked.is_some())
+    });
+    let blank = DrawRecord::fill([0.; 4], [0.; 4], 0);
+    let out = if lend { spare } else {
+        scratch.filled(capacity, blank).or_else(|full| {
+            if !transient { return Err(full); }
+            // Keep every transformed edge. Split the unused end off the mask
+            // pool so new glyphs cannot overwrite the list during build.
+            let store = &mut text.store;
+            let padding = store.data.as_ptr_range().end.addr() % align_of::<DrawRecord>();
+            let end = store.data.len().saturating_sub(padding);
+            let start = end.checked_sub(capacity.saturating_mul(size_of::<DrawRecord>())).ok_or(full)?;
+            if start < store.header.used as usize { return Err(full); }
+            let (data, tail) = core::mem::take(&mut store.data).split_at_mut(start);
+            store.data = data;
+            Scratch::new(tail).filled(capacity, blank).map_err(|_| full)
+        }).map_err(|e| no_room(e, report))?
+    };
+    let starts = scratch.filled(start_count, 0usize).map_err(|e| no_room(e, report))?;
+    let runs = if reuse_runs {
         let runs = copies(scratch, count, None).map_err(|e| no_room(e, report))?;
         let mut start = 0;
         for (i, was) in last.iter().enumerate() {
@@ -232,14 +265,25 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     } else { &mut [][..] };
     let n = build_cached(&screen, &laid, &mut text, &mut Held(screen.images, 0), scratch, out, runs, starts)
         .map_err(|e| no_room(e, report))?;
+    let (records, _) = out.split_at(n);
     let paths = text.paths.into_slice();
     let pictures = pages(screen.images, scratch, report)?;
-    if n > previous.len() {
-        let full = Full { needed: cache.len as usize + (n - previous.len()) * 512 };
+    if n > limit && !transient {
+        let full = Full { needed: cache.len as usize + (n - limit) * 512 };
         cache.needed = full.needed.min(u32::MAX as usize) as u32;
         return Err(no_room(full, report));
     }
-    let work = super::paint_storage(scratch, &out[..n]).map_err(|e| no_room(e, report))?;
+    // A growing list can leave too little prefix for tail alignment. Once
+    // glyphs are built, borrow only space the painter does not need.
+    let mut trial = scratch.temporary();
+    let prefix = if lend && same_target && n > prefix.len()
+        && trial.reserve::<DrawRecord>(n).is_ok() && trial.remaining() >= scratch_bytes(records)
+    {
+        let padded = scratch.filled(n, blank).map_err(|e| no_room(e, report))?;
+        padded.split_at_mut(old_count).0.copy_from_slice(old);
+        padded
+    } else { prefix };
+    let work = super::paint_storage(scratch, records).map_err(|e| no_room(e, report))?;
     let capacity = payload.len();
     let mut overflow = |full: Full| snapshot_full(store.stats, report, full, capacity);
     let mut bytes = Scratch::new(payload);
@@ -302,16 +346,25 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     // Path indices restart each frame. Make the old blits compare unequal
     // even when different coverage occupies exactly the same box.
     if same_target && !paths.is_empty() {
-        for record in &mut previous[..old_count] {
+        for record in &mut prefix[..old_count] {
             if record.operation() == op::BLIT && record.extra >= PATH_PAGE {
                 record.extra = u32::MAX;
             }
         }
     }
-    let before = same_target.then(|| align_tail(previous, old_count, &out[..n]));
-    let area = inuit_soft::repaint_with_scratch(before, &out[..n], &Pages { store: &store, pictures, paths },
+    let before = same_target.then(|| {
+        // Tail alignment only narrows damage. Compare unequal lengths directly
+        // if padding the previous run would overwrite the new records.
+        if n <= prefix.len() { align_tail(prefix, old_count, records) } else { prefix.split_at(old_count).0 }
+    });
+    let area = inuit_soft::repaint_with_scratch(before, records, &Pages { store: &store, pictures, paths },
         &mut Target { pixels, stride, width, height }, work).map_err(|e| no_room(e, report))?;
-    previous[..n].copy_from_slice(&out[..n]);
+    if lend {
+        let start = limit - out.len();
+        previous.copy_within(start..start + n, 0);
+    } else if n <= limit {
+        prefix[..n].copy_from_slice(records);
+    }
     cache.repainted = area;
     report.records = n as u32;
     header.nodes = count as u32;

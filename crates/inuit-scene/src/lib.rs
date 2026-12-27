@@ -590,10 +590,16 @@ pub fn record_buffer<'a>(
     layout: &Layout<'_>,
     scratch: &mut Scratch<'a>,
 ) -> Result<&'a mut [DrawRecord], Full> {
+    scratch.filled(record_capacity(screen, layout)?, DrawRecord::fill([0.0; 4], [0.0; 4], 0))
+}
+
+/// Upper bound for callers with an existing record store.
+#[doc(hidden)]
+pub fn record_capacity(screen: &Screen<'_>, layout: &Layout<'_>) -> Result<usize, Full> {
     let transformed = screen.nodes.iter().any(|n| n.style.transformed());
     let whole = [0., 0., layout.width, layout.height];
     let mut is_object = mesh::object_filter(screen);
-    let count = screen.nodes.iter().zip(layout.nodes).try_fold(0usize, |total, (node, laid)| {
+    screen.nodes.iter().zip(layout.nodes).try_fold(0usize, |total, (node, laid)| {
         if is_object(node) { return Some(total); }
         let markers = 2 * usize::from(node.style.isolated()) + usize::from(clips_children(node));
         let total = total.checked_add(markers)?;
@@ -601,8 +607,7 @@ pub fn record_buffer<'a>(
             return Some(total);
         }
         record_count(total, node, laid, screen, true, true)
-    }).ok_or(Full { needed: usize::MAX })?;
-    scratch.filled(count, DrawRecord::fill([0.0; 4], [0.0; 4], 0))
+    }).ok_or(Full { needed: usize::MAX })
 }
 
 /// Reserve host records for `build_viewport` and `build_viewport_cached`.

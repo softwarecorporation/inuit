@@ -231,6 +231,12 @@ across direction changes. It does the same for marked text. [Gaps stay
 clear](../../crates/inuit-scene/tests/caret.rs) and overlaps still blend twice.
 If the field or any ancestor scales or rotates, the scene keeps each original
 edge because the rasterizer samples it after mapping to device pixels.
+For multiline Hebrew input, the guest builds the new run in the unused
+end of the record cache when it fits. Switching back to scratch as soon
+as the records fit can leave no room for a new glyph outline. If padding
+the old run would overlap the new one, the guest aligns a copy instead,
+using scratch left after building glyphs and reserving space for paint.
+If the copy does not fit, the guest compares the runs without padding.
 
 For a multiline input containing only Hebrew letters in one face, the guest
 reverses each measured row independently and aligns its right edge to the
@@ -414,6 +420,13 @@ or a kerning cache. Removed axes return to their font defaults, so
 A different node count, viewport or scale starts layout and record building
 over. A changed font, face index or revision also discards the text and mask
 tables. An interrupted rebuild cannot supply a partial snapshot to a retry.
+For a grouped frame with a multiline selection or marked text, the cache
+can stage the complete draw list at the unused end of the mask pool if
+neither the spare records nor scratch can hold it. New masks must fit
+below that list. If the final list exceeds the record partition, the cache
+keeps the pixels and record count for exact hits but no partial list.
+The next edit repaints the whole surface. Grouped frames already rebuild
+their runs, so no node needs the discarded records.
 A new target or stride needs a full paint, as do a new font or viewport.
 Otherwise the painter clears the bounding box of the old and new changed
 records to zero and replays intersecting layers in order. When the count
