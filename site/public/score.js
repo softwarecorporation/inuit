@@ -8,7 +8,7 @@ export function instrument(inuit, reduce) {
   const tempo = document.querySelector('#tempo');
   const reset = document.querySelector('#reset');
   const original = inuit.toggle(32);
-  let mask = original, step = -1, onset = 0, period = 0, timer, audio, output;
+  let mask = original, step = -1, onset = 0, period = 0, timer, audio, output, audioBeat;
 
   // An entrance, a note or a gesture wakes the sky. Don't keep painting an idle page.
   let visible = false, pending = false, last = 0, time = 0, reveal = 0;
@@ -85,19 +85,31 @@ export function instrument(inuit, reduce) {
       tone.stop(when + .87);
     });
   }
-  function tick(when) {
-    step = (step + 1) % 8;
+  function tick(when, position) {
+    step = position;
     onset = when;
     period = 30000 / tempo.value;
-    // Keep time from the last beat, not the last paint. Give the audio thread
-    // a head start so a busy frame needn't delay the attack of the next note.
-    const now = performance.now();
-    const next = Math.max(when + period, now + 90);
+    const next = when + period;
+    const following = (step + 1) % 8;
     timer = setTimeout(() => {
-      const remaining = Math.max(0, next - performance.now());
-      if (audio?.state === 'running') sound(inuit.notes((step + 1) % 8), audio.currentTime + remaining / 1000);
-      timer = setTimeout(() => tick(next), remaining);
-    }, next - now - 90);
+      const now = performance.now();
+      const clock = audio?.currentTime;
+      if (audioBeat == null || audio.state !== 'running' || audioBeat > clock) {
+        // No device or a note still pending. Keep the score moving without
+        // queuing more sound on a stalled clock.
+        timer = setTimeout(() => tick(Math.max(now, next), following), next - now);
+        return;
+      }
+      audioBeat = Math.max(clock, audioBeat + period / 1000);
+      sound(inuit.notes(following), audioBeat);
+      // A new device may report 'running' before its clock starts. Follow
+      // the actual attack, but fall back to a silent score after two seconds.
+      timer = setTimeout(function advance() {
+        const left = (audioBeat - audio.currentTime) * 1000;
+        if (left > 16 && performance.now() - now < 2000) timer = setTimeout(advance, left);
+        else tick(performance.now(), following);
+      }, (audioBeat - clock) * 1000);
+    }, next - performance.now() - 90);
     paintScore();
     if (!reduce.matches) wake();
   }
@@ -108,6 +120,7 @@ export function instrument(inuit, reduce) {
     }
     if (step < 0) return;
     clearTimeout(timer);
+    audioBeat = undefined;
     step = -1;
     play.textContent = '▶ Play';
     paintScore();
@@ -118,9 +131,14 @@ export function instrument(inuit, reduce) {
     if (step >= 0) return stop();
     // A browser without an audio device can leave resume() pending indefinitely.
     play.textContent = '■ Stop';
-    tick(performance.now());
-    const firstTick = timer;
-    if (await listen() && step === 0 && timer === firstTick) sound(inuit.notes(0), audio.currentTime);
+    tick(performance.now(), 0);
+    if (await listen() && step >= 0 && audioBeat == null) {
+      // Even if the silent score advanced during startup, play from note one.
+      clearTimeout(timer);
+      audioBeat = audio.currentTime;
+      sound(inuit.notes(0), audioBeat);
+      tick(performance.now(), 0);
+    }
   };
   tempo.oninput = () => {
     document.querySelector('.transport output').value = `${tempo.value} BPM`;
