@@ -62,10 +62,23 @@ pub(super) fn paint(
         viewport(begin, parent.screen)
     };
     let scale = u64::from(inuit_inaug::blur_scale(begin.extra));
-    for top in (area.1..area.3).step_by(TILE) {
-        for left in (area.0..area.2).step_by(TILE) {
-            let right = left.saturating_add(TILE as i32).min(area.2);
-            let bottom = top.saturating_add(TILE as i32).min(area.3);
+    // At a viewport edge several outputs can read the same halo. Replay once
+    // if the union still fits one bounded input tile and its longest line.
+    // Validation excludes descendant blurs; opacity tiles have a stack fallback.
+    let side = TILE + 2 * PASSES * begin.extra as usize;
+    let span = (area.2 - area.0).max(area.3 - area.1) as usize;
+    let mut step = TILE;
+    if span > TILE && span <= side {
+        let (l, t, r, b) = expand(area, begin.extra, viewport);
+        let (w, h) = ((r - l) as usize, (b - t) as usize);
+        if w.max(h) <= side && inuit_inaug::blur_bytes(side, w, h) <= scratch.len() {
+            step = span;
+        }
+    }
+    for top in (area.1..area.3).step_by(step) {
+        for left in (area.0..area.2).step_by(step) {
+            let right = left.saturating_add(step as i32).min(area.2);
+            let bottom = top.saturating_add(step as i32).min(area.3);
             let output = (left, top, right, bottom);
             let input = expand(output, begin.extra, viewport);
             let width = (input.2 - input.0) as usize;

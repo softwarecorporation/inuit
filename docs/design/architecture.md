@@ -426,7 +426,7 @@ instead of 10,339 tile replays. On a solid row inside the clip the painter
 scales one source colour and blends the whole span. A blurred
 tile needs its own source and a temporary row or column for in-place
 filtering. Both come from the working memory the caller lends, never the
-stack. For 64 × 64 output the maximum is 4 × (64 + 6r) × (65 + 6r)
+stack. For either output strategy the maximum is 4 × (64 + 6r) × (65 + 6r)
 bytes, including the line. Without transforms, cap both dimensions at
 the group's outward-rounded viewport, before any inherited clip. For
 width w and height h the [Inauguration helper](../../inaug/scene/color.in)
@@ -434,8 +434,19 @@ reserves 4 × (w × h + max(w, h)) bytes. The [133 × 85 radius-64
 test](../../crates/inuit-soft/tests/blur.rs) needs 45,752 bytes instead of
 804,608. A transform can magnify a local rectangle, so keep the full
 allowance in that case. Reuse this storage across tiles and siblings.
-If it does not fit, return `NO_ROOM` and the required byte count before
-painting. See the [stack watermarks](abi.md#isolated-groups) for eight groups.
+If the required scratch does not fit, return `NO_ROOM` and the required
+byte count before painting.
+
+For output spanning more than 64 pixels, check both the whole output
+and its viewport-limited input, including the 3r halo on each side.
+If neither exceeds 64 + 6r on either axis and the remaining scratch fits
+the input and its longest line, replay the children once. Otherwise keep
+the ordinary 64 × 64 output tiles. The [clipped filter test](../../crates/inuit-soft/tests/blur.rs)
+uses 27,880 bytes for a 65 × 65 output at radius 8: an 85 × 81 input and
+one line of 85 pixels. It compares the result with four separate outputs.
+Nested opacity groups can borrow the line or use their stack tiles;
+validation forbids a second active blur.
+See the [stack watermarks](abi.md#isolated-groups) for eight groups.
 The scene arena pays 128 bytes per pair, not another 4 × width × height
 sheet. A short arena returns `NO_ROOM` and the required byte count before
 drawing. Tiling trades repeated record scans for bounded storage. Opacity

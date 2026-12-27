@@ -239,13 +239,22 @@ Both use spare arena bytes for wider opacity bands, as does a replay with
 extra scratch. `inuit_paint` can still draw
 opacity at every supported depth with no loan.
 
-With eight groups around a 448 × 448 red box, the freestanding x86_64 release
-payload under QEMU reached 9,864 bytes below the stack top for `inuit_paint`
-and 10,344 for `inuit_paint_with_scratch` with outer radius 64. The central
-64 × 64 output clip exercises a full 448 × 448 input tile. On arm64 macOS
-the full frame reached 10,840 and 11,256 bytes. Both probes filled a separate
-512 KiB stack with `0xa5` and verified centre red 26 after eight applications
-of 0.75. See `tests/group_stack.rs` in `inuit-abi`.
+With eight groups around a 448 × 448 red box, the freestanding x86_64
+release payload (rustc 1.101.0, QEMU) reached these depths in bytes:
+
+| Inauguration | `inuit_paint`, no scratch | `inuit_paint_with_scratch`, outer radius 64 |
+| --- | ---: | ---: |
+| off | 12,216 | 12,632 |
+| required | 14,048 | 14,464 |
+
+The central 64 × 64 and 65 × 65 output clips both used a 448 × 448
+input and exactly 804,608 bytes of scratch. The probe filled a separate
+64 KiB stack with `0xa5`, repeated with `0x5a` and measured the deepest
+changed byte, including the return address. These are observations for
+this build and scene, not limits. The earlier arm64 macOS full-frame
+probe reached 10,840 and 11,256 bytes on a 512 KiB stack. Both probes
+verified centre red 26 after eight applications of 0.75. See
+`tests/group_stack.rs` in `inuit-abi` for the macOS probe.
 
 ## Rounded clips
 

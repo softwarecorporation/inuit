@@ -112,6 +112,33 @@ fn siblings_share_the_largest_tile_and_short_scratch_never_changes_output() {
 }
 
 #[test]
+fn a_clipped_filter_matches_four_separate_outputs_with_only_one_line_to_spare() {
+    let view = [0., 0., 85., 81.];
+    let mut scratch = vec![0; 4 * (85 * 81 + 85)];
+    let mut draw = |pixels: &mut [u8], clip| {
+        let records = [
+            DrawRecord { rect: view, clip, ..begin(8, 0.625) },
+            begin(0, 0.5),
+            DrawRecord::fill(view, view, 0x2256_afff),
+            DrawRecord::fill([68., 62., 16., 12.], view, 0xefa6_33ff),
+            DrawRecord::end(), DrawRecord::end(),
+        ];
+        assert_eq!(scratch_bytes(&records), scratch.len());
+        paint_with_scratch(&records, &PAGES, &mut target(pixels), &mut scratch).unwrap();
+    };
+    let mut whole = vec![0; W * H * 4];
+    let mut pieces = whole.clone();
+    draw(&mut whole, [9., 7., 65., 65.]);
+    for (x, w) in [(9., 64.), (73., 1.)] {
+        for (y, h) in [(7., 64.), (71., 1.)] {
+            draw(&mut pieces, [x, y, w, h]);
+        }
+    }
+    assert_ne!(whole[4 * (71 * W + 73) + 3], 0);
+    assert!(whole == pieces);
+}
+
+#[test]
 fn narrow_blur_keeps_a_column_and_rounds_out_the_viewport() {
     let blur = DrawRecord { rect: [2.75, 1.25, 4.5, 79.], ..begin(8, 1.) };
     let white = DrawRecord::fill(SCREEN, SCREEN, 0xffff_ffff);
