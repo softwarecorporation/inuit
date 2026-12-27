@@ -359,10 +359,13 @@ The toolchain must have the five targets installed:
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-ios-macabi x86_64-apple-ios-macabi
 ```
 
-Each build goes through `scripts/build-slot.sh`. The script exports
-`IPHONEOS_DEPLOYMENT_TARGET` (17.0 by default) so Metal builds for the app's
-minimum system version. Otherwise Xcode 27.3 produces a shader library that
-the iOS 26.4 simulator cannot load.
+Each build goes through `scripts/build-slot.sh`. The packaging script uses
+`IPHONEOS_DEPLOYMENT_TARGET` (17.0 by default) for both the tools and the
+build directory. For example, `17`, `000017.0` and `17.0000` all build as
+`17.0` under `target/apple/17.0`. A lower minimum gets its own directory so
+it cannot reuse newer objects or shaders. The XCFramework still goes to the
+requested folder. Xcode 27.3 targets at least iOS 17.0 for the Metal 3.1
+shader, even with a lower minimum.
 
 An Xcode project uses the XCFramework like this:
 
