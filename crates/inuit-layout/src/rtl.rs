@@ -375,8 +375,16 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // invisible glyphs cannot acquire a tracking interval of their own.
     let fold_first = runs.latin_joiners;
     let fold_rtl = runs.hebrew_joiners && !fold_first;
+    // A composed pair already occupies one slot. Do not infer a ligature
+    // from its missing mark or mix the two kinds of measured boundaries.
+    let slots = text.chars().count() - runs.compositions;
+    // A retained row already has visual ink. Read shared glyphs by logical
+    // index only in Latin paragraphs, where the two orders agree.
+    let ligatures = runs.compositions == 0 && count < slots && fold_first && runs.hebrew_joiners
+        && !text.contains("\u{200d}\u{200d}")
+        && text.split('\n').all(|p| !p.as_bytes().contains(&0xd7) || !inuit_text::has_latin_pair(p));
     // An expansion and a ligature can cancel in the glyph count.
-    if count + runs.compositions != text.chars().count() || text.chars().any(|ch| face.expanded_accent(ch).is_some())
+    if (count != slots && !ligatures) || text.chars().any(|ch| face.expanded_accent(ch).is_some())
         || laid.glyphs.iter().any(|g| g.fallback != 0)
         || (missing_row && !fold_first && (node.style.letter_spacing != 0.
             || !(text.contains('\t') || fold_rtl && text.contains("  ")))) {
@@ -393,7 +401,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let space = face.advance(face.glyph(' ')) * style.font_size;
     // A baseline cannot tell which of two adjacent blanks wrapped, even
     // when both lines have ink. Read the measured ends before reordering.
-    let measured = missing_row || (laid.lines as usize > text.split('\n').count()
+    let measured = ligatures || missing_row || (laid.lines as usize > text.split('\n').count()
         && text.as_bytes().windows(2).any(|pair| matches!(pair, [b' ' | b'\t', b' ' | b'\t'])));
     let mut cells = if measured {
         inuit_text::plain_cell_buffer(face, text, style, line, room, scratch)?
@@ -419,6 +427,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     for i in 0..laid.lines {
         let top = i as f32 * line;
         let first = cursor;
+        let mut source = measured_start;
         let (glyphs, limit) = if measured {
             let Some(rest) = cells.as_slice().get(measured_start..) else { return Ok(&[]) };
             // A folded output cell may consume several measured slots.
@@ -435,6 +444,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let mut index = 0;
         while let Some((at, ch)) = chars.next_if(|&(at, _)| base + at < limit && (index < glyphs.len() || blank(base + at))) {
             let start = base + at;
+            source += 1;
             if fold_first && ch == '\u{200d}' {
                 let Some([.., base]) = cells.as_mut_slice().get_mut(first..cursor) else { return Ok(&[]) };
                 base.end = start + ch.len_utf8();
@@ -450,8 +460,16 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 end += mark.len_utf8();
                 pair
             } else { ch };
-            let advance = if blank(start) { if ch == '\t' { 4. * space } else { space } } else {
-                let id = face.glyph(ch);
+            // Measured letters sharing an ink slot belong to one ligature.
+            // Its terminal joiners still have their own glyph slots.
+            let shared = ligatures && ch.is_ascii_alphabetic() && source < measured_start
+                && chars.peek().is_some_and(|(_, next)| next.is_ascii_alphabetic())
+                && cells.as_slice().get(source).is_some_and(|c| c.glyph_end == glyph_end + index + 1);
+            let advance = if shared { 0. } else if blank(start) { if ch == '\t' { 4. * space } else { space } } else {
+                let id = if ligatures && cursor > first && cells.as_slice().get(cursor - 1).is_some_and(|c| c.glyph_end > index) {
+                    let Some(glyph) = glyphs.get(index) else { return Ok(&[]) };
+                    glyph.glyph
+                } else { face.glyph(ch) };
                 index += 1;
                 let mut width = face.advance(id) * style.font_size;
                 if index < glyphs.len() && id != 0 && let Some(&(at, next)) = chars.peek() && !blank(base + at)
@@ -462,7 +480,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 width
             };
             let cell = Cell { start, end, level, top, bottom: top + line,
-                left: 0., right: advance, span: 0, glyph_end: index };
+                left: 0., right: advance, span: 0, glyph_end: index + usize::from(shared) };
             if measured {
                 let Some(slot) = cells.as_mut_slice().get_mut(cursor) else { return Ok(&[]) };
                 *slot = cell;
@@ -493,7 +511,10 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
         field_order(content);
         if right { rest.reverse(); row.rotate_left(split); }
         let mut x = 0.;
-        for c in row.iter_mut() {
+        let letter = |c: &Cell| text.as_bytes().get(c.start).is_some_and(u8::is_ascii_alphabetic);
+        for cluster in row.chunk_by_mut(|a, b| ligatures && a.glyph_end == b.glyph_end && letter(a) && letter(b)) {
+            let origin = x;
+            let Some(c) = cluster.last_mut() else { return Ok(&[]) };
             let gap = if c.end >= end { 0. } else { style.letter_spacing };
             let advance = c.right;
             c.left = x;
@@ -516,6 +537,15 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 glyph_end += 1;
             }
             c.glyph_end = glyph_end;
+            if cluster.len() > 1 {
+                let width = x - origin;
+                let letters = cluster.len() as f32;
+                for (i, letter) in cluster.iter_mut().enumerate() {
+                    letter.left = origin + width * i as f32 / letters;
+                    letter.right = origin + width * (i + 1) as f32 / letters;
+                    letter.glyph_end = glyph_end;
+                }
+            }
         }
         widest = widest.max(x - trailing);
         if right && let Some(first) = row.first_mut() { first.bottom = x; }
@@ -529,7 +559,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
             chars = paragraph.char_indices().peekable();
         }
     }
-    if cursor + attached != count || glyph_end != laid.glyphs.len() { return Ok(&[]); }
+    if cursor + attached != slots || glyph_end != laid.glyphs.len() { return Ok(&[]); }
     let mut first = 0;
     let mut start = 0;
     for part in text.split_inclusive('\n') {

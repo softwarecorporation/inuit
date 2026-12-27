@@ -812,6 +812,29 @@ fn hebrew_joiners_keep_the_line_feed_at_the_visual_start() {
 
 #[test]
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
+fn a_ligature_before_a_joiner_keeps_both_paragraphs_visual_stops() {
+    let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
+    let font = std::fs::read(path).expect("read the Hebrew test font");
+    let face = Face::new(&font, 0, 400).expect("open the Hebrew test face");
+    let mut host = inuit::Host::new(font.clone(), 0).expect("open host face");
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+        "style":{"height":128,"padding":0,"fontSize":12,"lineHeight":16,"letterSpacing":1.5}}]}"#;
+    for text in ["fi\u{200d}\nאב\u{200d}\na", "אב\u{200d}\noffi\u{200d}\na"] {
+        let data = serde_json::json!({"s":text}).to_string();
+        for width in [10., 27.] {
+            let frame = host.frame(ir, data.as_bytes(), width, 128., 1.).expect("shape host field");
+            let mut bytes = [0; 32768];
+            let scratch = &mut Scratch::new(&mut bytes);
+            let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).expect("read test field");
+            let laid = layout(&screen, width, 128., &mut SingleFace(&face), scratch).expect("lay out test field");
+            let field = laid.nodes.get(1).expect("input after root");
+            assert_eq!(field.cells(), frame.layout.nodes.get(1).expect("host input").cells(), "{text:?} at {width}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
 fn mixed_field_clicks_match_shaped_stops() {
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
     let data = std::fs::read(path).unwrap();
