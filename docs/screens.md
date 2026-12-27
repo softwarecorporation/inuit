@@ -218,17 +218,24 @@ Space receives View IR alone. No JavaScript runs on either side.
 Use named functions with a single JSX return and one `export default function`.
 A function can end with a semicolon and a newline. The reader accepts
 `props.name` or `{ name, children }` parameters, plain text, `<>…</>`,
-`<React.Fragment key={…}>` and object literals and spreads. A later prop
+`<React.Fragment key={…}>` and object literals — with quoted keys and
+`{ key }` shorthand — and spreads. A later prop
 wins over an earlier one, and a spread of `null` or `false` adds nothing, as
 in React. A fragment key names its single host root, as a component key does.
 An explicit fragment renders its `children` prop where it stands and refuses
 any other prop by name; a component, parameter or row named `React` shadows it.
 Nested JSX replaces an explicit
-`children` prop even when a condition hides the nested child. Indenting JSX
+`children` prop even when a condition hides the nested child, before the
+prop's value is inspected; with no nested JSX a host renders the scalars of
+that prop, as a component and a fragment do, and an array or object in the
+prop is refused where the value stands: at the expression of a direct
+`children` attribute, or at the tag when the prop arrived through a spread,
+was overwritten by one, or carries an unnamed value. Indenting JSX
 keeps the spaces around `{name}` in `Hello {name} today`. [Card](../examples/react/card.jsx)
 shows `children`, `className` with Crepus utilities and `style`. [Groups](../examples/react/groups.jsx)
 spreads props over and inside `React.Fragment`, in both orders, and leaves out
-`null` and `false` spreads. Styles accept
+`null` and `false` spreads. [Spread](../examples/react/spread.jsx) spreads
+over a host with a quoted key, a shorthand and a `children` prop. Styles accept
 `#RRGGBB` for `color` and `backgroundColor`, and nonnegative integer points
 for `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`,
 `padding`, `borderRadius` and `fontSize`. For example, `style={{minWidth: 0,

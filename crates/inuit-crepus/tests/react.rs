@@ -25,10 +25,281 @@ fn both_readers_give_the_same_view_ir() {
             include_str!("../../../examples/react/groups.json"),
             include_str!("../../../examples/react/groups.crepus"),
         ),
+        (
+            include_str!("../../../examples/react/spread.jsx"),
+            include_str!("../../../examples/react/spread.json"),
+            include_str!("../../../examples/react/spread.crepus"),
+        ),
     ] {
         let ir = lower_react(jsx, &serde_json::from_str(data).unwrap()).unwrap();
         assert_eq!(ir, lower_for_inuit(template).unwrap());
     }
+}
+
+#[test]
+fn spread_objects_take_quoted_keys_and_shorthand() {
+    for (jsx, template) in [
+        (
+            r#"export default function A() { return <button {...{ "aria-label": "Go" }}/>; }"#,
+            "button aria-label=\"Go\"",
+        ),
+        (
+            "export default function A({ id }) { return <main {...{ id }}/>; }",
+            "main #m",
+        ),
+        // A duplicate literal key takes the later value, as in JavaScript.
+        (
+            r#"export default function A() { return <main {...{ id: "a", id: "m" }}/>; }"#,
+            "main #m",
+        ),
+    ] {
+        let ir = lower_react(jsx, &json!({ "id": "m" })).unwrap();
+        assert_eq!(ir, lower_for_inuit(template).unwrap(), "{jsx}");
+    }
+    // The shorthand names a path, so a misspelled key is refused with its
+    // position, in both the JSX and the TSX mode.
+    for lower in [lower_react, lower_tsx] {
+        let err = lower(
+            "export default function A() { return <main {...{ name }}/>; }",
+            &json!({ "id": "m" }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("unbound path name") && err.contains("1:50"), "{err}");
+    }
+}
+
+#[test]
+fn fragments_flatten_in_order_and_in_slots() {
+    let jsx = "function Card({ children }) { return <main className=\"card\">{children}</main>; }\n\
+        export default function A({ shown }) {\n\
+        \x20 return <Card>\n\
+        \x20   <>\n\
+        \x20     <span>One</span>\n\
+        \x20     {shown && <span>Opt</span>}\n\
+        \x20     <>\n\
+        \x20       <span>Three</span>\n\
+        \x20     </>\n\
+        \x20   </>\n\
+        \x20 </Card>;\n}";
+    let ir = lower_react(jsx, &json!({"shown": true})).unwrap();
+    assert_eq!(
+        ir,
+        lower_for_inuit(
+            "main card\n  span\n    \"One\"\n  span\n    \"Opt\"\n  span\n    \"Three\""
+        )
+        .unwrap()
+    );
+}
+
+#[test]
+fn children_props_fall_back_and_lose_to_nested_jsx() {
+    for (jsx, template) in [
+        (
+            "function Card({ children }) { return <main className=\"card\">{children}</main>; }\n\
+             export default function A() { return <Card {...{ children: \"Hi\" }}/>; }",
+            "main card\n  \"Hi\"",
+        ),
+        (
+            "export default function A() { return <main {...{ children: \"Hi\" }}/>; }",
+            "main\n  \"Hi\"",
+        ),
+        (
+            "function Card({ children }) { return <main className=\"card\">{children}</main>; }\n\
+             export default function A() { return <Card {...{ children: \"No\" }}>Yes</Card>; }",
+            "main card\n  \"Yes\"",
+        ),
+        (
+            "export default function A() { return <main {...{ children: \"No\" }}><span/></main>; }",
+            "main\n  span",
+        ),
+        (
+            "export default function A({ hidden }) { return <main {...{ children: \"No\" }}>{hidden && <span/>}</main>; }",
+            "main",
+        ),
+    ] {
+        let ir = lower_react(jsx, &json!({"hidden": false})).unwrap();
+        assert_eq!(ir, lower_for_inuit(template).unwrap(), "{jsx}");
+    }
+    let err = lower_react(
+        "export default function A({ o }) { return <main {...{ children: o }}/>; }",
+        &json!({"o": {"deep": 1}}),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("non-scalar child children"), "{err}");
+}
+
+#[test]
+fn a_children_prop_follows_one_scalar_convention_in_all_three_paths() {
+    // The JSX mode passes a whole props object; the TSX mode erases typed
+    // fields. Both modes read the same bodies, so every row proves the
+    // convention in both readers.
+    for (jsx, head, entry, card) in [
+        (
+            true,
+            "",
+            "export default function A(p) { return {body}; }",
+            "function Card({ children }) { return <main className=\"card\">{children}</main>; }",
+        ),
+        (
+            false,
+            "type Props = { tags: string[]; o: object; flag: boolean; count: number;\n  label: string; empty: string; hidden: boolean; };\n",
+            "export default function A(p: Props): JSX.Element { return {body}; }",
+            "function Card({ children }: { children?: string }) { return <main className=\"card\">{children}</main>; }",
+        ),
+    ] {
+        let lower = |source: &str, data: &Value| {
+            if jsx {
+                lower_react(source, data)
+            } else {
+                lower_tsx(source, data)
+            }
+        };
+        let screen = |card: &str, body: &str| {
+            let mut source = String::from(head);
+            if !card.is_empty() {
+                source.push_str(card);
+                source.push('\n');
+            }
+            source.push_str(&entry.replace("{body}", body));
+            source
+        };
+        // Arrays and objects are refused where the prop stands, as a binding
+        // child is refused at its path. A spread names the prop itself, and
+        // an empty array is still an array.
+        for (body, data, why) in [
+            (r#"<main children={p.tags}/>"#, json!({"tags": ["a", "b"]}), "non-scalar child p.tags"),
+            (r#"<main {...{ children: p.tags }}/>"#, json!({"tags": ["a", "b"]}), "non-scalar child children"),
+            (r#"<main children={p.o}/>"#, json!({"o": {"deep": 1}}), "non-scalar child p.o"),
+            (r#"<main children={p.nothing}/>"#, json!({"nothing": []}), "non-scalar child p.nothing"),
+            ("<React.Fragment children={p.tags}/>", json!({"tags": ["a", "b"]}), "non-scalar child p.tags"),
+            ("<React.Fragment {...p.attrs}/>", json!({"attrs": {"children": ["a"]}}), "non-scalar child children"),
+            ("<React.Fragment children={p.o}/>", json!({"o": {"deep": 1}}), "non-scalar child p.o"),
+            ("<Card children={p.tags}/>", json!({"tags": ["a", "b"]}), "non-scalar child children"),
+            ("<Card children={p.o}/>", json!({"o": {"deep": 1}}), "non-scalar child children"),
+            // A later spread that overwrites a direct attribute is blamed at
+            // the tag; one that supplies no children leaves the direct site,
+            // and a later direct attribute wins over an earlier spread. A
+            // direct attribute whose value has no name, an object literal,
+            // is also blamed at the tag.
+            ("<main children={p.good} {...p.bad}/>", json!({"good": "keep", "bad": {"children": ["a"]}}), "non-scalar child children"),
+            ("<main children={p.good} {...p.other}/>", json!({"good": ["a"], "other": {"n": 1}}), "non-scalar child p.good"),
+            ("<main {...p.bad} children={p.good}/>", json!({"bad": {"children": ["a"]}, "good": ["x"]}), "non-scalar child p.good"),
+            ("<main children={{deep: 1}}/>", json!({}), "non-scalar child children"),
+            ("<React.Fragment children={p.good} {...p.bad}/>", json!({"good": "keep", "bad": {"children": ["a"]}}), "non-scalar child children"),
+            ("<React.Fragment children={p.good} {...p.other}/>", json!({"good": ["a"], "other": {}}), "non-scalar child p.good"),
+            ("<React.Fragment children={{deep: 1}}/>", json!({}), "non-scalar child children"),
+            ("<Card children={{deep: 1}}/>", json!({}), "non-scalar child children"),
+        ] {
+            let card = if body.contains("Card") { card } else { "" };
+            let err = lower(&screen(card, body), &data).unwrap_err().to_string();
+            assert!(err.contains(why), "{body}: {err}");
+        }
+        // Scalars render alike: numbers and strings as text, a boolean or
+        // null as nothing, an empty string as empty text.
+        for (body, data, template) in [
+            (r#"<main children={p.count}/>"#, json!({"count": 42}), "main\n  \"42\""),
+            (r#"<main children={p.count}/>"#, json!({"count": 4.5}), "main\n  \"4.5\""),
+            (r#"<main children={p.empty}/>"#, json!({"empty": ""}), "main\n  \"\""),
+            (r#"<main children={p.flag}/>"#, json!({"flag": true}), "main"),
+            (r#"<main children={p.flag}/>"#, json!({"flag": false}), "main"),
+            (r#"<main children={p.missing}/>"#, json!({"missing": null}), "main"),
+        ] {
+            let ir = lower(&screen("", body), &data).unwrap();
+            assert_eq!(ir, lower_for_inuit(template).unwrap(), "{body}");
+        }
+        for (body, data, template) in [
+            ("<Card children={p.count}/>", json!({"count": 42}), "main card\n  \"42\""),
+            ("<Card children={p.empty}/>", json!({"empty": ""}), "main card\n  \"\""),
+            ("<Card children={p.flag}/>", json!({"flag": true}), "main card"),
+            ("<Card children={p.flag}/>", json!({"flag": false}), "main card"),
+            ("<Card children={p.missing}/>", json!({"missing": null}), "main card"),
+        ] {
+            let ir = lower(&screen(card, body), &data).unwrap();
+            assert_eq!(ir, lower_for_inuit(template).unwrap(), "{body}");
+        }
+        // A fragment's scalars render where the fragment stands, and its
+        // booleans and null render nothing.
+        for (body, data, template) in [
+            ("<React.Fragment children={p.count}/>", json!({"count": 42}), "<span>42</span>"),
+            ("<React.Fragment children={p.count}/>", json!({"count": 4.5}), "<span>4.5</span>"),
+            ("<React.Fragment children={p.empty}/>", json!({"empty": ""}), "<span></span>"),
+        ] {
+            let ir = lower(&screen("", body), &data).unwrap();
+            assert_eq!(ir, lower_for_inuit(template).unwrap(), "{body}");
+        }
+        for (body, data) in [
+            ("<React.Fragment children={p.flag}/>", json!({"flag": true})),
+            ("<React.Fragment children={p.flag}/>", json!({"flag": false})),
+            ("<React.Fragment children={p.missing}/>", json!({"missing": null})),
+        ] {
+            let ir: Value = serde_json::from_str(&lower(&screen("", body), &data).unwrap()).unwrap();
+            assert_eq!(ir["root"], json!([]), "{body}");
+        }
+        // Nested JSX replaces the prop even when the condition hides it,
+        // before the prop's value is inspected.
+        for (body, data, needs_card, template) in [
+            (r#"<main children={p.label}>Yes</main>"#, json!({"label": "No"}), "", "main\n  \"Yes\""),
+            (r#"<main children={p.label}><span/></main>"#, json!({"label": "No"}), "", "main\n  span"),
+            (r#"<main children={p.tags}>{p.hidden && <span/>}</main>"#, json!({"tags": ["a"], "hidden": false}), "", "main"),
+            ("<Card children={p.label}>Yes</Card>", json!({"label": "No"}), "CARD", "main card\n  \"Yes\""),
+            ("<Card children={p.label}>{p.hidden && <span/>}</Card>", json!({"label": "No", "hidden": false}), "CARD", "main card"),
+            ("<Card children={p.tags}>{p.hidden && <span/>}</Card>", json!({"tags": ["a"], "hidden": false}), "CARD", "main card"),
+            ("<React.Fragment children={p.label}>Yes</React.Fragment>", json!({"label": "No"}), "", "<span>Yes</span>"),
+        ] {
+            let card = if needs_card == "CARD" { card } else { "" };
+            let ir = lower(&screen(card, body), &data).unwrap();
+            assert_eq!(ir, lower_for_inuit(template).unwrap(), "{body}");
+        }
+        let body = "<React.Fragment children={p.tags}>{p.hidden && <span/>}</React.Fragment>";
+        let data = json!({"tags": ["a"], "hidden": false});
+        let ir: Value = serde_json::from_str(&lower(&screen("", body), &data).unwrap()).unwrap();
+        assert_eq!(ir["root"], json!([]), "{body}");
+    }
+}
+
+#[test]
+fn malformed_shorthands_and_quoted_keys_refuse_or_keep_whitespace() {
+    // Both readers share one expression grammar, so every refusal lands at
+    // the same column in both.
+    for lower in [lower_react, lower_tsx] {
+        let screen = |body: &str| format!("export default function A(p) {{ return {body}; }}");
+        // A shorthand stops at its identifier: a spaced name and a quoted
+        // key without a value are refused, not split or guessed.
+        for (body, at, why) in [
+            (r#"<main {...{ spaced key }}/>"#, "1:58", "expected })"),
+            (r#"<main {...{ "aria label" }}/>"#, "1:64", "expected :"),
+        ] {
+            let err = lower(&screen(body), &json!({})).unwrap_err().to_string();
+            assert!(err.contains(at) && err.contains(why), "{body}: {err}");
+        }
+        // A quoted key keeps its whitespace as one name, refused by the host
+        // as that whole name.
+        let err = lower(
+            &screen(r#"<main {...{ "aria label": "Go", id: "m" }}/>"#),
+            &json!({}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("1:39") && err.contains("main prop aria label"), "{err}");
+        // An unterminated quote, an escape and a newline are refused where
+        // they stand.
+        for (body, at, why) in [
+            (r#"<main {...{ "aria-label: "Go" }}/>"#, "1:65", "expected :"),
+            (r#"<main {...{ "a\tb": 1 }}/>"#, "1:51", "plain string without escapes"),
+            ("<main {...{ \"a\nb\": 1 }}/>", "1:51", "plain string without escapes"),
+        ] {
+            let err = lower(&screen(body), &json!({})).unwrap_err().to_string();
+            assert!(err.contains(at) && err.contains(why), "{body}: {err}");
+        }
+    }
+    // A whitespace quoted key forwards intact to a component that ignores it.
+    let card = "function Card({ children }) { return <main>{children}</main>; }";
+    let body = r#"<Card {...{ "note text": "Hi" }}>Yes</Card>"#;
+    let source = format!("{card}\nexport default function A() {{ return {body}; }}");
+    let ir = lower_react(&source, &json!({})).unwrap();
+    assert_eq!(ir, lower_for_inuit("main\n  \"Yes\"").unwrap());
 }
 
 #[test]

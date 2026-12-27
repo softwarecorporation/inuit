@@ -74,7 +74,7 @@ struct Scope<'a> {
     children: &'a [Node],
 }
 
-impl Scope<'_> {
+impl<'a> Scope<'a> {
     fn get(&self, at: usize, path: &str) -> Result<&Value> {
         let mut parts = path.split('.');
         let mut value = self.vars.get(parts.next().unwrap_or_default()).copied();
@@ -84,26 +84,38 @@ impl Scope<'_> {
         value.ok_or_else(|| error(self.source, at, format!("unbound path {path}")))
     }
 
-    fn props(&self, at: usize, fields: &Fields) -> Result<Props> {
+    fn props(&self, at: usize, fields: &Fields<'a>) -> Result<(Props, Option<(usize, &'a str)>)> {
         let mut props = Props::new();
+        let mut child_site = None;
         for (name, expr) in fields {
             let value = match expr {
                 Expr::Literal(v) => v.clone(),
                 Expr::Path(at, path) => self.get(*at, path)?.clone(),
-                Expr::Object(at, fields) => Value::Object(self.props(*at, fields)?),
+                Expr::Object(at, fields) => Value::Object(self.props(*at, fields)?.0),
             };
             match (name, value) {
                 (Some(name), value) => {
+                    if *name == "children" {
+                        child_site = match expr {
+                            Expr::Path(at, path) => Some((*at, *path)),
+                            _ => None,
+                        };
+                    }
                     props.insert((*name).into(), value);
                 }
-                (None, Value::Object(values)) => props.extend(values),
+                (None, Value::Object(values)) => {
+                    if values.contains_key("children") {
+                        child_site = None;
+                    }
+                    props.extend(values);
+                }
                 // A spread of null or false contributes nothing, as in React,
                 // so an optional object can hold no props.
                 (None, Value::Null) | (None, Value::Bool(false)) => (),
                 _ => return Err(error(self.source, at, "spread of a non-object")),
             }
         }
-        Ok(props)
+        Ok((props, child_site))
     }
 }
 
@@ -176,7 +188,8 @@ impl ReactScreen<'_> {
         {
             return Err(fail("React.Fragment shadowed by React"));
         }
-        let mut props = scope.props(jsx.at, &jsx.props)?;
+        let (mut props, prop_site) = scope.props(jsx.at, &jsx.props)?;
+        let (child_at, child_path) = prop_site.unwrap_or((jsx.at, "children"));
         let key = props.remove("key");
         let mut children = Vec::new();
         for child in &jsx.children {
@@ -185,12 +198,11 @@ impl ReactScreen<'_> {
                 Child::Binding(_, path) if Some(*path) == scope.slot => {
                     children.extend_from_slice(scope.children)
                 }
-                Child::Binding(at, path) => match scope.get(*at, path)? {
-                    Value::String(s) => children.push(text(s.clone())),
-                    Value::Number(n) => children.push(text(number_text(n))),
-                    Value::Bool(_) | Value::Null => (),
-                    _ => return Err(error(self.source, *at, format!("non-scalar child {path}"))),
-                },
+                Child::Binding(at, path) => {
+                    if !scalar_child(scope.get(*at, path)?, &mut children) {
+                        return Err(error(self.source, *at, format!("non-scalar child {path}")));
+                    }
+                }
                 Child::Element(body) => children.extend(self.expand(body, scope, depth + 1)?),
                 Child::If(at, path, body) => match scope.get(*at, path)? {
                     Value::Bool(true) => children.extend(self.expand(body, scope, depth + 1)?),
@@ -241,20 +253,7 @@ impl ReactScreen<'_> {
             if jsx.children.is_empty()
                 && let Some(value) = child
             {
-                let (at, path) = jsx
-                    .props
-                    .iter()
-                    .find_map(|(name, expr)| match (name, expr) {
-                        (Some("children"), Expr::Path(at, path)) => Some((*at, *path)),
-                        _ => None,
-                    })
-                    .unwrap_or((jsx.at, "children"));
-                match value {
-                    Value::String(s) => children.push(text(s)),
-                    Value::Number(n) => children.push(text(number_text(&n))),
-                    Value::Bool(_) | Value::Null => (),
-                    _ => return Err(error(self.source, at, format!("non-scalar child {path}"))),
-                }
+                child_prop(self.source, child_at, child_path, &value, &mut children)?;
             }
             children
         } else if jsx.tag.is_empty() {
@@ -266,6 +265,15 @@ impl ReactScreen<'_> {
             }
             self.component(jsx.tag, &Value::Object(props), &children, depth + 1)?
         } else {
+            // JSX children replace a children prop, as the render call's
+            // argument does in React. With no JSX children a host renders
+            // the prop's scalars under the one child convention, as a
+            // fragment and a component body do.
+            if !jsx.children.is_empty() {
+                props.remove("children");
+            } else if let Some(value) = props.remove("children") {
+                child_prop(self.source, child_at, child_path, &value, &mut children)?;
+            }
             vec![Node::Element(
                 host(jsx.tag, props, vec![], children).map_err(|why| fail(&why))?,
             )]
@@ -293,6 +301,44 @@ impl ReactScreen<'_> {
 
 fn text(s: String) -> Node {
     Node::Text(vec![TextPart::Literal(s)])
+}
+
+/// The one child convention, shared by the binding, fragment and
+/// children-prop paths: a string or a number renders as text, a boolean or
+/// null renders nothing, and an array or object is refused. Appends where
+/// the child stands and reports whether the value was scalar, so a list of
+/// bindings never builds a temporary node list per scalar.
+fn scalar_child(value: &Value, children: &mut Vec<Node>) -> bool {
+    match value {
+        Value::String(s) => {
+            children.push(text(s.clone()));
+            true
+        }
+        Value::Number(n) => {
+            children.push(text(number_text(n)));
+            true
+        }
+        Value::Bool(_) | Value::Null => true,
+        _ => false,
+    }
+}
+
+/// A `children` prop renders where the tag stands under the one child
+/// convention; anything but a scalar is refused where the prop stands. The
+/// site is the winning supplier: a direct attribute's expression, or the
+/// tag when the prop arrived through a spread or was overwritten by one.
+fn child_prop(
+    source: &str,
+    at: usize,
+    path: &str,
+    value: &Value,
+    children: &mut Vec<Node>,
+) -> Result<()> {
+    if scalar_child(value, children) {
+        Ok(())
+    } else {
+        Err(error(source, at, format!("non-scalar child {path}")))
+    }
 }
 
 fn safe_integer(n: &serde_json::Number) -> Option<i64> {

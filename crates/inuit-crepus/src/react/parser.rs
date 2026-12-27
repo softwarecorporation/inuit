@@ -116,6 +116,10 @@ impl<'a> Reader<'a> {
     }
 
     fn quoted(&mut self) -> Result<Value> {
+        Ok(Value::String(self.quoted_str()?.into()))
+    }
+
+    fn quoted_str(&mut self) -> Result<&'a str> {
         self.space();
         let Some(q @ ('\'' | '"')) = self.rest.chars().next() else {
             return Err(self.unexpected("string"));
@@ -128,7 +132,7 @@ impl<'a> Reader<'a> {
             return Err(self.unexpected("plain string without escapes or entities"));
         }
         self.rest = &self.rest[end + 2..];
-        Ok(Value::String(text.into()))
+        Ok(text)
     }
 
     fn expr(&mut self, depth: usize) -> Result<Expr<'a>> {
@@ -142,10 +146,26 @@ impl<'a> Reader<'a> {
             while !self.eat("}") {
                 let name = if self.eat("...") {
                     None
-                } else {
-                    let name = self.name()?;
+                } else if self.rest.starts_with(['\'', '"']) {
+                    let key = self.quoted_str()?;
                     self.need(":")?;
-                    Some(name)
+                    Some(key)
+                } else {
+                    self.space();
+                    let at = self.pos();
+                    let key = self.name()?;
+                    // A value may take the shorthand of its key, `{ key }`,
+                    // which names the path of that key.
+                    if self.eat(":") {
+                        Some(key)
+                    } else {
+                        fields.push((Some(key), Expr::Path(at, key)));
+                        if !self.eat(",") {
+                            self.need("}")?;
+                            break;
+                        }
+                        continue;
+                    }
                 };
                 fields.push((name, self.expr(depth + 1)?));
                 if !self.eat(",") {
