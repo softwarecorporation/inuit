@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use crepuscularity_core::ast::{BindingOrigin, Element, Node, TextPart};
 use crepuscularity_core::context::TemplateContext;
-use crepuscularity_native::{render_template_to_ir, to_json, IR_VERSION};
+use crepuscularity_native::{render_nodes_to_ir, to_json, IR_VERSION};
 use serde_json::{json, Value};
 
 use crate::LowerError;
@@ -658,26 +658,22 @@ impl Lower {
 
     /// Asks Crepuscularity what a tag with a set of classes comes to.
     ///
-    /// A small template with the tag, its classes and one child is lowered,
-    /// and the root of what comes back is the answer. The answer is kept for
-    /// the next element with the same tag and classes.
+    /// Pass classes as data. Parsing them again as template source would
+    /// turn `hidden` into an attribute and `#name` into an id.
     fn ask(&mut self, tag: &str, classes: &str) -> Value {
         let key = format!("{tag} {classes}");
         if let Some(known) = self.oracle.get(&key) {
             return known.clone();
         }
-        let picture = matches!(tag, "img" | "image");
-        // A field and a picture have no content, so they are asked about alone.
-        let empty = picture || matches!(tag, "input" | "textfield" | "textinput" | "textarea");
-        let child = if TEXT_TAGS.contains(&tag) || tag == "button" { "\"x\"" } else { "spacer" };
-        let template = if empty {
-            if classes.is_empty() { format!("{tag} src=\"x\"\n") } else { format!("{tag} src=\"x\" {classes}\n") }
-        } else if classes.is_empty() {
-            format!("{tag}\n  {child}\n")
-        } else {
-            format!("{tag} {classes}\n  {child}\n")
-        };
-        let known = match render_template_to_ir(&template, &TemplateContext::new()) {
+        let node = Node::Element(Element {
+            tag: tag.into(), id: None, classes: classes.split_whitespace().map(str::to_owned).collect(),
+            conditional_classes: vec![], event_handlers: vec![], bindings: vec![], animations: vec![],
+            // Native chooses text styling only for a single text child.
+            children: if TEXT_TAGS.contains(&tag) || tag == "button" {
+                vec![Node::Text(vec![TextPart::Literal("x".into())])]
+            } else { vec![] },
+        });
+        let known = match render_nodes_to_ir(&[node], &TemplateContext::new()) {
             Ok(ir) => to_json(&ir).ok().and_then(|json| serde_json::from_str::<Value>(&json).ok()).and_then(|json| json.get("root").and_then(Value::as_array).and_then(|root| root.first()).cloned()),
             Err(_) => None,
         };

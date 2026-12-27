@@ -9,6 +9,39 @@ fn screen(source: &str, data: &[u8]) -> ScreenFrames {
 }
 
 #[test]
+fn hidden_class_removes_the_button_from_layout_presses_and_reader_actions() {
+    let panel = inuit_crepus::ReactScreen::parse(r#"export default function Panel(p) {
+        return <div><button id="a" {...p.props} onClick="first">A</button>
+            <button id="b" className="w-24 h-10" onClick="second">B</button></div>;
+    }"#).unwrap();
+    let render = |classes| panel.render(&json!({"props":{"className":classes}})).unwrap().into_bytes();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let mut app = screen("div\n", b"{}")
+        .on_event(move |s| log.borrow_mut().push(serde_json::from_str::<Value>(s).unwrap()));
+    let draw = |app: &mut ScreenFrames, inputs: &[Input]| {
+        app.frame(120., 80., 1., inputs, &mut |_| {}).unwrap();
+    };
+    for (classes, key, action) in [("w-24 h-10", "a", "first"), ("w-24 hidden h-10", "b", "second"), ("w-24 h-10", "a", "first")] {
+        app.replace_ir(render(classes), b"{}").unwrap();
+        draw(&mut app, &[]);
+        let controls = app.accessibility();
+        assert_eq!(controls[0].path, format!("screen/#0/{key}"));
+        assert_eq!(controls[0].rect, [0., 0., 96., 40.]);
+        let activate = controls[0].activate.clone();
+        draw(&mut app, &[Input::PressDown(20., 20.)]);
+        assert!(app.accessibility()[0].pressed);
+        assert!(events.borrow().is_empty());
+        draw(&mut app, &[Input::PressUp(20., 20.)]);
+        activate();
+        draw(&mut app, &[]);
+        let actions = events.take();
+        assert_eq!(actions.len(), 2);
+        assert!(actions.iter().all(|event| event["event"] == action));
+    }
+}
+
+#[test]
 fn scrolling_from_seeded_offsets_keeps_the_other_scroller_and_the_new_zero() {
     let source = "scroll #outer h-[80px] w-full\n  scroll #inner h-[120px] w-full\n    for row in {rows}\n      button h-[40px] w-full @click=\"row:{row}\"\n        \"{row}\"\n";
     let data = br#"{"rows":["a","b","c","d","e"],"inuit":{"scroll":{"screen/outer":20,"screen/outer/inner":40}}}"#;

@@ -21,6 +21,28 @@ fn adaptive_classes_keep_one_body_in_all_readers() {
 }
 
 #[test]
+fn class_tokens_are_not_attributes_or_ids() {
+    let classes = "w-20 hidden disabled required #other h-8";
+    let html = format!(r#"<button class="{classes}">Go</button>"#);
+    let native: Value = serde_json::from_str(&inuit_crepus::lower(&html, &json!({})).unwrap()).unwrap();
+    let style = &native["root"][0]["style"];
+    assert_eq!(style["hidden"], true);
+    assert_eq!(style["classes"], json!(classes.split_whitespace().collect::<Vec<_>>()));
+    let body = r#"<button className="h-1" {...p.button}>Go</button>"#;
+    let props = json!({"button":{"className":classes}});
+    for ir in [
+        snapshots(body, &props),
+        lower_html(&html).unwrap(),
+        lower_svelte(&html).unwrap(),
+        lower_for_inuit(&html).unwrap(),
+        lower_for_inuit(&format!("button class=\"{classes}\"\n  \"Go\"\n")).unwrap(),
+    ] {
+        let tree: Value = serde_json::from_str(&ir).unwrap();
+        assert_eq!(&tree["root"][0]["style"], style);
+    }
+}
+
+#[test]
 fn ordinary_field_attributes_match_crepus_in_all_readers() {
     let html = r#"<form><label for="count">Count</label><input id="count" name="count" type="number" min="1" max="9" step="2" value="3" placeholder="How many?" required aria-label="Count" aria-invalid="false"><hr><button disabled>Send</button></form>"#;
     let markup = html
