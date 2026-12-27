@@ -169,10 +169,10 @@ impl Connection {
         self.bind_named(interface, name, version)
     }
 
-    fn bind_seat(&mut self) -> io::Result<u32> {
+    fn bind_seat(&mut self, max_version: u32) -> io::Result<u32> {
         // One active seat. Keep other advertised seats in order for failover.
         match self.seats.front().copied() {
-            Some((name, version)) => self.bind_named("wl_seat", name, version.min(5)),
+            Some((name, version)) => self.bind_named("wl_seat", name, version.min(max_version)),
             None => Ok(0),
         }
     }
@@ -364,7 +364,9 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
         } else {
             (0, 0)
         };
-    let mut seat = c.bind_seat()?;
+    let metadata = host.frames.linux_scroll_metadata();
+    let seat_version = if metadata { 8 } else { 5 }; // axis_value120 since v8
+    let mut seat = c.bind_seat(seat_version)?;
     let mut stderr = io::stderr();
     let mut trace = std::env::var_os("INUIT_TRACE_PRESENTATION")
         .map(|_| presentation::Trace::bind(&mut c, &mut stderr)).transpose()?;
@@ -372,7 +374,7 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
 
     let mut slots: [Option<Buffer>; 2] = [None, None];
     let mut pace = Pacing::default();
-    let mut pointer = Pointer::default();
+    let mut pointer = Pointer { metadata, ..Pointer::default() };
     let mut keys = Keyboard::default();
     let mut held = HeldModifiers::default();
     let mut repeat = repeat::Repeat::default();
@@ -492,7 +494,7 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
                 if interface == "wl_seat" {
                     c.seats.push_back((name, version));
                     if seat == 0 {
-                        seat = c.bind_seat()?;
+                        seat = c.bind_seat(seat_version)?;
                     }
                 }
             }
@@ -539,11 +541,15 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
                     }
                     mouse = 0;
                     c.seats.pop_front();
-                    seat = c.bind_seat()?;
+                    seat = c.bind_seat(seat_version)?;
                 }
             }
             (id, _) if id == mouse => {
+                let scroll = (metadata && e.op == 5).then(|| pointer.scroll.vertical());
                 if let Some(input) = pointer.event(&e, surface)? {
+                    if let Some((lines, continuous)) = scroll {
+                        host.frames.linux_scroll(host.input.len(), lines, continuous);
+                    }
                     host.input.push(input);
                 }
             }

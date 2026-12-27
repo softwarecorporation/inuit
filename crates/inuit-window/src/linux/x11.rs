@@ -465,6 +465,10 @@ pub(super) fn run<F: super::host::WindowFrames + ?Sized>(mut host: super::Host<F
                         Input::PressDown(..) => pointer_down = true,
                         Input::Drag(..) | Input::PressUp(..) if !pointer_down => continue,
                         Input::PressUp(..) => pointer_down = false,
+                        Input::Scroll { dy, .. } if dy != 0. && host.frames.linux_scroll_metadata() => {
+                            // Each core button press is exactly one detent.
+                            host.frames.linux_scroll(host.input.len(), Some(dy.signum()), false);
+                        }
                         _ => {}
                     }
                     host.input.push(action);

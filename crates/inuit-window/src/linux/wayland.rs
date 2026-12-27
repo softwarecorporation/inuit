@@ -121,17 +121,42 @@ impl Keyboard {
 }
 
 #[derive(Default)]
+struct ScrollFrame {
+    position: Option<(f32, f32)>,
+    axes: [f32; 2],
+    discrete: [i32; 2],
+    value120: [i32; 2],
+    continuous: bool,
+}
+
+impl ScrollFrame {
+    fn vertical(&self) -> (Option<f32>, bool) {
+        // Select one representation for the entire vector. A horizontal
+        // detent alone suppresses the accompanying vertical axis too.
+        let lines = if self.value120 != [0; 2] {
+            Some((f64::from(self.value120[0]) / 120.) as f32)
+        } else if self.discrete != [0; 2] {
+            Some(self.discrete[0] as f32)
+        } else {
+            None
+        };
+        (lines, self.continuous)
+    }
+}
+
+#[derive(Default)]
 struct Pointer {
     position: Option<(f32, f32)>,
     down: bool,
     framed: bool,
-    scroll: Option<((f32, f32), [f32; 2])>,
+    metadata: bool,
+    scroll: ScrollFrame,
 }
 
 impl Pointer {
     fn leave(&mut self) -> Option<Input> {
         self.down = false;
-        self.scroll = None;
+        self.scroll = ScrollFrame::default();
         self.position.take().map(|_| Input::Hover(None))
     }
 
@@ -159,19 +184,32 @@ impl Pointer {
             4 => {
                 // Wayland numbers vertical before horizontal. A diagonal
                 // gesture is one vector at the first axis event's position.
-                let (_, axes) = self.scroll.get_or_insert(((x, y), [0.; 2]));
-                *axes.get_mut(e.arg(1)? as usize).ok_or_else(malformed)? += fixed(2)?;
+                self.scroll.position.get_or_insert((x, y));
+                *self.scroll.axes.get_mut(e.arg(1)? as usize).ok_or_else(malformed)? += fixed(2)?;
                 if self.framed { return Ok(None); }
                 return Ok(self.finish_scroll());
             }
             5 => return Ok(self.finish_scroll()), // wl_pointer.frame since v5
+            6 if self.metadata => {
+                self.scroll.continuous = matches!(e.arg(0)?, 1 | 2); // finger or continuous
+                return Ok(None);
+            }
+            8 | 9 if self.metadata => {
+                let axes = if e.op == 9 { &mut self.scroll.value120 } else { &mut self.scroll.discrete };
+                let axis = axes.get_mut(e.arg(0)? as usize).ok_or_else(malformed)?;
+                *axis = axis.saturating_add(e.arg(1)? as i32);
+                return Ok(None);
+            }
             _ => return Ok(None),
         }))
     }
 
     fn finish_scroll(&mut self) -> Option<Input> {
-        let ((x, y), [dy, dx]) = self.scroll.take()?;
-        (dx != 0. || dy != 0.).then_some(Input::Scroll { x, y, dx, dy })
+        let frame = std::mem::take(&mut self.scroll);
+        let (x, y) = frame.position?;
+        let [dy, dx] = frame.axes;
+        (dx != 0. || dy != 0. || frame.value120 != [0; 2] || frame.discrete != [0; 2])
+            .then_some(Input::Scroll { x, y, dx, dy })
     }
 }
 
@@ -287,6 +325,49 @@ mod tests {
         assert_eq!(send(2, &[4, 512, 768]), Input::Drag(2.5, 3.75));
         assert_eq!(send(3, &[5, 6, 272, 0]), Input::PressUp(2.5, 3.75));
         assert_eq!(send(4, &[7, 1, (-128i32) as u32]), Input::Scroll { x: 2.5, y: 3.75, dx: -0.5, dy: 0. });
+    }
+
+    #[test]
+    fn framed_scroll_uses_one_distance_source_and_forgets_it_at_frame_or_leave() {
+        for metadata in [false, true] {
+            let mut pointer = Pointer { framed: true, metadata, ..Pointer::default() };
+            let mut send = |op, words: &[u32]| {
+                let event = Event::read(&mut &message(12, op, words)[..]).unwrap();
+                let origin = pointer.scroll.vertical();
+                (pointer.event(&event, 7).unwrap(), origin)
+            };
+            let scroll = |dx, dy| Some(Input::Scroll { x: 2., y: 3., dx, dy });
+            let enter = [1, 7, 512, 768];
+            send(0, &enter);
+            send(9, &[0, 15]);
+            send(4, &[1, 0, 256]);
+            send(9, &[0, 30]);
+            send(4, &[1, 0, 512]);
+            send(4, &[1, 1, 128]);
+            assert_eq!(send(5, &[]), (scroll(0.5, 3.), (metadata.then_some(0.375), false)));
+            send(9, &[1, 120]);
+            send(4, &[1, 0, 256]);
+            assert_eq!(send(5, &[]), (scroll(0., 1.), (metadata.then_some(0.), false)));
+            send(8, &[0, (-2i32) as u32]);
+            send(4, &[2, 0, (-512i32) as u32]);
+            assert_eq!(send(5, &[]), (scroll(0., -2.), (metadata.then_some(-2.), false)));
+            for source in [1, 2, 0, 3] {
+                send(4, &[3, 0, 128]);
+                send(6, &[source]);
+                let continuous = metadata && matches!(source, 1 | 2);
+                assert_eq!(send(5, &[]), (scroll(0., 0.5), (None, continuous)));
+            }
+            send(6, &[1]);
+            send(7, &[4, 0]);
+            assert_eq!(send(5, &[]).0, None);
+            send(4, &[5, 0, 256]);
+            assert_eq!(send(5, &[]), (scroll(0., 1.), (None, false)));
+            send(9, &[0, 120]);
+            send(1, &[6, 7]);
+            send(0, &enter);
+            send(4, &[7, 0, 3840]);
+            assert_eq!(send(5, &[]), (scroll(0., 15.), (None, false)));
+        }
     }
 
     #[test]

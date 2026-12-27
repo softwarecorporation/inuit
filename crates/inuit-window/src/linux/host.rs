@@ -15,6 +15,15 @@ pub fn show(options: Options, frames: Box<dyn Frames>) -> Result<(), String> {
 
 #[doc(hidden)]
 pub trait LinuxFrames: Frames {
+    /// Request vertical wheel metadata, including fractional Wayland detents.
+    fn linux_scroll_metadata(&self) -> bool {
+        false
+    }
+
+    /// Signed detents, if supplied, replace the axis distance at input[index].
+    /// Continuous means a Wayland finger or continuous source.
+    fn linux_scroll(&mut self, _index: usize, _lines: Option<f32>, _continuous: bool) {}
+
     fn linux_press(&mut self, index: usize, code: u32, sym: u32, shift: bool, pending: bool, prefix: bool);
 
     /// Metadata only, before translation of Enter, keypad Enter or Space
