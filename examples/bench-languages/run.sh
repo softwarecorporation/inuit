@@ -3,6 +3,7 @@
 # See docs/benchmarks/languages.md for what it measures and what came of it.
 #
 #     sh examples/bench-languages/run.sh
+#     sh examples/bench-languages/run.sh --memory  # Linux, three full batches per language
 #
 # Needs Zig 0.17 or later. Zig is found through `ZIG`, or at ~/.local/bin/zig.
 set -eu
@@ -33,6 +34,12 @@ case "$(uname -s)-$(uname -m)" in
 esac
 export ZIG_GLOBAL_CACHE_DIR="$PWD/zig-cache" ZIG_LOCAL_CACHE_DIR="$PWD/.zig-cache"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+if [ "${1:-}" = --memory ]; then
+    [ "$triple" = x86_64-unknown-linux-gnu ] && [ "$#" = 1 ] || {
+        echo 'Use --memory alone on x86-64 Linux.' >&2; exit 1
+    }
+    export CARGO_TARGET_DIR="$CARGO_TARGET_DIR/memory"
+fi
 mkdir -p "$CARGO_TARGET_DIR"
 export BENCH_NATIVE="$(cd "$CARGO_TARGET_DIR" && pwd)/native"
 mkdir -p "$BENCH_NATIVE"
@@ -62,6 +69,17 @@ export RUSTFLAGS='-C target-cpu=native'
 export INUIT_INAUGURATION=off
 # b77db352 resolves calls within each object by offset, without relocations.
 # Removing or folding a helper would leave those branches pointing elsewhere.
+if [ "${1:-}" = --memory ]; then
+    build cargo rustc --locked --offline --release -j 2 --bin bench-languages --features memory -- \
+        -C link-dead-code=yes -C link-arg="$link"
+    rustc --version; "$zig" version; "$compiler" --version
+    for row in mask discover reflow; do
+        for lang in Rust Zig Inauguration; do
+            "$CARGO_TARGET_DIR/release/bench-languages" 1 100 "$row" "$lang"
+        done
+    done
+    exit 0
+fi
 build cargo rustc --locked --offline --release -j 2 --bin bench-languages -- \
     -C link-dead-code=yes -C link-arg="$link"
 # Release the build slot before timing. Never start a long run under load.

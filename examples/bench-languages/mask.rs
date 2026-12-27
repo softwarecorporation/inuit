@@ -1,4 +1,4 @@
-use super::{LANGS, MASKS, SIDE, rounds};
+use super::{MASKS, SIDE, languages, rounds};
 use inuit_core::scratch::Scratch;
 use inuit_scene::DrawRecord;
 use inuit_text::{Face, raster};
@@ -108,7 +108,7 @@ pub fn measure(n: usize, cycles: usize, records: &[DrawRecord]) -> String {
             assert_eq!(written, len);
         }
     };
-    for (lang, name) in LANGS.iter().enumerate() {
+    for (lang, name) in languages() {
         let set = &mut out[..bytes];
         for (dst, reference) in set.iter_mut().zip(&expected) {
             *dst = !reference;
@@ -125,11 +125,15 @@ pub fn measure(n: usize, cycles: usize, records: &[DrawRecord]) -> String {
             for (dst, reference) in out.iter_mut().zip(expected.iter().cycle()) {
                 *dst = !reference;
             }
+            #[cfg(feature = "memory")]
+            crate::memory::prepared(size_of_val(out.as_slice()));
             let start = Instant::now();
             for set in out.chunks_exact_mut(bytes) {
                 generate(lang, black_box(set));
             }
             let ms = start.elapsed().as_secs_f64() * 1000.;
+            #[cfg(feature = "memory")]
+            crate::memory::checkpoint("calls");
             let differences = out
                 .iter()
                 .zip(expected.iter().cycle())

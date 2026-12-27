@@ -75,6 +75,36 @@ pass pointers and integers. The ports read and write 32-bit float bits in
 memory, so the comparison does not test passing floats in C registers.
 See [Inuit in Inauguration](../design/inauguration.md).
 
+## Memory of three full batches on x86-64 Linux
+
+With the same compilers and cached dependencies, run
+`sh examples/bench-languages/run.sh --memory`. This builds a separate binary
+under `target/memory` with the `memory` feature. Ordinary timing builds omit
+the allocator meter and procfs reads. Each row and language gets a fresh
+process. Repeat the command to see process variation.
+
+| Batch | Caller output | Checked against |
+| --- | ---: | --- |
+| 8,000 glyph masks | 2,949,000 bytes | Every frozen atlas coverage byte in the set |
+| 80,000 transitions | 1,280,000 bytes | All four coordinates from production repaint, checked against fresh paint |
+| 13,000 cached reflows | 2,668,000 bytes | Every metric and glyph word from fresh layout |
+
+`baseline` includes arguments and stdout. `prepared` includes fixture creation,
+the selected implementation's preflight, reference data and poisoned output.
+`calls` ends immediately after the ordinary batch, before comparison.
+`dropped` follows successful comparison (`differences=0`) and fixture release.
+Subtract baseline live bytes to see what remains. Discovery keeps two full
+images and three reference bands for validation; the scan does not create them.
+
+`live_bytes` counts outstanding Rust allocator requests, including unused
+space within allocated buffers. `peak_bytes` is the highest such total in
+the preceding interval; `requests` counts successful allocations and
+reallocations in it. These exclude the checkpoint reads, stack, allocator
+overhead and any native allocations bypassing Rust. `rss_kib` samples
+`/proc/self/smaps_rollup` only at the four boundaries and can miss spikes.
+`process_hwm_kib` is Linux's approximate lifetime `VmHWM`, not a phase peak.
+Both include the shared driver and measurement code. Neither ranks languages.
+
 ## How to run the current benchmark on Apple Silicon
 
 ```sh

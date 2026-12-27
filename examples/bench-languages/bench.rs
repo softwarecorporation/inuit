@@ -3,6 +3,8 @@ mod discover;
 mod edit;
 mod layout;
 mod mask;
+#[cfg(feature = "memory")]
+mod memory;
 mod reflow;
 mod shrink;
 mod springs;
@@ -145,6 +147,24 @@ fn target(pixels: &mut [u32]) -> Target<'_> {
 
 const LANGS: [&str; 3] = ["Rust", "Zig", "Inauguration"];
 
+fn languages() -> impl Iterator<Item = (usize, &'static str)> {
+    let all = LANGS.into_iter().enumerate();
+    #[cfg(feature = "memory")]
+    let all = all.filter(|&(i, _)| i == memory::language());
+    all
+}
+
+#[cfg(feature = "memory")]
+fn rounds(n: usize, name: &str, mut measure: impl FnMut(usize) -> (f64, usize)) -> String {
+    assert_eq!(n, 1);
+    let lang = memory::language();
+    let (_, differences) = measure(lang);
+    println!("{name} {} differences={differences}", LANGS[lang]);
+    assert_eq!(differences, 0);
+    String::new()
+}
+
+#[cfg(not(feature = "memory"))]
 fn rounds(n: usize, name: &str, mut measure: impl FnMut(usize) -> (f64, usize)) -> String {
     let mut samples = LANGS.map(|_| Vec::with_capacity(n));
     for round in 0..n {
@@ -313,6 +333,9 @@ fn changed_paint(
         region
     });
     let discovery = discover::measure(n, cycles * 200, [records, &tint, &shift, &clip], regions);
+    if cfg!(feature = "memory") {
+        return discovery;
+    }
     let mut clipped = records.to_vec();
     println!(
         "retained pixels/cycle={area} full={} clip buffer bytes={}",
@@ -430,6 +453,18 @@ fn main() {
     let n: usize = args[1].parse().expect("rounds: 1–12");
     let percent: usize = args[2].parse().expect("work percentage: 1–100");
     assert!((1..=12).contains(&n) && (1..=100).contains(&percent));
+    #[cfg(feature = "memory")]
+    memory::start(&args);
+    benchmark(&args, n, percent);
+    #[cfg(feature = "memory")]
+    memory::checkpoint("dropped");
+}
+
+fn benchmark(args: &[String], n: usize, percent: usize) {
+    if cfg!(feature = "memory") && args[3] == "reflow" {
+        reflow::measure(n, 10 * percent);
+        return;
+    }
     let rects: [DrawRecord; 6] = include!("records.rs");
     let bytes = include_bytes!("companion.records");
     assert_eq!(bytes.len() % 64, 0);
@@ -453,8 +488,18 @@ fn main() {
             .all(|r| r.op == 1 || (r.op == 2 && (r.extra as usize) < pages.len()))
     );
     assert!(records.iter().filter(|r| r.op == 1).eq(&rects));
+    if cfg!(feature = "memory") && args[3] == "mask" {
+        mask::measure(n, 10 * percent, &records);
+        return;
+    }
     let mut plain = vec![0; 780 * 1688];
     let mut full = plain.clone();
+    if cfg!(feature = "memory") {
+        assert_eq!(args[3], "discover");
+        draw(0, &records, &pages, &mut full);
+        changed_paint(n, percent, &records, &pages, &full, &mut plain);
+        return;
+    }
     draw(0, &rects, &pages, &mut plain);
     draw(0, &records, &pages, &mut full);
     let ink = plain.iter().zip(&full).filter(|(a, b)| a != b).count();

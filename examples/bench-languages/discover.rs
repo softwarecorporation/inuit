@@ -1,4 +1,4 @@
-use super::{DrawRecord, Instant, LANGS, black_box, rounds};
+use super::{DrawRecord, Instant, black_box, languages, rounds};
 use inuit_scene::op;
 
 type Area = [u32; 4];
@@ -56,7 +56,7 @@ pub fn measure(n: usize, cycles: usize, frames: [&[DrawRecord]; 4], regions: [Ar
             assert!(v.is_finite() && v.to_bits() != 0x80000000);
         }
     }
-    for (lang, name) in LANGS.iter().enumerate() {
+    for (lang, name) in languages() {
         let mut out = [u32::MAX; 4];
         scan(lang, frames[0], frames[0], &mut out);
         assert_eq!(out, [0; 4], "{name} unchanged");
@@ -69,6 +69,8 @@ pub fn measure(n: usize, cycles: usize, frames: [&[DrawRecord]; 4], regions: [Ar
     let mut out = vec![[[u32::MAX; 4]; 4]; cycles];
     rounds(n, &format!("Damage discovery × {}", cycles * 4), |lang| {
         out.fill([[u32::MAX; 4]; 4]);
+        #[cfg(feature = "memory")]
+        crate::memory::prepared(size_of_val(out.as_slice()));
         let start = Instant::now();
         for cycle in &mut out {
             for (i, area) in cycle.iter_mut().enumerate() {
@@ -81,6 +83,8 @@ pub fn measure(n: usize, cycles: usize, frames: [&[DrawRecord]; 4], regions: [Ar
             }
         }
         let ms = start.elapsed().as_secs_f64() * 1000.;
+        #[cfg(feature = "memory")]
+        crate::memory::checkpoint("calls");
         let differences = out
             .iter()
             .flatten()

@@ -1,4 +1,4 @@
-use super::{Face, Instant, LANGS, Scratch, black_box, rounds};
+use super::{Face, Instant, Scratch, black_box, languages, rounds};
 use inuit_text::{layout, shape};
 
 const PX: f32 = 18.;
@@ -144,7 +144,7 @@ pub fn measure(n: usize, cycles: usize) -> String {
                 assert_eq!(g.fallback, 0);
                 expected.extend([u32::from(g.glyph), g.x.to_bits(), g.baseline.to_bits()]);
             }
-            for (lang, name) in LANGS.iter().enumerate() {
+            for (lang, name) in languages() {
                 let mut out = vec![u32::MAX; words];
                 run(lang, &input, room, &mut out);
                 assert_eq!(out, &expected[start..], "{name} {text:?} room={room}");
@@ -177,6 +177,8 @@ pub fn measure(n: usize, cycles: usize) -> String {
         &format!("Cached text reflow × {}", cycles * cases),
         |lang| {
             out.fill(u32::MAX);
+            #[cfg(feature = "memory")]
+            crate::memory::prepared(size_of_val(out.as_slice()));
             let start = Instant::now();
             for set in out.chunks_exact_mut(expected.len()) {
                 let mut dst = black_box(set);
@@ -189,6 +191,8 @@ pub fn measure(n: usize, cycles: usize) -> String {
                 }
             }
             let ms = start.elapsed().as_secs_f64() * 1000.;
+            #[cfg(feature = "memory")]
+            crate::memory::checkpoint("calls");
             let differences = out
                 .iter()
                 .zip(expected.iter().cycle())
