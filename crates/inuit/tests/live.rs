@@ -1007,6 +1007,14 @@ fn a_finger_that_scrolls_marks_no_row_as_hovered_and_taps_nothing() {
     show(&[Input::PressDown(80., 240.), Input::PressUp(80., 240.)]);
     assert!(show(&[]).is_some(), "the row a finger holds stays hovered");
     assert_eq!(show(&[Input::Hover(None)]), None);
+
+    // Escape leaves the list alone. A press after scrolling picks the new
+    // row, but scrolling between down and up cancels the click.
+    tapped.take();
+    let wheel = |dy| Input::Scroll { x: 80., y: 160., dx: 0., dy };
+    show(&[wheel(-40.), Input::Key(Key::Escape), Input::PressDown(80., 160.), Input::PressUp(80., 160.)]);
+    show(&[Input::PressDown(80., 160.), wheel(40.), Input::Key(Key::Escape), Input::PressUp(80., 160.)]);
+    assert_eq!(tapped.take(), ["escape", "results[1]", "escape"]);
 }
 
 #[test]

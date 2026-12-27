@@ -2774,7 +2774,19 @@ mod live {
                     }
                 }
                 self.fields.reflow(&frame);
-                while let Some((position, input)) = events.next() {
+                while let Some(&(position, input)) = events.peek() {
+                    // Check before consuming the event: an ignored key can skip
+                    // the rest of the loop after a wheel moved the hit boxes.
+                    if changed && match input {
+                        Input::Scroll { .. } => edited,
+                        Input::FingerScroll { .. } => edited,
+                        Input::Key(Key::Up | Key::Down) => self.fields.multiline(),
+                        Input::Tap(..) | Input::PressDown(..) | Input::PressUp(..) | Input::Key(Key::Tab | Key::BackTab) => true,
+                        _ => false,
+                    } {
+                        break;
+                    }
+                    events.next();
                     // Native views already consumed capture at key down. Do not
                     // intercept earlier input still waiting for this frame.
                     if !self.native_keyboard && position >= focus.len() && capture.get()
@@ -2848,17 +2860,6 @@ mod live {
                             edited = true;
                             changed = true;
                         }
-                    }
-                    if edited && matches!(events.peek(), Some((_, Input::Scroll { .. } | Input::FingerScroll { .. }))) {
-                        break;
-                    }
-                    // Rebreak edited text before the next vertical move.
-                    if changed && self.fields.multiline() && matches!(events.peek(), Some((_, Input::Key(Key::Up | Key::Down)))) {
-                        break;
-                    }
-                    // Hit testing and focus traversal need current rows and field values.
-                    if changed && matches!(events.peek(), Some((_, Input::Tap(..) | Input::PressDown(..) | Input::PressUp(..) | Input::Key(Key::Tab | Key::BackTab)))) {
-                        break;
                     }
                 }
                 if changed {
