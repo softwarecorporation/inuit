@@ -606,6 +606,9 @@ fn mask_destinations(renderer: &inuit_gpu::metal::Renderer) {
         ([1., 2., 2., 2.], 1., view), ([-1., -1., 2., 2.], 1., view),
         // Reversed spans are empty only after rounding the bounds outwards.
         ([3., 3., -2., 2.], 2., view), ([3.75, 3.25, -0.25, 0.], 2., view),
+        // Page edges skip missing texels. A mapped copy truncates after adding the offset.
+        ([2.75, 1.75, 2., 2.], 3., view), ([2.75, 1.75, 2., 2.], -0.75, view),
+        ([2.75, 1.75, 2., 2.], 1.75, view),
     ] {
         let glyph = DrawRecord { op: op::BLIT, detail: [origin, origin, 2., 2.],
             ..DrawRecord::fill(rect, clip, u32::MAX) };

@@ -333,19 +333,15 @@ inline float4 paint(VertexOut in, const device Clip* clips, constant Mapping& ma
         float3 rgb = edge_colour.rgb * ring + fill_colour.rgb * inner * (1.0 - ring);
         return alpha > 0.0 ? float4(rgb / alpha, alpha) : float4(0.0);
     }
-    if (in.op == 2u && mapping.transformed == 0u) {
-        // Like paint_blit, truncate both origins separately, even left of zero.
-        // A partial last column can fall beyond the page. Never clamp it back.
-        float2 texel = trunc(in.detail.xy) + floor(pixel) - trunc(in.rect.xy);
+    // Only unmapped masks use the outward-rounded quad as their exact bounds.
+    bool copy = in.op == 2u && mapping.transformed == 0u;
+    if (!copy && (any(pixel < in.rect.xy) || any(pixel >= in.rect.xy + in.rect.zw))) discard_fragment();
+    if (in.op == 2u) {
+        // Match paint_blit's conversion order and skip samples outside the page.
+        float2 texel = copy ? trunc(in.detail.xy) + floor(pixel) - trunc(in.rect.xy)
+                            : trunc(in.detail.xy + floor(pixel - in.rect.xy));
         if (any(texel < 0.0) || any(texel >= float2(masks.get_width(), masks.get_height()))) discard_fragment();
         return covered(rgba(in.color), coverage_byte(masks.read(uint2(texel)).r));
-    }
-    if (any(pixel < in.rect.xy) || any(pixel >= in.rect.xy + in.rect.zw)) discard_fragment();
-    if (in.op == 2u) {
-        float2 size = float2(masks.get_width(), masks.get_height());
-        float2 texel = in.detail.xy + floor(pixel - in.rect.xy);
-        float mask = masks.sample(nearest, (texel + 0.5) / size).r;
-        return covered(rgba(in.color), coverage_byte(mask));
     }
     float2 size = float2(pictures.get_width(), pictures.get_height());
     float2 within = (pixel - in.rect.xy) / in.rect.zw * in.detail.zw;

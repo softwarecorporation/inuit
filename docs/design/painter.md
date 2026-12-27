@@ -52,8 +52,9 @@ pictures the rules gave before they came.
    origin. The final row or column can sample a neighbour on the same page;
    skip samples outside the page. A transformed copy instead tests the local
    centre against the glyph and floors its local offset before adding the
-   atlas origin. A picture takes its nearest pixel, and its corners are
-   rounded like the corners of a rectangle.
+   atlas origin. Truncate that sum toward zero, then skip any index outside
+   the page rather than repeating the edge. A picture takes its nearest
+   pixel, and its corners are rounded like the corners of a rectangle.
 6. **Only what changed is painted again.** [`repaint`](../crates/inuit-soft/src/lib.rs)
    finds the records that differ from the list of the frame before, clears the
    rectangle that holds them all, and draws every record that meets that
