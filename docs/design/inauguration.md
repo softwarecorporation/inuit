@@ -2515,6 +2515,13 @@ the library is absent or `Way::Rust` is selected. The linked test and guest
 kind 26 share [the same cases](../../crates/inuit-scene/tests/common/viewport.rs),
 including the bits of both intersections. A miss leaves the output untouched.
 
+For rounded clips, the host and guest accessibility readers pass all four
+clipped edges to `inuit-reader-pixels` in one call. A pixel centre on a near
+edge counts and one on a far edge does not. Software counts complete viewport
+pixels; the live host counts centres inside the viewport. The host still
+rescans clipped projections and the guest intersects row spans. Both keep
+the Rust calculation when the binding is unavailable or disabled.
+
 ### Projected triangle bounds
 
 `inuit-scene-project-faces` in [viewport.in](../../inaug/scene/viewport.in)

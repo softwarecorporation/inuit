@@ -818,9 +818,16 @@ fn reader_rect(frame: &Frame<'_>, index: usize, rect: Rect, target: ReaderTarget
     {
         return bounds;
     }
-    let (x, y) = (edge(bounds.x), edge(bounds.y));
-    let w = edge(bounds.right()).min(width) - x;
-    let h = edge(bounds.bottom()).min(height) - y;
+    // Keep the host's unrestricted float range beyond exact half-pixels.
+    let pixels = if width.max(height) <= (1 << 23) as f32 {
+        inuit_inaug::reader_pixels(
+            [bounds.x, bounds.y, bounds.right(), bounds.bottom()], [width as u32, height as u32],
+        )
+    } else { None };
+    let [x, y, right, bottom] = pixels.map(|edges| edges.map(|v| v as f32)).unwrap_or_else(|| [
+        edge(bounds.x), edge(bounds.y), edge(bounds.right()).min(width), edge(bounds.bottom()).min(height),
+    ]);
+    let (w, h) = (right - x, bottom - y);
     if w > 0. && h > 0. { Rect::new(x, y, w, h) } else { Rect::ZERO }
 }
 

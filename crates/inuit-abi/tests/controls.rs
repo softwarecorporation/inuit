@@ -255,7 +255,13 @@ fn an_excluded_corner_has_no_geometry_or_focus() {
 }
 
 #[test]
-fn fractional_scroll_between_the_arcs_still_uses_pixel_centres() {
+fn fractional_scroll_between_the_arcs_still_uses_pixel_centres() -> Result<(), String> {
+    fn open_rect(tree: &serde_json::Value) -> Option<&serde_json::Value> {
+        tree.get("accessibility")?.as_array()?.iter()
+            .find(|c| c.get("path").and_then(serde_json::Value::as_str) == Some("screen/rows/#1"))?
+            .get("rect")
+    }
+
     let ir = r##"{"version":7,"root":[
         {"kind":"scroll","axis":"column","style":{"id":"rows","width":40,"height":32,"cornerRadius":6},"children":[
             {"kind":"stack","axis":"row","style":{"height":10}},
@@ -269,20 +275,39 @@ fn fractional_scroll_between_the_arcs_still_uses_pixel_centres() {
     req.context = data.as_ptr();
     req.context_len = data.len() as u32;
     let (_, [button]) = accessibility(&req);
-    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
-    let frame = host.frame(ir.as_bytes(), data, req.width, req.height, req.scale).unwrap();
+    let mut host = inuit::Host::new(FONT.to_vec(), 0)?;
+    let frame = host.frame(ir.as_bytes(), data, req.width, req.height, req.scale).map_err(|e| e.to_string())?;
     let pixels = inuit::software(&frame);
     for y in 8..16 {
         let at = (y * 320 + 10) * 4;
         let tap = inuit::tap_line(&frame, 10.5, y as f32 + 0.5, serde_json::Value::Null);
-        assert_eq!(pixels[at + 2] > pixels[at + 1], (9..15).contains(&y), "row {y}");
-        assert_eq!(tap["event"] == "open", (9..15).contains(&y));
+        let Some([green, red]) = pixels.get(at + 1..=at + 2) else { return Err(format!("missing row {y}")); };
+        assert_eq!(red > green, (9..15).contains(&y), "row {y}");
+        assert_eq!(tap.get("event").and_then(serde_json::Value::as_str) == Some("open"), (9..15).contains(&y));
     }
     let r = button.base;
     assert_eq!([r.x, r.y, r.w, r.h], [0., 9., 24., 6.]);
     let tree = inuit::tree_json(&frame);
-    let open = tree["accessibility"].as_array().unwrap().iter().find(|c| c["path"] == "screen/rows/#1").unwrap();
-    assert_eq!(open["rect"], serde_json::json!([0., 9., 24., 6.]));
+    assert_eq!(open_rect(&tree), Some(&serde_json::json!([0., 9., 24., 6.])));
+
+    // At exactly 8.5 the top pixel enters and the bottom one leaves.
+    for (scroll, top) in [(1.499, 9.), (1.5, 8.), (1.501, 8.)] {
+        let data = format!(r#"{{"inuit":{{"scroll":{{"screen/rows":{scroll}}}}}}}"#);
+        req.context = data.as_ptr();
+        req.context_len = data.len() as u32;
+        for (width, height, expected) in [
+            (320., 200., [0., top, 24., 6.]),
+            (21.75, 14.75, [0., top, 21., 14. - top]),
+        ] {
+            let (_, [button]) = accessibility(&RenderRequest { width, height, ..req });
+            let r = button.base;
+            assert_eq!([r.x, r.y, r.w, r.h], expected, "guest {scroll} at {width}");
+            let frame = host.frame(ir.as_bytes(), data.as_bytes(), width, height, 1.).map_err(|e| e.to_string())?;
+            let tree = inuit::tree_json(&frame);
+            assert_eq!(open_rect(&tree), Some(&serde_json::json!(expected)), "host {scroll} at {width}");
+        }
+    }
+    Ok(())
 }
 
 #[test]

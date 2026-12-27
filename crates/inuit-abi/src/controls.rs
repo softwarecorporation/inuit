@@ -134,10 +134,12 @@ fn visible_bounds(
     // Each rounded clip admits one span per row. Intersect the spans before
     // taking bounds: the bounding boxes alone can overlap in an empty corner.
     let edge = |v: f32| ceil(v - 0.5) as u32;
-    let x0 = edge(rect.x);
-    let x1 = edge(rect.right()).min(viewport.w as u32);
-    let y0 = edge(rect.y);
-    let y1 = edge(rect.bottom()).min(viewport.h as u32);
+    let (width, height) = (viewport.w as u32, viewport.h as u32);
+    let [x0, y0, x1, y1] = inuit_inaug::reader_pixels(
+        [rect.x, rect.y, rect.right(), rect.bottom()], [width, height],
+    ).unwrap_or_else(|| [
+        edge(rect.x), edge(rect.y), edge(rect.right()).min(width), edge(rect.bottom()).min(height),
+    ]);
     let (mut left, mut right, mut top, mut bottom) = (x1, x0, y1, y0);
     let native = inuit_inaug::viewport();
     let mut rows = y0..y1;

@@ -100,6 +100,25 @@ fn bits(value: f32) -> usize {
     value.to_bits() as usize
 }
 
+/// Half-open pixel ranges for an already clipped reader box.
+#[doc(hidden)]
+#[inline]
+pub fn reader_pixels(edges: [f32; 4], viewport: [u32; 2]) -> Option<[u32; 4]> {
+    #[cfg(inauguration_viewport)]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-reader-pixels"]
+            fn pixels(edges: *mut u32, width: usize, height: usize);
+        }
+        let mut words = edges.map(f32::to_bits);
+        // SAFETY: the four borrowed edges are replaced in place with pixel indices.
+        unsafe { pixels(words.as_mut_ptr(), viewport[0] as usize, viewport[1] as usize); }
+        return Some(words);
+    }
+    let _ = (edges, viewport);
+    None
+}
+
 impl Viewport {
     pub fn mixed_pen(&self, cells: &[Cell], byte: usize) -> f32 {
         let Some(first) = cells.first() else { return 0. };

@@ -214,6 +214,37 @@ fn inuit-scene-picture-columns(axis: Int, first: Int, count: Int, out: Int) -> v
   }
 }
 
+// First pixel whose centre is at or beyond the clipped edge. A tie belongs
+// to the near edge of a control, never to the far edge.
+fn reader-edge(word: Int) -> Int {
+  // Like scroll-grid, count fractional bits directly in the significand.
+  // Above 2^23 even subtracting half a pixel can round to a different integer.
+  let bits = word & 0x7fffffff;
+  let drop = 150 - (bits >> 23);
+  if drop <= 0 {
+    // The guest's ceil saturates at 2^31, one beyond a signed conversion.
+    if bits >= 0x4f000000 { return 2147483648; }
+    let edge: f32 = edge-number(word);
+    return inuit-math-ceil(edge - 0.5).to_i32();
+  }
+  if drop > 24 { return 0; }
+  let digits = (bits & 0x7fffff) | 0x800000;
+  // Add just under half a pixel before dropping the fractional bits.
+  return (digits + (1 << (drop - 1)) - 1) >> drop;
+}
+
+// The caller supplies the exclusive bounds for its target.
+fn inuit-reader-pixels(edges: Int, width: Int, height: Int) -> void {
+  let right = reader-edge(load32(edges + 8));
+  let bottom = reader-edge(load32(edges + 12));
+  if right > width { right = width; }
+  if bottom > height { bottom = height; }
+  store32(edges, reader-edge(load32(edges)));
+  store32(edges + 4, reader-edge(load32(edges + 4)));
+  store32(edges + 8, right);
+  store32(edges + 12, bottom);
+}
+
 // Search each half towards the centre. Keep the sum of squares in the same
 // order as the point sample, including at tangencies. A negative result
 // requests point sampling if rounding moved the arc across the midpoint.
