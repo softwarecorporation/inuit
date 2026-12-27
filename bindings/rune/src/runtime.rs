@@ -1049,11 +1049,8 @@ impl<S: 'static> Runtime<S> {
         let Some(scroll) = &mut self.scroll else {
             return;
         };
-        if dy == 0. {
-            return;
-        }
+        let base = scroll.notch.map_or(scroll.offset, |n| n.to);
         let (next, ease) = if notch && !self.cx.reduced {
-            let base = scroll.notch.map_or(scroll.offset, |n| n.to);
             let to = (base - f64::from(dy)).clamp(0., f64::from(scroll.max));
             (scroll.offset, Notch::aim(scroll.notch, scroll, to))
         } else {
@@ -1073,7 +1070,15 @@ impl<S: 'static> Runtime<S> {
             run.idle = 0.;
         } else {
             let (px, py) = hit_point(x, y, scroll.scale);
-            if !scroll.bounds.contains(px, py) {
+            // Only a fresh pick needs room at the intended destination.
+            // Rune checks the lower edge for a direct zero delta too.
+            let room = if dy > 0. {
+                base > 0.
+            } else {
+                base < f64::from(scroll.max)
+            };
+            if !room || !scroll.bounds.contains(px, py) {
+                self.wheel_run = None;
                 return;
             }
             self.wheel_run = Some(WheelRun {
@@ -2078,6 +2083,11 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
                         .scrolls
                         .binary_search_by_key(&index, |event| event.index)
                         .map_or((dy, false), |i| self.scrolls[i].points(dy));
+                    // A horizontal host event is not a direct vertical wheel call.
+                    if dy == 0. {
+                        self.pending_reveal = None;
+                        continue;
+                    }
                     #[cfg(target_os = "linux")]
                     self.native_wheel(x / scale, y / scale, -dy, notch);
                     #[cfg(not(target_os = "linux"))]
@@ -3395,6 +3405,54 @@ fn native_notches_retarget_from_the_painted_row_and_leave_no_idle_frames() {
     rt.native_wheel(10., 10., -120., true);
     rt.native_wheel(10., 10., 120., true);
     assert!(!rt.needs_frame());
+}
+
+#[test]
+fn a_fresh_wheel_pick_needs_both_a_hit_and_room_to_scroll() {
+    for (start_y, offset, y, dy, last, center, presses) in [
+        // The run continues strictly inside ten points of the first wheel.
+        (49., 1., 39.01, -1., -1., 61., 0),
+        (49., 1., 39., -1., -1., 63., 1),
+        (49., 1., 38.99, -1., -1., 63., 1),
+        (49., 1., 20., 0., -1., 63., 1),
+        // A fresh zero can latch just short of the limit, but not at it.
+        // A continuing run stays latched even at the limit.
+        (96., 31., 49., 0., 1., 34., 0),
+        (96., 32., 49., 0., 1., 32., 1),
+        (49., 32., 49., 0., 1., 33., 0),
+    ] {
+        let mut rt = Runtime::new(
+            0,
+            |_, _| {
+                crate::col()
+                    .size(80., 144.)
+                    .child(crate::row().size(80., 48.))
+                    .child(
+                        crate::col()
+                            .size(80., 96.)
+                            .scroll(crate::ScrollSpec::default())
+                            .children(["A", "B", "C", "D"].map(|key| {
+                                crate::row()
+                                    .key(key)
+                                    .size(80., 32.)
+                                    .on_press(|n: &mut i32| *n += 1)
+                            })),
+                    )
+            },
+            (80., 144.),
+            Env::default(),
+        );
+        rt.frame(0.);
+        rt.wheel(72., start_y, -offset);
+        rt.frame(0.);
+        rt.pointer_down(72., 64.);
+        rt.wheel(72., y, dy);
+        rt.wheel(72., 46., last);
+        rt.pointer_up(72., 64.);
+        rt.frame(0.);
+        assert_eq!(rt.find("A"), Some((40., center)), "wheel at {y}");
+        assert_eq!(rt.state, presses, "wheel at {y}");
+    }
 }
 
 #[test]
