@@ -1552,6 +1552,13 @@ impl<S: 'static> Runtime<S> {
         dirty || rebuilt || self.unmeasured.is_some()
     }
 
+    fn dispatch_press(&mut self, index: usize, drawable: &mut Option<bool>) {
+        if *drawable.get_or_insert_with(|| self.drawable()) {
+            self.handlers[index](&mut self.state);
+            self.dirty = true;
+        }
+    }
+
     fn dispatch(&mut self, mut hit_view: Option<Rc<FocusOrder>>) -> bool {
         let tab_target = |order: &FocusOrder, from: Option<usize>, gap: usize, back: bool| {
             let runs = &order.runs;
@@ -1612,6 +1619,9 @@ impl<S: 'static> Runtime<S> {
         }
         // Whether a hit that named another view was dispatched.
         let mut named = false;
+        // pointer_up checked the original view. After a rebuild, check the
+        // view supplying the rebound handlers once, at its first release.
+        let mut drawable = Some(true);
         let last_hit = queue
             .iter()
             .rposition(|e| matches!(e, Pending::Focus(Some(_), _)))
@@ -1655,8 +1665,7 @@ impl<S: 'static> Runtime<S> {
                     if let Some(held) = self.down.take()
                         && let Capture::Button(index) = held.capture
                     {
-                        self.handlers[index](&mut self.state);
-                        self.dirty = true;
+                        self.dispatch_press(index, &mut drawable);
                     }
                 }
                 Pending::Press(index) => {
@@ -1667,12 +1676,12 @@ impl<S: 'static> Runtime<S> {
                         },
                         None => index,
                     };
-                    self.handlers[index](&mut self.state);
-                    self.dirty = true;
+                    self.dispatch_press(index, &mut drawable);
                 }
                 Pending::Key(event, mut tx) => {
                     if self.take_dirty() {
                         let previous = self.rebuild(index < last_hit);
+                        drawable = None;
                         hit_view.get_or_insert(previous);
                     }
                     let focused = self.focused.as_ref().map(|f| f.source(&self.order));
@@ -6123,6 +6132,23 @@ fn a_press_waits_for_a_drawn_view_after_a_refused_first_frame() {
     };
     let refused =
         |result: Result<(), String>| assert!(result.unwrap_err().contains("the arena is full"));
+    // A queued release can rebind to A in the oversized view before it draws.
+    // Neither a hold across keys nor an immediate click may use that handler.
+    let mut rt = new();
+    frame(&mut rt, &[]).unwrap();
+    rt.pointer_down(15., 15.);
+    rt.key(Key::Text("bad".into()).into());
+    rt.key(Key::Text("bad".into()).into());
+    rt.pointer_up(15., 15.);
+    rt.pointer_down(15., 15.);
+    rt.pointer_up(15., 15.);
+    rt.key(Key::Text("small".into()).into());
+    rt.key(Key::Text("small".into()).into());
+    rt.pointer_down(15., 15.);
+    rt.pointer_up(15., 15.);
+    frame(&mut rt, &[]).unwrap();
+    assert_eq!(rt.state.actions, ["press:A"]);
+
     // A is at x=15 in ABC, B in BCA and C in CAB.
     // The first frame cannot be drawn. The frame that first draws a view
     // takes no press, even when a key in it makes the view fit.

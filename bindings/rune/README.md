@@ -354,10 +354,9 @@ before a newer view is drawn. If no view has been drawn yet, a frame that could
 not be drawn makes a press hit nothing until a view is drawn, and drops a
 press begun in that frame. A release that moved is tracked to the captured
 control's bounds in that view too: it fires inside them and is cancelled
-outside them. A release is delivered only when the view in front of the
-program can be drawn, so it never activates a control that was not drawn. A
-later frame is drawn once the view fits, and no handler runs a second time on
-the way.
+outside them. If a queued key rebuilds the view before a release, Rune checks
+that the view supplying the current handler can be laid out. If it cannot,
+Rune drops that release without replaying it when the view fits again.
 
 The 64 MiB limit applies to layout scratch space. When snapped or moving
 boxes differ from their destinations, Inuit builds drawing records again
