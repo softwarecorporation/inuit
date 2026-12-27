@@ -998,10 +998,14 @@ impl<S: 'static> Runtime<S> {
                     let mut reached_press = false;
                     while let Some(index) = at {
                         let node = &frame.screen.nodes[index as usize];
-                        reached_press |= press == at;
                         // Inuit supplies its own keys for unkeyed nodes. Match the exact
                         // sibling positions from this view, not a synthesized key.
                         target = order.targets.iter().enumerate().position(|(i, t)| {
+                            // Above a press-only control, Rune only considers focusable
+                            // key handlers and scroll regions (apply_press_focus).
+                            if reached_press && !t.focus_from_child_press {
+                                return false;
+                            }
                             if let PathPart::Key(key) = &t.id
                                 && key.as_ref() != node.key
                             {
@@ -1019,6 +1023,7 @@ impl<S: 'static> Runtime<S> {
                             }
                             child == inuit_core::tree::ROOT
                         });
+                        reached_press |= press == at;
                         if target.is_some() || index == inuit_core::tree::ROOT {
                             break;
                         }

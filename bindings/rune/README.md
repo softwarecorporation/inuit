@@ -191,8 +191,11 @@ Keyboard focus paints a three-point outline outside the target. Ancestors
 clip it and later siblings can cover it. `.clip_rounded(...)` on the target
 hides its outline, but scrolling alone does not. Pointer-down hides the outline.
 
-Pointer-down inside the target or its children gives it focus. The target
-blocks presses on ancestors, even if it has no press handler. Pressing outside
+Pointer-down on a target or its passive content gives it focus. A focusable
+child blocks presses on ancestors, even if it has no press handler. A child
+with `.on_press(...)` but no focus takes the press and clears focus unless
+a focusable ancestor has `.on_key(...)` or is a scroll region. The nearest
+such ancestor gets focus. A preview alone does not qualify. Pressing outside
 clears focus. With focus, `.on_key_preview(...)` runs from the outermost
 ancestor down to the target, then `.on_key(...)` bubbles from the target back
 out. Both take the same callback signature. Each setter replaces all handlers

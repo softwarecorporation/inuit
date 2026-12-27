@@ -113,6 +113,7 @@ struct FocusTarget {
     scope_start: u32,
     repeated_key: bool,
     ambiguous_path: bool,
+    focus_from_child_press: bool,
     collapsed: bool,
     clips_outline: bool,
     reveal: Option<runtime::Reveal>,
@@ -683,6 +684,8 @@ impl El {
                     scope_start: order.scopes.len() as u32,
                     repeated_key: !self.unique_focus_key,
                     ambiguous_path: self.ambiguous_path,
+                    focus_from_child_press: keys[index].handle.is_some()
+                        || self.node["kind"] == "scroll",
                     collapsed: false,
                     clips_outline: self.node["style"]["overflowHidden"] == true,
                     reveal: None,

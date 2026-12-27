@@ -869,6 +869,50 @@ fn queued_activation_repeats_do_not_transfer_to_the_next_control() {
 }
 
 #[test]
+fn a_press_only_child_skips_plain_focusable_ancestors() {
+    type State = (bool, String);
+    let view = |(listen, _): &State, _: &mut Cx<State>| {
+        let mut parent = col()
+            .key("parent")
+            .size(100., 40.)
+            .focusable(true)
+            .on_press(|s: &mut State| s.1.push('P'));
+        if *listen {
+            parent = parent.on_key(|_: &mut State, _, _| false);
+        }
+        col().size(100., 120.).children([
+            el().key("header").size(100., 40.).focusable(true),
+            parent.child(el().size(100., 40.).on_press(|s: &mut State| s.1.push('C'))),
+            el().key("tail").size(100., 40.).focusable(true),
+        ])
+    };
+    for (listen, expected) in [(false, "-Cheader"), (true, "parentCtail")] {
+        for prior in [false, true] {
+            let mut rt = Runtime::new((listen, String::new()), view, (100., 120.), Env::default());
+            rt.on_key = Some(|s, e, tx| {
+                if matches!(e.key, Key::Text(_)) {
+                    s.1.push_str(tx.focused().unwrap_or("-"));
+                }
+                false
+            });
+            rt.frame(0.);
+            if prior {
+                rt.key(Key::Tab.into());
+                rt.frame(0.);
+            }
+            rt.pointer_down(50., 60.);
+            rt.key(Key::Text("x".into()).into());
+            rt.frame(0.);
+            rt.pointer_up(50., 60.);
+            rt.key(Key::Tab.into());
+            rt.key(Key::Text("x".into()).into());
+            rt.frame(0.);
+            assert_eq!(rt.state.1, expected, "listen={listen}, prior={prior}");
+        }
+    }
+}
+
+#[test]
 fn releasing_over_a_child_keeps_the_parent_press_and_focus() {
     let view = |_: &String, _: &mut Cx<String>| {
         let parent = col()
