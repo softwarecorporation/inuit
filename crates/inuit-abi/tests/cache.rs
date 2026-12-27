@@ -536,6 +536,17 @@ fn removing_a_row_leaves_pixels_outside_damage_untouched() {
 }
 
 #[test]
+fn clearing_a_mark_after_reuse_erases_the_rotated_ink() {
+    let ir = br##"{"version":7,"root":[{"kind":"input","bind":"s","style":{
+        "width":30,"height":22,"padding":2,"fontSize":12,"lineHeight":16,
+        "rotate":35,"backgroundColor":"#ffffff"}}]}"##;
+    let plain = br#"{"s":"ab"}"#;
+    let marked = br##"{"s":"ab","inuit":{"fields":{"#0":{"anchor":0,"caret":0,"marked":[0,2]}}}}"##;
+    let areas = check_rows(ir, &[plain, marked, marked, plain, plain], false);
+    assert_eq!((areas[2], areas[4]), (0, 0));
+}
+
+#[test]
 fn leaving_tree_order_restores_independent_sibling_draws() {
     // Neither a collapsed group nor an overlay emits a group marker. Both
     // make the previous record list indivisible, even for unchanged rows.

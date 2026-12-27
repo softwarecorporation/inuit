@@ -61,6 +61,12 @@ uses tree order, the cache rebuilds the draw list. An [overlay or a collapsed
 group](../../crates/inuit-abi/tests/cache.rs) can leave no group markers, yet
 the list still lacks independent ranges for siblings.
 
+For a deletion the cache normally moves removed draws behind the unchanged
+suffix so the painter compares matching siblings. Inside a transform it
+keeps the original order. Otherwise a removed mark could land after the
+group's end and the painter would clear its local bounds on the screen
+instead of repainting the transformed frame.
+
 Both render paths use the current bound picture's pixel dimensions for any
 unspecified width or height. The cache remeasures pictures and their
 ancestors even when the binding name stays the same. Pictures and inline

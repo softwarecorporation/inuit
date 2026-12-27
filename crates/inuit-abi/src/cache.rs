@@ -430,6 +430,19 @@ fn align_tail<'a>(old: &'a mut [DrawRecord], count: usize, new: &[DrawRecord]) -
             old.copy_within(count - tail..count, n - tail);
             old[count - tail..n - tail].fill(DrawRecord::fill([0.; 4], [0.; 4], 0));
         } else {
+            // Moving removed draws past their transform's END would make
+            // the painter interpret local damage as screen coordinates.
+            if new.split_at(n - tail).1.iter().any(|r| r.operation() == op::END) {
+                let mut depth = 0usize;
+                for r in old.iter().take(n - tail) {
+                    match r.operation() {
+                        op::BEGIN if depth != 0 || r.color == 2 => depth += 1,
+                        op::END if depth != 0 => depth -= 1,
+                        _ => {}
+                    }
+                }
+                if depth != 0 { return old.split_at(count).0; }
+            }
             old[n - tail..count].rotate_left(count - n);
         }
     }
