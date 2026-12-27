@@ -28,8 +28,10 @@ pictures the rules gave before they came.
 3. **A pixel beside an edge is decided without a square root when it surely
    lies inside or surely outside.** The square of its distance is compared
    with a threshold. Only a pixel that the edge truly cuts is given its exact
-   distance. This pays because the core has no mathematics library: its square
-   root is computed in software.
+   distance. On WebAssembly with `simd128`, the core takes a square root with
+   a WebAssembly instruction. The painter limits all four corner radii before
+   selecting a corner so the compiler can move those limits outside a row of
+   samples. Other targets limit only the selected radius and use `libm`.
 4. **A pixel that a colour covers whole is written, not blended.** The blend of
    a colour over a pixel divides three times. A pixel that is covered whole by
    an opaque colour is simply the colour.
@@ -77,5 +79,4 @@ cover translucent ink, blur and images. Cut edges still use a square root.
 The processor's painter is the twin of the shader of Metal in `inuit-gpu`:
 `distance` and `coverage` are written to agree, function by function. A test
 in `inuit-gpu` compares the two pictures and allows a difference of four levels
-in a channel. The difference comes from the square root, which a graphics
-processor computes in hardware and the core in software.
+in a channel. The two processors can round a square root differently.
