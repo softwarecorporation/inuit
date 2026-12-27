@@ -797,17 +797,24 @@ impl<'a> Lower<'a, '_> {
         }
         self.inherited = outer;
         if let Some(entry) = self.nodes.as_mut_slice().get_mut(at as usize) {
+            // Match empty strings by length instead of calling general string
+            // equality for every field of every ordinary node.
+            let authored = !matches!(semantics, Semantics {
+                explicit_name: false, role: "", form_name: "", input_type: "", value: "",
+                min: "", max: "", step: "", required: false, invalid: false, html_for: "",
+                label_for: 0, labelled_by: 0,
+            });
             #[cfg(not(target_os = "none"))]
             if let Some(location) = &self.location
                 && (entry.inline.iter().any(|run| run.link.is_some()) || (scope.is_some()
-                    && (matches!(role, Role::Button | Role::Input | Role::Text | Role::Image) || semantics != Semantics::default()))) {
+                    && (matches!(role, Role::Button | Role::Input | Role::Text | Role::Image) || authored))) {
                 // Outside lists, repeated paragraph ids still need a template address.
                 let template = scratch.put_slice(&location[1..=depth as usize])?;
                 let items = scope.map_or(&[][..], |scope| scope.items);
                 self.rows.push(scratch, Row { index: at as usize, template, items })?;
             }
             if !spoken.is_empty() { entry.name = spoken; }
-            if semantics != Semantics::default() {
+            if authored {
                 entry.semantics = scratch.filled(1, semantics)?.first();
             }
         }
