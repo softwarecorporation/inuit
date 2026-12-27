@@ -773,6 +773,27 @@ fn hebrew_marks_follow_host_ink() {
 
 #[test]
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
+fn hebrew_joiners_keep_the_line_feed_at_the_visual_start() {
+    let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
+    let font = std::fs::read(path).unwrap();
+    let face = Face::new(&font, 0, 400).unwrap();
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+        "style":{"width":100,"height":64,"padding":0,"fontSize":12,"lineHeight":16}}]}"#;
+    for text in ["א\u{200d}\n", "אב\u{200d}\na", "\tא\u{200d}\u{200d}\n\na"] {
+        let data = serde_json::json!({"s":text}).to_string();
+        let mut bytes = [0; 32768];
+        let scratch = &mut Scratch::new(&mut bytes);
+        let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
+        let field = layout(&screen, 100., 64., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+        let lf = text.find('\n').unwrap();
+        let cells = field.cells();
+        assert_eq!(inuit_layout::field_hit(text, cells, 16., 0., 0.), lf);
+        assert_eq!((cells[1].start, cells[1].end), (text[..lf].trim_end_matches('\u{200d}').len() - 2, lf));
+    }
+}
+
+#[test]
+#[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
 fn mixed_field_clicks_match_shaped_stops() {
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
     let data = std::fs::read(path).unwrap();

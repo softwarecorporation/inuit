@@ -229,8 +229,12 @@ resolves levels across soft wraps and [orders each row](../../inaug/layout/rtl.i
 separately. A line feed keeps a zero-width stop on the row it ends, even
 on an empty row. The next paragraph resolves its own direction. A trailing
 blank moves to the paragraph edge but keeps its level for selection. This
-replay needs one glyph per nonblank in one face. After a caret change the
-guest normally rebuilds the stops from the measured baselines without
+replay needs one glyph per nonblank in one face. In a right-to-left field
+without tracking, zero-advance joiners after a Hebrew letter at the end of
+a right-to-left paragraph share the letter's stop before the line feed.
+Repeated joiners still use logical stops when a wrap needs the measured
+blank boundaries. After a caret change the guest normally rebuilds the
+stops from the measured baselines without
 wrapping again. A tab can wrap onto a row with no ink. Even when both rows
 have ink, a soft wrap can fall between two spaces or tabs. The guest replays
 the measured boundaries for these ambiguous breaks and orders the cells in

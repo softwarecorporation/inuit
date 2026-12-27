@@ -322,12 +322,20 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let style = &node.style;
     let styled = face.varied(style.font_weight, style.axes);
     let face = styled.as_ref().unwrap_or(face);
+    let joined = text.contains('\u{200d}');
+    if joined {
+        let id = face.glyph('\u{200d}');
+        if id == 0 || face.advance(id) != 0. { return Ok(&[]); }
+    }
     let line = style.line_height.unwrap_or(face.line_height() * style.font_size);
     let space = face.advance(face.glyph(' ')) * style.font_size;
     // A baseline cannot tell which of two adjacent blanks wrapped, even
     // when both lines have ink. Read the measured ends before reordering.
     let measured = missing_row || (laid.lines as usize > text.split('\n').count()
         && text.as_bytes().windows(2).any(|pair| matches!(pair, [b' ' | b'\t', b' ' | b'\t'])));
+    // Measured cells already fold repeated joiners. They cannot provide
+    // the scalar slots needed to reorder this row in place.
+    if measured && joined && text.contains("\u{200d}\u{200d}") { return Ok(&[]); }
     let mut cells = if measured {
         inuit_text::plain_cell_buffer(face, text, style, line, room, scratch)?
     } else { ScratchVec::with_capacity(scratch, count)? };
@@ -362,7 +370,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let mut index = 0;
         while let Some((at, ch)) = chars.next_if(|&(at, _)| base + at < limit && (index < glyphs.len() || blank(base + at))) {
             let start = base + at;
-            let (level, hebrew) = levels.inline_at(at, paragraph.len());
+            let (level, hebrew) = if ch == '\u{200d}' { (1, true) } else { levels.inline_at(at, paragraph.len()) };
             let advance = if blank(start) { if ch == '\t' { 4. * space } else { space } } else {
                 let id = face.glyph(ch);
                 index += 1;
@@ -448,9 +456,28 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
         start = last.glyph_end;
         first = end;
     }
+    // In visual order the terminal joiners precede their Hebrew base. Keep
+    // the measured glyph slots but expose only the cluster's insertion stop.
+    if joined {
+        cursor = 0;
+        let mut end = None;
+        for i in 0..cells.len() {
+            let Some(mut cell) = cells.as_slice().get(i).copied() else { return Ok(&[]) };
+            let Some(cluster) = text.get(cell.start..cell.end) else { return Ok(&[]) };
+            if cluster == "\u{200d}" {
+                end.get_or_insert(cell.end);
+                continue;
+            }
+            if let Some(limit) = end.take() { cell.end = limit; }
+            let Some(slot) = cells.as_mut_slice().get_mut(cursor) else { return Ok(&[]) };
+            *slot = cell;
+            cursor += 1;
+        }
+    }
+    let Some(visible) = cells.into_slice().get(..cursor) else { return Ok(&[]) };
     laid.width = widest;
     if !retained { laid.glyphs = ink.into_slice(); }
-    Ok(cells.into_slice())
+    Ok(visible)
 }
 
 pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], face: &Face<'_>,
