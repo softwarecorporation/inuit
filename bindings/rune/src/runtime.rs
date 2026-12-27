@@ -4363,6 +4363,43 @@ fn centered_auto_text_keeps_its_measured_width_on_overflow() {
 }
 
 #[test]
+fn pressable_stacks_keep_their_cross_axis_alignment() {
+    use crate::{col, row};
+    let mut rt = Runtime::new(
+        false,
+        |_, _| {
+            let strip = || row().size(32., 60.);
+            row().size(120., 120.).center().children([
+                row().size(40., 40.).on_press(|_: &mut bool| {}).child(
+                    strip()
+                        .key("overflow")
+                        .on_press(|hit: &mut bool| *hit = true),
+                ),
+                col()
+                    .size(40., 40.)
+                    .on_press(|_: &mut bool| {})
+                    .child(row().h(20.).child(row().key("marker").size(12., 12.))),
+                row()
+                    .size(40., 40.)
+                    .center()
+                    .on_press(|_: &mut bool| {})
+                    .child(strip().key("center")),
+            ])
+        },
+        (120., 120.),
+        Env::new(false, 1.),
+    );
+    rt.frame(0.);
+    assert_eq!(rt.find("overflow"), Some((16., 70.)));
+    assert_eq!(rt.find("marker"), Some((46., 46.)));
+    assert_eq!(rt.find("center"), Some((100., 60.)));
+    rt.pointer_down(24., 95.);
+    rt.pointer_up(24., 95.);
+    rt.frame(0.);
+    assert!(rt.state);
+}
+
+#[test]
 fn adding_press_handlers_preserves_unstyled_and_square_boxes() {
     use crate::{Color, el, row};
     let mut rt = Runtime::new(

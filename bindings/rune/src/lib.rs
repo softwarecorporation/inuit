@@ -692,6 +692,9 @@ impl El {
         if let Some(press) = self.press {
             if self.node["kind"] == "text" {
                 self.node["label"] = self.node["content"].take();
+            } else if self.node["kind"] == "stack" && self.node["alignItems"].is_null() {
+                // Preserve the stack default instead of inheriting button centering.
+                self.node["alignItems"] = json!("stretch");
             }
             self.node["kind"] = json!("button");
             // A Rune press handler adds no button chrome. Override Inuit's defaults only.

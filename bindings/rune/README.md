@@ -33,6 +33,10 @@ the same script. The test in `tally/tests` checks Inuit's own output format.
 `row`, `col`, `el` and `text` lower to Inuit View IR. The binding covers string
 keys, children, sizes, centering, gap, padding, radius, sRGB and hex colors,
 text size and weight, and `on_press` closures taking `&mut S`.
+Adding `on_press` to a row or column preserves its cross-axis alignment.
+By default, auto-sized children stretch and fixed-size children start at the
+top of a row or the left of a column, even when they overflow. Use `.center()`
+to center them on both axes.
 `Runtime::find` returns the center in points for a unique key. Pointer-down
 captures the button. After a drag, releasing inside that button activates it,
 even over a nested control or after leaving and returning. Releasing outside
