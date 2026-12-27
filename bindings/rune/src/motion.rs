@@ -326,6 +326,23 @@ impl Motion {
         self.scroll.raw + self.scroll.correction
     }
 
+    // A culled row has no hit record. Rune retracks an existing capture
+    // against its unscrolled layout target, never a new press.
+    pub fn culled_target(&self, index: usize) -> Option<Rect> {
+        let slot = self.slots.get(index)?;
+        slot.unseen?;
+        let [x, y, right, bottom] = slot.target;
+        let mut rect = Rect::new(x, y, right - x, bottom - y);
+        let mut parent = slot.parent;
+        while parent != 0 {
+            let slot = &self.slots[parent as usize];
+            rect.x += slot.target[0];
+            rect.y += slot.target[1];
+            parent = slot.parent;
+        }
+        Some(rect)
+    }
+
     // Sample only the focused row and its ancestors inside the viewport.
     pub fn reveal_shift(&self, mut node: u32, port: u32, scale: f32, dt: f64) -> [f32; 2] {
         let end = self.now + dt.max(0.);

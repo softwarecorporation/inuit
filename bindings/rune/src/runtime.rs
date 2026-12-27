@@ -77,7 +77,8 @@ struct Scroll {
     bounds: Rect,
     scale: f32,
     translation: f32,
-    offset: f32,
+    // Rune tests movement before narrowing the offset for layout.
+    offset: f64,
     max: f32,
     notch: Option<Notch>,
 }
@@ -110,8 +111,8 @@ pub(super) struct Reveal {
 }
 
 impl Reveal {
-    fn offset(self, current: f32) -> f32 {
-        self.align(current.into(), self.top.into(), self.bottom.into()) as f32
+    fn offset(self, current: f64) -> f64 {
+        self.align(current, self.top.into(), self.bottom.into())
     }
 
     fn align(self, current: f64, top: f64, bottom: f64) -> f64 {
@@ -168,7 +169,7 @@ impl Notch {
         {
             return Some(Self { to, ..old });
         }
-        let (from, velocity) = previous.map_or((f64::from(scroll.offset), 0.), Self::sample);
+        let (from, velocity) = previous.map_or((scroll.offset, 0.), Self::sample);
         let distance = to - from;
         let pixels = distance.abs() * scale;
         if pixels < 0.01 {
@@ -564,8 +565,8 @@ impl FocusOrder {
                     self.targets[target].reveal = Some(Reveal {
                         node: index,
                         port,
-                        top: s.offset + (rect.y - s.bounds.y) / s.scale,
-                        bottom: s.offset + (rect.bottom() - s.bounds.bottom()) / s.scale,
+                        top: s.offset as f32 + (rect.y - s.bounds.y) / s.scale,
+                        bottom: s.offset as f32 + (rect.bottom() - s.bounds.bottom()) / s.scale,
                         max: s.max,
                     });
                 }
@@ -611,6 +612,12 @@ impl FocusOrder {
     }
 }
 
+struct HeldPress {
+    index: usize,
+    pointer: (f32, f32),
+    inside: bool,
+}
+
 pub struct Runtime<S> {
     pub state: S,
     pub on_key: Option<OnKey<S>>,
@@ -637,7 +644,7 @@ pub struct Runtime<S> {
     focus_visible: bool,
     activation: Option<Box<HeldActivation>>,
     centers: Vec<Center>,
-    down: Option<(usize, f32, f32)>,
+    down: Option<HeldPress>,
     shift: bool,
     #[cfg(target_os = "linux")]
     commands: Vec<(usize, char)>,
@@ -692,8 +699,9 @@ fn with_frame<R>(
     let state;
     let context: &[u8] = if let Some(s) = scroll.filter(|s| s.offset > 0.) {
         let appearance = if env.system_dark { "dark" } else { "light" };
-        state = json!({"inuit":{"appearance":appearance,"scroll":{(s.path.as_ref()):s.offset}}})
-            .to_string();
+        state =
+            json!({"inuit":{"appearance":appearance,"scroll":{(s.path.as_ref()):s.offset as f32}}})
+                .to_string();
         state.as_bytes()
     } else if env.system_dark {
         br#"{"inuit":{"appearance":"dark"}}"#
@@ -734,19 +742,26 @@ fn contains_press(
     host: &mut Host,
     ir: &[u8],
     placement: &Placement,
+    motion: Option<&Motion>,
     index: usize,
     x: f32,
     y: f32,
 ) -> bool {
     placement
         .read(host, ir, |frame| {
-            let (x, y) = placement.point(x, y, frame.screen.scale);
+            let (px, py) = placement.point(x, y, frame.screen.scale);
             frame
                 .screen
                 .nodes
                 .iter()
                 .zip(frame.layout.nodes)
-                .any(|(node, laid)| laid.contains(x, y) && node.event.parse() == Ok(index))
+                .enumerate()
+                .any(|(i, (node, laid))| {
+                    node.event.parse() == Ok(index)
+                        && motion
+                            .and_then(|m| m.culled_target(i))
+                            .map_or_else(|| laid.contains(px, py), |target| target.contains(x, y))
+                })
         })
         .unwrap_or(false)
 }
@@ -773,7 +788,7 @@ impl Scroll {
                 .unwrap_or(Rect::ZERO),
             scale,
             translation,
-            offset: laid.scroll / scale,
+            offset: f64::from(laid.scroll / scale),
             max: laid.scroll_max / scale,
             notch: None,
         }
@@ -1038,11 +1053,14 @@ impl<S: 'static> Runtime<S> {
             return;
         }
         let (next, ease) = if notch && !self.cx.reduced {
-            let base = scroll.notch.map_or(f64::from(scroll.offset), |n| n.to);
+            let base = scroll.notch.map_or(scroll.offset, |n| n.to);
             let to = (base - f64::from(dy)).clamp(0., f64::from(scroll.max));
             (scroll.offset, Notch::aim(scroll.notch, scroll, to))
         } else {
-            ((scroll.offset - dy).clamp(0., scroll.max), None)
+            (
+                (scroll.offset - f64::from(dy)).clamp(0., f64::from(scroll.max)),
+                None,
+            )
         };
         let moved = ease.is_some() || next != scroll.offset;
         // Rune measures drift from the first point and idle time from the
@@ -1066,11 +1084,11 @@ impl<S: 'static> Runtime<S> {
                 moved,
             });
         }
-        if moved && let Some((_, px, py)) = self.down {
-            let (px, py) = hit_point(px, py, scroll.scale);
-            if scroll.bounds.contains(px, py) {
-                self.down = None;
-            }
+        if moved
+            && let Some(held) = &self.down
+            && self.order.scroll_presses.contains(&held.index)
+        {
+            self.down = None;
         }
         scroll.notch = ease;
         scroll.offset = next;
@@ -1109,7 +1127,7 @@ impl<S: 'static> Runtime<S> {
         let size = viewport + row.bottom - row.top;
         let [start, stop] = painted_edges(y + row.top + dy, size + db - dy, size * scale, scale);
         let height = f64::from((stop - start) / scale);
-        let mut current = f64::from(offset);
+        let mut current = offset;
         let q = 64. * scale;
         // Rune's follow_keeps rechecks up to three times at the same clock.
         // The spatial translation rounds independently of the content edges.
@@ -1124,7 +1142,7 @@ impl<S: 'static> Runtime<S> {
             current = next;
         }
         if let Some(s) = self.next_scroll() {
-            s.offset = current as f32;
+            s.offset = current;
         }
     }
 
@@ -1158,14 +1176,10 @@ impl<S: 'static> Runtime<S> {
         if reduced || n.elapsed >= n.duration {
             let scale = f64::from(scroll.scale);
             let end = (n.to * scale).round() / scale;
-            scroll.offset = if (max - end) * scale < 1. {
-                scroll.max
-            } else {
-                end as f32
-            };
+            scroll.offset = if (max - end) * scale < 1. { max } else { end };
             scroll.notch = None;
         } else {
-            scroll.offset = n.sample().0.clamp(0., max) as f32;
+            scroll.offset = n.sample().0.clamp(0., max);
         }
     }
 
@@ -1184,51 +1198,58 @@ impl<S: 'static> Runtime<S> {
     fn pointer_down_in(&mut self, x: f32, y: f32, displayed: Option<&HitView>) {
         // The pointer changes mode immediately, even for keys waiting in the queue.
         self.focus_visible = false;
-        self.down = self.target(x, y, displayed).map(|index| (index, x, y));
+        self.down = self.target(x, y, displayed).map(|index| HeldPress {
+            index,
+            pointer: (x, y),
+            inside: true,
+        });
     }
 
-    pub fn pointer_up(&mut self, x: f32, y: f32) {
-        let Some((index, px, py)) = self.down.take() else {
+    fn track_press(&mut self, x: f32, y: f32) {
+        let Some(held) = &self.down else {
             return;
         };
-        // A stationary release belongs to the captured button, even after a key event.
-        if (x, y) != (px, py) {
-            if !Rect::new(0., 0., self.viewport.0, self.viewport.1).contains(x, y) {
-                return;
-            }
-            // A release is delivered only when the view in front of the program
-            // can be drawn.
-            if self.shown.is_some() && !self.drawable() {
-                return;
-            }
-            // Track the captured button's bounds where the user sees them: in the
-            // view drawn last while a newer one has not been drawn, and otherwise
-            // in the current view. A view that cannot be laid out cannot confirm
-            // the captured control, so the press is dropped rather than given to
-            // another.
-            let inside = match self.shown.as_ref() {
+        // A moving row alone does not retrack a stationary pointer.
+        if held.pointer == (x, y) {
+            return;
+        }
+        let index = held.index;
+        let inside = Rect::new(0., 0., self.viewport.0, self.viewport.1).contains(x, y)
+            && match self.shown.as_ref() {
                 Some(view) => match view.order.captured_press(&self.order, index) {
                     Some(index) => {
-                        contains_press(&mut self.host, &view.ir, &view.placement, index, x, y)
+                        contains_press(&mut self.host, &view.ir, &view.placement, None, index, x, y)
                     }
                     None => false,
                 },
                 None => {
                     let placement = self.placement();
-                    contains_press(&mut self.host, &self.ir, &placement, index, x, y)
+                    contains_press(
+                        &mut self.host,
+                        &self.ir,
+                        &placement,
+                        Some(&self.motion),
+                        index,
+                        x,
+                        y,
+                    )
                 }
             };
-            if !inside {
-                return;
-            }
-        } else if self.drawn.is_none() {
-            // The view changed since it was drawn. A release acts on it only
-            // when it can be drawn, so nothing unseen is activated.
-            if !self.drawable() {
-                return;
-            }
+        self.down = Some(HeldPress {
+            index,
+            pointer: (x, y),
+            inside,
+        });
+    }
+
+    pub fn pointer_up(&mut self, x: f32, y: f32) {
+        self.track_press(x, y);
+        if let Some(held) = self.down.take()
+            && held.inside
+            && (self.drawn.is_some() || self.drawable())
+        {
+            self.queued.push(Pending::Press(held.index));
         }
-        self.queued.push(Pending::Press(index));
     }
 
     pub fn key(&mut self, event: KeyEvent) {
@@ -1370,7 +1391,7 @@ impl<S: 'static> Runtime<S> {
                     {
                         motion.direct_pan(None);
                     } else if direct {
-                        motion.direct_pan(Some(s.offset * s.scale));
+                        motion.direct_pan(Some(s.offset as f32 * s.scale));
                     }
                 }
                 placement.pose = motion.place(&frame, order, cx.reduced, dt, self.drawn.is_none());
@@ -1394,15 +1415,18 @@ impl<S: 'static> Runtime<S> {
             if let Some(scroll) = &mut placement.scroll
                 && let Some(previous) = self.next_scroll()
                 && previous.path == scroll.path
-                && let Some(n) = previous.notch
             {
-                scroll.notch = if n.to <= f64::from(scroll.max) {
-                    Some(n)
-                } else if scroll.offset >= scroll.max {
-                    None
-                } else {
-                    Notch::aim(Some(n), scroll, f64::from(scroll.max))
-                };
+                let max = f64::from(scroll.max);
+                scroll.offset = previous.offset.min(max);
+                if let Some(n) = previous.notch {
+                    scroll.notch = if n.to <= max {
+                        Some(n)
+                    } else if scroll.offset >= max {
+                        None
+                    } else {
+                        Notch::aim(Some(n), scroll, max)
+                    };
+                }
             }
             // This view is the one a press hits from now on.
             if self.scroll.as_ref().map(|s| &s.path) != placement.scroll.as_ref().map(|s| &s.path) {
@@ -1823,9 +1847,10 @@ impl<S: 'static> Runtime<S> {
             None,
             (0, 0),
         );
-        self.down = self
-            .down
-            .and_then(|(i, x, y)| Some((self.order.captured_press(&previous, i)?, x, y)));
+        self.down = self.down.take().and_then(|mut held| {
+            held.index = self.order.captured_press(&previous, held.index)?;
+            Some(held)
+        });
         self.ir = Rc::new(json!({"version":7, "root":[root]}).to_string().into_bytes());
         let pending = self.measured_scroll.take();
         let measured = if (self.order.has_unnamed && self.order.named.is_some())
@@ -2322,7 +2347,9 @@ fn replay<S: 'static>(rt: &mut Runtime<S>, steps: &[Value]) {
                     };
                     match action {
                         "wheel" => {
-                            // Script replay dispatches only nonzero axes.
+                            // A positioned Rune script gesture first moves the
+                            // pointer, even when neither axis scrolls.
+                            rt.track_press(x, y);
                             let dy = point("dy");
                             if dy != 0. {
                                 rt.wheel(x, y, dy);
@@ -3402,6 +3429,40 @@ fn scripted_wheel_expiry_uses_the_accumulated_frame_clock() {
 }
 
 #[test]
+fn positioned_script_wheel_retracks_a_held_row_even_without_scrolling() {
+    for (wheel_y, expected) in [(10., 1), (11., 0)] {
+        let mut rt = Runtime::new(
+            0,
+            |_, _| {
+                crate::col()
+                    .size(80., 20.)
+                    .scroll(crate::ScrollSpec::default())
+                    .children(["first", "second"].map(|key| {
+                        crate::row()
+                            .key(key)
+                            .size(80., 20.)
+                            .focusable(true)
+                            .on_press(|n: &mut i32| *n += 1)
+                    }))
+            },
+            (80., 20.),
+            Env::default(),
+        );
+        rt.frame(0.);
+        replay(
+            &mut rt,
+            &[
+                json!({"type":"down", "t":0.1, "x":40, "y":10}),
+                json!({"type":"key", "t":0.2, "name":"Tab"}),
+                json!({"type":"wheel", "t":0.3, "x":40, "y":wheel_y, "dy":0}),
+                json!({"type":"up", "t":0.4, "x":40, "y":10}),
+            ],
+        );
+        assert_eq!(rt.state, expected, "wheel at {wheel_y}");
+    }
+}
+
+#[test]
 fn scripted_wheel_uses_the_last_painted_row_until_the_tick_ends() {
     for (at, expected) in [(0.1, "AB"), (0.100000001, "AB"), (0.105, "BB")] {
         let mut rt = Runtime::new(
@@ -3512,6 +3573,14 @@ fn wheel_keeps_batched_taps_on_the_painted_row() {
     assert_eq!(send(&[Input::PressUp(60., 20.), tap]), "KABHC");
     send(&[Input::PressDown(60., 60.), wheel(60., 4.)]);
     assert_eq!(send(&[Input::PressUp(60., 60.)]), "KABHCC");
+    // Movement off the bottom and back cancels both holds, even though
+    // neither change survives the conversion to layout's f32 offset.
+    for dy in [-1e-7, 1e-7] {
+        send(&[Input::PressDown(60., 60.), wheel(60., dy)]);
+        assert_eq!(send(&[Input::PressUp(60., 60.)]), "KABHCC");
+    }
+    send(&[Input::PressDown(60., 60.), wheel(60., 1e-7)]);
+    assert_eq!(send(&[Input::PressUp(60., 60.)]), "KABHCCC");
 }
 
 #[test]

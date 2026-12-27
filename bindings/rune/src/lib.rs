@@ -138,6 +138,7 @@ struct FocusOrder {
     // Keep its parent and path component, not the old view or its handlers.
     slots: Option<Vec<(u32, u32, PathPart)>>,
     scroll_path: Option<Vec<PathPart>>,
+    scroll_presses: std::ops::Range<usize>,
     // Only needed when an authored key could resemble Inuit's generated #n.
     named: Option<Vec<bool>>,
     has_unnamed: bool,
@@ -734,6 +735,9 @@ impl El {
                 .collect();
             if focusable && let Some(first) = head {
                 order.group_entries.insert(start - 1, first);
+            }
+            if self.node["kind"] == "scroll" {
+                order.scroll_presses = press_start..handlers.len();
             }
             if start < order.targets.len() || press_start < handlers.len() {
                 order.scopes.push(FocusScope {
