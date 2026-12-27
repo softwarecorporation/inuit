@@ -2,6 +2,32 @@ use serde_json::{Value, json};
 use std::{fs, process::Command};
 
 #[test]
+fn wheel_script_rejects_invalid_times_without_panicking() {
+    let path = std::env::temp_dir().join(format!("swift-times-{}.json", std::process::id()));
+    for (field, value, diagnostic) in [
+        ("hold", "-1", "hold"),
+        ("t", "-0.01", "\"t\""),
+        ("hold", "86401", "hold"),
+        ("t", "1e400", "number out of range"),
+    ] {
+        let script = format!(
+            r#"[{{"type":"wheel","x":10,"y":10,"dy":-1}},
+                {{"type":"tap","key":"pair","{field}":{value}}}]"#
+        );
+        fs::write(&path, script).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_tally"))
+            .arg("--script")
+            .arg(&path)
+            .output()
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains(diagnostic), "{stderr}");
+    }
+}
+
+#[test]
 fn scene_and_taps_reach_the_tree_and_pixels() {
     let dir = std::env::temp_dir().join(format!("swift-watch-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();

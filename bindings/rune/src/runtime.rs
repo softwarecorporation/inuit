@@ -2218,9 +2218,13 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
     }
     rt.frame(0.0);
     if let Some(path) = script {
-        let steps: Vec<Value> =
-            serde_json::from_slice(&fs::read(path).expect("cannot read script"))
-                .expect("expected a Rune script array");
+        let steps: Vec<Value> = serde_json::from_slice(
+            &fs::read(path).expect("cannot read script"),
+        )
+        .unwrap_or_else(|error| {
+            eprintln!("rune: invalid script: {error}");
+            std::process::exit(2);
+        });
         replay(&mut rt, &steps);
     }
     // A script describes the end state, not a timed capture of its last step.
@@ -2247,19 +2251,22 @@ pub fn run<S: 'static>(spec: AppSpec<S>) {
 fn replay<S: 'static>(rt: &mut Runtime<S>, steps: &[Value]) {
     const DT: f64 = 1. / 60.;
     let timed = steps.iter().any(|step| step["type"] == "wheel");
-    let seconds = |value: &Value, default| {
-        let t = value.as_f64().unwrap_or(default);
-        assert!((0.0..=86_400.).contains(&t), "expected 0 to 86400 seconds");
+    let seconds = |step: &Value, field: &str, default| {
+        let t = step[field].as_f64().unwrap_or(default);
+        if !(0.0..=86_400.).contains(&t) {
+            eprintln!("rune: script \"{field}\" must be between 0 and 86400 seconds: {t}");
+            std::process::exit(2);
+        }
         t
     };
     let mut events = Vec::with_capacity(steps.len());
     for step in steps {
-        let t = if timed { seconds(&step["t"], 0.) } else { 0. };
+        let t = if timed { seconds(step, "t", 0.) } else { 0. };
         events.push((t, Some(step)));
         if timed && matches!(step["type"].as_str(), Some("tap" | "click")) {
             // As in Rune, a synthetic up is relative to the last down, not
             // a second lookup of a key that may have scrolled out of view.
-            let hold = seconds(&step["hold"], 0.08);
+            let hold = seconds(step, "hold", 0.08);
             events.push((t + hold, None));
         }
     }
