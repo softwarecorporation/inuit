@@ -63,6 +63,49 @@ impl Pattern {
         let start = inuit_inaug::svg_dash_phase(&lengths, phase);
         Ok(Some(Self { lengths, start }))
     }
+
+    pub(super) fn calibrate(&mut self, paths: &[Contour], value: &str) -> Result<(), ImageError> {
+        let author = value.trim().parse::<f64>().map_err(|_| INVALID)?;
+        if !author.is_finite() || author < 0. {
+            return Err(INVALID);
+        }
+        // Measure the same local edges as dashed(), including Z but never M.
+        let mut measured = 0.;
+        for path in paths {
+            let Some((&start, rest)) = path.points.split_first() else {
+                continue;
+            };
+            let mut a = start;
+            for b in rest.iter().copied().chain(path.closed.then_some(start)) {
+                measured += libm::hypot(b[0] - a[0], b[1] - a[1]);
+                a = b;
+            }
+        }
+        if !measured.is_finite() {
+            return Err(TOO_LARGE);
+        }
+        if measured == 0. {
+            return Ok(());
+        }
+        // A full progress ring must close with a join. Subtracting every
+        // chord from their rounded sum can otherwise leave a tiny gap.
+        if self.start.0 % 2 == 0 && self.start.1 > 0. && self.start.1 >= author {
+            self.start.1 = f64::INFINITY;
+            return Ok(());
+        }
+        // Phase is already reduced in author units. SVG 2 makes positive
+        // distances infinite at pathLength=0, while zero caps stay at zero.
+        let factor = if author == 0. { f64::INFINITY } else { measured / author };
+        for span in self.lengths.iter_mut().chain([&mut self.start.1]) {
+            if *span > 0. {
+                *span *= factor;
+                if *span == 0. || (!span.is_finite() && author != 0.) {
+                    return Err(TOO_LARGE);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn outline(

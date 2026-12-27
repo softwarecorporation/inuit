@@ -2350,8 +2350,21 @@ The [dash fixture](../../crates/inuit-image/tests/fixtures/dashes.svg) uses
 inherited `stroke-dasharray` and `stroke-dashoffset` in user units or `px`.
 `none` and all-zero lists keep a solid stroke. Only a painted stroke with
 a nonzero dash cycle resolves its inherited offset. Percentages and other
-units are unsupported when used. Distances follow curve subdivision, without
-`pathLength` calibration or non-scaling strokes.
+units are unsupported when used. Non-scaling strokes are unsupported.
+
+A dashed shape's unitless `pathLength` scales the dash list and remaining
+phase in place by measured length divided by author length, never the width.
+One pass sums the local flattened edges of all subpaths before transforms,
+including closing edges but not moves. Curves follow the stroker's subdivision.
+Each subpath restarts at the same calibrated phase. The attribute does not
+inherit. A zero author length leaves zero spans alone and makes positive
+spans unbounded; a point-only shape retains its cap behavior. Negative or
+malformed values fail only when a nonzero dash cycle uses them.
+
+Inuit normalizes the offset before scaling. With `pathLength="0"` and
+`stroke-dasharray="2 1"`, `stroke-dashoffset="-1"` becomes 2, the start
+of the unbounded gap. A butt-capped line stays blank. Chromium 159 paints
+the same line solid.
 
 The XML reader passes `inuit-svg-inherit` up to 64 pairs of gradient kind
 and declared fields, nearest first. Inauguration picks one stop list and

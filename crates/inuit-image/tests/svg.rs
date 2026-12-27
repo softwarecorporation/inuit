@@ -43,6 +43,46 @@ fn dash_phase_is_local_and_solid_strokes_stay_solid() {
 }
 
 #[test]
+fn path_length_calibrates_the_whole_shape_before_transform() {
+    let render = |body: &str| {
+        decode(format!("<svg width='100' height='32' fill='none' stroke='red' stroke-width='2'>
+            <g transform='scale(2 1)' stroke-dasharray='2px 1' stroke-dashoffset='-1'>{body}</g>
+        </svg>").as_bytes()).unwrap()
+    };
+    // Both elements measure 40, including Z but excluding the move between lines.
+    let shapes = "<path pathLength='10' d='M2 3h12 M2 8h28'/>
+                  <rect pathLength='10' x='2' y='14' width='12' height='8'/>";
+    let sibling = "<line x2='30' y1='28' y2='28'/>";
+    let explicit = shapes.replace("pathLength='10'", "stroke-dasharray='8 4' stroke-dashoffset='-4'");
+    assert!(render(&format!("{shapes}{sibling}")) == render(&format!("{explicit}{sibling}")));
+}
+
+#[test]
+fn full_progress_rings_keep_the_closed_join() {
+    let ring = |attrs: &str| {
+        let svg = format!("<svg width='80' height='40'><circle cx='20' cy='20' r='16'
+            fill='none' stroke='red' stroke-width='2' {attrs}/></svg>");
+        decode_svg(svg.as_bytes(), 3., |_| panic!()).unwrap()
+    };
+    let solid = ring("");
+    assert!(ring("pathLength='100' stroke-dasharray='100'") == solid);
+    assert!(ring("pathLength='0' stroke-dasharray='2 1'") == solid);
+    assert!(ring("pathLength='0' stroke-dasharray='0 1'").pixels.iter().all(|&v| v == 0));
+}
+
+#[test]
+fn zero_path_length_normalizes_the_offset_before_scaling() {
+    let line = |offset: i32| {
+        let svg = format!("<svg width='8' height='2'><path d='M0 1H8' stroke='red' stroke-width='2'
+            pathLength='0' stroke-dasharray='2 1' stroke-dashoffset='{offset}'/></svg>");
+        decode(svg.as_bytes()).unwrap().pixels
+    };
+    assert_eq!(line(-2), [255, 0, 0, 255].repeat(16));
+    assert_eq!(line(-1), [0; 64]);
+    assert_eq!(line(2), line(-1));
+}
+
+#[test]
 fn zero_length_dashes_keep_the_tangent_and_the_final_cap() {
     let image = decode(br#"<svg width="40" height="40" stroke="black" fill="none" stroke-width="8">
         <path d="M10 10l20 20" stroke-linecap="square" stroke-dasharray="0 20"/>
