@@ -10,6 +10,35 @@ const IR: &[u8] =
     br#"{"version":7,"root":[{"kind":"input","bind":"query","style":{"fontSize":32,"width":240,"height":60}}]}"#;
 
 #[test]
+fn omitted_runs_do_not_reserve_stops_for_the_missing_text() {
+    let font = subset::ascii_from(include_bytes!("../../../examples/fonts/Geist-Regular.ttf"), b'!');
+    let face = inuit_text::Face::new(&font, 0, 400).unwrap();
+    assert_eq!(face.glyph(' '), 0);
+    // Without a space glyph HarfRust removes an entire run of zero-width spaces.
+    let stops = |s: &str| {
+        let runs = inuit_text::shape(&face, &[], s, 18.);
+        inuit_text::shaping::stops(s, &runs)
+    };
+    let gap = "\u{200b}".repeat(2730);
+    for (before, after) in [("", ""), ("A\n", ""), ("", "\nA"), ("A\n", "\nB")] {
+        let result = stops(&format!("{before}{gap}{after}"));
+        assert_eq!(result.len(), before.len() + after.len() + 1);
+        assert_eq!(result.capacity(), stops(&format!("{before}\u{200b}{after}")).capacity());
+    }
+    // Many covered bytes can still represent just one grapheme.
+    let marks = "\u{301}".repeat(1024);
+    for separator in ['\n', '\t'] {
+        let prefix = format!("A{marks}{separator}");
+        let suffix = format!("{separator}A{marks}");
+        for (before, after) in [(prefix.as_str(), ""), ("", suffix.as_str())] {
+            let result = stops(&format!("{before}{gap}{after}"));
+            assert_eq!(result.len(), 3);
+            assert_eq!(result.capacity(), stops(&format!("{before}\u{200b}{after}")).capacity());
+        }
+    }
+}
+
+#[test]
 fn a_clamped_field_does_not_assign_hidden_letters_to_the_ellipsis() {
     let font = include_bytes!("../../../examples/fonts/GeistMono[wght].ttf");
     let face = inuit_text::Face::new(font, 0, 400).unwrap();

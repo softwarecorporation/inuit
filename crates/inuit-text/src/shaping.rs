@@ -348,8 +348,11 @@ impl Runs {
     }
 }
 
-fn visual_order(text: &str, clusters: &[Cluster]) -> Vec<usize> {
-    let mut levels: Vec<_> = clusters.iter().map(|c| c.level).collect();
+fn visual_order(text: &str, clusters: &[Cluster], mut visit: impl FnMut(&Cluster)) -> Vec<usize> {
+    let mut levels: Vec<_> = clusters.iter().map(|c| {
+        visit(c);
+        c.level
+    }).collect();
     // UAX #9 L1: trailing whitespace returns to the paragraph level.
     for (level, c) in levels.iter_mut().zip(clusters).rev() {
         if !text[c.bytes.clone()].chars().all(char::is_whitespace) {
@@ -383,13 +386,24 @@ pub fn stops_spaced(text: &str, runs: &Runs, spacing: f32) -> Vec<Stop> {
     } else {
         0.
     };
-    let mut result = Vec::new();
     let mut bytes = visual_bytes(text).into_iter();
-    for index in visual_order(text, &runs.clusters) {
+    // A face without a space glyph can drop whole runs of default ignorables.
+    let mut end = 0;
+    let mut contiguous = true;
+    let order = visual_order(text, &runs.clusters, |c| {
+        contiguous &= c.bytes.start == end;
+        end = c.bytes.end;
+    });
+    let mut result = if contiguous && end == text.len() { Vec::with_capacity(bytes.len()) } else { Vec::new() };
+    for index in order {
         let c = &runs.clusters[index];
         let part = &text[c.bytes.clone()];
         let gap = gap_after(text, &runs.clusters, index, spacing, false);
-        let count = part.graphemes(true).count();
+        // A single scalar is already one grapheme, whatever its script.
+        let count = match part.chars().next() {
+            Some(ch) if ch.len_utf8() == part.len() => 1,
+            _ => part.graphemes(true).count(),
+        };
         for (i, byte) in bytes.by_ref().take(count).enumerate() {
             result.push(Stop {
                 byte,
@@ -401,6 +415,7 @@ pub fn stops_spaced(text: &str, runs: &Runs, spacing: f32) -> Vec<Stop> {
     if let Some(byte) = bytes.next() {
         result.push(Stop { byte, x: pen });
     }
+    drop(bytes);
     result.sort_by_key(|s| s.byte);
     result
 }
@@ -725,7 +740,7 @@ fn place<'a, 't>(
         let suffix = broken.suffix.filter(|_| line == broken.line);
         let mut x = 0.;
         let line_start = glyphs.len();
-        for i in visual_order(text, clusters) {
+        for i in visual_order(text, clusters, |_| {}) {
             let c = &clusters[i];
             let part = &text[c.bytes.clone()];
             let space = matches!(part, " " | "\t");

@@ -284,6 +284,13 @@ space before accepting a hit in reverse paint order. Map the pointer into
 the field before choosing a text position. The host keeps shaped insertion
 points even for plain ASCII in single-line fields. A click needs those
 positions to replace a selection with a caret on a cached frame too.
+The host reserves one stop per visual grapheme boundary only when the
+clusters cover the entire text without gaps. Otherwise the vector grows
+as stops arrive. A face without a space glyph can omit whole runs of
+invisible characters. A cluster of one Unicode scalar needs no grapheme scan.
+For other clusters the host counts graphemes to divide the advance.
+It releases the temporary visual byte map before sorting the stops by
+source byte. Only the stops stay with the frame.
 The caret is ordinary group ink.
 For the input method and screen reader, project all four corners of the
 caret or control, clip in the corresponding ancestor spaces and report the
