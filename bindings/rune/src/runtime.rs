@@ -102,7 +102,7 @@ impl LinuxScroll {
 
 #[derive(Clone, Copy)]
 pub(super) struct Reveal {
-    node: u32,
+    pub(super) node: u32,
     port: u32,
     top: f32,
     bottom: f32,
@@ -1090,7 +1090,7 @@ impl<S: 'static> Runtime<S> {
     }
 
     // Return the translation in pixels so culling sees the pre-reveal viewport.
-    fn follow_row(&mut self, index: usize, mut row: Reveal, dt: f64) -> f32 {
+    fn follow_row(&mut self, mut row: Reveal, dt: f64) -> f32 {
         if self.motion.settle || self.cx.reduced {
             return 0.;
         }
@@ -1098,26 +1098,7 @@ impl<S: 'static> Runtime<S> {
             return 0.;
         };
         let (offset, scale, bounds) = (s.offset, s.scale, s.bounds);
-        let old = match &self.shown {
-            Some(view) => view
-                .order
-                .find_target(&self.order, index)
-                .and_then(|i| view.order.targets[i].reveal),
-            None if self.motion.running => Some(row),
-            None => None,
-        };
-        let Some(old) = old else { return 0. };
-        let delta = [old.top - row.top, old.bottom - row.bottom];
-        let rebuilt = self.shown.as_ref().map(|_| {
-            (
-                bounds,
-                bounds.y + (row.top - offset) * scale,
-                bounds.bottom() + (row.bottom - offset) * scale,
-            )
-        });
-        let [dy, db] = self
-            .motion
-            .reveal_shift(old.node, old.port, delta, scale, rebuilt, dt);
+        let [dy, db] = self.motion.reveal_shift(row.node, row.port, scale, dt);
         // Rune follows the presented edges after revealing the layout box.
         // Snap in content space, then ignore corrections below 1/64 point.
         let q = 64. * scale;
@@ -1322,11 +1303,13 @@ impl<S: 'static> Runtime<S> {
         // can blur while a row moves, or restore a sibling before it lands.
         let mut follow_delta = 0.;
         if let Some(path) = &self.pending_reveal {
-            if let Some((i, row)) = self.order.targets.iter().enumerate().find_map(|(i, t)| {
-                t.reveal
-                    .filter(|_| self.order.path(i).eq(path))
-                    .map(|row| (i, row))
-            }) {
+            if let Some(row) = self
+                .order
+                .targets
+                .iter()
+                .enumerate()
+                .find_map(|(i, t)| t.reveal.filter(|_| self.order.path(i).eq(path)))
+            {
                 if let Some(scroll) = self
                     .measured_scroll
                     .as_mut()
@@ -1334,7 +1317,7 @@ impl<S: 'static> Runtime<S> {
                 {
                     scroll.offset = row.offset(scroll.offset);
                 } else if self.shown.is_some() || self.motion.viewport_moving {
-                    follow_delta = self.follow_row(i, row, dt);
+                    follow_delta = self.follow_row(row, dt);
                 }
             } else {
                 self.pending_reveal = None;
@@ -1856,8 +1839,22 @@ impl<S: 'static> Runtime<S> {
                 self.cx.env,
                 pending.as_ref().or(self.scroll.as_ref()),
                 |frame| {
-                    self.order
-                        .measure(&root, &frame, focus_to.as_ref(), &mut self.measured_scroll)
+                    let focus = self.order.measure(
+                        &root,
+                        &frame,
+                        focus_to.as_ref(),
+                        &mut self.measured_scroll,
+                    );
+                    if let (Some(live), Some(next)) = (&self.scroll, &self.measured_scroll)
+                        && live.path == next.path
+                    {
+                        // A live column already owns its navigation offset.
+                        // Commit the layout before routing the next key.
+                        self.measured_scroll = None;
+                        self.motion
+                            .retarget(&frame, &self.order, self.cx.reduced, true);
+                    }
+                    focus
                 },
             )
             // The frame reports why the view could not be measured and draws nothing.
@@ -1871,13 +1868,6 @@ impl<S: 'static> Runtime<S> {
         } else {
             None
         };
-        // Only a new viewport needs somewhere to keep navigation before its
-        // first draw. A live one already has the latest wheel offset.
-        if let (Some(live), Some(next)) = (&self.scroll, &self.measured_scroll)
-            && live.path == next.path
-        {
-            self.measured_scroll = None;
-        }
         if let Some((target, ring)) = measured {
             self.focused = Some(Focused::Live(target));
             self.focus_visible = ring;
@@ -3032,15 +3022,89 @@ fn wheel_reveals_inserted_layout_without_an_unseen_row_sliding_through() {
     rt.pointer_up(10., 10.);
     rt.frame(0.);
     assert_eq!(rt.state.1, Some(4));
-    // The tap rebuilt the view during the insertion. The third row was
-    // outside the clip, so it must have landed before we scroll back.
+    // The tap rebuilt the view during the insertion. Row 2 was beyond
+    // the retained band and landed. Row 3 kept moving and covers it.
     rt.wheel(10., 10., 40.);
     rt.frame(1. / 60.);
     assert_eq!(rt.find("2").unwrap().1, 10.);
+    assert_eq!(rt.find("3").unwrap().1, 15.625);
     rt.pointer_down(10., 10.);
     rt.pointer_up(10., 10.);
     rt.frame(0.);
-    assert_eq!(rt.state.1, Some(2));
+    assert_eq!(rt.state.1, Some(3));
+}
+
+#[test]
+fn a_returning_focus_ring_can_reach_the_clip_before_its_row() {
+    for (gap, landed) in [(3., false), (4., true)] {
+        let mut rt = Runtime::new(
+            (120. + gap, false),
+            |&(height, expanded), _| {
+                crate::col()
+                    .size(96., 120.)
+                    .scroll(crate::ScrollSpec::default())
+                    .child(crate::row().h(if expanded { height + 200. } else { height }))
+                    .child(crate::row().key("tail").size(96., 24.).focusable(true))
+            },
+            (96., 120.),
+            Env::new(false, 2.),
+        );
+        rt.on_key = Some(|s, _, _| {
+            s.1 = !s.1;
+            true
+        });
+        rt.frame(0.);
+        rt.key(Key::Home.into());
+        rt.frame(0.06);
+        rt.key(Key::Home.into());
+        rt.frame(1. / 60.);
+        rt.wheel(48., 40., -40.);
+        rt.frame(1. / 60.);
+        assert_eq!(rt.find("tail").unwrap().1 == 108., landed);
+    }
+}
+
+#[test]
+fn only_the_first_rebuild_before_draw_can_cut_a_hidden_track() {
+    for (rebuild_first, last, expected) in [
+        (true, Key::Home, 108.),
+        (false, Key::Home, 86.34375),
+        (true, Key::End, 184.125),
+        (false, Key::End, 162.46875),
+    ] {
+        let mut rt = Runtime::new(
+            136.,
+            |&height, _| {
+                crate::col()
+                    .size(96., 120.)
+                    .scroll(crate::ScrollSpec::default())
+                    .child(crate::row().h(height))
+                    .child(crate::row().key("tail").size(96., 24.).focusable(true))
+            },
+            (96., 120.),
+            Env::new(false, 1.),
+        );
+        rt.on_key = Some(|height, event, _| {
+            *height = match event.key {
+                Key::Home => 216.,
+                Key::End => 136.,
+                _ => return false,
+            };
+            true
+        });
+        rt.frame(0.);
+        rt.key(Key::Home.into());
+        rt.frame(1. / 60.);
+        rt.key(Key::Home.into());
+        rt.frame(0.09);
+        if rebuild_first {
+            rt.key(Key::Home.into());
+        }
+        rt.key(Key::Tab.into());
+        rt.key(last.into());
+        rt.frame(1. / 60.);
+        assert_eq!(rt.find("tail").unwrap().1, expected);
+    }
 }
 
 #[test]

@@ -78,12 +78,13 @@ struct Slot {
     target: [f32; 4],
     springs: Option<Box<[Spring; 4]>>,
     unseen: Option<(f32, f32)>,
+    focusable: bool,
 }
 
 impl Slot {
-    fn hidden(&self, clip: Rect, top: f32, bottom: f32) -> bool {
+    fn hidden(&self, clip: Rect, top: f32, bottom: f32, margin: f32) -> bool {
         self.unseen.is_some_and(|(start, end)| {
-            end.max(bottom) <= clip.y || start.min(top) >= clip.bottom()
+            end.max(bottom) <= clip.y - margin || start.min(top) >= clip.bottom() + margin
         })
     }
 
@@ -169,12 +170,23 @@ struct ScrollGlide {
     correction: f32,
     phase: ScrollPhase,
     retained: (f32, f32),
-    spill: u8,
 }
 
 impl ScrollGlide {
     fn translation(offset: f32) -> f32 {
         (-offset * 64.).round() / 64.
+    }
+
+    // Rune retains half a scrollport on either side until the visible
+    // interval leaves the band. Inserting a row doesn't invalidate it.
+    fn retain_band(&mut self, port: Rect, scale: f32, translation: f32) {
+        let top = port.y - translation;
+        let bottom = top + port.h;
+        let (lo, hi) = self.retained;
+        let pad = (port.h * 0.5).clamp(32. * scale, 2048. * scale);
+        if top < lo || bottom > hi || hi - lo > port.h + pad * 3. + 8. || hi <= lo {
+            self.retained = (top - pad, bottom + pad);
+        }
     }
 
     fn step(&mut self, offset: f32, now: f64, settle: bool) -> f32 {
@@ -300,36 +312,10 @@ impl Motion {
     }
 
     // Sample only the focused row and its ancestors inside the viewport.
-    // A rebuild in this batch has not retargeted the slots yet. Its change
-    // of destination adds a zero-velocity spring to the existing motion.
-    pub fn reveal_shift(
-        &self,
-        mut node: u32,
-        port: u32,
-        delta: [f32; 2],
-        scale: f32,
-        rebuilt: Option<(Rect, f32, f32)>,
-        dt: f64,
-    ) -> [f32; 2] {
-        if let Some((clip, top, bottom)) = rebuilt
-            && self
-                .slots
-                .get(node as usize)
-                .is_some_and(|slot| slot.hidden(clip, top, bottom))
-        {
-            return [0.; 2];
-        }
+    pub fn reveal_shift(&self, mut node: u32, port: u32, scale: f32, dt: f64) -> [f32; 2] {
         let end = self.now + dt.max(0.);
         let eps = 1. / (128. * scale.clamp(1., 1e6));
-        let mut shift = delta.map(|a| {
-            Spring {
-                since: self.now,
-                a,
-                b: RATE * a,
-            }
-            .sample(end, eps)
-            .0
-        });
+        let mut shift = [0.; 2];
         let mut bottom = 3;
         while node != port && node != 0 {
             let Some(slot) = self.slots.get(node as usize) else {
@@ -345,15 +331,13 @@ impl Motion {
         shift
     }
 
-    pub fn place(
+    pub fn retarget(
         &mut self,
         frame: &Frame<'_>,
         order: &FocusOrder,
         reduced: bool,
-        dt: f64,
         rebuilt: bool,
-        follow_delta: f32,
-    ) -> Pose {
+    ) {
         let scale = frame.screen.scale;
         let eps = 1. / (128. * scale.clamp(1., 1e6));
         let nodes = frame.screen.nodes;
@@ -378,9 +362,6 @@ impl Motion {
                         PathPart::Position(_) => name(i).is_none(),
                     }
             });
-        if rebuilt {
-            self.scroll.spill = self.scroll.spill.saturating_sub(1);
-        }
         if !same {
             // Parents precede children, but sibling ranges can move. Follow the
             // previous parent's index, never a leaf key alone or a joined path.
@@ -422,25 +403,8 @@ impl Motion {
                     target,
                     springs,
                     unseen,
+                    focusable: false,
                 });
-            }
-            // An entrance layer inside the visible list makes Rune abandon
-            // spatial overscan for 60 tree generations (spatial.rs). Mounting
-            // the port itself or inserting a fully clipped row does not.
-            if !reduced && !self.settle && self.scroll.spill == 0 {
-                for (i, node) in nodes.iter().enumerate().skip(1) {
-                    let mut p = node.parent as usize;
-                    if matched[i].is_some() || matched[p].is_none() {
-                        continue;
-                    }
-                    while p != 0 && nodes[p].kind != Kind::Scroll {
-                        p = nodes[p].parent as usize;
-                    }
-                    if p != 0 && layout[i].rect.intersect(layout[p].rect).is_some() {
-                        self.scroll.spill = 60;
-                        break;
-                    }
-                }
             }
             if !self.clips.is_empty() {
                 let mut old_clips = std::mem::take(&mut self.clips);
@@ -451,6 +415,52 @@ impl Motion {
                     .collect();
             }
         }
+        // The sweep includes four points for a possible focus ring, even
+        // when the row isn't focused (Rune unseen_presence/lazy.rs).
+        if rebuilt {
+            for row in order.targets.iter().filter_map(|t| t.reveal) {
+                self.slots[row.node as usize].focusable = true;
+            }
+        }
+        // A routed key can commit a new layout before the next key in the
+        // same frame. Consume last paint's visibility once, at that first
+        // destination. Later commits retarget from there without advancing time.
+        let mut clip = None;
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            let r = layout[i].rect;
+            if nodes[i].kind == Kind::Scroll {
+                clip = Some(layout[i].clip.unwrap_or(r));
+            }
+            let margin = if slot.focusable { 4. * scale } else { 0. };
+            let hidden = rebuilt && clip.is_some_and(|c| slot.hidden(c, r.y, r.bottom(), margin));
+            slot.focusable = false;
+            slot.unseen = None;
+            if self.settle || hidden {
+                slot.target = local(i);
+                slot.springs = None;
+            } else {
+                slot.retarget(local(i), self.now, eps, reduced);
+            }
+        }
+    }
+
+    pub fn place(
+        &mut self,
+        frame: &Frame<'_>,
+        order: &FocusOrder,
+        reduced: bool,
+        dt: f64,
+        rebuilt: bool,
+        follow_delta: f32,
+    ) -> Pose {
+        // A wheel or spring tick alone doesn't change local layout targets.
+        if rebuilt || self.settle {
+            self.retarget(frame, order, reduced, rebuilt);
+        }
+        let scale = frame.screen.scale;
+        let eps = 1. / (128. * scale.clamp(1., 1e6));
+        let nodes = frame.screen.nodes;
+        let layout = frame.layout.nodes;
         let settle = std::mem::take(&mut self.settle);
         let end = self.now + dt.max(0.);
         self.running = false;
@@ -467,24 +477,16 @@ impl Motion {
             let scrolled = i != 0 && (Some(parent) == viewport || origins[parent].1);
             if nodes[i].kind == Kind::Scroll {
                 viewport = Some(i);
+                let port = layout[i].clip.unwrap_or(layout[i].rect);
+                if follow_delta != 0. {
+                    // The layout reveal paints once before the correction.
+                    let first = ScrollGlide::translation(layout[i].scroll - follow_delta);
+                    self.scroll.retain_band(port, scale, first);
+                }
                 let shift = self.scroll.step(layout[i].scroll, end, settle || reduced);
                 self.running |= !matches!(self.scroll.phase, ScrollPhase::Rest);
-                // Rune retains half a scrollport on either side until the
-                // visible interval leaves the band (spatial.rs, in pixels).
-                let port = layout[i].clip.unwrap_or(layout[i].rect);
-                let top = port.y - self.scroll.raw - shift;
-                let bottom = top + port.h;
-                let (lo, hi) = self.scroll.retained;
-                let pad = (port.h * 0.5).clamp(32. * scale, 2048. * scale);
-                if self.scroll.spill > 0 {
-                    self.scroll.retained = (top, bottom);
-                } else if top < lo
-                    || bottom > hi
-                    || hi - lo > port.h + pad * 3. + 8.
-                    || hi - lo <= port.h
-                {
-                    self.scroll.retained = (top - pad, bottom + pad);
-                }
+                self.scroll
+                    .retain_band(port, scale, self.scroll.raw + shift);
                 if shift != 0. {
                     shifts.resize(nodes.len(), 0.);
                 }
@@ -492,23 +494,6 @@ impl Motion {
                 shifts[i] = self.scroll.correction;
             }
             let r = layout[i].rect;
-            let target = local(i);
-            // Only cut a track on rebuild when neither the previous paint nor
-            // the sweep to its destination can be seen. A wheel alone must
-            // not interrupt a row already travelling across the viewport.
-            let hidden = rebuilt
-                && scrolled
-                && viewport.is_some_and(|port| {
-                    let clip = layout[port].clip.unwrap_or(layout[port].rect);
-                    // Test visibility before the reveal moved the viewport.
-                    slot.hidden(clip, r.y + follow_delta, r.bottom() + follow_delta)
-                });
-            if settle || hidden {
-                slot.target = target;
-                slot.springs = None;
-            } else {
-                slot.retarget(target, self.now, eps, reduced);
-            }
             let mut edges = slot.target;
             if let Some(springs) = &slot.springs {
                 let mut moving = false;
@@ -555,8 +540,7 @@ impl Motion {
                 // Snap in content space before translating the entire column.
                 let (lo, hi) = self.scroll.retained;
                 // Two pixels for paint coverage, plus two for spatial culling.
-                let margin = if self.scroll.spill > 0 { 2. } else { 4. };
-                let outside = edges[3] < lo - margin || edges[1] > hi + margin;
+                let outside = edges[3] < lo - 4. || edges[1] > hi + 4.;
                 edges[1] += self.scroll.raw;
                 edges[3] += self.scroll.raw;
                 if outside {
