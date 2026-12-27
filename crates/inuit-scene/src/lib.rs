@@ -435,9 +435,10 @@ fn selections(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, marked: bool
         }
     }
     let (x, y) = laid.selection_origin(node);
-    let selected = move |c: &inuit_text::Cell| !range.is_empty() && c.start < range.end && c.end > range.start;
+    let cells = if range.is_empty() { &[] } else { laid.cells() };
+    let selected = move |c: &inuit_text::Cell| c.start < range.end && c.end > range.start;
     let covered = selected.clone();
-    laid.cells().chunk_by(move |a, b| {
+    cells.chunk_by(move |a, b| {
         a.top == b.top && a.span == b.span && a.level == b.level && selected(a) == selected(b)
     }).filter_map(move |run| {
         let first = run.first().filter(|c| covered(c))?;
