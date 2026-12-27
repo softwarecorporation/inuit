@@ -434,6 +434,13 @@ or a kerning cache. Removed axes return to their font defaults, so
 A different node count, viewport or scale starts layout and record building
 over. A changed font, face index or revision also discards the text and mask
 tables. An interrupted rebuild cannot supply a partial snapshot to a retry.
+For flat multiline Hebrew edits without inline spans, the old and new draw
+lists may each fit the record partition but not fit together. After layout
+copies the previous glyphs, the cache reserves the new text and aligned
+glyphs in the snapshot and tries its unused tail before frame scratch.
+The old list stays available for damage comparison and the mask pool
+keeps its full capacity.
+
 For a grouped frame with a multiline selection or marked text, the cache
 can stage the complete draw list at the unused end of the mask pool if
 neither the spare records nor scratch can hold it. New masks must fit

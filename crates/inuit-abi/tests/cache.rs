@@ -52,9 +52,16 @@ fn mixed_rows_redraw_a_long_selection_in_frame_scratch() {
     // Replacing the marked text needs a new glyph mask. More room for
     // records must not take away the workspace for that mask.
     let replacement = format!("zגא{}", "zג".repeat(103));
+    // Each list fits the retained records, but both cannot fit together.
+    let long = format!("aאב{}", "aב".repeat(190));
+    let bare = serde_json::json!({"s": long});
+    let marked = serde_json::json!({"s": long, "inuit": {"fields": {"#0": {
+        "anchor": long.len(), "caret": 0, "marked": [1, long.len()]
+    }}}});
     for (kib, context) in frames.chain([
         (32, serde_json::json!({"s": text})),
         (38, serde_json::json!({"s": replacement})),
+        (64, bare.clone()), (64, marked.clone()), (0, marked), (64, bare),
     ]) {
         let data = context.to_string();
         let mut req = RenderRequest {
@@ -65,6 +72,7 @@ fn mixed_rows_redraw_a_long_selection_in_frame_scratch() {
         };
         let mut report = RenderReport::default();
         // SAFETY: disjoint live buffers; only the cache and target persist between frames.
+        expected.fill(0);
         assert_eq!(unsafe { inuit_render(&req, &mut report) }, OK);
         req.pixels = pixels.as_mut_ptr();
         req.scratch_len = kib * 1024;

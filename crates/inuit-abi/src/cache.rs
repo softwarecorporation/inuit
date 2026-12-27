@@ -227,15 +227,29 @@ fn render(req: &RenderRequest, report: &mut RenderReport, cache: &mut RenderCach
     let reuse_runs = reuse_runs && !grouped;
     // Staging can fit while the next glyph outline cannot. More scratch
     // must not move the records back into the glyphs' working space.
-    let lend = capacity <= limit - old_count
-        && screen.nodes.iter().any(|n| n.multiline && n.text.as_bytes().contains(&0xd7));
+    let mixed = screen.nodes.iter().any(|n| n.multiline && n.text.as_bytes().contains(&0xd7));
+    let lend = mixed && capacity <= limit - old_count;
     let (prefix, spare) = previous.split_at_mut(if lend { limit - capacity } else { limit });
     let old = &prefix[..old_count];
     let transient = grouped && screen.nodes.iter().any(|n| {
         n.multiline && n.caret.is_some_and(|c| !c.selection.is_empty() || c.marked.is_some())
     });
     let blank = DrawRecord::fill([0.; 4], [0.; 4], 0);
-    let out = if lend { spare } else {
+    // Layout has copied the old glyphs. Without spans the new snapshot
+    // needs only text and aligned glyphs. Stage a complete retained list
+    // beyond them without taking space from glyphs or masks.
+    let mut trial = Scratch::new(payload);
+    let stage = mixed && !lend && !grouped && capacity <= limit
+        && screen.nodes.iter().zip(laid.nodes).all(|(node, layout)| {
+            node.inline.is_empty() && trial.reserve::<u8>(node.text.len()).is_ok()
+                && trial.reserve::<Placed>(layout.text.map_or(0, |t| t.glyphs.len())).is_ok()
+        });
+    let (payload, staged) = if stage {
+        let used = trial.used();
+        let (head, tail) = payload.split_at_mut(used);
+        (head, Scratch::new(tail).filled(capacity, blank).ok())
+    } else { (payload, None) };
+    let out = if lend { spare } else if let Some(out) = staged { out } else {
         scratch.filled(capacity, blank).or_else(|full| {
             if !transient { return Err(full); }
             // Keep every transformed edge. Split the unused end off the mask
