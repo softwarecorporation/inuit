@@ -1,7 +1,7 @@
 use super::{
     AppSpec, Cx, Env, FocusOrder, FocusRequest, Key, KeyEvent, KeyFocus, KeyHandler, KeyUpdate,
     Mods, OnKey, PathPart, PhantomData, Press, Tx, Value, View, json,
-    motion::{Geometry, Motion, Painter, Pose},
+    motion::{Geometry, Motion, Painter, Pose, painted_edges},
 };
 use inuit::{Frame, Host, Input};
 use inuit_core::{edit::Move, math::Rect};
@@ -111,16 +111,20 @@ pub(super) struct Reveal {
 
 impl Reveal {
     fn offset(self, current: f32) -> f32 {
+        self.align(current.into(), self.top.into(), self.bottom.into()) as f32
+    }
+
+    fn align(self, current: f64, top: f64, bottom: f64) -> f64 {
         // Stay put both when the row fits inside the viewport and when
         // the viewport fits inside a tall row (Rune scroll/edge.rs).
-        if current > self.top && current > self.bottom {
-            self.top
-        } else if current < self.top && current < self.bottom {
-            self.bottom
+        if current > top && current > bottom {
+            top
+        } else if current < top && current < bottom {
+            bottom
         } else {
             current
         }
-        .clamp(0., self.max)
+        .clamp(0., self.max.into())
     }
 }
 
@@ -1089,35 +1093,39 @@ impl<S: 'static> Runtime<S> {
         s.offset = row.offset(s.offset);
     }
 
-    // Return the translation in pixels so culling sees the pre-reveal viewport.
-    fn follow_row(&mut self, mut row: Reveal, dt: f64) -> f32 {
+    fn follow_row(&mut self, row: Reveal, dt: f64) {
         if self.motion.settle || self.cx.reduced {
-            return 0.;
+            return;
         }
         let Some(s) = self.next_scroll() else {
-            return 0.;
+            return;
         };
         let (offset, scale, bounds) = (s.offset, s.scale, s.bounds);
         let [dy, db] = self.motion.reveal_shift(row.node, row.port, scale, dt);
-        // Rune follows the presented edges after revealing the layout box.
-        // Snap in content space, then ignore corrections below 1/64 point.
-        let q = 64. * scale;
-        let grid = |y: f32| (y * q).round() / q;
+        // Measure the same pixel edges as paint. Rounding the height in
+        // points instead can put a tall row on the opposite side of the clip.
         let y = bounds.y / scale;
-        let end = bounds.bottom() / scale;
-        row.top = grid(y + row.top + dy) - y;
-        row.bottom = grid(end + row.bottom + db) - end;
-        let next = row.offset(offset);
-        if (next - offset).abs() >= 1. / 64.
-            && let Some(s) = self.next_scroll()
-        {
-            s.offset = next;
-            // Rune paints the layout reveal and its correction at the same
-            // clock time, even when the correction returns to the old offset.
-            self.motion.reveal_pan(offset * scale);
-            return (next - offset) * scale;
+        let viewport = bounds.h / scale;
+        let size = viewport + row.bottom - row.top;
+        let [start, stop] = painted_edges(y + row.top + dy, size + db - dy, size * scale, scale);
+        let height = f64::from((stop - start) / scale);
+        let mut current = f64::from(offset);
+        let q = 64. * scale;
+        // Rune's follow_keeps rechecks up to three times at the same clock.
+        // The spatial translation rounds independently of the content edges.
+        for _ in 0..3 {
+            let pan = (current * f64::from(q)).round() as f32 / q;
+            let top = current + f64::from(start / scale - pan - y);
+            let next = row.align(current, top, top + height - f64::from(viewport));
+            if (next - current).abs() < 1. / 64. {
+                break;
+            }
+            self.motion.reveal_pan(bounds, scale, pan);
+            current = next;
         }
-        0.
+        if let Some(s) = self.next_scroll() {
+            s.offset = current as f32;
+        }
     }
 
     fn next_scroll(&mut self) -> Option<&mut Scroll> {
@@ -1301,7 +1309,6 @@ impl<S: 'static> Runtime<S> {
         }
         // A reveal follows the requested path, not the current focus. The user
         // can blur while a row moves, or restore a sibling before it lands.
-        let mut follow_delta = 0.;
         if let Some(path) = &self.pending_reveal {
             if let Some(row) = self
                 .order
@@ -1317,7 +1324,7 @@ impl<S: 'static> Runtime<S> {
                 {
                     scroll.offset = row.offset(scroll.offset);
                 } else if self.shown.is_some() || self.motion.viewport_moving {
-                    follow_delta = self.follow_row(row, dt);
+                    self.follow_row(row, dt);
                 }
             } else {
                 self.pending_reveal = None;
@@ -1366,14 +1373,7 @@ impl<S: 'static> Runtime<S> {
                         motion.direct_pan(Some(s.offset * s.scale));
                     }
                 }
-                placement.pose = motion.place(
-                    &frame,
-                    order,
-                    cx.reduced,
-                    dt,
-                    self.drawn.is_none(),
-                    follow_delta,
-                );
+                placement.pose = motion.place(&frame, order, cx.reduced, dt, self.drawn.is_none());
                 placement
                     .pose
                     .paint(frame, painter, motion.running, |frame| {
@@ -2718,6 +2718,56 @@ fn keyboard_reveal_leaves_a_tall_row_covering_the_viewport() {
             Some((40., 192. - expected)),
             "from {start}"
         );
+    }
+}
+
+#[test]
+fn wheel_interrupts_the_painted_tall_row_alignment() {
+    // The last two cases straddle different alignments at the same scale.
+    for (scale, height, banner, age, frames, tap, hit) in [
+        (1.25, 160., 80., 2. / 60., 2, 50., false),
+        (1.5, 184., 160., 0.03, 4, 50., true),
+        (1.75, 140., 160., 0.08, 4, 35., true),
+        (1.75, 140., 160., 0.12, 4, 24., true),
+    ] {
+        let mut rt = Runtime::new(
+            (false, false, height, banner),
+            |s: &(bool, bool, f32, f32), _| {
+                crate::col()
+                    .size(96., 120.)
+                    .scroll(crate::ScrollSpec::default())
+                    .child(
+                        crate::col().w_full().children([
+                            crate::row().w_full().h(if s.0 { 8. + s.3 } else { 8. }),
+                            crate::row()
+                                .key("card")
+                                .w_full()
+                                .h(s.2)
+                                .focusable(true)
+                                .on_press(|s: &mut (bool, bool, f32, f32)| s.1 = true),
+                        ]),
+                    )
+            },
+            (96., 120.),
+            Env::new(false, scale),
+        );
+        rt.on_key = Some(|s, event, _| {
+            s.0 = true;
+            event.key != Key::Tab
+        });
+        rt.frame(0.);
+        rt.key(Key::Text("i".into()).into());
+        rt.frame(age);
+        rt.key(Key::Tab.into());
+        for _ in 0..frames {
+            rt.frame(1. / 60.);
+        }
+        rt.wheel(48., 40., 20.);
+        rt.frame(1.);
+        rt.pointer_down(48., tap);
+        rt.pointer_up(48., tap);
+        rt.frame(0.);
+        assert_eq!(rt.state.1, hit, "scale {scale}, age {age}");
     }
 }
 

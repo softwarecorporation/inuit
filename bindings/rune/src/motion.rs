@@ -13,6 +13,19 @@ use std::{cell::OnceCell, collections::HashMap, rc::Rc, time::Instant};
 
 const RATE: f32 = std::f32::consts::TAU / 0.30;
 
+// Snap both edges in content space, keeping the target size within two grid steps.
+pub(super) fn painted_edges(origin: f32, extent: f32, size: f32, scale: f32) -> [f32; 2] {
+    let q = 64. * scale;
+    let grid = |v: f32| (v * q).round() / q;
+    let start = grid(origin);
+    let mut stop = grid(origin + extent);
+    let target = grid(size / scale);
+    if ((stop - start) - target).abs() * scale < 1. / 32. {
+        stop = grid(start + target);
+    }
+    [start * scale, stop * scale]
+}
+
 // Match rune-motion's rounding (see RUNE-LICENSE). Split e^-x into a power
 // of two and the degree-six series on ±ln(2)/2.
 fn attenuation(x: f32) -> f32 {
@@ -262,8 +275,10 @@ impl Motion {
         }
     }
 
-    pub fn reveal_pan(&mut self, offset: f32) {
-        if ScrollGlide::translation(offset) != self.scroll.raw {
+    pub fn reveal_pan(&mut self, port: Rect, scale: f32, offset: f32) {
+        let translation = ScrollGlide::translation(offset * scale);
+        self.scroll.retain_band(port, scale, translation);
+        if translation != self.scroll.raw {
             self.scroll.pan = Some(DirectPan::default());
         }
     }
@@ -451,7 +466,6 @@ impl Motion {
         reduced: bool,
         dt: f64,
         rebuilt: bool,
-        follow_delta: f32,
     ) -> Pose {
         // A wheel or spring tick alone doesn't change local layout targets.
         if rebuilt || self.settle {
@@ -470,19 +484,12 @@ impl Motion {
         let mut clips = Vec::new();
         let mut shifts = Vec::new();
         let mut viewport = None;
-        let q = 64. * scale;
-        let grid = |v: f32| (v * q).round() / q;
         for (i, slot) in self.slots.iter_mut().enumerate() {
             let parent = slot.parent as usize;
             let scrolled = i != 0 && (Some(parent) == viewport || origins[parent].1);
             if nodes[i].kind == Kind::Scroll {
                 viewport = Some(i);
                 let port = layout[i].clip.unwrap_or(layout[i].rect);
-                if follow_delta != 0. {
-                    // The layout reveal paints once before the correction.
-                    let first = ScrollGlide::translation(layout[i].scroll - follow_delta);
-                    self.scroll.retain_band(port, scale, first);
-                }
                 let shift = self.scroll.step(layout[i].scroll, end, settle || reduced);
                 self.running |= !matches!(self.scroll.phase, ScrollPhase::Rest);
                 self.scroll
@@ -526,14 +533,7 @@ impl Motion {
             };
             for (k, size) in [width, r.h].into_iter().enumerate() {
                 let extent = edges[k + 2] - edges[k];
-                let start = grid(origin[k] as f32);
-                let mut stop = grid(origin[k] as f32 + extent);
-                let target = grid(size / scale);
-                if ((stop - start) - target).abs() * scale < 1. / 32. {
-                    stop = grid(start + target);
-                }
-                edges[k] = start * scale;
-                edges[k + 2] = stop * scale;
+                [edges[k], edges[k + 2]] = painted_edges(origin[k] as f32, extent, size, scale);
             }
             slot.unseen = None;
             if scrolled {
