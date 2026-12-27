@@ -270,6 +270,11 @@ fn path(data: &str, scale: f64) -> Result<Vec<Contour>, ImageError> {
                 p = input.point(origin)?;
                 start = p;
                 moved = true;
+                // M…Z draws a zero-length segment, unlike a bare move.
+                if matches!(input.peek(), Some(b'Z' | b'z')) {
+                    out.add(p)?;
+                    out.add(p)?;
+                }
                 command = if command == b'm' { b'l' } else { b'L' };
                 continue;
             }

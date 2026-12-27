@@ -83,6 +83,24 @@ fn zero_path_length_normalizes_the_offset_before_scaling() {
 }
 
 #[test]
+fn closing_a_move_strokes_a_point_but_a_bare_move_does_not() {
+    for cap in ["round", "square", "butt"] {
+        let render = |d: &str, offset: &str| {
+            let svg = format!("<svg width='48' height='24'><path d='{d}' transform='scale(2 1)'
+                fill='none' stroke='red' stroke-width='4' stroke-linecap='{cap}'
+                pathLength='10' stroke-dasharray='2 1' stroke-dashoffset='{offset}'/></svg>");
+            decode(svg.as_bytes()).unwrap().pixels
+        };
+        let points = render("M4 8Z m12 0z M20 16", "0");
+        assert!(points == render("M4 8H4Z M16 8h0Z", "0"), "{cap}");
+        for x in [8, 32] {
+            assert_eq!(points[4 * (48 * 8 + x) + 3], if cap == "butt" { 0 } else { 255 });
+        }
+        assert!(render("M4 8Z", "2.5").iter().all(|&v| v == 0));
+    }
+}
+
+#[test]
 fn zero_length_dashes_keep_the_tangent_and_the_final_cap() {
     let image = decode(br#"<svg width="40" height="40" stroke="black" fill="none" stroke-width="8">
         <path d="M10 10l20 20" stroke-linecap="square" stroke-dasharray="0 20"/>

@@ -2335,6 +2335,10 @@ the freestanding x86-64 build. The guest checks 30 combinations of gradient
 geometry and parent transforms, including zero radius, coincident endpoints
 and overflow.
 
+The path reader treats `M16 16Z` like `M16 16H16Z`: the closing segment
+has zero length, so an active stroke paints a round or square cap but no
+butt cap. A bare `M16 16` draws nothing ([SVG 2 §13.5.1](https://www.w3.org/TR/SVG2/painting.html#SpecifyingStrokePaint)).
+
 For dashed strokes the reader reduces the signed offset modulo one cycle.
 `inuit-svg-dash-phase` locates the starting dash or gap and its remaining
 length once per shape. Odd lists run twice with reversed paint parity on the
