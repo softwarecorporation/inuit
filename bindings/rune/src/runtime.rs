@@ -2099,6 +2099,9 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
                 Input::Key(inuit::Key::Delete) => key(Key::Delete, self.shift),
                 Input::Key(inuit::Key::Escape) => key(Key::Escape, self.shift),
                 Input::Scroll { x, y, dy, .. } => {
+                    // AppKit reports the wheel's position even when neither axis moves.
+                    #[cfg(target_os = "macos")]
+                    self.track_press(x / scale, y / scale);
                     #[cfg(target_os = "linux")]
                     let (dy, notch) = self
                         .scrolls
@@ -3611,11 +3614,9 @@ fn linux_scroll_distinguishes_detents_from_equal_point_distances() {
     assert_eq!(points(Some(1.), true, 4.), (120., false));
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn appkit_lines_ease_but_equal_point_deltas_scroll_directly() {
-    use inuit_window::Frames;
-    let mut rt = Runtime::new(
+#[cfg(all(test, target_os = "macos"))]
+fn appkit_column() -> Runtime<String> {
+    Runtime::new(
         String::new(),
         |_, _| {
             crate::col()
@@ -3625,12 +3626,20 @@ fn appkit_lines_ease_but_equal_point_deltas_scroll_directly() {
                     crate::row()
                         .key(id.to_string())
                         .size(80., 20.)
+                        .focusable(true)
                         .on_press(move |s: &mut String| s.push(id))
                 }))
         },
         (80., 40.),
         Env::new(false, 2.),
-    );
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_lines_ease_but_equal_point_deltas_scroll_directly() {
+    use inuit_window::Frames;
+    let mut rt = appkit_column();
     let draw = |rt: &mut Runtime<String>, input: &[Input]| {
         Frames::frame(rt, 80., 40., 2., input, &mut |_| {}).unwrap();
     };
@@ -3664,6 +3673,38 @@ fn appkit_lines_ease_but_equal_point_deltas_scroll_directly() {
         );
         assert_eq!(rt.state, "A");
         assert_eq!(rt.needs_frame(), ticks == 9.);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_wheels_retrack_a_held_press_even_without_scrolling() {
+    use inuit_window::Frames;
+    let wheel = |y, dx, dy| Input::Scroll { x: 40., y, dx, dy };
+    let back = wheel(20., 0., 0.);
+    let away = wheel(21., 0., 0.);
+    for (before, after, up, expected) in [
+        (vec![], vec![back.clone()], 20., "AB"),
+        (vec![], vec![away.clone()], 20., "B"),
+        (vec![], vec![wheel(21., 3., 0.)], 20., "B"),
+        (vec![], vec![wheel(96., 0., 4.)], 20., "B"),
+        (vec![], vec![away.clone(), back.clone()], 20., "B"),
+        (vec![away.clone()], vec![], 21., "AB"),
+        (vec![away], vec![back], 20., "B"),
+    ] {
+        let mut rt = appkit_column();
+        rt.set_system_reduced_motion(true);
+        for input in [
+            vec![],
+            vec![Input::PressDown(40., 20.)],
+            before,
+            vec![Input::Key(inuit::Key::Tab); 2],
+            after,
+            vec![Input::PressUp(40., up), Input::Tap(40., 20.)],
+        ] {
+            Frames::frame(&mut rt, 80., 40., 2., &input, &mut |_| {}).unwrap();
+        }
+        assert_eq!(rt.state, expected);
     }
 }
 
