@@ -487,17 +487,18 @@ impl<T: Render> Frames for Live<T> {
             self.pressed = None;
         }
         let mut pending = false;
-        if self.window.size != viewport {
+        let drawn = self.window.size;
+        if drawn != viewport {
             self.window.size = viewport;
-            // A queued pointer burst still addresses the visible divs, even
-            // when the host coalesced a resize into the same batch.
-            if !self.clicks.is_empty() && input.iter().any(|e| matches!(e, Input::PressDown(..))) {
+            // Even an empty scene can gain its first listener on resize.
+            if input.iter().any(|e| matches!(e, Input::PressDown(..))) {
                 pending = true;
             } else {
                 self.refresh()?;
             }
         }
-        if self.keys.is_empty()
+        if !pending
+            && self.keys.is_empty()
             && (self.clicks.is_empty()
                 || !input.iter().any(|item| {
                     matches!(
@@ -570,6 +571,13 @@ impl<T: Render> Frames for Live<T> {
             {
                 continue;
             }
+            // Lay out the queued burst at the viewport of its listeners. A
+            // flexible div can move even if the scene itself hasn't changed.
+            let (width, height) = if pending {
+                (drawn.width.0, drawn.height.0)
+            } else {
+                (width, height)
+            };
             // Earlier clicks can move focus or replace the listeners. Present only
             // the final frame, and never activate an Inuit button with a routed key.
             if start < i {
@@ -1886,7 +1894,8 @@ mod tests {
         frame(100., &[PressDown(50., 20.)], "0");
         frame(100., &[PressUp(95., 20.)], "0");
         frame(100., &[PressDown(50., 20.), PressUp(50., 20.)], "1");
-        frame(300., &[], "1");
+        // A queued click addresses the center before its resize.
+        frame(300., &[PressDown(150., 20.), PressUp(150., 20.)], "1");
         frame(300., &[PressDown(50., 20.), PressUp(50., 20.)], "1");
         frame(300., &[PressDown(150., 20.), PressUp(150., 20.)], "2");
         frame(300., &[Input::Key(Key::Tab)], "2");
@@ -1913,6 +1922,45 @@ mod tests {
             frame(101., &[PressDown(x, y), PressUp(x, y)], &count.to_string());
         }
         assert_eq!(live.accessibility()[0].rect, [21., 0., 60., 40.]);
+    }
+
+    #[test]
+    fn resize_keeps_the_drawn_listener_until_the_next_frame() {
+        struct Row(Vec<Pixels>);
+        impl Render for Row {
+            fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let width = w.viewport_size().width;
+                let row = div().size_full().flex().justify_end();
+                if width == px(400.) {
+                    return row;
+                }
+                row.child(
+                    div()
+                        .id("end")
+                        .size(px(60.))
+                        .on_click(cx.listener(move |v, _, _, _| v.0.push(width))),
+                )
+            }
+        }
+        let view = Entity(Rc::new(RefCell::new(Row(Vec::new()))));
+        let mut window = Window::new(size(px(400.), px(140.)));
+        let scene = view.scene(&mut window).unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        let mut live = Live::new(host, view, window, scene).unwrap();
+        live.frame(400., 140., 1., &[], &mut |_| {}).unwrap();
+        for (width, x, expected) in [
+            (360., 330., None),
+            (280., 330., Some(px(360.))),
+            (280., 240., Some(px(280.))),
+        ] {
+            let click = [PressDown(x, 20.), PressUp(x, 20.)];
+            live.frame(width, 140., 1., &click, &mut |_| {}).unwrap();
+            assert_eq!(
+                std::mem::take(&mut live.view.0.borrow_mut().0),
+                expected.as_slice()
+            );
+        }
     }
 
     #[test]
