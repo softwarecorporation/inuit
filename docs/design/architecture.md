@@ -741,6 +741,12 @@ and events remain separate for every row. The full reader's scratch use
 limits the scratch required to rebind, not the host's heap. If the saved
 data would need more scratch, the next edit uses the full reader.
 
+During one full read the host keeps four recent loop styles on the stack.
+Only the same View IR field slice and node kind can share a result. A size
+binding, a style override or a warning rules out sharing. Each row still
+inherits its own text properties and resolves its own pressed fill, labels,
+actions and reader identity. No style entry survives a data update or retry.
+
 For a numeric `inuit.scroll` map, the live host can reuse lowering.
 It checks the decoded template root
 once for any mention of `inuit`, and rejects other interaction state except

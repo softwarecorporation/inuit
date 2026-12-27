@@ -213,6 +213,8 @@ fn read<'a>(
         fixed_row: false,
         mesh_classes: false,
         #[cfg(not(target_os = "none"))]
+        styles: RowStyles::default(),
+        #[cfg(not(target_os = "none"))]
         location: rows.is_some().then_some([0; json::MAX_DEPTH as usize]),
         rows: ScratchVec::with_capacity(scratch, 0)?,
         inherited: Inherited::default(),
@@ -436,6 +438,8 @@ struct Lower<'a, 'f> {
     fixed_row: bool,
     mesh_classes: bool,
     #[cfg(not(target_os = "none"))]
+    styles: RowStyles<'a>,
+    #[cfg(not(target_os = "none"))]
     location: Option<[u32; json::MAX_DEPTH as usize]>,
     rows: ScratchVec<'a, Row<'a>>,
     /// What the nodes around this one have said about text, which reaches the
@@ -443,6 +447,18 @@ struct Lower<'a, 'f> {
     inherited: Inherited,
     live: bool,
     direct: bool,
+}
+
+#[cfg(not(target_os = "none"))]
+type RowStyle<'a> = (&'a [json::Field<'a>], Kind, Style, Inherited);
+
+// A small working set for alternating templates, local to one read. Keep
+// these copies off the freestanding guest's fixed stack.
+#[cfg(not(target_os = "none"))]
+#[derive(Default)]
+struct RowStyles<'a> {
+    recent: [Option<RowStyle<'a>>; 4],
+    next: usize,
 }
 
 /// What a node's style names about text. A child that names nothing about one
@@ -1924,6 +1940,18 @@ impl<'a> Lower<'a, '_> {
         kind: Kind,
         scratch: &mut Scratch<'a>,
     ) -> Result<(Style, Inherited), ReadError> {
+        // Within this read the scale and defaults are fixed. Compare the
+        // actual IR slice, before inheritance and the pressed fill are applied.
+        #[cfg(not(target_os = "none"))]
+        let mut cache_at = if scope.is_some() && overrides.iter().all(Option::is_none) {
+            for (fields, saved_kind, style, named) in self.styles.recent.iter().flatten() {
+                if *saved_kind == kind && core::ptr::eq(*fields, base.fields()) {
+                    return Ok((*style, *named));
+                }
+            }
+            // Warnings belong to individual nodes, even for a repeated style.
+            Some(self.warnings.len())
+        } else { None };
         let mut style = Style::plain_text(self.scale);
         // Crepus flex items shrink by default. Bare View IR retains its
         // content-sized rows unless it explicitly requests shrink.
@@ -2044,6 +2072,8 @@ impl<'a> Lower<'a, '_> {
                 b"width" => style.width = self.size(value, at)?,
                 b"height" => style.height = self.size(value, at)?,
                 b"widthBind" | b"heightBind" => {
+                    #[cfg(not(target_os = "none"))]
+                    { cache_at = None; }
                     let path = value.str().ok_or(ReadError::BadField { at, field: "a size binding" })?;
                     if !is_path_through(path) {
                         return Err(unsupported_expression(at, path));
@@ -2198,7 +2228,15 @@ impl<'a> Lower<'a, '_> {
         } else if shadow_color.is_some() {
             self.undrawn(at, "shadowColor", scratch)?;
         }
-        Ok((self.finish_style(style, kind, padded, rounded), named))
+        let style = self.finish_style(style, kind, padded, rounded);
+        #[cfg(not(target_os = "none"))]
+        if cache_at == Some(self.warnings.len())
+            && let Some(slot) = self.styles.recent.get_mut(self.styles.next)
+        {
+            *slot = Some((base.fields(), kind, style, named));
+            self.styles.next = (self.styles.next + 1) % self.styles.recent.len();
+        }
+        Ok((style, named))
     }
 
     fn undrawn(&mut self, at: u32, name: &str, scratch: &mut Scratch<'a>) -> Result<(), ReadError> {
@@ -2956,6 +2994,24 @@ mod tests {
     }
 
     #[test]
+    fn repeated_styles_keep_local_sizes_inheritance_and_warnings() {
+        let ir = r#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemBody":[
+            {"kind":"stack","axis":"column","style":{"widthBind":"item.w"},"children":[
+                {"kind":"text","bind":"item.title","style":{"fontWeight":600}},
+                {"kind":"spacer","style":{"unknown":1}}]}]}]}"#;
+        let data = r#"{"rows":[{"w":31,"title":"a"},{"w":47,"title":"b"},{"w":59,"title":"c"}],
+            "inuit":{"hover":{"screen/rows[1]":{"fontSize":23}}}}"#;
+        let screen = read(ir, data, 1.);
+        for (index, width) in [31., 47., 59.].into_iter().enumerate() {
+            let Some(row) = screen.nodes.get(index + 1) else { panic!("missing row {index}") };
+            assert_eq!(row.style.width, Size::Points(width));
+            let Some(text) = screen.node(row.first_child) else { panic!("missing text in row {index}") };
+            assert_eq!(text.style.font_size == 23., index == 1);
+        }
+        assert_eq!(screen.warnings.len(), 3);
+    }
+
+    #[test]
     fn disabled_style_wins_over_pressed_and_hover_for_one_loop_item() {
         let ir = r#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemBody":[
             {"kind":"button","disabled":"item.locked","onClick":"open"}]}]}"#;
@@ -3155,6 +3211,8 @@ mod tests {
             template: false,
             fixed_row: false,
             mesh_classes: false,
+            #[cfg(not(target_os = "none"))]
+            styles: RowStyles::default(),
             #[cfg(not(target_os = "none"))]
             location: None,
             rows: ScratchVec::with_capacity(&mut storage, 0).unwrap(),
