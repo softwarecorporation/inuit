@@ -7,6 +7,25 @@ fn root(source: &str) -> Value {
 }
 
 #[test]
+fn container_disabled_state_stays_on_the_box() {
+    for source in [
+        "div disabled={row.locked} label=\"Box\" disabled:bg-[#123456]\n  button label=\"Open\"",
+        r#"<div disabled={row.locked} label="Box" class="disabled:bg-[#123456]"><button label="Open"/></div>"#,
+    ] {
+        let node = root(source);
+        assert_eq!(node["disabled"], "row.locked");
+        assert_eq!(node["disabledStyle"]["backgroundColor"], "#123456");
+        assert!(node.get("label").is_none());
+        assert_eq!(node["children"][0]["label"], "Open");
+        assert!(node["children"][0].get("disabled").is_none());
+    }
+    assert_eq!(root("vstack disabled")["disabled"], true);
+    assert_eq!(root("<section disabled={false}/>")["disabled"], false);
+    let plain = root("div disabled:bg-red-500");
+    assert!(plain.get("disabled").is_none() && plain.get("disabledStyle").is_none());
+}
+
+#[test]
 fn image_href_uses_the_existing_source_fields() {
     for tag in ["img", "image"] {
         for name in ["path:v1:M 0 0 L 12 0 L 0 12 Z", "assets/my icon.png", "{row.icon}"] {

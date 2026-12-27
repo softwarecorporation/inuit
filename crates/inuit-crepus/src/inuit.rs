@@ -389,6 +389,7 @@ impl Lower {
                     _ => "column",
                 };
                 let mut value = json!({ "kind": if tag == "list" { "list" } else if tag == "scroll" { "scroll" } else { "stack" }, "axis": axis });
+                self.disabled_state(element, &mut value);
                 // A section is a column of rows that each take its full width.
                 value["alignItems"] = json!(match tag {
                     "section" => "stretch",
@@ -637,12 +638,16 @@ impl Lower {
         Ok(vec![value])
     }
 
-    // Native 0.7 rejects disabled bindings. Keep the condition for each loop
-    // instance and resolve its utilities once, even for a single headless frame.
     fn control_state(&mut self, element: &Element, node: &mut Value) {
         if let Some(label) = attribute(element, "label").filter(|label| !label.trim().is_empty()) {
             node["label"] = json!(label);
         }
+        self.disabled_state(element, node);
+    }
+
+    // Native 0.7 rejects disabled bindings. Keep the condition for each loop
+    // instance and resolve its utilities once, even for a single headless frame.
+    fn disabled_state(&mut self, element: &Element, node: &mut Value) {
         let Some(disabled) = raw_attribute(element, "disabled") else { return };
         node["disabled"] = match binding_path(disabled) {
             "" | "true" => json!(true),

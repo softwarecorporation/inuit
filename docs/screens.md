@@ -683,6 +683,12 @@ classes instead, for example `disabled:bg-[#29293c]`. It takes no focus,
 typing or taps. A host can replay `{"press-down":"save"}` and
 `{"press-up":"save"}` with one `inuit::PressScript` per script.
 
+In either Crepus syntax, `div disabled={locked}` disables the controls
+inside it when `locked` is true. The same rule applies to `view`, `group`,
+`hstack`, `vstack`, `zstack`, `section`, `list` and `scroll`. In a loop,
+`disabled={row.locked}` applies per row. The container's `disabled:` classes
+style the container itself. A class alone does not disable it.
+
 An input that names no background is filled with `#f4f4f5`. When its text is
 light and it sits on a dark surface, give it `bg-transparent`: nothing is then
 filled over the surface inside it. The
