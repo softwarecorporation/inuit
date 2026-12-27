@@ -53,7 +53,7 @@ function update() {
   $('#previous').href = jumps[index - 1]?.hash || '#speed';
   $('#previous').hidden = !index;
   $('#forward').href = jumps[index + 1]?.hash || '#live';
-  $('#forward').textContent = index === tests.length - 1 ? 'Pixels ↓' : 'Scroll ↓';
+  $('#forward').textContent = index === tests.length - 1 ? 'Time it ↓' : 'Scroll ↓';
 }
 $('.pin').hidden = false;
 update();

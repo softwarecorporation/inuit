@@ -31,8 +31,9 @@
         <h1>A renderer for<br>native UI.</h1>
         <p>Describe a screen in <code>.inui</code>. Inuit draws it on desktops, phones and embedded devices.</p>
         <div class="actions">
-          <a href="#guide">Build a screen <span aria-hidden="true">↓</span></a>
           <a href="#motion">Unfold the igloo <span aria-hidden="true">↓</span></a>
+          <a href="#live">Run the benchmark <span aria-hidden="true">↓</span></a>
+          <noscript><a href="#guide">Build a screen ↓</a></noscript>
         </div>
       </div>
       <img class="drawing" src="/igloo.webp" width="1440" height="1080" fetchpriority="high" alt="An igloo built from thousands of black dots, with an arched entrance facing left.">
@@ -218,7 +219,7 @@ inuit_text("action", "Cancel booking");</code></pre>
       <div class="copy">
         <p class="note">320 rows · M5 Pro · Metal · 24 Dec 2026</p>
         <div id="story" aria-live="polite" aria-atomic="true"><h2></h2><p></p></div>
-        <div class="links"><a href="#live">Compare pixels ↓</a><a href="#method">How we tested</a><a href="#engines">Capabilities</a></div>
+        <div class="links"><a href="#live">Run live test ↓</a><a href="#method">How we tested</a><a href="#engines">Capabilities</a></div>
       </div>
       <figure aria-label="Native benchmark results">
         <div class="columns"></div>
@@ -232,33 +233,46 @@ inuit_text("action", "Cancel booking");</code></pre>
     </div>
   </section>
   <section id="live" aria-labelledby="live-title">
-    <h2 id="live-title">Pixel for pixel.</h2>
-    <p>Three formulas draw the same 16 outlines. Change the radius to see where their pixels agree.</p>
+    <h2 id="live-title">Time the curves.</h2>
+    <p>Three corner functions draw the same 16 outlines. Measure each one on your device.</p>
     <div id="lab" hidden>
       <div class="columns">
-        <figure><canvas width="256" height="256" aria-label="Inuit rounded outlines"></canvas><figcaption>Inuit</figcaption></figure>
-        <figure><canvas width="256" height="256" aria-label="Rune rounded outlines"></canvas><figcaption>Rune</figcaption></figure>
-        <figure><canvas width="256" height="256" aria-label="GPUI rounded outlines"></canvas><figcaption>GPUI</figcaption></figure>
+        <figure>
+          <canvas width="256" height="256" aria-label="Inuit rounded outlines"></canvas>
+          <figcaption>Inuit</figcaption><strong></strong><small></small>
+          <svg viewBox="0 0 230 40" preserveAspectRatio="none" aria-hidden="true"><polyline/></svg>
+        </figure>
+        <figure>
+          <canvas width="256" height="256" aria-label="Rune rounded outlines"></canvas>
+          <figcaption>Rune</figcaption><strong></strong><small></small>
+          <svg viewBox="0 0 230 40" preserveAspectRatio="none" aria-hidden="true"><polyline/></svg>
+        </figure>
+        <figure>
+          <canvas width="256" height="256" aria-label="GPUI rounded outlines"></canvas>
+          <figcaption>GPUI</figcaption><strong></strong><small></small>
+          <svg viewBox="0 0 230 40" preserveAspectRatio="none" aria-hidden="true"><polyline/></svg>
+        </figure>
       </div>
       <div class="controls">
         <label for="radius">Radius <output for="radius">57%</output></label>
         <input id="radius" type="range" min="0" max="100" value="57">
-        <button id="run">Time all three</button>
+        <button id="run">Run test</button>
       </div>
       <div class="comparison"><output id="match" for="radius"></output><label><input id="locate" type="checkbox"> Mark differences</label></div>
     </div>
     <p id="progress" role="status">This demo needs JavaScript and WebAssembly. The native results are below.</p>
-    <p class="note">The timer covers all three WebAssembly drawings together. It doesn’t measure native renderer speed.</p>
+    <p class="note">This test times WebAssembly functions. <a href="#speed">See the native Metal results ↑</a></p>
     <details>
-      <summary>What runs here?</summary>
+      <summary>What does the timer measure?</summary>
       <p>Each function finds the distance from a pixel to a rounded rectangle. The same Rust loop turns that distance into ink on a 256 × 256 image. At zero radius, GPUI takes a shortcut that can change the very tips of the corners.</p>
       <ul>
-        <li>Inuit calls <a href="https://github.com/softwarecorporation/inuit/blob/4c878bd110225d87f820322befd677cc7ecdfdc3/crates/inuit-soft/src/lib.rs#L48-L72">inuit_soft::distance</a> directly.</li>
+        <li>Inuit calls <a href="https://github.com/softwarecorporation/inuit/blob/259fb7598bdd0879052853cfe64dd4718affb58a/crates/inuit-soft/src/lib.rs#L48-L83">inuit_soft::distance</a> directly.</li>
         <li>Rune uses the nonnegative radius branch of <a href="https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune-cpu-boot/src/shade.rs#L54-L70">sd_rounded</a> from its CPU renderer. <a href="/benchmarks/rune.txt">MIT</a></li>
         <li>GPUI uses a scalar Rust translation of the <a href="https://docs.rs/crate/gpui/0.2.2/source/src/platform/mac/shaders.metal#1032-1077">0.2.2 Metal shader’s corner selection and quad_sdf_impl</a>. <a href="/benchmarks/gpui.txt">Apache 2.0</a></li>
       </ul>
-      <p>We compare the four bytes of every pixel across all three images before marking any differences. The count describes these outlines only.</p>
-      <p>After six warm-ups, a worker draws 24 rounds, rotating the order. Each round uses the same twist for all three. We add the time spent in the three drawing calls and report the median of those sums. Copying, comparing and displaying pixels are outside the timer.</p>
+      <p>All three use the same compiler settings. After six warm-ups, a worker times each function separately for 24 rounds, rotating the order. Each round draws four angles per function and divides each elapsed time by four. Copying, comparing and displaying pixels happen outside the timer.</p>
+      <p>The lines show every round on the same scale, from zero to the slowest reading. The numbers show the median and full range in milliseconds per drawing. Browser clocks and other work on your device affect the results. These times don’t measure full native renderers.</p>
+      <p>We compare all four bytes of each pixel in the still image. Set the radius to zero and mark the differences to see the square corners up close.</p>
     </details>
   </section>
   <section id="method" aria-labelledby="method-title">
