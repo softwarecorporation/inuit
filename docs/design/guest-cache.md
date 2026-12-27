@@ -224,6 +224,20 @@ The accent stays with its base even across one or more zero-width joiners.
 A clamped ellipsis adds no caret stop.
 Plain text without a span still gives a missing nonspacing mark zero advance.
 
+In an unclamped multiline field with Hebrew, Latin and digits, the guest
+resolves levels across soft wraps and [orders each row](../../inaug/layout/rtl.in)
+separately. A line feed keeps a zero-width stop on the row it ends, even
+on an empty row. The next paragraph resolves its own direction. A trailing
+blank moves to the paragraph edge but keeps its level for selection. This
+replay needs one glyph per nonblank in one face. After a caret change the
+guest normally rebuilds the stops from the measured baselines without
+wrapping again. A tab can wrap onto a row with no ink. Even when both rows
+have ink, a soft wrap can fall between two spaces or tabs. The guest replays
+the measured boundaries for these ambiguous breaks and orders the cells in
+place. It keeps one bit per scalar for row changes, using 256 stack bytes
+for up to 2,048 scalars and temporary scratch for longer runs.
+Neither path copies retained visual glyphs a second time.
+
 Shaped host frames keep a [record per directional run](../../crates/inuit/tests/composition_runs.rs).
 For plain cells the scene counts and draws touching selection rectangles
 of equal vertical extent as one fill, even

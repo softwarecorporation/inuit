@@ -1,4 +1,4 @@
-//! Direction for inline labels and plain single-line fields. Fields keep one
+//! Direction for inline labels and plain fields. Fields keep one
 //! visual cell per grapheme so a selection can cut through a number.
 
 use inuit_core::{edit::grapheme_boundary, scratch::{Full, Scratch, ScratchVec}, tree::Node};
@@ -244,13 +244,17 @@ pub(super) fn visual_rows(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayou
         first = end;
     }
     laid.width = widest;
-    if !rtl { return; }
-    first = 0;
+    if rtl { align_rows(node, cells, ink, widest, height, 0); }
+}
+
+// The first cell lends its bottom edge to the row pen until we know the
+// widest row. A marker alone has no directional run to align.
+fn align_rows(node: &Node<'_>, cells: &mut [Cell], ink: &mut [Placed], widest: f32, height: f32, mut first: usize) {
     for row in cells.chunk_by_mut(|a, b| a.top == b.top) {
         let shift = if row[0].start == node.text.len() { 0. } else { widest - row[0].bottom };
         row[0].bottom = row[0].top + height;
         let end = row[row.len() - 1].glyph_end;
-        for g in &mut ink[first..end] { g.x += shift; }
+        if let Some(glyphs) = ink.get_mut(first..end) { for g in glyphs { g.x += shift; } }
         for c in row { c.left += shift; c.right += shift; }
         first = end;
     }
@@ -284,10 +288,7 @@ fn replay_mark(face: &Face<'_>, text: &str, start: usize) -> bool {
     inuit_text::latin_pair(base as char, mark).is_none() || face.glyph(pair) == 0
 }
 
-pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], face: &Face<'_>,
-    mut joined: impl FnMut(usize) -> Option<(usize, u16)>, composition: Option<(usize, u16)>, scratch: &mut Scratch<'a>) -> Result<(), Full> {
-    let text = node.text.as_bytes();
-    let base = u8::from(inuit_text::starts_right(node.text));
+fn field_order(cells: &mut [Cell]) {
     // Reverse nested level-2 runs first so the enclosing RTL reversal
     // restores the reading order of digits and Latin ligatures.
     if inuit_inaug::field_order_of(cells).is_none() {
@@ -299,6 +300,164 @@ pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mu
             group.reverse();
         }
     }
+}
+
+// Resolve direction across the paragraph, but reorder only within a measured
+// row. Explicit breaks delimit paragraphs even when a row has no ink.
+pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, rtl: bool,
+    retained: bool, room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
+    let text = node.text;
+    let blank = |at: usize| matches!(text.as_bytes().get(at), Some(b' ' | b'\t'));
+    let count = laid.glyphs.len() + text.bytes().filter(|b| matches!(b, b' ' | b'\t' | b'\n')).count();
+    let rows = || laid.glyphs.chunk_by(|a, b| a.baseline == b.baseline);
+    let no_ink = |p: &str| p.bytes().all(|b| matches!(b, b' ' | b'\t'));
+    let empty = text.split('\n').filter(|p| no_ink(p)).count();
+    let missing_row = rows().count() + empty != laid.lines as usize;
+    // An expansion and a ligature can cancel in the glyph count.
+    if count != text.chars().count() || text.chars().any(|ch| face.expanded_accent(ch).is_some())
+        || laid.glyphs.iter().any(|g| g.fallback != 0)
+        || (missing_row && (!text.contains('\t') || node.style.letter_spacing != 0.)) {
+        return Ok(&[]);
+    }
+    let style = &node.style;
+    let styled = face.varied(style.font_weight, style.axes);
+    let face = styled.as_ref().unwrap_or(face);
+    let line = style.line_height.unwrap_or(face.line_height() * style.font_size);
+    let space = face.advance(face.glyph(' ')) * style.font_size;
+    // A baseline cannot tell which of two adjacent blanks wrapped, even
+    // when both lines have ink. Read the measured ends before reordering.
+    let measured = missing_row || (laid.lines as usize > text.split('\n').count()
+        && text.as_bytes().windows(2).any(|pair| matches!(pair, [b' ' | b'\t', b' ' | b'\t'])));
+    let mut cells = if measured {
+        inuit_text::plain_cell_buffer(face, text, style, line, room, scratch)?
+    } else { ScratchVec::with_capacity(scratch, count)? };
+    // A restored snapshot has visual ink already. Only its stops were dropped.
+    let mut ink = ScratchVec::with_capacity(scratch, if retained { 0 } else { laid.glyphs.len() })?;
+    let mut glyph_end = 0;
+    let mut widest = 0f32;
+    let mut rows = rows();
+    let mut paragraphs = text.split('\n');
+    let Some(mut paragraph) = paragraphs.next() else { return Ok(&[]) };
+    let mut blank_row = no_ink(paragraph);
+    let mut base = 0;
+    let mut right = rtl;
+    let mut levels = Levels::new(paragraph, right);
+    let mut chars = paragraph.char_indices().peekable();
+    let mut cursor = 0;
+    for i in 0..laid.lines {
+        let top = i as f32 * line;
+        let first = cursor;
+        let (glyphs, limit) = if measured {
+            let Some(rest) = cells.as_slice().get(first..) else { return Ok(&[]) };
+            let last = rest.iter().take_while(|c| c.top == top).last();
+            let stop = last.map_or(glyph_end, |c| c.glyph_end);
+            let Some(row) = laid.glyphs.get(glyph_end..stop) else { return Ok(&[]) };
+            (row, last.map_or(text.len(), |c| c.end))
+        } else if blank_row {
+            (&[][..], text.len())
+        } else {
+            let Some(row) = rows.next() else { return Ok(&[]) };
+            (row, text.len())
+        };
+        let mut index = 0;
+        while let Some((at, ch)) = chars.next_if(|&(at, _)| base + at < limit && (index < glyphs.len() || blank(base + at))) {
+            let start = base + at;
+            let (level, hebrew) = levels.inline_at(at, paragraph.len());
+            let advance = if blank(start) { if ch == '\t' { 4. * space } else { space } } else {
+                let id = face.glyph(ch);
+                index += 1;
+                let mut width = face.advance(id) * style.font_size;
+                if index < glyphs.len() && id != 0 && let Some(&(at, next)) = chars.peek() && !blank(base + at)
+                    && let other = face.glyph(next) && other != 0 && let kern = face.kerning(id, other) && kern != 0.
+                    && levels.clone().inline_at(at, paragraph.len()) == (level, hebrew) && (!hebrew || face.hebrew_kerning()) {
+                    width += kern * style.font_size;
+                }
+                width
+            };
+            let cell = Cell { start, end: start + ch.len_utf8(), level, top, bottom: top + line,
+                left: 0., right: advance, span: 0, glyph_end: index };
+            if measured {
+                let Some(slot) = cells.as_mut_slice().get_mut(cursor) else { return Ok(&[]) };
+                *slot = cell;
+            } else { cells.push(scratch, cell)?; }
+            cursor += 1;
+        }
+        let end = base + chars.peek().map_or(paragraph.len(), |p| p.0);
+        let newline = chars.peek().is_none() && end < limit;
+        if newline {
+            let cell = Cell { start: end, end: end + 1, level: u8::from(right), top, bottom: top + line,
+                left: 0., right: 0., span: 0, glyph_end: index };
+            if measured {
+                let Some(slot) = cells.as_mut_slice().get_mut(cursor) else { return Ok(&[]) };
+                *slot = cell;
+            } else { cells.push(scratch, cell)?; }
+            cursor += 1;
+        }
+        let Some(row) = cells.as_mut_slice().get_mut(first..cursor) else { return Ok(&[]) };
+        // Trailing blanks follow the base direction for ordering only. Keep
+        // their resolved levels for selection and insertion stops.
+        let mut split = row.len() - usize::from(newline);
+        let mut trailing = 0.;
+        for c in row.iter().rev().skip(usize::from(newline)).take_while(|c| blank(c.start)) {
+            split -= 1;
+            trailing += c.right + if c.start == base { 0. } else { style.letter_spacing };
+        }
+        let (content, rest) = row.split_at_mut(split);
+        field_order(content);
+        if right { rest.reverse(); row.rotate_left(split); }
+        let mut x = 0.;
+        for c in row.iter_mut() {
+            let gap = if c.end >= end { 0. } else { style.letter_spacing };
+            let advance = c.right;
+            c.left = x;
+            c.right = x + (advance + gap);
+            if c.start == end || blank(c.start) { x = c.right; } else {
+                if c.level == 1 { x += gap; }
+                if !retained {
+                    let Some(glyph) = glyphs.get(c.glyph_end - 1) else { return Ok(&[]) };
+                    ink.push(scratch, Placed { x, ..*glyph })?;
+                }
+                glyph_end += 1;
+                x += advance;
+                if c.level != 1 { x += gap; }
+            }
+            c.glyph_end = glyph_end;
+        }
+        widest = widest.max(x - trailing);
+        if right && let Some(first) = row.first_mut() { first.bottom = x; }
+        if newline {
+            base = end + 1;
+            let Some(next) = paragraphs.next() else { return Ok(&[]) };
+            paragraph = next;
+            blank_row = no_ink(paragraph);
+            right = inuit_text::starts_right(paragraph);
+            levels = Levels::new(paragraph, right);
+            chars = paragraph.char_indices().peekable();
+        }
+    }
+    if cursor != count || glyph_end != laid.glyphs.len() { return Ok(&[]); }
+    let mut first = 0;
+    let mut start = 0;
+    for part in text.split_inclusive('\n') {
+        let end = first + part.chars().count();
+        let Some(group) = cells.as_mut_slice().get_mut(first..end) else { return Ok(&[]) };
+        if inuit_text::starts_right(part) {
+            align_rows(node, group, ink.as_mut_slice(), widest, line, start);
+        }
+        let Some(last) = group.last() else { return Ok(&[]) };
+        start = last.glyph_end;
+        first = end;
+    }
+    laid.width = widest;
+    if !retained { laid.glyphs = ink.into_slice(); }
+    Ok(cells.into_slice())
+}
+
+pub(super) fn reorder<'a>(node: &Node<'_>, laid: &mut TextLayout<'a>, cells: &mut [Cell], face: &Face<'_>,
+    mut joined: impl FnMut(usize) -> Option<(usize, u16)>, composition: Option<(usize, u16)>, scratch: &mut Scratch<'a>) -> Result<(), Full> {
+    let text = node.text.as_bytes();
+    let base = u8::from(inuit_text::starts_right(node.text));
+    field_order(cells);
 
     let mut ink = ScratchVec::with_capacity(scratch, laid.glyphs.len())?;
     let px = node.style.font_size;

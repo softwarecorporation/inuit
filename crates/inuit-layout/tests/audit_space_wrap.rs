@@ -333,6 +333,50 @@ fn an_ellipsis_only_field_fits_without_reshaping_the_hidden_word() {
 }
 
 #[test]
+fn a_soft_wrap_can_split_adjacent_blanks_between_two_ink_rows() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+        "style":{"width":25,"height":96,"fontSize":20,"lineHeight":24,"padding":0}}]}"#;
+    for (data, byte) in [(r#"{"s":"a\t x\nא"}"#, 2), (r#"{"s":"ab  x\nא"}"#, 3)] {
+        let mut bytes = [0; 4096];
+        let scratch = &mut Scratch::new(&mut bytes);
+        let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
+        let field = layout(&screen, 25., 96., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+        let cells = field.cells();
+        assert_eq!(inuit_layout::field_hit(screen.nodes[1].text, cells, 24., 0., 24.), byte);
+        let blank = cells.iter().find(|c| c.start == byte).unwrap();
+        assert_eq!((blank.left, blank.top), (0., 24.));
+        assert_eq!(cells.iter().find(|c| c.start == byte + 1).unwrap().left, blank.right);
+    }
+}
+
+#[test]
+fn a_tab_only_row_keeps_rtl_stops_without_a_glyph() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+        "style":{"width":36,"height":96,"fontSize":20,"lineHeight":24,"padding":0}}]}"#;
+    let data = r#"{"s":"א\t\tא"}"#;
+    let mut bytes = [0; 4096];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
+    let field = layout(&screen, 36., 96., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+    let cells = field.cells();
+    assert_eq!(cells.iter().map(|c| (c.start, c.level, c.top, c.glyph_end)).collect::<Vec<_>>(),
+        [(2, 1, 0., 0), (0, 1, 0., 1), (3, 1, 24., 1), (4, 1, 48., 2)]);
+    assert_eq!(cells[2].right, cells[1].right);
+    assert_eq!(inuit_layout::field_hit("א\t\tא", cells, 24., 0., 48.), 6);
+
+    let data = r#"{"s":"א\t\tא\na"}"#;
+    let scratch = &mut Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
+    let field = layout(&screen, 36., 96., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+    let cells = field.cells();
+    assert_eq!(cells.iter().map(|c| (c.start, c.level, c.top, c.glyph_end)).collect::<Vec<_>>(),
+        [(2, 1, 0., 0), (0, 1, 0., 1), (3, 1, 24., 1), (6, 1, 48., 1), (4, 1, 48., 2), (7, 0, 72., 3)]);
+    assert_eq!(cells[3].left, cells[3].right);
+}
+
+#[test]
 fn joined_latin_letters_keep_visual_stops_in_a_multiline_hebrew_field() {
     let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
     let text = "אf\u{200d}\u{200d}i";
@@ -369,6 +413,46 @@ fn a_wrapped_latin_letter_aligns_to_the_hebrew_row_after_a_joiner() {
         [(2, 0., 0.), (0, 12., 0.), (9, 7., 24.)]);
     assert_eq!(inuit_layout::field_hit(text, cells, 24., 13., 24.), 9);
     assert_eq!(inuit_layout::field_hit(text, cells, 24., 14., 24.), 10);
+}
+
+#[test]
+fn a_wrapped_field_keeps_paragraph_levels_but_orders_each_row_separately() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+        "style":{"width":36,"height":120,"fontSize":20,"lineHeight":24,"padding":0}}]}"#;
+    for (text, right, order) in [
+        ("a אב 12", 24., &[(0, 0), (1, 0), (4, 1), (2, 1), (6, 1), (7, 2), (8, 2)][..]),
+        ("אב a", 20., &[(4, 1), (2, 1), (0, 1), (5, 2)][..]),
+    ] {
+        let data = format!(r#"{{"s":"{text}"}}"#);
+        let mut bytes = [0; 32768];
+        let scratch = &mut Scratch::new(&mut bytes);
+        let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
+        let field = layout(&screen, 36., 120., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+        let cells = field.cells();
+        assert_eq!(cells.iter().map(|c| (c.start, c.level)).collect::<Vec<_>>(), order);
+        let last = cells.last().unwrap();
+        assert_eq!(last.right, right);
+        assert_eq!(inuit_layout::field_hit(text, cells, 24., 12., last.top), last.start);
+    }
+}
+
+#[test]
+fn explicit_breaks_restart_direction_and_keep_empty_rows_selectable() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+        "style":{"width":36,"height":120,"fontSize":20,"lineHeight":24,"padding":0}}]}"#;
+    let data = r#"{"s":"א\n\na\nב\n"}"#;
+    let mut bytes = [0; 32768];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
+    let field = layout(&screen, 36., 120., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+    let text = screen.nodes[1].text;
+    assert_eq!(field.text.unwrap().lines, 5);
+    assert_eq!(field.text.unwrap().glyphs.len(), 3);
+    for (row, byte) in [2, 3, 4, 8, 9].into_iter().enumerate() {
+        assert_eq!(inuit_layout::field_hit(text, field.cells(), 24., 0., row as f32 * 24.), byte);
+    }
 }
 
 #[test]

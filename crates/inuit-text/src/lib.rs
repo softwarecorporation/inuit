@@ -1768,18 +1768,44 @@ pub fn plain_cells<'a>(face: &Face<'_>, text: &str, style: &Style, room: f32, sc
     plain_inline_cells(face, text, style, &[], room, scratch)
 }
 
+/// Replay unclamped mixed rows with one cell per scalar. Only the row and
+/// source limits survive: layout supplies the visual positions afterwards.
+#[doc(hidden)]
+pub fn plain_cell_buffer<'a>(face: &Face<'_>, text: &str, style: &Style, height: f32, room: f32, scratch: &mut Scratch<'a>) -> Result<ScratchVec<'a, Cell>, Full> {
+    let count = plain_slots(face, text);
+    let storage = scratch.alloc(count.saturating_mul(size_of::<Cell>()), align_of::<Cell>())?;
+    // Shaping borrows the cell storage. Keep just the row transitions until
+    // we can overwrite it. A 64 KiB frame of cells needs no extra scratch.
+    let mut local = [0u8; 256];
+    let mut temp = scratch.temporary();
+    let breaks = if count <= local.len() * 8 { &mut local[..] } else { temp.filled(count.div_ceil(8), 0u8)? };
+    let (pens, _) = plain_pens(face, text, style, &[], room, &mut Scratch::new(storage))?;
+    let len = pens.len();
+    let mut previous = 0;
+    for (i, (_, _, row)) in pens.enumerate() {
+        if row != previous && let Some(byte) = breaks.get_mut(i / 8) { *byte |= 1 << (i % 8); }
+        previous = row;
+    }
+    let mut row = 0;
+    let pens = breaks.iter().flat_map(|&byte| (0..8).map(move |bit| (byte >> bit) & 1)).take(len).map(|start| {
+        row += u32::from(start);
+        (0., 0., row)
+    });
+    replay_cells(face, text, &[], style, height, pens, count, None, &mut Scratch::new(storage))
+}
+
 #[doc(hidden)]
 pub fn plain_inline_cells<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_>], room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
-    span_cells(face, text, style, spans, room, scratch, false)
+    Ok(span_cells(face, text, style, spans, room, scratch, false)?.into_slice())
 }
 
 // A synthetic span supplies glyph classes, not a minimum line height.
 #[doc(hidden)]
 pub fn accent_field_cells<'a>(face: &Face<'_>, text: &str, style: &Style, span: &Inline<'_>, room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
-    span_cells(face, text, style, core::slice::from_ref(span), room, scratch, true)
+    Ok(span_cells(face, text, style, core::slice::from_ref(span), room, scratch, true)?.into_slice())
 }
 
-fn span_cells<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_>], room: f32, scratch: &mut Scratch<'a>, field: bool) -> Result<&'a [Cell], Full> {
+fn span_cells<'a>(face: &Face<'_>, text: &str, style: &Style, spans: &[Inline<'_>], room: f32, scratch: &mut Scratch<'a>, field: bool) -> Result<ScratchVec<'a, Cell>, Full> {
     let styled = face.varied(style.font_weight, style.axes);
     let face = styled.as_ref().unwrap_or(face);
     let height = row_height(face.line_height() * style.font_size, style.line_height, if field { &[] } else { spans });
@@ -1833,7 +1859,7 @@ fn row_height(natural: f32, requested: Option<f32>, spans: &[Inline<'_>]) -> f32
 
 fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &Style, height: f32,
     mut pens: impl Iterator<Item = (f32, f32, u32)>, count: usize, marker: Option<Marker>, scratch: &mut Scratch<'a>,
-) -> Result<&'a [Cell], Full> {
+) -> Result<ScratchVec<'a, Cell>, Full> {
     let mut cells = ScratchVec::<Cell>::with_capacity(scratch, count + usize::from(marker.is_some()))?;
     let mut span = 0;
     let mut glyph_end = 0;
@@ -1941,7 +1967,7 @@ fn replay_cells<'a>(face: &Face<'_>, text: &str, spans: &[Inline<'_>], style: &S
             left, right: left + width, level: 0, span: spans.len(), glyph_end: glyph_end + glyphs })?;
     }
     inline_rows(face, style, spans, cells.as_mut_slice());
-    Ok(cells.into_slice())
+    Ok(cells)
 }
 
 // Negative tracking on zero-width controls can pull the marker back over
