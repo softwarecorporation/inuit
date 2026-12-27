@@ -370,6 +370,8 @@ struct Style<'a> {
     cap: &'a str,
     join: &'a str,
     limit: f64,
+    dashes: &'a str,
+    dash_offset: &'a str,
 }
 impl Default for Style<'_> {
     fn default() -> Self {
@@ -385,14 +387,17 @@ impl Default for Style<'_> {
             cap: "butt",
             join: "miter",
             limit: 4.,
+            dashes: "none",
+            dash_offset: "0",
         }
     }
 }
 impl<'a> Style<'a> {
     fn inherit(mut self, node: &'a Node) -> Result<Self, ImageError> {
-        let [fill, stroke, color, rule, fill_alpha, stroke_alpha, width, limit, join, cap] = properties(node, [
+        let [fill, stroke, color, rule, fill_alpha, stroke_alpha, width, limit, join, cap, dashes, offset] = properties(node, [
             "fill", "stroke", "color", "fill-rule", "fill-opacity", "stroke-opacity",
             "stroke-width", "stroke-miterlimit", "stroke-linejoin", "stroke-linecap",
+            "stroke-dasharray", "stroke-dashoffset",
         ]).map(|value| value.filter(|v| *v != "inherit"));
         self.fill = fill.unwrap_or(self.fill);
         self.stroke = stroke.unwrap_or(self.stroke);
@@ -418,6 +423,8 @@ impl<'a> Style<'a> {
             .unwrap_or(self.limit);
         self.join = join.unwrap_or(self.join);
         self.cap = cap.unwrap_or(self.cap);
+        self.dashes = dashes.unwrap_or(self.dashes);
+        self.dash_offset = offset.unwrap_or(self.dash_offset);
         Ok(self)
     }
 }
@@ -496,7 +503,7 @@ impl<'a> Scene<'a> {
         } else {
             let [a, b, c, d, _, _] = m.0;
             let scale = libm::sqrt(a * a + b * b + c * c + d * d);
-            let paths = path::shape(node, scale)?;
+            let mut paths = path::shape(node, scale)?;
             let brush = |value| {
                 Paint::resolve(
                     if value == "currentColor" {
@@ -529,6 +536,18 @@ impl<'a> Scene<'a> {
                 && style.stroke_alpha > 0.
                 && let Some(stroke) = brush(style.stroke)?
             {
+                let pattern = stroke::Pattern::parse(style.dashes, style.dash_offset)?;
+                if pattern.is_some() && node.name == "rect" {
+                    // Rounded rectangles are sampled from the right, but SVG
+                    // measures dashes from the left end of the top edge.
+                    for path in &mut paths {
+                        if let Some((start, _)) = path.points.iter().enumerate().min_by(|(_, a), (_, b)| {
+                            a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0]))
+                        }) {
+                            path.points.rotate_left(start);
+                        }
+                    }
+                }
                 let outline = stroke::outline(
                     &paths,
                     style.width,
@@ -536,6 +555,7 @@ impl<'a> Scene<'a> {
                     style.join,
                     style.limit,
                     scale,
+                    pattern.as_ref(),
                 )?;
                 paint(&outline, false, &stroke, style.stroke_alpha)?;
             }

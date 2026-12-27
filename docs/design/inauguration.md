@@ -2318,6 +2318,24 @@ the freestanding x86-64 build. The guest checks 30 combinations of gradient
 geometry and parent transforms, including zero radius, coincident endpoints
 and overflow.
 
+For dashed strokes the reader reduces the signed offset modulo one cycle.
+`inuit-svg-dash-phase` locates the starting dash or gap and its remaining
+length once per shape. Odd lists run twice with reversed paint parity on the
+second lap. The [stroker](../../crates/inuit-image/src/svg/stroke.rs) starts
+each subpath at that phase, measures the flattened edges in local coordinates
+and joins the first and last painted runs across a closed seam before widening.
+Only the current run and the first run of a closed path need temporary storage.
+The original 1,048,576 outline-point limit still covers the whole shape.
+A separate limit of 1,048,576 transitions includes gaps and zero lengths;
+the list holds at most 262,144 numbers. Unrepresentable progress fails.
+
+The [dash fixture](../../crates/inuit-image/tests/fixtures/dashes.svg) uses
+inherited `stroke-dasharray` and `stroke-dashoffset` in user units or `px`.
+`none` and all-zero lists keep a solid stroke. Only a painted stroke with
+a nonzero dash cycle resolves its inherited offset. Percentages and other
+units are unsupported when used. Distances follow curve subdivision, without
+`pathLength` calibration or non-scaling strokes.
+
 The XML reader passes `inuit-svg-inherit` up to 64 pairs of gradient kind
 and declared fields, nearest first. Inauguration picks one stop list and
 the nearest declaration of each attribute. Linear and radial gradients

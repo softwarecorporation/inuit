@@ -112,6 +112,34 @@ pub fn svg_inherit(chain: &[[u8; 2]]) -> [u8; 8] {
     sources
 }
 
+/// First slot (including the opposite lap of an odd list) and distance
+/// left in it, given a phase reduced to one full cycle.
+pub fn svg_dash_phase(lengths: &[f64], mut phase: f64) -> (usize, f64) {
+    if lengths.is_empty() {
+        return (0, 0.);
+    }
+    #[cfg(all(inauguration_svg, target_pointer_width = "64"))]
+    if crate::asked() != 1 {
+        unsafe extern "C" {
+            #[link_name = "inuit-svg-dash-phase"]
+            fn locate(lengths: *const f64, count: usize, bits: u64, out: *mut f64) -> usize;
+        }
+        let mut remaining = 0.;
+        // SAFETY: the nonempty input is indexed modulo its length. One word is written.
+        let slot = unsafe { locate(lengths.as_ptr(), lengths.len(), phase.to_bits(), &mut remaining) };
+        return (slot, remaining);
+    }
+    let count = lengths.len();
+    for i in 0..count + (count & 1) * count {
+        let span = lengths[i % count];
+        if phase == 0. || phase < span {
+            return (i, span - phase);
+        }
+        phase -= span;
+    }
+    (0, lengths[0])
+}
+
 /// Compose a local SVG transform with its parent, in column order.
 pub fn svg_compose(parent: [f64; 6], local: [f64; 6]) -> [f64; 6] {
     #[cfg(all(inauguration_svg, target_pointer_width = "64"))]

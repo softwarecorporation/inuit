@@ -119,6 +119,25 @@ fn inuit-svg-inherit(chain: Int, count: Int, sources: Int) -> void {
   }
 }
 
+// Locate the first partial dash or gap once for all subpaths. On the second
+// lap of an odd list the same lengths have the opposite paint parity.
+fn inuit-svg-dash-phase(lengths: Int, count: Int, bits: Int, out: Int) -> Int {
+  let phase = coordinate(bits);
+  let i = 0;
+  let size = count + (count & 1) * count;
+  while i < size {
+    let span = coordinate(lengths[i % count]);
+    if phase == 0.0 || phase < span {
+      out[0] = (span - phase).to_bits();
+      return i;
+    }
+    phase = phase - span;
+    i = i + 1;
+  }
+  out[0] = lengths[0];
+  return 0;
+}
+
 // Postmultiply the current transform. Only the new origin is a point;
 // the other two columns are directions and receive no translation.
 fn inuit-svg-compose(current: Int, next: Int, out: Int) -> void {

@@ -3,6 +3,87 @@ use inuit_image::{ImageError, decode, decode_at_scale, decode_svg};
 const NOON: &[u8] = include_bytes!("../../../examples/pictures/noon.svg");
 
 #[test]
+fn inherited_dashes_restart_and_join_at_the_closed_seam() {
+    let svg = include_str!("fixtures/dashes.svg");
+    // Replace only the dashed subpaths and rectangle with explicit painted runs.
+    let reference = svg.replace(
+        "<path d=\"M4 6h59 M4 14h60\"/>",
+        r#"<path stroke-dasharray="none" d="M6 6h3m2 0h5m3 0h2m5 0h3m2 0h5m3 0h2m5 0h3m2 0h5m3 0h2
+            M6 14h3m2 0h5m3 0h2m5 0h3m2 0h5m3 0h2m5 0h3m2 0h5m3 0h2"/>"#,
+    ).replace(
+        r#"<rect x="74" y="6" width="20" height="16"/>"#,
+        r#"<path stroke-dasharray="none" d="M74 14V6H84 M90 6H94V12 M94 18V22H88 M82 22H74V20"/>"#,
+    );
+    assert!(!reference.contains("M4 6h59") && !reference.contains("<rect x=\"74\""));
+    for scale in [1., 1.5, 3.] {
+        let image = decode_svg(svg.as_bytes(), scale, |_| panic!()).unwrap();
+        let expected = decode_svg(reference.as_bytes(), scale, |_| panic!()).unwrap();
+        assert!(image == expected, "dash geometry at {scale}x");
+        if scale == 1. {
+            let alpha = |x: usize, y: usize| image.pixels[4 * (144 * y + x) + 3];
+            assert_eq!([alpha(4, 6), alpha(6, 6), alpha(4, 22)], [0, 255, 255]);
+            assert_eq!([alpha(106, 36), alpha(109, 36), alpha(113, 36)], [255, 0, 255]);
+            assert_eq!([alpha(107, 6), alpha(118, 6)], [255, 0]);
+        }
+    }
+}
+
+#[test]
+fn dash_phase_is_local_and_solid_strokes_stay_solid() {
+    let render = |attrs: &str, path: &str| {
+        decode(format!("<svg width='80' height='30'><path transform='scale(2 1)' stroke='red' stroke-width='4' fill='none' {attrs} d='{path}'/></svg>").as_bytes()).unwrap()
+    };
+    let path = "M2 4h10v14";
+    let actual = render("stroke-dasharray='none' style='stroke-dasharray:8px 4!important;stroke-dasharray:none;stroke-dashoffset:26px'", path);
+    assert_eq!(actual, render("", "M2 4h6 M12 4v8 M12 16v2"));
+    let closed = "M4 4H22V24H4Z";
+    for pattern in ["none", "0 0 0", "100 2"] {
+        assert_eq!(render(&format!("stroke-dasharray='{pattern}'"), closed), render("", closed));
+    }
+}
+
+#[test]
+fn zero_length_dashes_keep_the_tangent_and_the_final_cap() {
+    let image = decode(br#"<svg width="40" height="40" stroke="black" fill="none" stroke-width="8">
+        <path d="M10 10l20 20" stroke-linecap="square" stroke-dasharray="0 20"/>
+        <path d="M5 34h30" stroke-linecap="round" stroke-dasharray="0 10"/>
+    </svg>"#).unwrap();
+    let alpha = |x: usize, y: usize| image.pixels[4 * (40 * y + x) + 3];
+    assert_eq!([alpha(6, 6), alpha(10, 6)], [0, 255]);
+    assert_eq!([alpha(30, 34), alpha(35, 34)], [0, 255]);
+}
+
+#[test]
+fn unused_dash_offsets_do_not_block_visible_art() {
+    let render = |body: &str| {
+        decode(format!("<svg width='8' height='2'><g stroke-dashoffset='25%'>{body}</g></svg>").as_bytes())
+    };
+    let red = [255, 0, 0, 255].repeat(16);
+    assert_eq!(render("<rect width='8' height='2' fill='red'/>").unwrap().pixels, red);
+    let line = |attrs: &str| render(&format!("<path stroke='red' stroke-width='2' d='M0 1H8' {attrs}/>"));
+    for attrs in ["", "stroke-dasharray='none'", "stroke-dasharray='0 0'"] {
+        assert_eq!(line(attrs).unwrap().pixels, red);
+    }
+    let dashed = line("stroke-dasharray='2 2' style='stroke-dashoffset:1px'").unwrap();
+    let alpha: Vec<_> = dashed.pixels.chunks_exact(4).map(|p| p[3]).collect();
+    assert_eq!(alpha, [255, 0, 0, 255, 255, 0, 0, 255].repeat(2));
+    assert!(matches!(line("stroke-dasharray='2 2'"), Err(ImageError::NotSupported(_))));
+}
+
+#[test]
+fn invalid_or_excessive_dashes_fail_without_painting_a_solid_line() {
+    let render = |list: &str, offset: &str| {
+        decode(format!("<svg width='10' height='4'><path stroke='red' stroke-dasharray='{list}' stroke-dashoffset='{offset}' d='M0 2H10'/></svg>").as_bytes())
+    };
+    for list in ["-1 2", "1,,2", "3,", ",3", "1e999", "1px2"] {
+        assert!(render(list, "0").is_err(), "{list}");
+    }
+    for (list, offset) in [("1em 3", "0"), ("2", "50%"), ("1e308", "0"), ("0 1e-8", "0")] {
+        assert!(matches!(render(list, offset), Err(ImageError::NotSupported(_))));
+    }
+}
+
+#[test]
 fn inline_property_names_fold_letters_but_not_carriage_returns() {
     for (separator, expected) in [("&#13;", [255, 0, 0, 255]), ("&#xD;", [255, 0, 0, 255]), ("-", [0; 4])] {
         let svg = format!("<svg width='1' height='1'><rect width='1' height='1' style='fill:red;fill{separator}opacity:0'/></svg>");
