@@ -1722,6 +1722,12 @@ it needs.
    SVG, then a bitmap (`sbix` PNG or JPEG, CBDT PNG or BGRA), before falling
    back to an outline. If the SVG names glyphs, even in its definitions,
    an absent ID cannot borrow the rest of the drawing.
+   Static COLR v1 can intersect two active clip boxes, including translations,
+   axis-aligned scales and reflections on a referenced glyph. For nested or
+   transformed boxes the atlas keeps the old fallback at every scratch size
+   if the face is variable, has sbix or CBDT, or the base glyph has an SVG
+   record or outline. A third box, off-axis or singular box transform, or
+   nested outline clip takes the fallback path for the whole glyph.
    For both SVG pictures and glyphs, the [rasterizer](../../crates/inuit-image/src/svg/mod.rs)
    applies group opacity after drawing all children. The first child of a
    clear surface can reuse it and scale alpha in place. Later translucent

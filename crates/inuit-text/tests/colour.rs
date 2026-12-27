@@ -58,6 +58,155 @@ fn colr_palette_layers() {
     square(include_bytes!("fixtures/colour/colr.ttf"), '\u{e001}');
 }
 
+fn replace_table(font: &mut Vec<u8>, slot: &[u8; 4], tag: &[u8; 4], data: &[u8]) {
+    let offset = font.len() as u32;
+    let (_, directory) = font.split_at_mut(12);
+    let record = directory
+        .as_chunks_mut::<16>()
+        .0
+        .iter_mut()
+        .find(|r| r.starts_with(slot))
+        .expect("fixture directory slot");
+    let [name, _, start, len] = record.as_chunks_mut::<4>().0 else {
+        unreachable!()
+    };
+    *name = *tag;
+    *start = offset.to_be_bytes();
+    *len = (data.len() as u32).to_be_bytes();
+    font.extend_from_slice(data);
+}
+
+// Reuse the optional OS/2 directory slot for another fixture's table.
+fn with_table(font: &[u8], source: &[u8], tag: &[u8; 4]) -> Vec<u8> {
+    let data = ttf_parser::Face::parse(source, 0)
+        .expect("source fixture")
+        .raw_face()
+        .table(ttf_parser::Tag::from_bytes(tag))
+        .expect("source table");
+    let mut both = font.to_vec();
+    replace_table(&mut both, b"OS/2", tag, data);
+    both
+}
+
+#[test]
+fn colr_referenced_box_intersects_then_restores_the_parent() {
+    let mut font = include_bytes!("fixtures/colour/colr.ttf").to_vec();
+    let offset = font.len();
+    #[rustfmt::skip]
+    let table: &[u8] = &[
+        0,1, 0,0, 0,0,0,0, 0,0,0,0, 0,0, 0,0,0,34, 0,0,0,67, 0,0,0,109, 0,0,0,0, 0,0,0,0,
+        0,0,0,2, 0,1,0,0,0,16, 0,2,0,0,0,22,
+        1,2,0,0,0,0, // base 1: two layers
+        10,0,0,6,0,2, 2,0,0,64,0, // base 2: red left rectangle
+        0,0,0,2, 0,0,0,12, 0,0,0,31,
+        14,0,0,8,1,192,0,128, 16,0,0,8,208,0,32,0, 11,0,2, // translate, scale, reuse base 2
+        10,0,0,6,0,3, 2,0,1,64,0, // blue right rectangle
+        1,0,0,0,2, 0,1,0,1,0,0,19, 0,2,0,2,0,0,28,
+        1,0,224,0,64,3,128,1,192, // parent (224,64)-(896,448)
+        1,0,128,0,128,1,128,3,0, // child (128,128)-(384,768)
+    ];
+    replace_table(&mut font, b"COLR", b"COLR", table);
+    let mut atlas = Atlas::new(&font, 0, 16);
+    let mut bytes = [0; 16384];
+    let mask = atlas
+        .mask(1, 64., 400, Family::Sans, &mut Scratch::new(&mut bytes))
+        .expect("nested mask");
+    let image = atlas.picture(mask.page).expect("nested picture");
+    // (448 - 3x/4, 128 + y/2) maps the child to (160,192)-(352,512).
+    assert_eq!(
+        (mask.left, mask.top, image.width, image.height),
+        (4, 64, 60, 64)
+    );
+    for (i, &pixel) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
+        let (x, y) = (4 + i % 60, 63 - i / 60);
+        let expected = match (x, y) {
+            (14..22, 12..28) => [255, 0, 0, 255],
+            (32..56, 4..28) => [0, 0, 255, 255],
+            _ => [0; 4],
+        };
+        assert_eq!(pixel, expected, "{x},{y}");
+    }
+    assert_eq!(
+        atlas
+            .mask(1, 64., 400, Family::Sans, &mut Scratch::new(&mut []))
+            .expect("cached nested mask"),
+        mask
+    );
+
+    // The SVG fills both halves, including the transparent gap in COLR.
+    let both = with_table(&font, include_bytes!("fixtures/colour/svg.ttf"), b"SVG ");
+    for budgets in [[0, bytes.len()], [bytes.len(), 0]] {
+        let mut atlas = Atlas::new(&both, 0, 16);
+        let mut first = None;
+        for budget in budgets {
+            let mut scratch = Scratch::new(bytes.split_at_mut(budget).0);
+            let mask = atlas
+                .mask(1, 64., 400, Family::Sans, &mut scratch)
+                .expect("SVG fallback");
+            assert_eq!(scratch.used(), 0);
+            assert_eq!(mask, *first.get_or_insert(mask));
+            let image = atlas.picture(mask.page).expect("SVG picture");
+            assert_eq!(
+                (mask.left, mask.top, image.width, image.height),
+                (0, 64, 64, 64)
+            );
+            for (i, &pixel) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
+                assert_eq!(
+                    pixel,
+                    if i % 64 < 32 {
+                        [255, 0, 0, 255]
+                    } else {
+                        [0, 0, 255, 255]
+                    }
+                );
+            }
+        }
+    }
+    let variable = with_table(
+        &font,
+        include_bytes!("../../../examples/fonts/Geist[wght].ttf"),
+        b"fvar",
+    );
+    let mut atlas = Atlas::new(&variable, 0, 16);
+    for weight in [400, 600, 800] {
+        atlas
+            .mask(1, 64., weight, Family::Sans, &mut Scratch::new(&mut bytes))
+            .expect("variable fallback");
+        assert!(!atlas.has_pictures());
+    }
+
+    // Parent and reflected child now touch at x = 232 (14.5 pixels).
+    font.get_mut(offset + 129..offset + 131)
+        .expect("parent xMin")
+        .copy_from_slice(&232u16.to_be_bytes());
+    font.get_mut(offset + 138..offset + 140)
+        .expect("child xMin")
+        .copy_from_slice(&288u16.to_be_bytes());
+    let mut atlas = Atlas::new(&font, 0, 16);
+    let mask = atlas
+        .mask(1, 64., 400, Family::Sans, &mut Scratch::new(&mut bytes))
+        .expect("touching mask");
+    let pixels = atlas
+        .picture(mask.page)
+        .expect("touching picture")
+        .pixels
+        .as_chunks::<4>()
+        .0;
+    assert!(pixels.iter().all(|p| p[0] == 0));
+    assert_eq!(pixels.iter().filter(|p| p[2] == 255).count(), 576);
+
+    // PaintSkew instead of PaintScale: no rectangular clip.
+    *font.get_mut(offset + 87).expect("paint format") = 28;
+    font.get_mut(offset + 91..offset + 95)
+        .expect("skew angles")
+        .copy_from_slice(&[8, 0, 0, 0]);
+    let mut atlas = Atlas::new(&font, 0, 16);
+    atlas
+        .mask(1, 64., 400, Family::Sans, &mut Scratch::new(&mut bytes))
+        .expect("skew fallback");
+    assert!(!atlas.has_pictures());
+}
+
 #[test]
 fn colr_source_in_applies_opacity_once_and_rejects_other_modes_as_a_unit() {
     // Draw the left half red, then paint the right half red followed by
@@ -133,24 +282,9 @@ fn colr_source_in_applies_opacity_once_and_rejects_other_modes_as_a_unit() {
                 assert!(full.needed > small.len());
                 assert!(!failed.has_pictures());
 
-                // Replace the optional OS/2 record with the SVG fixture's
-                // glyph 1. Its right half is opaque, unlike the COLR group.
-                let svg = include_bytes!("fixtures/colour/svg.ttf");
-                let source = svg[12..]
-                    .chunks_exact(16)
-                    .find(|r| &r[..4] == b"SVG ")
-                    .unwrap();
-                let start = u32::from_be_bytes(source[8..12].try_into().unwrap()) as usize;
-                let len = u32::from_be_bytes(source[12..16].try_into().unwrap()) as usize;
-                let mut both = font.clone();
-                let offset = both.len() as u32;
-                let record = both[12..]
-                    .chunks_exact_mut(16)
-                    .find(|r| &r[..4] == b"OS/2")
-                    .unwrap();
-                record.copy_from_slice(source);
-                record[8..12].copy_from_slice(&offset.to_be_bytes());
-                both.extend_from_slice(&svg[start..start + len]);
+                // The SVG's right half is opaque, unlike the COLR group.
+                let mut both =
+                    with_table(&font, include_bytes!("fixtures/colour/svg.ttf"), b"SVG ");
                 let mut fallback = Atlas::new(&both, 0, 16);
                 let mut scratch = Scratch::new(&mut small);
                 let mask = fallback

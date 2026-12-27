@@ -61,6 +61,8 @@ struct Layers<'a> {
     glyph_clip: Option<(GlyphId, Transform)>,
     transforms: Vec<Transform>,
     clip: Option<ClipBox>,
+    parent_clip: Option<ClipBox>,
+    extended_clip: bool,
     layers: Vec<Layer>,
     composite: Composite,
     groups: u8,
@@ -123,14 +125,54 @@ impl Painter<'_> for Layers<'_> {
         self.glyph_clip = self.outline.take();
     }
     fn push_clip_box(&mut self, bounds: ClipBox) {
-        self.unsupported |= !matches!(self.composite, Composite::Plain);
         self.unsupported |=
-            self.clip.is_some() || self.glyph_clip.is_some() || !self.transform().is_default();
-        self.clip = Some(bounds);
+            !matches!(self.composite, Composite::Plain) || self.glyph_clip.is_some();
+        let t = self.transform();
+        if self.clip.is_none() && t.is_default() {
+            self.clip = Some(bounds);
+            return;
+        }
+        // PaintColrGlyph pushes the referenced box in the caller's transform.
+        // Freeze it here: transforms inside the reference only move its paint.
+        self.extended_clip = true;
+        if self.parent_clip.is_some()
+            || t.b != 0.
+            || t.c != 0.
+            || bounds.x_min > bounds.x_max
+            || bounds.y_min > bounds.y_max
+        {
+            self.unsupported = true;
+            return;
+        }
+        let (x0, x1) = (t.a * bounds.x_min + t.e, t.a * bounds.x_max + t.e);
+        let (y0, y1) = (t.d * bounds.y_min + t.f, t.d * bounds.y_max + t.f);
+        if t.a == 0. || t.d == 0. || ![x0, x1, y0, y1].into_iter().all(f32::is_finite) {
+            self.unsupported = true;
+            return;
+        }
+        let mut clip = ClipBox {
+            x_min: x0.min(x1),
+            x_max: x0.max(x1),
+            y_min: y0.min(y1),
+            y_max: y0.max(y1),
+        };
+        if let Some(parent) = self.clip {
+            self.parent_clip = Some(parent);
+            clip.x_min = clip.x_min.max(parent.x_min);
+            clip.y_min = clip.y_min.max(parent.y_min);
+            clip.x_max = clip.x_max.min(parent.x_max);
+            clip.y_max = clip.y_max.min(parent.y_max);
+        }
+        // The sample test includes both edges. Touching boxes have no area,
+        // even when their shared edge runs through pixel centres.
+        if clip.x_min >= clip.x_max || clip.y_min >= clip.y_max {
+            clip.x_min = f32::INFINITY;
+        }
+        self.clip = Some(clip);
     }
     fn pop_clip(&mut self) {
         if self.glyph_clip.take().is_none() {
-            self.clip = None;
+            self.clip = self.parent_clip.take();
         }
     }
     fn push_layer(&mut self, mode: CompositeMode) {
@@ -216,6 +258,18 @@ pub(super) fn read(
         return Ok(None);
     }
     if paint.layers.is_empty() {
+        return Ok(None);
+    }
+    // Only newly supported graphs need this restriction. The callbacks lose
+    // variable clip information, and scratch size is not part of the cache key.
+    // Keep an existing fallback at every budget rather than switching on Full.
+    if paint.extended_clip
+        && (face.face.is_variable()
+            || face.face.glyph_svg_image(id).is_some()
+            || face.face.tables().sbix.is_some()
+            || face.face.tables().cbdt.is_some()
+            || face.face.glyph_bounding_box(id).is_some())
+    {
         return Ok(None);
     }
     let scale = face.scale(px);
