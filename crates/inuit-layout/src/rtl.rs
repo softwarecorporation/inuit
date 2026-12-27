@@ -302,6 +302,28 @@ fn field_order(cells: &mut [Cell]) {
     }
 }
 
+// Measurement folds repeated Hebrew joiners but reserves a slot per scalar.
+// Spread row limits backwards so the next unread cell stays intact. Never
+// borrow more storage if the measured ranges do not partition the text.
+fn spread_limits(text: &str, cells: &mut ScratchVec<'_, Cell>, count: usize) -> Option<()> {
+    let len = cells.len();
+    let first = *cells.as_slice().first()?;
+    let mut no_growth = Scratch::new(&mut []);
+    for _ in len..count { cells.push(&mut no_growth, first).ok()?; }
+    let mut end = count;
+    let mut limit = text.len();
+    for i in (0..len).rev() {
+        let cell = *cells.as_slice().get(i)?;
+        if cell.end != limit || cell.start >= limit { return None; }
+        let start = end.checked_sub(text.get(cell.start..limit)?.chars().count())?;
+        if start < i { return None; }
+        cells.as_mut_slice().get_mut(start..end)?.fill(cell);
+        end = start;
+        limit = cell.start;
+    }
+    (end == 0 && limit == 0).then_some(())
+}
+
 // Resolve direction across the paragraph, but reorder only within a measured
 // row. Explicit breaks delimit paragraphs even when a row has no ink.
 pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, rtl: bool,
@@ -321,7 +343,8 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // An expansion and a ligature can cancel in the glyph count.
     if count != text.chars().count() || text.chars().any(|ch| face.expanded_accent(ch).is_some())
         || laid.glyphs.iter().any(|g| g.fallback != 0)
-        || (missing_row && !fold_ltr && (!text.contains('\t') || node.style.letter_spacing != 0.)) {
+        || (missing_row && !fold_ltr && (node.style.letter_spacing != 0.
+            || !(text.contains('\t') || fold_rtl && text.contains("  ")))) {
         return Ok(&[]);
     }
     let style = &node.style;
@@ -337,12 +360,12 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // when both lines have ink. Read the measured ends before reordering.
     let measured = missing_row || (laid.lines as usize > text.split('\n').count()
         && text.as_bytes().windows(2).any(|pair| matches!(pair, [b' ' | b'\t', b' ' | b'\t'])));
-    // Measured cells already fold repeated joiners. They cannot provide
-    // the scalar slots needed to reorder this row in place.
-    if measured && fold_rtl && text.contains("\u{200d}\u{200d}") { return Ok(&[]); }
     let mut cells = if measured {
         inuit_text::plain_cell_buffer(face, text, style, line, room, scratch)?
     } else { ScratchVec::with_capacity(scratch, count)? };
+    if measured && fold_rtl && cells.len() < count && spread_limits(text, &mut cells, count).is_none() {
+        return Ok(&[]);
+    }
     // A restored snapshot has visual ink already. Only its stops were dropped.
     let mut ink = ScratchVec::with_capacity(scratch, if retained { 0 } else { laid.glyphs.len() })?;
     let mut glyph_end = 0;

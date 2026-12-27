@@ -775,20 +775,24 @@ fn hebrew_marks_follow_host_ink() {
 #[ignore = "requires DejaVu Sans (INUIT_RTL_FONT)"]
 fn hebrew_joiners_keep_the_line_feed_at_the_visual_start() {
     let path = std::env::var_os("INUIT_RTL_FONT").unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
-    let font = std::fs::read(path).unwrap();
-    let face = Face::new(&font, 0, 400).unwrap();
-    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
-        "style":{"width":100,"height":64,"padding":0,"fontSize":12,"lineHeight":16}}]}"#;
-    for text in ["א\u{200d}\n", "אב\u{200d}\na", "\tא\u{200d}\u{200d}\n\na"] {
+    let font = std::fs::read(path).expect("read the Hebrew test font");
+    let face = Face::new(&font, 0, 400).expect("open the Hebrew test face");
+    for (text, width, top, cluster) in [
+        ("א\u{200d}\n", 100, 0., 0..5), ("אב\u{200d}\na", 100, 0., 2..7),
+        ("\tא\u{200d}\u{200d}\n\na", 100, 0., 1..9), ("\tא\u{200d}\u{200d}\n", 12, 16., 1..9),
+        ("א  ב\u{200d}\u{200d}\na", 12, 16., 4..12), ("א  ב\u{200d}\u{200d}\na", 7, 32., 4..12),
+    ] {
+        let ir = serde_json::json!({"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+            "style":{"width":width,"height":64,"padding":0,"fontSize":12,"lineHeight":16}}]}).to_string();
         let data = serde_json::json!({"s":text}).to_string();
         let mut bytes = [0; 32768];
         let scratch = &mut Scratch::new(&mut bytes);
-        let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
-        let field = layout(&screen, 100., 64., &mut SingleFace(&face), scratch).unwrap().nodes[1];
-        let lf = text.find('\n').unwrap();
+        let screen = read_view_ir(ir.as_bytes(), Some(data.as_bytes()), 1., scratch).expect("read test field");
+        let laid = layout(&screen, 100., 64., &mut SingleFace(&face), scratch).expect("lay out test field");
+        let field = laid.nodes.get(1).expect("input after root");
         let cells = field.cells();
-        assert_eq!(inuit_layout::field_hit(text, cells, 16., 0., 0.), lf);
-        assert_eq!((cells[1].start, cells[1].end), (text[..lf].trim_end_matches('\u{200d}').len() - 2, lf));
+        assert_eq!(inuit_layout::field_hit(text, cells, 16., 0., top), cluster.end);
+        assert!(cells.iter().any(|c| (c.start..c.end) == cluster && c.top == top));
     }
 }
 

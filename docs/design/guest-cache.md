@@ -238,14 +238,19 @@ blank moves to the paragraph edge but keeps its level for selection. This
 replay needs one glyph per nonblank in one face. In a right-to-left field
 without tracking, zero-advance joiners after a Hebrew letter at the end of
 a right-to-left paragraph share the letter's stop before the line feed.
-Repeated joiners still use logical stops when a wrap needs the measured
-blank boundaries. After a caret change the guest normally rebuilds the
-stops from the measured baselines without
-wrapping again. A tab can wrap onto a row with no ink. Even when both rows
-have ink, a soft wrap can fall between two spaces or tabs. The guest replays
-the measured boundaries for these ambiguous breaks and orders the cells in
-place. It keeps one bit per scalar for row changes, using 256 stack bytes
-for up to 2,048 scalars and temporary scratch for longer runs.
+When measurement folds repeated joiners into one cell, the guest copies
+the row limits backwards into the reserved scalar slots before visual
+ordering. The copy has no space to grow. Empty or invalid byte ranges
+fall back to logical stops.
+After a caret change the guest normally rebuilds the stops from the measured
+baselines without wrapping again. A tab can wrap onto a row with no ink.
+For these Hebrew endings, a wrap between adjacent spaces can also leave
+a row with no ink. Its measured end keeps that row in the visual order.
+Even when both rows have ink, a soft wrap can fall between two spaces or
+tabs. The guest replays the measured boundaries for these ambiguous breaks
+and orders the cells in place. It keeps one bit per scalar for row changes,
+using 256 stack bytes for up to 2,048 scalars and temporary scratch for
+longer runs.
 Neither path copies retained visual glyphs a second time.
 
 Shaped host frames keep a [record per directional run](../../crates/inuit/tests/composition_runs.rs).
