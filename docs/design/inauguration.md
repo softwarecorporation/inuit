@@ -2066,8 +2066,14 @@ the mean of the left and upper bytes down. Missing bytes count as zero.
 On the first row, Paeth reduces to Sub. On later rows it predicts each byte
 from the left, upper and upper-left bytes,
 [in that order on ties](../../crates/inuit-image/src/png.rs#L394).
-If the left or upper pixel equals the upper-left pixel, the other wins
-without a per-channel comparison.
+The first column predicts the pixel above. If the left or upper pixel
+equals the upper-left pixel, the other wins without a per-channel comparison.
+When the left and upper-left pixels match and all four deltas are zero,
+[`png-paeth`](../../inaug/image/png.in#L190) copies the pixel above without
+unpacking it. That keeps the next left and upper-left pixels equal.
+After a run of copies, the [next nonzero delta](../../crates/inuit-image/src/png.rs#L808)
+uses the upper pixel in its own column. Full comparisons use four lanes
+in one word, with the channel bytes at bits 8, 24, 36 and 52.
 
 Outside this path, [`inuit-png-average`](../../inaug/image/png.in#L61)
 restores RGBA16 Average rows with a predecessor in the same pass, including
@@ -2089,6 +2095,7 @@ did not reliably speed up decoding.
 
 ### PNG Average and Paeth costs
 
+The table measures the original in-place Average and Paeth filters.
 Against `08735427` with `INUIT_INAUGURATION=required` on both sides,
 the 513 × 256 RGBA8 mixed ramp went from two allocations to one. Peak live
 heap fell from 1,050,881 to 525,569 bytes on Linux and in the guest. A
@@ -2111,6 +2118,13 @@ QEMU 10.0.13 ran the checked `x86_64-unknown-none` decode twice with
 `-icount shift=0,sleep=off` and allocation counters. Both runs gave the same
 virtual ticks. Paeth cost 11.98% more ticks on the ramp, where 130,560
 pixels needed the full predictor. Ticks count emulated work, not host time.
+
+Against `c7bda1a1`, the revised helper saves 43 x86-64 instructions per
+full prediction and 45 per Paeth row after the first, including its first
+pixel. With `in` at `f65ca486`, the same checked ramp decode fell from
+40,932,771 to 35,307,216 guest ticks with one 525,569-byte allocation.
+The cycling ramp fell from 23,280,418 to 22,155,307 ticks. Noise with
+Average alone stayed at 34,471,524 ticks.
 
 To recreate the ramp, start at `(x, y) = (0, 0)` and take the low byte of
 each Python expression `(3*x + 5*y, x + 2*y, (13*x) ^ (7*y), 255 - x//13 - y//17)`.

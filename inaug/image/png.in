@@ -183,39 +183,61 @@ fn inuit-png-alpha(line: Int, depth: Int, colour: Int, count: Int, out: Int, ste
   return 1;
 }
 
-// Restore one RGBA8 Paeth row at its compacted position. Use the same
-// four independent lanes as Sub. The previous output row is intact.
+// Restore one RGBA8 Paeth row at its compacted position. Multiplication
+// by spread copies the pixel 36 bits higher. Keep G,A from the original
+// and R,B from the copy, at bits 8,24,36,52. Each lane has at least 12
+// bits. The masks put 1, 255 and 1024 at those four positions.
 fn png-paeth(line: Int, out: Int, stride: Int) -> void {
-  let bytes = 0x00ff00ff00ff00ff;
-  let bias = 0x0400040004000400;
-  let limit = 0x03ff03ff03ff03ff;
+  let ones = 0x0010001001000100;
+  let bytes = ones * 255;
+  let bias = ones * 1024;
+  let spread = (1 << 36) + 1;
   let end = out + stride;
+  let above = -stride;
   let offset = line - out;
-  let left = 0;
-  let corner = 0;
+  if !stride { return; }
+
+  // In the first column both missing neighbours are zero: predict up.
+  let corner = (load32(out + above) * spread) & bytes;
+  let left = (corner + ((load32(line) * spread) & bytes)) & bytes;
+  store32(out, left + (left >> 36));
+  out = out + 4;
   while out < end {
-    let previous = load32(out - stride);
     let delta = load32(out + offset);
-    let up = (previous | (previous << 24)) & bytes;
-    // If one neighbour equals the corner, the other is the estimate.
-    if left == corner {
-      left = up;
-    } else if up != corner {
-      // The corner wins only when 3 * corner - left - up lies strictly
-      // between left and up. Outside that interval, take the far endpoint.
-      // Differences are at most 765. Adding 1024 tests >= 0 in bit 10;
-      // adding another 1023 reverses the test to <= 0, preserving ties.
-      let pivot = bias + 3 * corner - (left + up);
-      let descending = (bias + left - up) & bias;
-      let reverse = descending - (descending >> 10);
-      let from-left = (((pivot - up + reverse) & bias) >> 10) * 255;
-      let from-up = (((pivot - left + (limit ^ reverse)) & bias) >> 10) * 255;
-      left = corner ^ ((left ^ corner) & from-left) ^ ((up ^ corner) & from-up);
+    match left ^ corner {
+      0 {
+        // Predict up. A copy keeps left and corner equal. Until a nonzero
+        // delta resets both from the upper pixel, only equality matters.
+        match delta {
+          0 {
+            store32(out, load32(out + above));
+            out = out + 4;
+            continue;
+          }
+        }
+        corner = (load32(out + above) * spread) & bytes;
+        left = corner;
+      }
+      _ {
+        let up = (load32(out + above) * spread) & bytes;
+        // A flat upper pair predicts left. Otherwise compare two signed
+        // differences per channel, each biased by 1024 to avoid borrows.
+        if up != corner {
+          let origin = bias + corner;
+          let a = bias - corner + left;
+          let b = origin - up;
+          // Ignoring the biases, when left < up choose left if 2b >= a,
+          // up if 2a >= b, else corner. When left >= up, adding 1023
+          // reverses the bit-10 tests and keeps both endpoint ties.
+          let reverse = 1023 * (ones & ((b + a) >> 11));
+          left = (origin + ((255 * (((b + b - a + reverse) & bias) >> 10)) & a)
+                         - ((255 * (((a + a - b + reverse) & bias) >> 10)) & b));
+        }
+        corner = up;
+      }
     }
-    let lanes = (delta | (delta << 24)) & bytes;
-    left = (lanes + left) & bytes;
-    store32(out, left | (left >> 24));
-    corner = up;
+    left = bytes & (((delta * spread) & bytes) + left);
+    store32(out, left + (left >> 36));
     out = out + 4;
   }
 }

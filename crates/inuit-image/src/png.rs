@@ -803,4 +803,25 @@ mod tests {
             assert!(matches!(decode(&picture(header, &[], &rows[..len])), Err(ImageError::Damaged(_))));
         }
     }
+
+    #[test]
+    fn paeth_resumes_prediction_after_copying_from_above() {
+        let mut header = RGB;
+        header[3] = 6;
+        header[7] = 2;
+        header[9] = 6;
+        let rows = [
+            0, 104, 31, 126, 240, 10, 245, 90, 30, 213, 4, 51, 0,
+               30, 100, 5, 250, 30, 100, 5, 250, 104, 31, 126, 240,
+            4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+               0, 0, 0, 17, 0, 0, 0, 0, 0, 0, 0, 245,
+        ];
+        // Alpha wraps to 11, stays 11 despite the zero delta, then wraps
+        // to zero. The final pixel takes RGB from above and alpha from left.
+        let image = decode(&picture(header, &[], &rows)).unwrap();
+        assert_eq!(&image.pixels[24..], &[
+            104, 31, 126, 240, 10, 245, 90, 30, 213, 4, 51, 0,
+            30, 100, 5, 11, 30, 100, 5, 11, 104, 31, 126, 0,
+        ]);
+    }
 }
