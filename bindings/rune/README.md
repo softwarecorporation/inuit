@@ -54,9 +54,11 @@ Enter has no preview to apply, so the tree reads `Live: 2   Preview: 0`.
 
 The [stations example](examples/stations.rs) puts a column of buttons inside
 `col().key("route").w_full().h(120.).scroll(ScrollSpec::default())`.
-The [script](examples/stations.json) moves the list up 80 points, taps Salt
-pans, resets the selection with Home and taps Orchard. The header and footer
-stay put. To run the same script on the pinned Rune, enable `rune/tooling`.
+The [script](examples/stations.json) moves the list up 80 points and taps
+Salt pans. Home resets the selection to Jetty without moving the list.
+The final tap selects Orchard. The rows handle presses but have no Tab stops.
+The header and footer stay put. To run the same script on the pinned Rune,
+enable `rune/tooling`.
 
 After the first frame, `Runtime::wheel(x, y, dy)` takes points. Negative `dy`
 reveals later rows. The next frame shows the new offset. Wheel movement
@@ -64,8 +66,8 @@ cancels a held row; pushing against a limit does not. A new press before
 the redraw still hits the row on screen. A wheel run can continue just outside
 the clip within 10 points of its start and half a second of the last delta.
 
-Tab, Shift+Tab and focus-group navigation reveal the row where it appears
-in the next frame, including while it moves after a removal. A fully visible
+For rows with `.focusable(true)`, Tab, Shift+Tab and focus-group navigation
+reveal the row in the next frame, even as it moves after a removal. A fully visible
 row or a tall row covering the viewport leaves the offset alone. Otherwise
 the column reveals the hidden edge. Navigation stops wheel easing and
 preserves a held press on a surviving row. If a new column vanishes
@@ -85,8 +87,10 @@ Wayland detents. Without detent data, Wayland finger and continuous axes move
 12 points per unit and other axes move one. On macOS a wheel line moves 40
 points, including proportional travel for fractional lines. Precise AppKit
 events already give points. Wheel notches ease toward their
-accumulated destination unless motion is reduced. Continuous input interrupts
-that movement and scrolls directly. After a quiet frame, the column settles onto
+accumulated destination unless motion is reduced. On Wayland, opposite detents
+queued together can briefly move the list even when it settles back at its
+starting position. Continuous input interrupts that movement and scrolls
+directly. After a quiet frame, the column settles onto
 device pixels over 80 ms. Paint and presses follow that movement together;
 `find` and `--tree` keep logical coordinates. `find` can differ from Rune
 for offscreen rows during a reorder.
