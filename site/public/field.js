@@ -27,8 +27,12 @@ export function bindField(canvas, inuit, point) {
       canvas.height = height;
       scale = density;
       inuit.viewport(width, height, scale);
-      x = (art.left + art.width / 2) * scale;
-      y = (art.top + art.height / 2) * scale;
+      const scene = [art, tide].find(rect => {
+        const center = rect.top + rect.height / 2;
+        return center >= 0 && center < h;
+      });
+      x = scene ? (scene.left + scene.width / 2) * scale : width / 2;
+      y = scene ? (scene.top + scene.height / 2) * scale : height / 2;
     }
     inuit.artwork(art.left * scale, art.top * scale, art.width * scale, (tide.top + tide.height / 2) * scale, tide.height * scale);
     for (const element of quiet) {
@@ -75,12 +79,14 @@ export function bindField(canvas, inuit, point) {
   canvas.onblur = event => { if (pointer == null) release(event); };
   canvas.onkeydown = event => {
     if (event.key === ' ') grip = true;
-    else if (event.key === 'ArrowLeft') x = Math.max(0, x - 30 * scale);
-    else if (event.key === 'ArrowRight') x = Math.min(canvas.width, x + 30 * scale);
-    else if (event.key === 'ArrowUp') y = Math.max(0, y - 30 * scale);
-    else if (event.key === 'ArrowDown') y = Math.min(canvas.height, y + 30 * scale);
+    else if (event.key === 'ArrowLeft') x -= 30 * scale;
+    else if (event.key === 'ArrowRight') x += 30 * scale;
+    else if (event.key === 'ArrowUp') y -= 30 * scale;
+    else if (event.key === 'ArrowDown') y += 30 * scale;
     else return;
     event.preventDefault();
+    x = Math.max(0, Math.min(canvas.width - 1, x));
+    y = Math.max(0, Math.min(canvas.height - 1, y));
     point(x, y, grip);
   };
   canvas.onkeyup = event => {
