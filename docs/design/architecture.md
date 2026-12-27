@@ -1339,6 +1339,13 @@ qualifies. An isolated group cancels compaction before any write, even if
 the group follows a possible cover or carries a clip index. Otherwise both
 implementations stop measuring at the last opaque rectangle but still move
 trailing glyphs and images when compacting the caller's buffer in place.
+Each search skips the marked prefix. Marks stay set until the run pass,
+which still sees every draw. If the last searched fill and its clip contain
+the next fill and its clip respectively, nothing before that fill can be
+newly hidden. The search still tests the fill itself and all draws since.
+For 8,192 coincident opaque fills with identical full or inset clips, the
+containment loop visits 8,191 draws instead of 33,550,336. Alternating
+unrelated covers with a visible first draw can still take quadratic time.
 If that last rectangle and the draw immediately before it touch along an
 edge, the shared strip can hide up to 64 preceding draws across the seam.
 Side-by-side panels cover only their common rows, stacked panels only their

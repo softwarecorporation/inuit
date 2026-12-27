@@ -70,6 +70,8 @@ pub fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize {
     let mut earliest_right = f32::INFINITY;
     let mut earliest_bottom = f32::INFINITY;
     let mut changed = false;
+    let mut first = 0;
+    let mut previous = 0;
     for i in 0..=last {
         let (earlier, rest) = records.split_at_mut(i);
         let Some(cover) = rest.first() else { break };
@@ -79,7 +81,21 @@ pub fn compact(records: &mut [DrawRecord], starts: &mut [usize]) -> usize {
         if top <= lowest_top && left <= rightmost_left
             && right >= earliest_right && bottom >= earliest_bottom && solid(cover)
         {
-            for draw in earlier {
+            // Marks last until the run pass, even on draws it will keep.
+            while earlier.get(first).is_some_and(|draw| draw.op & HIDDEN != 0) {
+                first += 1;
+            }
+            // A narrower search cannot mark anything new before the last
+            // cover we searched. The cover itself still needs testing.
+            let start = if previous > first && let Some(prior) = earlier.get(previous)
+                && contains(prior.rect, cover.rect) && contains(prior.clip, cover.clip)
+            {
+                previous
+            } else {
+                first
+            };
+            previous = i;
+            for draw in earlier.iter_mut().skip(start) {
                 if matches!(draw.op, op::RECT | op::BLIT | op::IMAGE | op::EFFECT)
                     && contains(cover.rect, draw.rect)
                     && contains(cover.clip, draw.rect)
