@@ -26,7 +26,7 @@ pub use pointer::PressScript;
 
 use inuit_core::math::Rect;
 use inuit_core::scratch::{Full, Scratch};
-use inuit_core::tree::{Family, FontAxes, Kind, Role, Screen, Style};
+use inuit_core::tree::{Align, Axis, Caret, Family, FontAxes, Justify, Kind, Role, Screen, Style};
 use inuit_core::ReadError;
 use inuit_layout::{Layout, LayoutNode, Memo};
 use inuit_core::tree::{Image as ScreenImage, inline_picture};
@@ -1070,7 +1070,7 @@ struct Retained {
     viewport: (f32, f32, f32),
     // Layout borrows the saved runs, never the inputs. Keep just one input
     // per node even when a scroll replaces every placement at once.
-    inputs: Vec<inuit_core::Node<'static>>,
+    inputs: Vec<SavedInput>,
     nodes: Vec<Saved>,
     // Even moved nodes can lend their slices to the returned frame. Keep
     // those buffers separate from the metadata we can overwrite during save.
@@ -1098,12 +1098,46 @@ struct SavedRun {
     records: Option<Vec<DrawRecord>>,
 }
 
-// Keep every value used by layout and paint. The text lives in an owned
-// string, and events, paths and classes are read from the new screen.
-fn inputs(node: inuit_core::Node<'_>) -> inuit_core::Node<'static> {
-    inuit_core::Node {
-        semantics: None, classes: &[], inline: &[], text: "", name: "", focused: false, pressed: false,
-        src: "", bind: "", event: "", key: "", path: "", ..node
+// Layout and paint compare these values. Saved owns the text and inline runs;
+// bindings and replay restore their own strings and classes.
+#[derive(Clone, Copy, PartialEq)]
+struct SavedInput {
+    kind: Kind,
+    role: Role,
+    axis: Axis,
+    spacing: f32,
+    align: Align,
+    justify: Justify,
+    style: Style,
+    disabled: bool,
+    focus_ring: bool,
+    scroll: f32,
+    muted: bool,
+    multiline: bool,
+    placeholder_color: Option<inuit_core::color::Color>,
+    caret: Option<Caret>,
+    parent: u32,
+    first_child: u32,
+    child_count: u32,
+}
+
+fn inputs(node: inuit_core::Node<'_>) -> SavedInput {
+    let inuit_core::Node { kind, role, axis, spacing, align, justify, style, disabled, focus_ring,
+        scroll, muted, multiline, placeholder_color, caret, parent, first_child, child_count,
+        semantics: _, classes: _, inline: _, text: _, name: _, focused: _, pressed: _,
+        src: _, bind: _, event: _, key: _, path: _ } = node;
+    SavedInput { kind, role, axis, spacing, align, justify, style, disabled, focus_ring,
+        scroll, muted, multiline, placeholder_color, caret, parent, first_child, child_count }
+}
+
+impl SavedInput {
+    fn node(self) -> inuit_core::Node<'static> {
+        let Self { kind, role, axis, spacing, align, justify, style, disabled, focus_ring,
+            scroll, muted, multiline, placeholder_color, caret, parent, first_child, child_count } = self;
+        inuit_core::Node { kind, role, axis, spacing, align, justify, style, disabled, focus_ring,
+            scroll, muted, multiline, placeholder_color, caret, parent, first_child, child_count,
+            semantics: None, classes: &[], inline: &[], text: "", name: "", focused: false, pressed: false,
+            src: "", bind: "", event: "", key: "", path: "" }
     }
 }
 
@@ -1176,7 +1210,7 @@ impl Retained {
             // A picture may change dimensions without changing its name.
             let current = inputs(*node);
             if classes_match && node.kind != Kind::Image && same_text && paint_runs(*node).eq(old.inline.iter().copied())
-                && current == (inuit_core::Node { caret: node.caret, ..*prior })
+                && current == (SavedInput { caret: node.caret, ..*prior })
             {
                 if node.caret == prior.caret { continue; }
                 self.memo[i].invalidate_caret();
@@ -1198,7 +1232,7 @@ impl Retained {
 
     fn save(
         nodes: &mut Vec<Saved>, runs: &[SavedRun], pending: &mut Vec<SavedRun>,
-        prior: &mut Vec<inuit_core::Node<'static>>, memo: &[Memo], starts: &[usize],
+        prior: &mut Vec<SavedInput>, memo: &[Memo], starts: &[usize],
         screen: &Screen<'_>, layout: &Layout<'_>, records: &[DrawRecord],
     ) {
         for (i, (&node, &laid)) in screen.nodes.iter().zip(layout.nodes).enumerate() {

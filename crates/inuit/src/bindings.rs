@@ -1,6 +1,6 @@
 //! A live screen owns one immutable template. Keep the names omitted from
 //! layout inputs as offsets, never references into the previous frame.
-use super::{Full, Kind, Saved, Scratch, Screen};
+use super::{Full, Kind, Saved, SavedInput, Scratch, Screen};
 use inuit_core::{Node, json::Json, tree::Row};
 use std::{collections::BTreeMap, ops::Range};
 
@@ -182,7 +182,7 @@ impl Bindings {
         Some(Self { context, text, escaped, strings: strings.into_boxed_str(), classes, names, rows, templates, items })
     }
 
-    pub(super) fn rebind<'a>(&mut self, saved: &[Saved], inputs: &[Node<'static>], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>, scroll: Option<&Scroll>)
+    pub(super) fn rebind<'a>(&mut self, saved: &[Saved], inputs: &[SavedInput], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>, scroll: Option<&Scroll>)
         -> Result<Option<(Screen<'a>, Option<&'a [Row<'a>]>, Option<usize>)>, Full>
     {
         if self.text.is_empty() != scroll.is_some() { return Ok(None); }
@@ -233,7 +233,7 @@ impl Bindings {
             };
             let path = &strings[path];
             let mut node = Node { text, name: text, key: &strings[key],
-                path, event: &strings[event], classes: &classes[span], ..inputs[i] };
+                path, event: &strings[event], classes: &classes[span], ..inputs[i].node() };
             if let Some(scroll) = scroll && matches!(node.kind, Kind::Scroll | Kind::List) {
                 node.scroll = scroll.offsets.get(path).copied().unwrap_or_default() * scale;
             }

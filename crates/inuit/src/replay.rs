@@ -58,7 +58,7 @@ impl Replay {
         let mut inline = Vec::new();
         let mut ends = Vec::with_capacity(count);
         for n in screen.nodes {
-            nodes.push(Node { focused: n.focused, pressed: n.pressed, ..inputs(*n) });
+            nodes.push(Node { focused: n.focused, pressed: n.pressed, ..inputs(*n).node() });
             names.push([n.text, n.name, n.bind, n.event, n.key, n.path].map(&mut store));
             for c in n.classes { classes.push(store(c.str()?)); }
             inline.extend(paint_runs(*n));
