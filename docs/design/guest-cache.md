@@ -224,6 +224,14 @@ The accent stays with its base even across one or more zero-width joiners.
 A clamped ellipsis adds no caret stop.
 Plain text without a span still gives a missing nonspacing mark zero advance.
 
+Shaped host frames keep a [record per directional run](../../crates/inuit/tests/composition_runs.rs).
+For plain cells the scene counts and draws touching selection rectangles
+of equal vertical extent as one fill, even
+across direction changes. It does the same for marked text. [Gaps stay
+clear](../../crates/inuit-scene/tests/caret.rs) and overlaps still blend twice.
+If the field or any ancestor scales or rotates, the scene keeps each original
+edge because the rasterizer samples it after mapping to device pixels.
+
 For a multiline input containing only Hebrew letters in one face, the guest
 reverses each measured row independently and aligns its right edge to the
 widest row. An ellipsis appears on the left without adding an insertion

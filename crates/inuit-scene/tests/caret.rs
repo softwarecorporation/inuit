@@ -36,9 +36,13 @@ const INPUT: &str = r##"{"version":7,"root":[{"kind":"input","bind":"query","pla
 
 /// Reads and lays out the input, and gives the screen, the layout and its records.
 fn draw(context: &str) -> (Screen<'static>, Layout<'static>, Vec<DrawRecord>) {
+    draw_in(INPUT, context)
+}
+
+fn draw_in(ir: &str, context: &str) -> (Screen<'static>, Layout<'static>, Vec<DrawRecord>) {
     let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let scratch = leak(Scratch::new(leak_bytes(vec![0u8; 256 * 1024])));
-    let screen: Screen<'static> = read_view_ir(leak_bytes(INPUT.as_bytes().to_vec()), Some(leak_bytes(context.as_bytes().to_vec())), 1.0, scratch).unwrap();
+    let screen: Screen<'static> = read_view_ir(leak_bytes(ir.as_bytes().to_vec()), Some(leak_bytes(context.as_bytes().to_vec())), 1.0, scratch).unwrap();
     let face = leak(Face::new(font, 0, 400).unwrap());
     let layout: Layout<'static> = layout(&screen, 200.0, 60.0, &mut SingleFace(face), scratch).unwrap();
     let mut records = vec![DrawRecord::fill([0.0; 4], [0.0; 4], 0); 64];
@@ -85,6 +89,34 @@ fn a_caret_and_a_selection_are_drawn_as_records_over_the_field() {
     let (_, layout, records) = draw(r#"{"query":"files"}"#);
     assert_eq!(layout.nodes[1].caret, None);
     assert_eq!(records.len(), 2 + 4, "no caret is drawn for an input that has not the focus");
+}
+
+#[test]
+fn mapped_selection_edges_survive_until_rasterization() {
+    let context = r##"{"query":"aאב","inuit":{"fields":{"#0":{"caret":5,"anchor":0,"marked":[0,5]}}}}"##;
+    for (parent, field, runs) in [(1., 0, 1), (0.875, 0, 2), (1., 12, 2)] {
+        let ir = format!(r##"{{"version":7,"root":[{{"kind":"stack","axis":"row","style":{{"scaleX":{parent}}},
+            "children":[{{"kind":"input","bind":"query","style":{{"width":80,"height":30,
+            "rotate":{field},"foregroundColor":"#2055afff"}}}}]}}]}}"##);
+        let (_, _, records) = draw_in(&ir, context);
+        let fills = |color| records.iter().filter(|r| r.op == op::RECT && r.color == color).count();
+        assert_eq!(fills(0x2055af3f), runs);
+        assert_eq!(fills(0x2055afff), runs + 1); // Underlines and caret.
+    }
+}
+
+#[test]
+fn a_selection_and_its_underline_leave_unselected_visual_cells_clear() {
+    // In visual order the unselected bet sits between the a and the alef.
+    let (_, layout, records) = draw(r##"{"query":"aאב","inuit":{"fields":{"#0":{"caret":3,"anchor":0,"marked":[0,3]}}}}"##);
+    let cells = layout.nodes[1].cells();
+    assert_eq!(cells[1].start, 3);
+    let gap = [(4. + cells[1].left).round(), (4. + cells[1].right).round()];
+    assert!(gap[0] < gap[1]);
+    for pair in [&records[2..4], &records[records.len() - 3..records.len() - 1]] {
+        assert_eq!(pair[0].rect[0] + pair[0].rect[2], gap[0]);
+        assert_eq!(pair[1].rect[0], gap[1]);
+    }
 }
 
 /// The caret after a character stands where the glyph of the character after

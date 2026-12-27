@@ -422,7 +422,7 @@ fn place_through(
     }
 }
 
-fn selections(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, marked: bool) -> impl Iterator<Item = [f32; 4]> {
+fn selections(screen: &Screen<'_>, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, marked: bool) -> impl Iterator<Item = [f32; 4]> {
     let mut range = node.caret.map_or(0..0, |c| if marked { c.marked.map_or(0..0, |(a,b)| a..b) } else { c.selection.range() });
     if !laid.plain_cells.is_empty() && !range.is_empty() {
         // Plain cells split graphemes. Highlight every grapheme touched by
@@ -438,14 +438,24 @@ fn selections(node: &Node<'_>, laid: &inuit_layout::LayoutNode<'_>, marked: bool
     let cells = if range.is_empty() { &[] } else { laid.cells() };
     let selected = move |c: &inuit_text::Cell| c.start < range.end && c.end > range.start;
     let covered = selected.clone();
-    cells.chunk_by(move |a, b| {
+    let mut rects = cells.chunk_by(move |a, b| {
         a.top == b.top && a.span == b.span && a.level == b.level && selected(a) == selected(b)
     }).filter_map(move |run| {
         let first = run.first().filter(|c| covered(c))?;
         let left = round(x + first.left);
         let top = round(y + first.top);
-        let width = round(x + run.last()?.right) - left;
-        (width > 0.).then_some([left, top, width, round(y + first.bottom) - top])
+        let right = round(x + run.last()?.right);
+        (right > left).then_some([left, top, right, round(y + first.bottom)])
+    }).peekable();
+    // Host frames expose each shaped run. Only plain cells can share a fill,
+    // and only when the rasterizer samples their edges in device pixels.
+    let join = !laid.plain_cells.is_empty() && !node.style.transformed() && !transformed(screen, node.parent as usize);
+    core::iter::from_fn(move || {
+        let [left, top, mut right, bottom] = rects.next()?;
+        while join && let Some(next) = rects.next_if(|r| r[0] == right && r[1] == top && r[3] == bottom) {
+            right = next[2];
+        }
+        Some([left, top, right - left, bottom - top])
     })
 }
 
@@ -726,10 +736,10 @@ fn record_count(total: usize, node: &Node<'_>, laid: &inuit_layout::LayoutNode<'
     } else { total };
     if !has_ink { return Some(total); }
     let extras = 3 * usize::from(laid.caret.is_some());
-    let mut highlights = if laid.caret.is_some() { selections(node, laid, false).count().saturating_sub(1) } else { 0 };
+    let mut highlights = if laid.caret.is_some() { selections(screen, node, laid, false).count().saturating_sub(1) } else { 0 };
     highlights += link_lines(node, laid, screen.scale).count();
     if !laid.cells().is_empty() && node.caret.is_some_and(|c| c.marked.is_some()) {
-        highlights += selections(node, laid, true).count().saturating_sub(1);
+        highlights += selections(screen, node, laid, true).count().saturating_sub(1);
     }
     let glyphs = laid.text.filter(|_| has_glyph_ink(node)).map_or(0, |text| {
         if node.muted || node.inline.is_empty() || (alpha(node.style.color) != 0 && node.inline.iter().all(|s| alpha(s.color) != 0)) {
@@ -1086,7 +1096,7 @@ fn emit<'a, const VIEWPORT: bool>(
             let (from, to) = (round(caret.anchor_x.min(caret.x)), round(caret.anchor_x.max(caret.x)));
             let selection = inuit_inaug::field_ink(style.color, true);
             if !laid.cells().is_empty() {
-                for rect in selections(node, laid, false) { push(DrawRecord::fill(rect, clip, selection))?; }
+                for rect in selections(screen, node, laid, false) { push(DrawRecord::fill(rect, clip, selection))?; }
             } else if to > from {
                 push(DrawRecord::fill([from, round(caret.top), to - from, round(caret.bottom) - round(caret.top)], clip, selection))?;
             }
@@ -1161,7 +1171,7 @@ fn emit<'a, const VIEWPORT: bool>(
             let thickness = round(screen.scale.max(1.0));
             let bottom = round(caret.bottom);
             if !laid.cells().is_empty() && node.caret.is_some_and(|c| c.marked.is_some()) {
-                for [x, y, w, h] in selections(node, laid, true) {
+                for [x, y, w, h] in selections(screen, node, laid, true) {
                     push(DrawRecord::fill([x, y + h - thickness, w, thickness], clip, style.color))?;
                 }
             } else if let Some((from, to)) = caret.marked {
