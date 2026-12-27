@@ -15,6 +15,7 @@ const CLIP: [f32; 4] = [0., 0., W as f32, H as f32];
 #[derive(Default)]
 struct Dot {
     home: [f32; 2],
+    letter: [f32; 2],
     diameter: f32,
     depth: f32,
     offset: [f32; 2],
@@ -23,7 +24,7 @@ struct Dot {
 }
 
 // Construct the word from stems and circular shoulders on a five-pixel lattice.
-fn lettering() -> Vec<Dot> {
+fn lettering() -> Vec<[f32; 2]> {
     let mut dots = Vec::new();
     for x in (0_i32..1100).step_by(5) {
         for y in (0_i32..420).step_by(5) {
@@ -47,10 +48,7 @@ fn lettering() -> Vec<Dot> {
                 _ => false,
             };
             if inside {
-                dots.push(Dot {
-                    home: [(x + 172) as f32, (y + 152) as f32],
-                    ..Dot::default()
-                });
+                dots.push([(x + 172) as f32, (y + 152) as f32]);
             }
         }
     }
@@ -149,56 +147,6 @@ impl Dot {
     }
 }
 
-fn particles(scene: &mut Scene, blend: f32, time: f32, dt: f32, still: bool, night: bool) {
-    let surface = &scene.surface;
-    let [left, top, width, height] = surface.art;
-    let cols = scene.dots.len().div_ceil(58);
-    for (i, dot) in scene.dots.iter_mut().enumerate() {
-        let u = (i / 58) as f32 / cols as f32;
-        let v = (i % 58) as f32 / 57.;
-        let crest =
-            (u * 9. + v * 3. + time).sin() * 108. + (u * 15. - v * 5. - time * 1.4).cos() * 56.;
-        let wave = [u * 1440., 380. + (v - 0.5) * 310. + crest];
-        let [x, y] = std::array::from_fn(|k| dot.home[k] + (wave[k] - dot.home[k]) * blend);
-        let arrival = if still {
-            0.
-        } else {
-            (1. - time * 1.65 + u * 0.92).clamp(0., 1.)
-        };
-        let position = [
-            left + x * width / W as f32,
-            top + (y + arrival * arrival * 600.) * height / H as f32,
-        ];
-        let (x, y, energy) = dot.displace(
-            position,
-            scene.cursor,
-            scene.anchor,
-            surface.radius(),
-            dt,
-            still,
-        );
-        // A halftone crest runs across the lettering before it opens into the tide.
-        let depth = (dot.home[1] - 345. - 80. * (u * 8.).sin()) / 180.;
-        let letter = 4.6 - 2.3 * (1. - depth.abs()).max(0.).powi(2);
-        let d = (letter + blend * (2.25 + v * 4. - letter)) * (1. - 0.14 * energy);
-        let color = match (night, energy > 0.23) {
-            (true, true) => 0xffc083ff,
-            (true, false) => {
-                if v > 0.76 {
-                    0xedf7ffff
-                } else {
-                    0x80cbf0ff
-                }
-            }
-            (false, true) => 0x0689dfff,
-            (false, false) => 0x101824ff,
-        };
-        scene
-            .records
-            .push(surface.dot(x, y, d * width / W as f32, color));
-    }
-}
-
 // Cache circles as glyphs. Each row has one diameter at 4 × 4 subpixel origins.
 const MASK_WIDTH: usize = 16 * 16;
 const SIZES: usize = 201;
@@ -270,27 +218,11 @@ fn pads(scene: &mut Scene, step: i32) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn frame(stage: f32, time: f32, dt: f32, still: bool, step: i32) -> *const u8 {
+pub extern "C" fn sequencer(step: i32) -> *const u8 {
     SCENE.with_borrow_mut(|scene| {
         scene.records.clear();
-        let night = stage >= 0.5;
-        let (width, height) = if stage >= 1.5 {
-            pads(scene, step);
-            (W, H)
-        } else {
-            if scene.dots.is_empty() {
-                scene.dots = lettering();
-            }
-            scene.weave(dt, still, if night { 0x80cbf0ff } else { 0x101824ff });
-            particles(scene, stage.min(1.), time, dt.min(0.04), still, night);
-            scene.surface.size
-        };
-        let paper = if night {
-            [0x20, 0x14, 0x0b, 255]
-        } else {
-            [255; 4]
-        };
-        render(scene, width, height, paper);
+        pads(scene, step);
+        render(scene, W, H, [0x16, 0x11, 0x11, 255]);
         // Inuit's BGRX buffer becomes the browser's RGBA frame.
         for pixel in scene.pixels.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);

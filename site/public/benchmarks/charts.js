@@ -1,6 +1,6 @@
 const $ = selector => document.querySelector(selector);
 const observations = {
-  edit: 'Inuit submitted a label edit in 322 µs, the fastest median in our test. The clock stops before display wait.',
+  edit: 'Inuit had the fastest median label edit in our Metal test. We timed submission, before the frame reached the display.',
   unchanged: 'With the same list on screen, Inuit submitted the next frame fastest. The median fell to 59 µs.',
   first: 'The first submission includes Metal setup. Inuit and Rune finished just 0.2 ms apart at the median. Their ranges overlapped.',
   tail: 'In the middle run, Inuit submitted 95% of edits in 408 µs or less. Its range overlapped Rune’s.',
@@ -42,7 +42,7 @@ function update() {
   const unit = cells[0].querySelector('small').textContent;
   const values = [...cells].slice(1).map(cell => parseFloat(cell.textContent));
   const max = Math.max(...values);
-  $('#story h1').textContent = jumps[index].title + '.';
+  $('#story h2').textContent = dataset.test === 'edit' ? `${values[0]} ${unit}.` : jumps[index].title + '.';
   $('#story p').textContent = observations[dataset.test];
   columns.forEach((column, i) => {
     column.style.setProperty('--level', `${100 * values[i] / max}%`);

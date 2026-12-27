@@ -3,7 +3,7 @@ use super::{Dot, DrawRecord, SCENE, Scene, W, mark};
 
 pub struct Surface {
     pub size: (usize, usize),
-    pub art: [f32; 4],
+    pub art: [f32; 5],
     scale: f32,
     quiet: Vec<[f32; 4]>,
 }
@@ -11,7 +11,7 @@ pub struct Surface {
 impl Surface {
     pub const POSTER: Self = Self {
         size: (W, 1080),
-        art: [0., 0., W as f32, 1080.],
+        art: [0., 0., W as f32, 540., 1080.],
         scale: 1.,
         quiet: Vec::new(),
     };
@@ -44,15 +44,12 @@ pub extern "C" fn viewport(width: usize, height: usize, scale: f32) {
         let (w, h) = (width as f32, height as f32);
         let gap = (w * h / 8000.).sqrt().max(11. * scale);
         for col in 0..=(w / gap).ceil() as usize {
-            let x = col as f32 * gap;
-            let ridge = (x / w * 6. + 1.).sin() * 0.038 + (x / w * 11.).sin() * 0.024;
-            for row in -2..=(h / gap).ceil() as i32 + 2 {
-                let v = row as f32 * gap / h;
-                let fold = (1. - ((v - 0.87) * 6.).abs()).max(0.);
-                let y = h * (v + ridge * (0.28 + fold));
+            for row in 0..=(h / gap).ceil() as usize {
                 scene.net.push(Dot {
-                    home: [x, y],
-                    depth: fold * fold,
+                    home: [
+                        col as f32 * gap,
+                        (row as f32 + (col % 2) as f32 * 0.5) * gap,
+                    ],
                     ..Dot::default()
                 });
             }
@@ -61,9 +58,9 @@ pub extern "C" fn viewport(width: usize, height: usize, scale: f32) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn artwork(left: f32, top: f32, width: f32, height: f32) {
+pub extern "C" fn artwork(left: f32, top: f32, width: f32, centre: f32, band: f32) {
     SCENE.with_borrow_mut(|scene| {
-        scene.surface.art = [left, top, width, height];
+        scene.surface.art = [left, top, width, centre, band];
         scene.surface.quiet.clear();
     });
 }
@@ -74,14 +71,15 @@ pub extern "C" fn protect(left: f32, top: f32, right: f32, bottom: f32) {
 }
 
 impl Scene {
-    pub fn weave(&mut self, dt: f32, still: bool, ink: u32) {
+    // Reveal the unprinted margins only when picked up in empty space. Never
+    // draw a second pattern underneath the igloo, lettering or tide.
+    pub fn weave(&mut self, dt: f32, still: bool) {
         let radius = self.surface.radius();
         for dot in &mut self.net {
             let (x, y, lift) = dot.displace(dot.home, self.cursor, self.anchor, radius, dt, still);
-            let strength = (dot.depth * 0.32 + lift).min(1.);
-            if strength > 0.01 {
+            if lift > 0.01 {
                 let d = (1.4 + 1.9 * lift) * self.surface.scale;
-                let color = (ink & !255) | (strength * 255.) as u32;
+                let color = 0x10101000 | (lift * 255.) as u32;
                 self.records.push(self.surface.dot(x, y, d, color));
             }
         }

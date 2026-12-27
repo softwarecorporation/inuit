@@ -6,5 +6,5 @@ seat.onclick = () => {
   const reserved = screens[0].hidden ? 0 : 1;
   screens.forEach((screen, i) => screen.hidden = bindings[i].hidden = i !== reserved);
   seat.setAttribute('aria-label', reserved ? 'Cancel booking' : 'Reserve a place');
-  document.querySelector('output').value = `reserved = ${reserved}`;
+  document.querySelector('#sdks output').value = `reserved = ${reserved}`;
 };

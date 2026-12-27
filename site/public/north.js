@@ -1,72 +1,47 @@
-import {bindField} from './field.js';
+import {bindField, present} from './field.js';
 
 const $ = selector => document.querySelector(selector);
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-const screen = $('#screen');
-const separate = $('#separate');
-const buttons = document.querySelectorAll('#layout figcaption button');
-const layers = screen.querySelectorAll('[data-layer]');
-const wires = screen.querySelectorAll('.wires path');
-buttons.forEach((button, i) => {
-  const bounds = $(`#${layers[i].dataset.layer} rect`).cloneNode();
-  layers[i].append(bounds);
-  layers[i].onclick = () => button.click();
-  button.onclick = () => {
-    layers.forEach((layer, j) => {
-      buttons[j].setAttribute('aria-pressed', i === j);
-      layer.classList.toggle('selected', i === j);
-      wires[j].classList.toggle('selected', i === j);
+
+// Old page URLs arrive with their original fragment, if any. Keep e.g.
+// /benchmarks/#gpu on the GPU result rather than the first chart.
+const section = new URLSearchParams(location.search).get('section');
+const scene = location.hash.slice(1) || section;
+const target = {intro: 'motion', wave: 'motion', results: 'speed'}[scene] || scene;
+if (section || target !== scene) {
+  const chapter = document.getElementById(target);
+  if (chapter) {
+    history.replaceState(null, '', '/#' + chapter.id);
+    document.fonts.ready.then(() => {
+      if (location.hash === '#' + chapter.id) chapter.scrollIntoView({behavior: 'instant'});
     });
-    $('output').value = `${bounds.getAttribute('width')} × ${bounds.getAttribute('height')} pt`;
-  };
-});
-wires[0].classList.add('selected');
-
-function split(open) {
-  screen.classList.toggle('split', open);
-  separate.setAttribute('aria-expanded', open);
-  separate.textContent = open ? 'Reassemble' : 'Separate layers';
-}
-const entrance = new IntersectionObserver(([entry]) => {
-  if (entry.intersectionRatio < 0.6) return;
-  entrance.disconnect();
-  if (!reduce.matches) split(true);
-}, {threshold: 0.6});
-entrance.observe(screen);
-separate.onclick = () => {
-  entrance.disconnect();
-  split(!screen.classList.contains('split'));
-};
-
-// Keep links to the original scrolling scenes working.
-const scene = location.hash.slice(1);
-if (['intro', 'wave', 'beat'].includes(scene)) location.replace('/demos/#' + scene);
-else if (['speed', 'engines'].includes(scene)) location.replace('/benchmarks/#' + scene);
-else {
-  const next = $('header .down');
-  try {
-    if (window.WebAssembly?.instantiateStreaming) {
-      const {instance} = await WebAssembly.instantiateStreaming(fetch('/field.wasm'));
-      showSnow(instance.exports);
-      next.href = '#motion';
-      next.firstChild.data = 'Unfold the igloo ';
-    }
-  } catch {
-    // The poster and the native inspector still work without WebAssembly.
-    $('.drawing img').style.visibility = '';
-    $('canvas').hidden = $('.drawing figcaption').hidden = $('#motion').hidden = true;
   }
-  next.style.visibility = 'visible';
+}
+
+try {
+  const {instance} = await WebAssembly.instantiateStreaming(fetch('/field.wasm'));
+  showSnow(instance.exports);
+  instrument(instance.exports);
+} catch {
+  // Keep the poster, native screens and matched measurements available.
+  $('.drawing').style.visibility = '';
+  $('.field').hidden = $('.tools').hidden = $('#motion').hidden = $('#beat').hidden = true;
+  $('nav a[href="#motion"]').href = '#inside';
+  const next = $('header a[href="#motion"]');
+  next.href = '#inside';
+  next.textContent = 'Inside a screen ↓';
+  if (['#motion', '#beat'].includes(location.hash)) location.replace('#inside');
 }
 
 function showSnow(inuit) {
-  const canvas = $('canvas');
-  const poster = $('.drawing img');
-  const story = $('.story');
+  const canvas = $('.field');
   const pause = $('#pause');
-  let reduced = reduce.matches, paused = reduced, inStory = true, pending = false;
-  let time = 0, last = 0, settle = 0, blend = 0, wake;
-  const {layout, present} = bindField(canvas, poster, (x = -1000, y = -1000, down = false) => {
+  const header = $('#start');
+  const motion = $('#motion');
+  let paused = reduce.matches, pending = false, inView = true, dirty = true;
+  let time = 0, last = 0, settle = 0, unfold = 0, wake;
+  let letters = Number(scene === 'intro'), from = letters, to = letters, start = 0;
+  const layout = bindField(canvas, inuit, (x = -1000, y = -1000, down = false) => {
     inuit.pointer(x, y, down);
     settle = performance.now() + 900;
     requestFrame();
@@ -74,32 +49,44 @@ function showSnow(inuit) {
 
   function requestFrame() {
     clearTimeout(wake);
-    if (document.hidden) last = 0;
     if (pending || document.hidden) return;
     pending = true;
     requestAnimationFrame(draw);
   }
 
+  function ease(value) {
+    const t = Math.max(0, Math.min(1, value));
+    return t * t * (3 - 2 * t);
+  }
+
   function draw(now) {
     pending = false;
     if (document.hidden) return;
+    if (dirty) {
+      const {top, height} = header.getBoundingClientRect();
+      unfold = ease((-top / height - .06) / .86);
+      inView = motion.getBoundingClientRect().bottom > 0;
+      layout();
+      dirty = false;
+    }
     const dt = last ? (now - last) / 1000 : 0;
     last = now;
-    if (!paused && inStory) time += dt;
-    const stage = reduced && paused ? Math.round(blend) : blend;
-    present(inuit.memory, inuit.snow(stage, time, Math.min(dt, .04), paused));
+    if (!paused && inView) time += dt;
+    letters = paused ? to : from + (to - from) * ease((now - start) / 900);
+    const blend = reduce.matches && paused ? Math.round(unfold) : unfold;
+    present(canvas, inuit.memory, inuit.snow(blend, time, Math.min(dt, .04), paused, letters));
     if (paused) return;
-    // The gust is clear of the igloo after 3.2 seconds. Sleep until the next one.
-    if (now < settle || (inStory && (time % 8 < 3.2 || blend > 0))) requestFrame();
-    else if (inStory) wake = setTimeout(requestFrame, (8 - time % 8) * 1000);
+    // Sleep between gusts, and while the visitor is reading the rest of the page.
+    if (now < settle || (inView && (letters !== to || (unfold > 0 && letters !== 1)))) requestFrame();
+    else if (inView && unfold < 1) {
+      if (time % 8 < 3.2) requestFrame();
+      else wake = setTimeout(requestFrame, (8 - time % 8) * 1000);
+    }
   }
 
   function sync() {
-    const r = story.getBoundingClientRect();
-    inStory = r.bottom > 0;
-    const t = Math.max(0, Math.min(1, (-r.top / Math.max(1, r.height - innerHeight) - .08) / .84));
-    blend = t * t * (3 - 2 * t);
-    layout(inuit, 'nav a, h1, h2, p, .actions, .drawing figcaption > *, #layout figcaption, .down');
+    dirty = true;
+    if (document.hidden) last = 0;
     requestFrame();
   }
 
@@ -111,25 +98,116 @@ function showSnow(inuit) {
     requestFrame();
   }
 
-  $('#motion h2 span').textContent = inuit.snow_points().toLocaleString('en-US');
-  $('.drawing figcaption').hidden = $('#motion').hidden = false;
-  if (['motion', 'layout', 'results'].includes(scene)) $('#' + scene).scrollIntoView({behavior: 'instant'});
-  sync();
-  present(inuit.memory, inuit.snow(blend, 0, 0, paused));
-  poster.style.visibility = 'hidden';
-  canvas.hidden = false;
+  for (const button of document.querySelectorAll('.modes button')) {
+    button.setAttribute('aria-pressed', (button.id === 'type') === !!to);
+    button.onclick = () => {
+      from = letters;
+      to = Number(button.id === 'type');
+      start = performance.now();
+      $('#tide').setAttribute('aria-pressed', !to);
+      $('#type').setAttribute('aria-pressed', !!to);
+      requestFrame();
+    };
+  }
   $('#night').onclick = event => {
-    const night = document.body.classList.toggle('night');
-    event.currentTarget.setAttribute('aria-pressed', night);
+    event.currentTarget.setAttribute('aria-pressed', document.body.classList.toggle('night'));
   };
   pause.onclick = () => setPaused(!paused);
-  reduce.onchange = event => {
-    reduced = event.matches;
-    setPaused(reduced);
-  };
+  reduce.addEventListener('change', e => setPaused(e.matches));
+  $('#motion h2 span').textContent = inuit.snow_points().toLocaleString('en-US');
+  $('.tools').hidden = false;
+  draw(performance.now());
+  $('.drawing').style.visibility = 'hidden';
+  canvas.hidden = false;
+  setPaused(paused);
   addEventListener('scroll', sync, {passive: true});
   addEventListener('resize', sync);
   document.fonts.ready.then(sync);
   document.addEventListener('visibilitychange', sync);
-  setPaused(paused);
+  document.addEventListener('toggle', sync, true);
+}
+
+function instrument(inuit) {
+  const canvas = $('.instrument canvas');
+  const tempo = $('#tempo');
+  const play = $('#play');
+  let audio, timer, step = -1;
+  function paint() {
+    present(canvas, inuit.memory, inuit.sequencer(step));
+  }
+  function sound(notes) {
+    const now = audio.currentTime;
+    [659.25, 523.25, 392, 261.63].forEach((hz, row) => {
+      if (!(notes & (1 << (row * 8)))) return;
+      const tone = audio.createOscillator();
+      const envelope = audio.createGain();
+      tone.frequency.value = hz;
+      envelope.gain.setValueAtTime(0, now);
+      envelope.gain.linearRampToValueAtTime(.105, now + .01);
+      envelope.gain.exponentialRampToValueAtTime(.0001, now + .42);
+      tone.connect(envelope).connect(audio.destination);
+      tone.start(now);
+      tone.stop(now + .43);
+    });
+  }
+  function tick() {
+    step = (step + 1) % 8;
+    if (audio?.state === 'running') sound(inuit.notes(step));
+    paint();
+    timer = setTimeout(tick, 30000 / tempo.value);
+  }
+  function stop() {
+    if (step < 0) return;
+    clearTimeout(timer);
+    step = -1;
+    play.textContent = '▶ Play';
+    paint();
+  }
+  const mask = inuit.toggle(32);
+  const pads = $('#pads');
+  for (let i = 0; i < 32; i++) {
+    const button = document.createElement('button');
+    button.setAttribute('aria-label', `${['E5','C5','G4','C4'][i >> 3]}, step ${i % 8 + 1}`);
+    button.setAttribute('aria-pressed', !!(mask & (1 << i)));
+    // Tab skips the instrument in one step. Arrows move within it.
+    button.tabIndex = i ? -1 : 0;
+    button.onfocus = () => {
+      pads.querySelector('[tabindex="0"]').tabIndex = -1;
+      button.tabIndex = 0;
+    };
+    button.onkeydown = event => {
+      const shift = {ArrowUp: -8, ArrowDown: 8, ArrowLeft: i % 8 ? -1 : 0, ArrowRight: i % 8 === 7 ? 0 : 1}[event.key];
+      if (shift === undefined) return;
+      event.preventDefault();
+      pads.children[i + shift]?.focus();
+    };
+    button.onclick = () => {
+      button.setAttribute('aria-pressed', !!(inuit.toggle(i) & (1 << i)));
+      paint();
+    };
+    pads.append(button);
+  }
+  paint();
+  tempo.oninput = () => { $('.transport output').value = `${tempo.value} BPM`; };
+  play.disabled = false;
+  play.onclick = async () => {
+    if (step >= 0) return stop();
+    // A browser with no output device can leave resume() pending indefinitely.
+    play.textContent = '■ Stop';
+    tick();
+    if (audio?.state === 'running') return;
+    const firstTick = timer;
+    try {
+      audio ??= new AudioContext();
+      await audio.resume();
+    } catch {
+      $('#beat > p').textContent = 'Sound is unavailable. Follow the lit pads to see the rhythm.';
+      return;
+    }
+    if (step === 0 && timer === firstTick) sound(inuit.notes(0));
+  };
+  new IntersectionObserver(([entry]) => {
+    if (entry.intersectionRatio < .01) stop();
+  }, {threshold: .01}).observe($('#beat'));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
 }

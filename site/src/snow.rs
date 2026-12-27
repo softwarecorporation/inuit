@@ -1,5 +1,5 @@
-//! Sample the igloo once. The same points unfold into a moving snowfield.
-use super::{Dot, SCENE, W, render};
+//! Sample the igloo once. The same points form the tide and the wordmark.
+use super::{Dot, SCENE, W, lettering, render};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 // A narrow white joint followed by the shaded edge of a block.
@@ -106,23 +106,35 @@ pub extern "C" fn snow_points() -> usize {
                 dot.depth = (row as f32 + 0.25 + (col % 2) as f32 * 0.5) / height;
             }
         }
+        // Both silhouettes are sampled in column order. Keep one spring per
+        // grain, even while the user pulls it between the two silhouettes.
+        let word = lettering();
+        let count = scene.dots.len();
+        for (i, dot) in scene.dots.iter_mut().enumerate() {
+            dot.letter = word[i * word.len() / count];
+        }
         scene.dots.len()
     })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn snow(blend: f32, time: f32, dt: f32, still: bool) -> *const u8 {
+pub extern "C" fn snow(blend: f32, time: f32, dt: f32, still: bool, letters: f32) -> *const u8 {
     SCENE.with_borrow_mut(|scene| {
         scene.records.clear();
-        scene.weave(dt, still, 0x101010ff);
         let surface = &scene.surface;
         let (width, height) = surface.size;
-        let [left, top, span, _] = surface.art;
+        let [left, top, span, centre, band] = surface.art;
         let scale = span / W as f32;
-        let count = scene.dots.len() as f32;
+        let type_scale = (width as f32 / 1230.).min(band / 445.);
+        let wave_scale = (width as f32 * band / 720000.).sqrt();
         let wind = (time % 8.) * 700. - 360.;
-        for (i, dot) in scene.dots.iter_mut().enumerate() {
-            let u = (i as f32 + 0.5) / count;
+        let mut on_ink = false;
+        let [mx, my] = scene.anchor.unwrap_or(scene.cursor);
+        let radius = surface.radius();
+        let visible = blend < 1. || centre + band + radius > 0. || scene.anchor.is_some();
+        let count = if visible { scene.dots.len() } else { 0 };
+        for (i, dot) in scene.dots[..count].iter_mut().enumerate() {
+            let u = (i as f32 + 0.5) / count as f32;
             let v = dot.depth;
             let [mut x, mut y] = dot.home;
             let mut d = dot.diameter;
@@ -136,33 +148,38 @@ pub extern "C" fn snow(blend: f32, time: f32, dt: f32, still: bool) -> *const u8
             }
             x = left + x * scale;
             y = top + y * scale;
+            d *= scale;
             if blend > 0. {
                 let t = blend + 1.6 * blend * (1. - blend) * (0.5 - v);
                 let curl = 4. * t * (1. - t);
                 let crest = (7. * u + 3.6 * v + time * 0.58).sin();
                 let gust = (13. * u - 2. * v - time * 0.41).cos();
-                let across = width as f32 * (0.5 + (u - 0.5) * 1.18)
-                    + ((v - 0.5) * 126. + 34. * crest) * scale;
-                // On wide screens the left bank dips below the copy.
-                let bank = ((0.65 - u) * 2.6).clamp(0., 1.) * (left / span).min(1.);
-                let down = 304. + v * 490. + 146. * crest + 65. * gust + bank * 530.;
+                let wave_x = width as f32 * ((u - 0.5) * 1.18 + (v - 0.5) * 0.085 + 0.026 * crest);
+                let wave_y = band * ((v - 0.5) * 0.56 + 0.2 * crest + 0.08 * gust);
+                let across = width as f32 * 0.5
+                    + wave_x * (1. - letters)
+                    + (dot.letter[0] - 720.) * type_scale * letters;
+                let down = centre
+                    + wave_y * (1. - letters)
+                    + (dot.letter[1] - 360.) * type_scale * letters;
+                let shade = (dot.letter[1] - 345. - 80. * (u * 8.).sin()) / 180.;
+                let letter = (4.6 - 2.3 * (1. - shade.abs()).max(0.).powi(2)) * type_scale;
+                let wave = (1.6 + 4.6 * v) * wave_scale;
                 x += (across - x) * t + curl * (v - 0.5) * (92. - 68. * u) * scale;
-                y += (top + down * scale - y) * t - curl * (1. - v) * 98. * scale;
-                d += (2.1 + 5.1 * v - d) * t * (2. - t);
+                y += (down - y) * t - curl * (1. - v) * 98. * scale;
+                d += (wave + letters * (letter - wave) - d) * t * (2. - t);
             }
-            let (x, y, energy) = dot.displace(
-                [x, y],
-                scene.cursor,
-                scene.anchor,
-                surface.radius(),
-                dt,
-                still,
-            );
+            on_ink |= (x - mx).powi(2) + (y - my).powi(2) < (radius * 0.48).powi(2);
+            let (x, y, energy) =
+                dot.displace([x, y], scene.cursor, scene.anchor, radius, dt, still);
             if y > -8. && y < height as f32 + 8. {
                 scene
                     .records
-                    .push(surface.dot(x, y, d * (1. - energy * 0.15) * scale, 0x101010ff));
+                    .push(surface.dot(x, y, d * (1. - energy * 0.15), 0x101010ff));
             }
+        }
+        if !on_ink {
+            scene.weave(dt, still);
         }
         // Equal RGB channels let us present the opaque BGRX buffer as RGBA.
         render(scene, width, height, [255; 4]);

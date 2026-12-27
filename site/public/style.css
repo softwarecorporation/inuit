@@ -1,105 +1,110 @@
-@font-face { font-family: Host; src: url(host-grotesk.ttf); font-display: swap }
+@font-face { font-family: Host; src: url(/host-grotesk.ttf); font-display: swap }
 * { box-sizing: border-box }
-html { scroll-snap-type: y proximity }
-body { margin: 0; --ink: #101010; --paper: #fff; --accent: var(--ink); background: var(--paper); color: var(--ink); font: 17px/1.4 Host,sans-serif; -webkit-font-smoothing: antialiased }
-body.night { --ink: #f2f7fc; --paper: #0b1420; --accent: #88d7ff; color-scheme: dark }
-button, select, a { color: inherit; font: inherit; cursor: pointer; text-decoration: none; background: none; border: none; padding: 10px 0 }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
-a:hover, button:hover { color: var(--accent) }
-nav [aria-current], :is(nav, footer) :is(a, button):hover { text-decoration: underline; text-underline-offset: .32em; text-decoration-thickness: 1px }
-nav, footer { z-index: 5; position: fixed; inset-inline: 5vw; display: flex; align-items: center; gap: clamp(20px, 2.6vw, 44px); font-size: 14px; letter-spacing: -.018em; font-weight: 480 }
-nav { top: 3svh; justify-content: end; white-space: nowrap }
-footer { bottom: 3svh; justify-content: space-between; font-variant-numeric: tabular-nums; pointer-events: none; color: color-mix(in srgb, var(--ink) 70%, var(--paper)) }
-footer > * { pointer-events: auto }
-#next { position: absolute; left: 50%; transform: translateX(-50%) }
-#count { margin-left: auto }
-section { height: 100svh; scroll-snap-align: start }
-.shot { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; visibility: hidden; pointer-events: none; padding: 0 5vw }
-.visible .shot { visibility: visible }
-.shot :is(a,button,input,select), #pads { pointer-events: auto }
-#model, #pads, #status, body[data-scene=beat] .field { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%) }
-.artwork { pointer-events: none }
-.fabric { isolation: isolate; touch-action: pan-y pinch-zoom }
-.field { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; outline-offset: -5px }
-.fabric :is(.drawing, #intro, #wave) { cursor: grab }
-.fabric.pulling, .fabric.pulling * { cursor: grabbing }
-body[data-scene=intro] .artwork { position: fixed; inset: 12svh 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(8px, 2svh, 28px) }
-body[data-scene=intro] :is(#model, #status) { position: static; transform: none; width: min(100%, 115svh, 1320px); aspect-ratio: 2; min-height: 0 }
-body[data-scene=intro] #status:not([hidden]) { display: grid; place-items: center }
-#status { text-align: center; z-index: 3 }
+[hidden] { display: none !important }
+/* Keep the page's paper inside the isolated blend group with the ink. */
+html { background: white }
+body {
+  --ink: #101010;
+  --paper: white;
+  --quiet: #606060;
+  --inset: clamp(16px, 5vw, 100px);
+  --edge: clamp(12px, 3svh, 40px);
+  margin: 0;
+  isolation: isolate;
+  touch-action: pan-y pinch-zoom;
+  font: 17px/1.5 Host, sans-serif;
+  letter-spacing: -.02em;
+  -webkit-font-smoothing: antialiased;
+}
+body.night, .dark { --ink: #f8f8fa; --paper: #111116; --quiet: #b4b4bd; color-scheme: dark }
+body, .dark { background: var(--paper); color: var(--ink) }
+button, select, a { color: inherit; font: inherit; letter-spacing: inherit; background: none; border: none; padding: 10px 0; cursor: pointer; text-decoration: none }
+button, select, input, output { font-variant-numeric: tabular-nums }
+input[type=range] { accent-color: var(--ink); cursor: ew-resize; min-width: 0; margin: 0; height: 44px }
+button:disabled { cursor: default; opacity: .6 }
+button[aria-pressed=true], :is(a, button:not(:disabled), summary):hover, :is(p, li, .example figure) a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .28em;
+}
+:is(p, li, .example figure) a { padding: 0 }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px }
+nav, footer { display: flex; align-items: center; gap: clamp(16px, 2.6vw, 44px); font-size: 14px; font-weight: 480; white-space: nowrap }
+nav { position: absolute; top: var(--edge); inset-inline: var(--inset); justify-content: end; z-index: 2 }
+footer { margin: 0 var(--inset) var(--edge); justify-content: space-between }
 h1, h2, p, figure { margin: 0 }
-.caption h1 { position: absolute; font-size: 1px; clip-path: inset(100%) }
-.caption { display: none; flex: none; text-align: center; pointer-events: auto; padding-inline: 5vw; text-wrap: balance }
-body[data-scene=intro] .caption { display: block }
-.caption p { font-size: clamp(21px, min(2.1vw, 3.8svh), 36px); font-weight: 460; line-height: 1.18; letter-spacing: -.04em; margin-bottom: .55em }
-.caption span, .shot > p { opacity: .68; font-size: 15px }
-.touch { display: none }
-@media (hover: none) { .mouse { display: none } .touch { display: inline } }
-h1, h2 { margin: 0; font-size: min(10vw, 8.5svh, 108px); font-weight: 500; letter-spacing: -.04em; line-height: 1.06 }
-#wave .shot { justify-content: flex-start; padding-top: 12svh; z-index: 2 }
-#wave p, #beat p { font-size: clamp(17px, 1.5vw, 24px); margin-top: .6em; letter-spacing: -.02em }
-body[data-scene=wave] #model { width: 100%; height: 58svh; top: 61% }
-body[data-scene=beat] .field, #pads { width: min(86vw, 90svh); height: auto; aspect-ratio: 2; top: 53%; pointer-events: none }
-#beat .shot { z-index: 2; justify-content: flex-start; padding-top: 12svh }
-#beat h2 { font-size: min(9vw, 9svh) }
-#pads { display: grid; grid-template-columns: repeat(8, 1fr); pointer-events: auto }
-#pads button { padding: 0; border-radius: 18% }
-#pads button:hover { background: #ffffff20 }
-#pads button:focus-visible { outline-offset: -3px }
-.transport { position: absolute; top: 80%; display: flex; gap: 16px; align-items: center; font-variant-numeric: tabular-nums }
-#play { border-radius: 30px; background: #fff; color: #101824; width: 110px; font-weight: 620 }
-#play:hover { background: #88d7ff }
-#tempo { width: clamp(85px, 15vw, 205px); accent-color: #88d7ff; cursor: pointer }
-output { width: 5em }
-figure { margin-block: 28px; font-variant-numeric: tabular-nums }
-small { font-size: 15px; display: block }
-dialog a { color: var(--accent); text-decoration: underline; text-underline-offset: 4px }
-canvas[hidden], [hidden] { display: none }
-dialog { max-width: min(90vw, 530px); border: none; padding: 28px; color: var(--ink); background: var(--paper) }
-dialog::backdrop { background: #172339a6 }
-dialog form { text-align: right }
-dialog h2 { font-size: 40px }
-dialog p { margin: 1em 0 }
-dialog div { display: flex; flex-wrap: wrap; gap: 0 1.4em }
-@keyframes focus { from { opacity: 0 } }
+h1, h2 { margin-left: -.04em; font-weight: 500; letter-spacing: -.05em; line-height: 1.02; text-wrap: balance }
+h1 { font-size: min(6.7vw, 12.5svh, 128px) }
+h2 { font-size: min(6.2vw, 10svh, 104px) }
+p { max-width: 66ch; color: var(--quiet); text-wrap: pretty }
+:is(h1, h2) + p { margin-top: clamp(18px, 3svh, 32px); font-size: clamp(17px, 1.5vw, 23px); max-width: 45ch }
+code { color: var(--ink); font: .93em ui-monospace, monospace }
+small { display: block; font-size: clamp(13px, 1.05vw, 17px); color: var(--quiet); letter-spacing: -.01em }
+.actions { margin-top: clamp(16px, 3svh, 30px); display: flex; gap: 0 clamp(18px, 2.4vw, 42px); flex-wrap: wrap }
+.actions :is(a, button) { display: inline-flex; align-items: center; gap: .6em; min-height: 44px; font-size: clamp(15px, 1.1vw, 18px); font-weight: 530 }
+.actions > :nth-child(2) { color: var(--quiet) }
+.actions span { font-size: 1.16em; line-height: 1 }
+details { text-align: left; line-height: 1.6 }
+summary { cursor: pointer; font-size: 1.05em; font-weight: 520; padding-block: .55em }
+details p { margin: .7em 0 1.3em }
+details ul { padding-left: 1.25em }
+details li { margin-block: .6em }
+
+.example { width: min(90vw, 1060px); min-height: 100svh; margin: auto; padding-block: max(56px, 9svh); align-content: center }
+.example figure { margin: clamp(32px, 6svh, 64px) 0; display: flex; justify-content: space-between; align-items: center; gap: min(6vw, 72px) }
+.example figure > * { min-width: 0 }
+.example img { display: block; max-width: 100%; height: auto; margin-bottom: .6em }
+#guide img { outline: 1px solid #ddd }
+.example details { border-bottom: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); padding-block: .3em }
+pre { margin: .8em 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.75 ui-monospace, monospace; letter-spacing: 0 }
+pre code { font: inherit; color: inherit }
+pre, #sdks output { user-select: text; cursor: text }
+#studio { width: min(100%, 420px); position: relative }
+#studio img { width: 100% }
+/* The native button occupies (24, 169.5) to (336, 215.5) in the 360 × 240 screen. */
+#studio button { position: absolute; inset: 70.625% 6.6667% 10.2083%; padding: 0; border-radius: 2.2% / 16% }
+#studio button:hover { background: #ffffff14 }
+#studio button:active { background: #0002 }
+#sdks figure > div { flex: 1 }
+#sdks output { font: 15px monospace }
+#sdks output, #view { color: #126459 }
+.night :is(#sdks output, #view) { color: #80dbc8 }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth }
-  .visible h2 { animation: focus .4s ease-out both }
+  #view code:not([hidden]) { animation: change .22s ease-out }
+  .actions span { transition: transform .2s ease-out }
+  .actions a:hover span { transform: translateY(3px) }
 }
-@media (max-width: 720px) {
-  nav, footer { font-size: clamp(12px, 3.4vw, 15px); gap: min(4vw, 22px) }
-  nav { justify-content: space-between; gap: 1vw }
-  #count { display: none }
-  #code { margin-left: auto }
-  .caption p { max-width: 23ch }
-  .caption span { font-size: 14px }
-  #wave .shot { padding-top: 16svh }
-  #wave p { max-width: 25ch }
-  body[data-scene=wave] #model { height: min(49svh, 88vw) }
-  #beat .shot { padding-top: 21svh }
-  #pads, body[data-scene=beat] .field { width: min(94vw, 80svh) }
-  .transport { top: 74%; gap: 10px; font-size: 14px }
-  .transport label { position: absolute; clip-path: inset(100%) }
-  #play { width: 88px }
-  small { font-size: 13px }
+@keyframes change { from { opacity: 0 } }
+@media (max-width: 960px) {
+  .example figure { flex-direction: column; align-items: start; gap: 3svh }
+  .example figure > * { width: min(100%, 560px) }
+  pre { font-size: 13px }
 }
-@media (max-width: 480px) {
-  nav [aria-current=page] { display: none }
+@media (max-width: 1024px) and (orientation: portrait), (max-width: 560px) {
+  body { --edge: max(8px, 2svh) }
+  h1 { font-size: min(14.5vw, 9.7svh, 90px) }
+  h2 { font-size: min(11.5vw, 8.5svh, 74px) }
+  :is(h1, h2) + p { margin-top: clamp(16px, 2.4svh, 24px); line-height: 1.45 }
+  .actions { margin-top: clamp(8px, 1.8svh, 20px); gap: 0 5vw }
 }
-@media (max-width: 360px) {
-  nav { inset-inline: 3vw }
+@media (max-width: 620px) {
+  nav, footer { font-size: clamp(12px, 3.25vw, 15px); gap: 1vw; justify-content: space-between }
+  nav { inset-inline: 4vw }
 }
-@media (max-height: 570px) {
-  nav,footer { font-size: 12px; top: 0 }
-  footer { top: auto; bottom: 0 }
-  .caption p { font-size: 17px; margin: 0 }
-  .caption span, #wave p, #beat p { font-size: 13px }
-  #wave h2, #beat h2 { font-size: 7svh }
-  #wave .shot, #beat .shot { padding-top: 13svh }
-  #beat p, #wave p { margin-top: 2px }
-  #pads, body[data-scene=beat] .field { width: min(94vw, 80svh) }
-  small { padding: 2px 0; font-size: 12px }
-  figure { margin: 8px 0; font-size: 14px }
-  .transport { top: 77% }
-  #play { padding: 5px }
+@media (max-width: 365px) {
+  body { font-size: 16px }
+  :is(h1, h2) + p { font-size: 16px }
+  .actions { column-gap: 4vw }
+  .actions :is(a, button) { font-size: 14px }
+  pre { font-size: 12px }
+}
+@media (max-height: 540px) and (min-width: 561px) {
+  body { --edge: 3px; font-size: 15px }
+  h2 { font-size: 8svh }
+  nav, footer { font-size: 12px }
+  :is(h1, h2) + p { margin-top: .8em; font-size: 14px; line-height: 1.4 }
+  .actions { margin-top: 8px; gap: 0 2vw }
+  .actions :is(a, button) { font-size: 12px; gap: .5em }
 }

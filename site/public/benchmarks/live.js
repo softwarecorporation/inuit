@@ -8,6 +8,8 @@ const locate = document.querySelector('#locate');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 progress.textContent = 'Loading the drawing functions…';
 const worker = new Worker('/benchmarks/measure.js');
+lab.style.visibility = 'hidden';
+lab.hidden = false;
 let samples, busy = false;
 
 function round() {
@@ -36,7 +38,7 @@ worker.onmessage = ({data}) => {
   if (data === 'ready') return reset();
   busy = false;
   if (data.radius !== radius.valueAsNumber / 100 || data.round !== round()) return request();
-  lab.hidden = false;
+  lab.style.visibility = '';
   if (!samples || !reduced.matches || data.round === 23) {
     const {frames, differences} = data;
     contexts.forEach((ctx, i) => {

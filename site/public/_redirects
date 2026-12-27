@@ -1,0 +1,15 @@
+/demos                    /?section=motion     302
+/demos/                   /?section=motion     302
+/demos/index.html         /?section=motion     302
+/guide                    /?section=guide      302
+/guide/                   /?section=guide      302
+/guide/index.html         /?section=guide      302
+/platforms                /?section=platforms  302
+/platforms/               /?section=platforms  302
+/platforms/index.html     /?section=platforms  302
+/sdks                     /?section=sdks       302
+/sdks/                    /?section=sdks       302
+/sdks/index.html          /?section=sdks       302
+/benchmarks               /?section=speed      302
+/benchmarks/              /?section=speed      302
+/benchmarks/index.html    /?section=speed      302

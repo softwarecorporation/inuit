@@ -1,40 +1,79 @@
-main { margin-block-start: 0 }
-header {
-  width: min(90vw, 1440px);
-  margin-left: calc(50% - min(45vw, 720px));
-  min-height: calc(94svh - 44px);
-  padding-block: 4svh 10svh;
+/* The native print and the guest's live surface occupy the same frame. */
+#layout { display: grid; grid-template-columns: 39% 61%; padding-left: var(--inset) }
+#inside, #platforms { min-height: 100svh; align-content: center; padding-block: max(54px, 10svh); grid-column: 1; min-width: 0 }
+#layout h2 { font-size: min(5.8vw, 10svh, 100px) }
+#layout p { max-width: 36ch }
+#stage {
+  grid-area: 1 / 2 / 3;
+  align-self: start;
+  position: sticky;
+  top: 0;
   display: grid;
-  grid-template-columns: 39fr 56fr;
-  gap: min(5vw, 80px);
-  align-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  height: 100svh;
+  background: var(--paper);
 }
-h1 { font-size: min(6.7vw, 12svh, 102px) }
-h1 + p { color: #626262; font-size: clamp(18px, 1.55vw, 24px); max-width: 34ch }
-code { color: var(--ink); font-size: .9em }
-figure { display: block; min-width: 0; margin: 0; text-align: center }
-#stage { display: grid; place-items: center; height: min(52svh, 440px) }
-#stage :is(img, canvas) { max-width: 100%; height: auto; max-height: min(52svh, 440px); margin: 0; outline: none; object-fit: contain }
-figcaption { margin: 1.2em auto 0; width: min(100%, 460px); font-size: 16px }
-.sizes, label { display: flex; justify-content: center; align-items: center; gap: 1em }
-.sizes { gap: 2em; color: #626262 }
-.sizes :is([aria-pressed=true], button:hover) { text-decoration: underline; text-underline-offset: .32em; color: var(--ink) }
-label { font-size: 15px }
-input { margin: 0; flex: 1; min-width: 0; accent-color: var(--ink); height: 44px; cursor: ew-resize }
-output { width: 7.2em; text-align: right }
-@media (max-width: 860px) {
-  header { grid-template-columns: minmax(0, 1fr); padding-block: 3svh; gap: 4svh }
-  h1 { font-size: min(12vw, 74px) }
-  h1 + p { max-width: 43ch; margin-block: .85em }
-  #stage, #stage :is(img, canvas) { max-height: clamp(201px, 33svh, 360px) }
-  figcaption { margin-top: .8em; font-size: 15px }
+#stage :is(svg, canvas) { grid-area: 1 / 1; max-height: min(72svh, 540px); max-width: 100%; height: auto; object-fit: contain; pointer-events: none }
+#screen { width: min(100%, 760px) }
+#stage:not(.resizing) canvas, #stage.resizing #screen { opacity: 0 }
+#screen[data-part=sun] [data-layer=sun] { transform-origin: 235px 125px; transform: translate(145px, 25px) scale(1.9) }
+#screen[data-part=water] [data-layer=water] { transform-origin: 235px 206px; transform: translate(145px, -56px) scale(2.05) }
+#screen[data-part=clock] [data-layer=clock] { transform-origin: 548px 150px; transform: translate(-168px) scale(1.65) }
+#screen[data-part=sun] [data-layer]:not([data-layer=sun]),
+#screen[data-part=water] [data-layer]:not([data-layer=water]),
+#screen[data-part=clock] [data-layer]:not([data-layer=clock]) { opacity: 0 }
+#description { min-height: 4.5em }
+.layers, .sizes { display: flex; gap: 0 clamp(16px, 1.8vw, 36px); flex-wrap: wrap; margin-top: 1em; font-size: clamp(15px, 1.15vw, 19px); color: var(--quiet); font-weight: 520 }
+#layout button[aria-pressed=true] { color: #ffb578 }
+#layout .actions { margin-top: 1em }
+#controls { max-width: 420px }
+#controls label { display: flex; align-items: center; gap: 1em; font-size: 15px }
+#width { flex: 1; accent-color: #ffb578 }
+#controls output { width: 6.8em; text-align: right }
+#fallback { margin-top: 1.5em }
+#platforms summary { color: var(--quiet); font-size: .95em }
+#platforms summary:hover { color: var(--ink) }
+#platforms details:first-of-type { margin-top: 1em }
+@media (prefers-reduced-motion: reduce) { #replay { display: none } }
+@media (prefers-reduced-motion: no-preference) {
+  #stage :is(svg, canvas) { transition: opacity .32s ease-out }
+  #screen [data-layer] { transition: transform .74s cubic-bezier(.22,.8,.2,1), opacity .23s }
+  #screen.rising [data-layer=sun] use { animation: rise 1.4s cubic-bezier(.2,.74,.3,1) both }
+  #screen.rising [data-layer=water] use { transform-origin: 235px 0; animation: reflect .8s .32s cubic-bezier(.16,.8,.23,1) both }
+  #screen.rising [data-layer=water] use:nth-child(2) { animation-delay: .42s }
+  #screen.rising [data-layer=water] use:nth-child(3) { animation-delay: .52s }
+  #screen.rising [data-layer=water] use:nth-child(4) { animation-delay: .62s }
+  #screen.rising [data-layer=water] use:nth-child(5) { animation-delay: .72s }
+  #screen.rising [data-layer=clock] use { animation: appear .72s .58s ease-out both }
+  #screen.rising [data-layer=clock] use + use { animation-delay: .74s }
 }
-@media (max-height: 520px) and (min-width: 561px) {
-  header { grid-template-columns: 39fr 56fr; padding-top: 0 }
-  h1 { font-size: 6vw }
-  h1 + p, header a { font-size: 15px }
-  #stage, #stage :is(img, canvas) { max-height: 43svh }
-  figcaption { margin: 0 auto; font-size: 14px }
-  .sizes { gap: 1em }
-  label { font-size: 13px }
+@keyframes rise { from { transform: translateY(116px) } }
+@keyframes reflect { from { transform: scaleX(0) } }
+@keyframes appear { from { opacity: 0; transform: translateY(14px) } }
+@media (max-width: 960px) and (orientation: portrait), (max-width: 700px) {
+  #layout { display: block; padding: 0; --picture: clamp(156px, min(78vw, 38svh), 380px) }
+  #stage { height: var(--picture); padding-top: min(7svh, 64px); overflow: clip }
+  /* Crop the empty margins of the native print, identically on both surfaces. */
+  #stage :is(svg, canvas) { max-height: 78%; transform: scale(1.2) }
+  #inside, #platforms {
+    margin-inline: var(--inset);
+    min-height: calc(100svh - var(--picture));
+    padding-block: 4svh max(56px, 9svh);
+    scroll-margin-top: var(--picture);
+  }
+  #inside { align-content: start; padding-top: clamp(26px, 7svh, 78px) }
+  #layout h2 { font-size: min(11vw, 8svh, 74px) }
+  #phones { scroll-margin-top: var(--picture) }
+  #platforms { padding-bottom: 14svh }
+  #description { min-height: 4.35em }
+}
+@media (max-height: 540px) and (min-width: 561px) {
+  #layout { display: grid; grid-template-columns: 48% 52%; padding-left: var(--inset) }
+  #stage { height: 100svh; padding-top: 0 }
+  #stage :is(svg, canvas) { max-height: 80svh; transform: none }
+  #inside, #platforms { min-height: 100svh; margin: 0; padding-block: 28px; scroll-margin-top: 0; align-content: center }
+  #layout h2 { font-size: 8svh }
+  .layers, .sizes, #controls label { font-size: 13px; margin-top: 0; column-gap: 12px }
+  #layout .actions { margin-top: .35em }
 }

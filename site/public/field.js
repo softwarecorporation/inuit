@@ -1,20 +1,27 @@
-// The invisible layout marker places the model, but never clips a drag.
-export function bindField(canvas, marker, point) {
+export function present(canvas, memory, ptr) {
+  const {width, height} = canvas;
   const context = canvas.getContext('2d', {alpha: false});
+  const pixels = new Uint8ClampedArray(memory.buffer, ptr, width * height * 4);
+  context.putImageData(new ImageData(pixels, width, height), 0, 0);
+}
+
+// The layout markers place the model, but never clip a drag.
+export function bindField(canvas, inuit, point) {
+  const poster = document.querySelector('.drawing');
+  const band = document.querySelector('#band');
+  const tools = document.querySelector('.tools');
+  const quiet = document.querySelectorAll('nav a, h1, h2, p, .actions, .tools, .modes, .transport, .instrument, .layers, #controls, summary, pre, .example figure, #stage svg, #stage canvas, .pin figure, .links, .rail, #lab, table, footer');
   let scale = 1, x, y, grip = false, pointer;
-  function layout(inuit, quiet) {
-    if (!quiet) {
-      if (canvas.width !== 1440 || canvas.height !== 720) {
-        canvas.width = 1440;
-        canvas.height = 720;
-      }
-      return;
-    }
+  function layout() {
     const w = document.documentElement.clientWidth, h = innerHeight;
     // Bound the software buffer even on high-density monitors.
     const density = Math.min(Math.max(devicePixelRatio, 1.25), 2, Math.sqrt(2600000 / (w * h)));
     const width = Math.round(w * density), height = Math.round(h * density);
-    const art = marker.getBoundingClientRect();
+    const art = poster.getBoundingClientRect();
+    const tide = band.getBoundingClientRect();
+    const title = band.previousElementSibling.getBoundingClientRect();
+    const bar = tools.getBoundingClientRect();
+    tools.inert = title.right > bar.left && title.top < bar.bottom && title.bottom > bar.top;
     if (canvas.width !== width || canvas.height !== height || density !== scale || x == null) {
       canvas.width = width;
       canvas.height = height;
@@ -23,15 +30,15 @@ export function bindField(canvas, marker, point) {
       x = (art.left + art.width / 2) * scale;
       y = (art.top + art.height / 2) * scale;
     }
-    inuit.artwork(art.left * scale, art.top * scale, art.width * scale, art.height * scale);
-    for (const element of document.querySelectorAll(quiet)) {
+    inuit.artwork(art.left * scale, art.top * scale, art.width * scale, (tide.top + tide.height / 2) * scale, tide.height * scale);
+    for (const element of quiet) {
       const r = element.getBoundingClientRect();
       if (r.width && r.bottom > 0 && r.top < h) {
         inuit.protect(r.left * scale, r.top * scale, r.right * scale, r.bottom * scale);
       }
     }
   }
-  const control = 'a,button,input,select,summary,dialog,pre,[data-layer]';
+  const control = 'a,button,label,input,select,summary,pre,table,details,output';
   function move(event) {
     if (!event.isPrimary || canvas.tabIndex < 0 || canvas.hidden) return;
     if (pointer == null && event.buttons) return;
@@ -73,10 +80,5 @@ export function bindField(canvas, marker, point) {
   canvas.onkeyup = event => {
     if (event.key === ' ') { grip = false; point(x, y); }
   };
-  function present(memory, ptr) {
-    const {width, height} = canvas;
-    const pixels = new Uint8ClampedArray(memory.buffer, ptr, width * height * 4);
-    context.putImageData(new ImageData(pixels, width, height), 0, 0);
-  }
-  return {layout, present};
+  return layout;
 }
