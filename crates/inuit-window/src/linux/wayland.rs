@@ -34,17 +34,27 @@ struct Event {
 }
 
 impl Event {
-    fn read(stream: &mut impl Read) -> io::Result<Self> {
-        let mut header = [0; 8];
-        stream.read_exact(&mut header)?;
+    fn size(header: &[u8]) -> io::Result<usize> {
         let id = u32::from_ne_bytes(header[..4].try_into().unwrap());
         let packed = u32::from_ne_bytes(header[4..].try_into().unwrap());
         let size = (packed >> 16) as usize;
         if id == 0 || size < 8 || size % 4 != 0 {
             return Err(malformed());
         }
-        let mut body = vec![0; size - 8];
+        Ok(size)
+    }
+
+    fn read(stream: &mut impl Read) -> io::Result<Self> {
+        let mut header = [0; 8];
+        stream.read_exact(&mut header)?;
+        let mut body = vec![0; Self::size(&header)? - 8];
         stream.read_exact(&mut body)?;
+        Self::decode(&header, &body)
+    }
+
+    fn decode(header: &[u8], body: &[u8]) -> io::Result<Self> {
+        let id = u32::from_ne_bytes(header[..4].try_into().unwrap());
+        let packed = u32::from_ne_bytes(header[4..].try_into().unwrap());
         let words = body.chunks_exact(4).map(|b| u32::from_ne_bytes(b.try_into().unwrap())).collect();
         let event = Self { id, op: packed as u16, words };
         if id == 1 && event.op == 0 {

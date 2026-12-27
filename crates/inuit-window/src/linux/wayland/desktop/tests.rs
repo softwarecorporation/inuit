@@ -124,9 +124,50 @@ fn map_file(map: &[u8]) -> io::Result<File> {
     Ok(file)
 }
 
+fn frame(peer: &mut UnixStream, surface: u32) -> io::Result<(u32, u32)> {
+    let mut buffer = 0;
+    loop {
+        let e = Event::read(peer)?;
+        if e.id == surface && e.op == 1 { buffer = e.arg(0)?; }
+        if e.id == surface && e.op == 3 { return Ok((buffer, e.arg(0)?)); }
+    }
+}
+
+#[test]
+fn animation_takes_the_whole_queued_tap_without_waiting_for_a_fragment() -> io::Result<()> {
+    let Session { mut peer, client, rx, seat, surface, top, xdg, .. } = session([(4, 5)].into())?;
+    peer.write_all(&message(seat, 0, &[1]))?;
+    let mouse = Event::read(&mut peer)?.arg(0)?;
+    peer.write_all(&message(xdg, 0, &[1]))?;
+    let (buffer, callback) = frame(&mut peer, surface)?;
+    // The tap follows more than the old 256-message limit. Withhold the
+    // rest of the next motion until the client has drawn the tap.
+    let motion = message(mouse, 2, &[8, 768, 1024]);
+    peer.write_all(&[
+        message(callback, 0, &[2]),
+        message(mouse, 0, &[3, surface, 256, 512]),
+        message(mouse, 2, &[3, 256, 512]).repeat(1024),
+        message(mouse, 3, &[4, 5, 272, 1]),
+        message(mouse, 5, &[]),
+        message(mouse, 3, &[6, 7, 272, 0]),
+        message(mouse, 5, &[]),
+        motion[..4].to_vec(),
+    ].concat())?;
+    let (_, next) = frame(&mut peer, surface)?;
+    let events = rx.try_recv().unwrap();
+    assert_eq!(events[1025..], [Input::PressDown(1., 2.), Input::PressUp(1., 2.)]);
+    peer.write_all(&motion[4..])?;
+    peer.write_all(&message(buffer, 0, &[]))?;
+    peer.write_all(&message(next, 0, &[9]))?;
+    frame(&mut peer, surface)?;
+    assert_eq!(rx.try_recv().unwrap(), [Input::Hover(Some((3., 4.)))]);
+    peer.write_all(&message(top, 1, &[]))?;
+    client.join().unwrap()
+}
+
 #[test]
 fn release_before_frame_callback_discards_overdue_repeat() -> io::Result<()> {
-    let Session { mut peer, client, rx, repeats, seat, surface, top, xdg, .. } =
+    let Session { mut peer, client, rx, repeats, wm, seat, surface, top, xdg, .. } =
         session_with_files([(4, 5)].into(), [map_file(MAP)?].into())?;
     peer.write_all(&message(seat, 0, &[3]))?;
     let mouse = Event::read(&mut peer)?.arg(0)?;
@@ -136,38 +177,35 @@ fn release_before_frame_callback_discards_overdue_repeat() -> io::Result<()> {
     peer.write_all(&message(keyboard, 1, &[1, surface, 0]))?;
     peer.write_all(&message(keyboard, 3, &[2, 3, 16, 1]))?;
     peer.write_all(&message(xdg, 0, &[4]))?;
-    let frame = |peer: &mut UnixStream| -> io::Result<_> {
-        let mut buffer = 0;
-        loop {
-            let e = Event::read(peer)?;
-            if e.id == surface && e.op == 1 { buffer = e.arg(0)?; }
-            if e.id == surface && e.op == 3 { return Ok((buffer, e.arg(0)?)); }
-        }
-    };
-    let (buffer, callback) = frame(&mut peer)?;
+    let (buffer, callback) = frame(&mut peer, surface)?;
     assert_eq!(rx.try_recv().unwrap(), [Input::Text("q".into())]);
     // Zero delay makes the timer due immediately, but the first frame is
     // still pending. Release q and switch to w before allowing another draw.
     peer.write_all(&message(keyboard, 3, &[5, 6, 16, 0]))?;
     peer.write_all(&message(keyboard, 3, &[7, 8, 17, 1]))?;
     peer.write_all(&message(callback, 0, &[9]))?;
-    let (_, next) = frame(&mut peer)?;
+    let (_, next) = frame(&mut peer, surface)?;
     assert_eq!(rx.try_recv().unwrap(), [Input::Text("w".into())]);
-    // Motion on both sides of the callback must neither suppress the new
-    // owner's repeat nor force the client to drain the whole burst first.
+    // The pong proves the host started the batch. Later motion must not
+    // extend it and starve the new owner's repeat.
     peer.write_all(&message(mouse, 0, &[9, surface, 256, 512]))?;
     peer.write_all(&message(buffer, 0, &[]))?;
     let motions = 1024;
     let burst = message(mouse, 2, &[11, 512, 768]).repeat(motions);
-    peer.write_all(&[message(next, 0, &[10]), message(DISPLAY, 1, &[next]), burst].concat())?;
-    frame(&mut peer)?;
+    peer.write_all(&[message(next, 0, &[10]), message(wm, 0, &[11]), burst.clone()].concat())?;
+    loop {
+        let e = Event::read(&mut peer)?;
+        if e.id == wm && e.op == 3 { break; }
+    }
+    peer.write_all(&burst)?;
+    frame(&mut peer, surface)?;
     peer.write_all(&message(top, 1, &[]))?;
     client.join().unwrap()?;
     let events = rx.try_recv().unwrap();
     assert_eq!(repeats.try_iter().collect::<Vec<_>>(), [vec![events.len() - 1]]);
     assert_eq!(events.first(), Some(&Input::Hover(Some((1., 2.)))));
     assert_eq!(events.last(), Some(&Input::Text("w".into())));
-    assert!(events.len() < motions + 2);
+    assert_eq!(events.len(), motions + 2);
     Ok(())
 }
 
@@ -184,10 +222,7 @@ fn unplug_discards_in_flight_keymap_and_overdue_repeat() -> io::Result<()> {
     peer.write_all(&message(old, 1, &[1, surface, 0]))?;
     peer.write_all(&message(old, 3, &[2, 3, 16, 1]))?;
     peer.write_all(&message(xdg, 0, &[4]))?;
-    let callback = loop {
-        let e = Event::read(&mut peer)?;
-        if e.id == surface && e.op == 3 { break e.arg(0)?; }
-    };
+    let (_, callback) = frame(&mut peer, surface)?;
     assert_eq!(rx.try_recv().unwrap(), [Input::Text("q".into())]);
     // The server sent one last map before it received wl_keyboard.release.
     peer.write_all(&message(seat, 0, &[0]))?;
@@ -207,6 +242,7 @@ fn unplug_discards_in_flight_keymap_and_overdue_repeat() -> io::Result<()> {
     peer.write_all(&message(new, 1, &[7, surface, 0]))?;
     peer.write_all(&message(new, 3, &[8, 9, 16, 1]))?;
     peer.write_all(&message(callback, 0, &[10]))?;
+    frame(&mut peer, surface)?;
     peer.write_all(&message(top, 1, &[]))?;
     client.join().unwrap()?;
     assert_eq!(rx.try_recv().unwrap(), [Input::Text("z".into())]);
@@ -359,9 +395,11 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
     peer.write_all(&message(seat, 0, &[1]))?;
     let mouse = Event::read(&mut peer)?.arg(0)?;
     let mut buffers = Vec::new();
-    let mut step = |events: Vec<u8>| -> io::Result<Vec<Request>> {
+    // A queued ping can now be answered before an animation draws. Wait
+    // for the commit itself on those steps; keep pongs for the other steps.
+    let mut exchange = |events: Vec<u8>, animation: bool| -> io::Result<Vec<Request>> {
         peer.write_all(&events)?;
-        peer.write_all(&message(wm, 0, &[99]))?;
+        if !animation { peer.write_all(&message(wm, 0, &[99]))?; }
         let mut requests = vec![];
         loop {
             let e = Event::read(&mut peer)?;
@@ -377,11 +415,15 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
                 }
                 (id, 9) if id == surface => requests.push(Damage(e.arg(2)?, e.arg(3)?)),
                 (id, 3) if id == surface => requests.push(Frame(e.arg(0)?)),
-                (id, 6) if id == surface => requests.push(Commit),
+                (id, 6) if id == surface => {
+                    requests.push(Commit);
+                    if animation { return Ok(requests); }
+                }
                 _ => {}
             }
         }
     };
+    let mut step = |events| exchange(events, false);
     let configure = |serial, w, h| [message(top, 0, &[w, h, 0]), message(xdg, 0, &[serial])].concat();
     let first = step(configure(1, 39, 84))?;
     let [Ack(1), Attach(buffer), Damage(39, 84), Frame(callback), Commit] = first[..] else {
@@ -438,7 +480,7 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
     let [GetPointer(new)] = step(message(seat, 0, &[1]))?[..] else { panic!("missing pointer") };
     assert!(step(message(new, 0, &[9, surface, 12 * 256, 20 * 256]))?.is_empty());
     assert!(step(message(new, 3, &[10, 11, 272, 0]))?.is_empty());
-    let animation = step(message(callback, 0, &[123]))?;
+    let animation = exchange(message(callback, 0, &[123]), true)?;
     let [Attach(right), Frame(next), Commit] = animation[..] else { panic!("{animation:?}") };
     assert_eq!(
         rx.try_recv().unwrap(),
@@ -446,13 +488,14 @@ fn configure_bypasses_callback_but_only_release_frees_a_buffer() -> io::Result<(
     );
     // Resize into the second slot. Once both releases arrive, prefer its
     // matching buffer over allocating another one in the empty first slot.
+    let mut step = |events| exchange(events, false);
     assert_eq!(step(configure(4, 80, 88))?, [Ack(4)]);
     let resized = step(message(right, 0, &[]))?;
     let [Destroy(old), Attach(current), Damage(100, 110), Commit] = resized[..] else { panic!("{resized:?}") };
     assert_eq!(old, right);
     assert_eq!(step(message(left, 0, &[]))?, [Destroy(left)]);
     assert!(step(message(current, 0, &[]))?.is_empty());
-    let resumed = step(message(next, 0, &[124]))?;
+    let resumed = exchange(message(next, 0, &[124]), true)?;
     assert!(matches!(resumed[..], [Attach(id), Frame(_), Commit] if id == current), "{resumed:?}");
     peer.write_all(&message(top, 1, &[]))?;
     client.join().unwrap()

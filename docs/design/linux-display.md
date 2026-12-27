@@ -199,9 +199,8 @@ tracks the most recent repeatable XKB key and looks up its symbol with the
 current modifiers on each tick. Releasing that key, losing keyboard focus or
 capability, or changing keymap or layout group cancels it. Returning focus
 does not replay held keys. The client draws the initial press before repeating
-and waits for a free frame before generating another tick. It processes up to
-256 queued events first so a release can cancel a late tick without letting
-continuous pointer motion starve a held key. The Sway test checks release,
+and waits for a free frame before generating another tick. A release in the
+socket snapshot below cancels a late tick. The Sway test checks release,
 focus and zero rate.
 System input methods, clipboard, reconnect and
 GPU memory export remain separate work.
@@ -279,6 +278,20 @@ with fresh paints, including the edited label, scroll and return from resize.
 The compositor may withhold frame callbacks while the window is hidden.
 A configure or scale change can therefore use a free slot immediately,
 keeping the outstanding callback to pace the next ordinary redraw.
+
+Before a client-requested frame (`Frames::needs_frame`) or a due repeat,
+the host takes one `FIONREAD` count of the bytes waiting on the socket.
+It handles complete messages in that prefix before advancing the animation:
+a frame callback can precede a tap on the previous picture. Input alone
+does not start a batch. Neither does a configure or scale change.
+
+New motion cannot extend the byte budget. Nonblocking receives keep a
+partial header or body for the next read without delaying a ready draw.
+Work scales with the queued bytes, with no fixed time or event limit.
+An incomplete message or input arriving after the snapshot can reach a
+later frame. The host does not reconstruct the picture on screen at the
+input timestamp.
+
 Pointer positions stay in surface coordinates until a buffer is free. The
 host converts the whole input batch with the scale of the frame it draws,
 so a scale change cannot split a stationary click. Wheel deltas stay in points.

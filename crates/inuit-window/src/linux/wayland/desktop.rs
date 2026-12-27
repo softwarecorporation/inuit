@@ -32,6 +32,12 @@ struct Connection {
 // earlier events. Collect them on every read, including partial headers.
 impl Read for Connection {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.receive(bytes, 0)
+    }
+}
+
+impl Connection {
+    fn receive(&mut self, bytes: &mut [u8], flags: i32) -> io::Result<usize> {
         let mut iov = libc::iovec { iov_base: bytes.as_mut_ptr().cast(), iov_len: bytes.len() };
         let mut control = [0usize; 40];
         // SAFETY: both buffers live through recvmsg. The kernel fills the aligned
@@ -42,7 +48,7 @@ impl Read for Connection {
             msg.msg_iovlen = 1;
             msg.msg_control = control.as_mut_ptr().cast();
             msg.msg_controllen = size_of_val(&control);
-            let n = libc::recvmsg(self.socket.as_raw_fd(), &mut msg, libc::MSG_CMSG_CLOEXEC);
+            let n = libc::recvmsg(self.socket.as_raw_fd(), &mut msg, libc::MSG_CMSG_CLOEXEC | flags);
             if n < 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -63,9 +69,47 @@ impl Read for Connection {
             Ok(n as usize)
         }
     }
-}
 
-impl Connection {
+    fn queued_bytes(&self) -> io::Result<usize> {
+        let mut bytes = 0i32;
+        // SAFETY: FIONREAD writes one int, and the socket stays open.
+        if unsafe { libc::ioctl(self.socket.as_raw_fd(), libc::FIONREAD, &mut bytes) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(bytes.max(0) as usize)
+    }
+
+    // Read at most one message, retaining a split header or body across
+    // frames. Never switch the socket's writes to nonblocking mode.
+    fn event(&mut self, partial: &mut Vec<u8>, budget: &mut usize) -> io::Result<Option<Event>> {
+        loop {
+            let have = partial.len();
+            let size = if have < 8 { 8 } else { Event::size(&partial[..8])? };
+            if have >= 8 && have == size {
+                let event = Event::decode(&partial[..8], &partial[8..])?;
+                partial.clear();
+                return Ok(Some(event));
+            }
+            if *budget == 0 { return Ok(None); }
+            partial.resize(have + (size - have).min(*budget), 0);
+            match self.receive(&mut partial[have..], libc::MSG_DONTWAIT) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => {
+                    partial.truncate(have + n);
+                    *budget -= n;
+                }
+                Err(e) => {
+                    partial.truncate(have);
+                    match e.kind() {
+                        io::ErrorKind::WouldBlock => return Ok(None),
+                        io::ErrorKind::Interrupted => continue,
+                        _ => return Err(e),
+                    }
+                }
+            }
+        }
+    }
+
     fn connect(display: OsString) -> io::Result<Self> {
         let mut path = PathBuf::from(display);
         if path.is_relative() {
@@ -340,7 +384,8 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
     let mut reconfigure = false;
     let mut scale = 1.;
     let mut press_pending = false;
-    let mut drained = 0;
+    let mut partial = Vec::new();
+    let mut batch = None;
     loop {
         // A released slot may never be selected again, especially while
         // callbacks are suspended. Retire obsolete sizes independently of drawing.
@@ -355,10 +400,18 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
         // share a frame with a repeat, even on a continuously moving mouse.
         let deadline = if available.is_some() && !press_pending { repeat.deadline() } else { None };
         let due = deadline.is_some_and(|at| at <= Instant::now());
-        // Give queued releases priority, but bound the batch as on X11.
-        let queued = due && drained < 256 && readable(&c.socket, deadline)?;
-        drained = if queued { drained + 1 } else { 0 };
-        if due && !queued && let Some(code) = repeat.due(Instant::now()) && let Some(state) = &mut layout {
+        // A callback can precede a tap on the previous picture. Snapshot
+        // once: new motion cannot extend this animation or repeat batch.
+        // Input alone still triggers a draw without draining the socket.
+        if batch.is_none() && (due || (available.is_some() && !reconfigure && host.frames.needs_frame())) {
+            batch = Some(c.queued_bytes()?);
+        }
+        let mut event = None;
+        if let Some(bytes) = &mut batch {
+            event = c.event(&mut partial, bytes)?;
+            if event.is_none() { batch = None; }
+        }
+        if due && event.is_none() && let Some(code) = repeat.due(Instant::now()) && let Some(state) = &mut layout {
             if host.capturing_key() {
                 repeat.cancel();
             } else {
@@ -367,7 +420,7 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
                 host.repeats.extend(start..host.input.len());
             }
         }
-        if !queued && let Some(free) = available && (reconfigure || host.needs_frame()) {
+        if event.is_none() && let Some(free) = available && (reconfigure || host.needs_frame()) {
             let size = extent(host.size, scale)?;
             let index = slots.iter().zip(pace.busy)
                 .position(|(slot, busy)| slot.is_some() && busy.is_none())
@@ -407,10 +460,11 @@ fn run_connected<F: crate::linux::host::WindowFrames + ?Sized>(mut host: Host<F>
             reconfigure = false;
             continue;
         }
-        if !queued && !readable(&c.socket, deadline)? {
-            continue;
+        if event.is_none() && readable(&c.socket, deadline)? {
+            let mut unlimited = usize::MAX;
+            event = c.event(&mut partial, &mut unlimited)?;
         }
-        let e = Event::read(&mut c)?;
+        let Some(e) = event else { continue };
         if let Some(trace) = &mut trace {
             trace.observe(&mut c, &e)?;
         }
