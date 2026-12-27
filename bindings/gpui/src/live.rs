@@ -12,6 +12,69 @@ pub(super) struct Scene {
     pub keys: Keys,
 }
 
+// Inuit reads numbers up to 2 as multiples and larger numbers as pixels.
+// Only larger multiples need recomputing when a descendant changes font size.
+fn resolve_lengths(
+    node: &mut Value,
+    rem: Pixels,
+    mut font: f32,
+    mut multiple: Option<f32>,
+) -> Result<(), String> {
+    let resolve = |value: &mut Value| {
+        if let Some(n) = value.get("rem").and_then(Value::as_f64) {
+            *value = (n as f32 * rem.0).into();
+        }
+    };
+    if let Some(spacing) = node.get_mut("spacing") {
+        resolve(spacing);
+    }
+    if let Some(style) = node.get_mut("style").and_then(Value::as_object_mut) {
+        style.values_mut().for_each(resolve);
+        let size = style.get("fontSize").and_then(Value::as_f64);
+        if let Some(n) = size {
+            font = n as f32;
+        }
+        let height = if let Some(value) = style.get_mut("lineHeight") {
+            multiple = None;
+            if let Some(n) = value.get("fraction").and_then(Value::as_f64) {
+                let n = n as f32;
+                if n <= 2. {
+                    *value = n.into();
+                    None
+                } else {
+                    multiple = Some(n);
+                    Some(font * n)
+                }
+            } else {
+                Some(value.as_f64().ok_or("invalid line height")? as f32)
+            }
+        } else {
+            size.and(multiple).map(|n| font * n)
+        };
+        if let Some(px) = height {
+            if !px.is_finite() || px < 0. {
+                return Err("invalid line height".into());
+            }
+            if px <= 2. {
+                style.remove("lineHeight");
+                let classes = style.entry("classes").or_insert_with(|| json!([]));
+                classes
+                    .as_array_mut()
+                    .unwrap()
+                    .push(format!("leading-[{px}px]").into());
+            } else {
+                style.insert("lineHeight".into(), px.into());
+            }
+        }
+    }
+    if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+        for child in children {
+            resolve_lengths(child, rem, font, multiple)?;
+        }
+    }
+    Ok(())
+}
+
 // Give each text leaf a stable binding so Inuit can update the retained screen.
 fn bind_text(node: &mut Value, data: &mut serde_json::Map<String, Value>) {
     if node["kind"] == "text" {
@@ -36,13 +99,15 @@ impl<T: Render> Entity<T> {
         let AnyElement(mut root, handlers, keys) =
             self.0.borrow_mut().render(window, &mut cx).into_element();
         window.update_tabs(&keys);
-        resolve_rems(&mut root, window.rem_size());
         let style = &mut root["style"];
         if style.get("fontSize").is_none() {
             style["fontSize"] = window.rem_size().0.into();
         }
         // GPUI 0.2.2 TextStyle defaults to phi(), relative to each leaf's font.
-        style["lineHeight"] = 1.618_034_f32.into();
+        if style.get("lineHeight").is_none() {
+            style["lineHeight"] = json!({"fraction": PHI});
+        }
+        resolve_lengths(&mut root, window.rem_size(), window.rem_size().0, None)?;
         let mut clicks = HashMap::new();
         for (id, handler) in handlers {
             if id.is_empty() || clicks.insert(id, handler).is_some() {
@@ -395,6 +460,80 @@ impl<T: Render> Frames for Live<T> {
 mod tests {
     use super::*;
     use Input::{PressDown, PressUp};
+
+    #[test]
+    fn labels_inherit_weight_and_line_units_after_render() {
+        struct Labels;
+        impl Render for Labels {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let labels = div()
+                    .flex()
+                    .flex_col()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .line_height(px(21.5))
+                    .child("A\nB")
+                    .child(
+                        div()
+                            .font_weight(FontWeight::NORMAL)
+                            .line_height(rems(1.5))
+                            .child("C"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .line_height(relative(2.5))
+                            .child("D")
+                            .child(div().text_size(rems(0.5)).child("E"))
+                            .child(div().line_height(relative(2.)).child("F")),
+                    )
+                    .child(div().border_dashed().line_height(px(2.)).child("G\nH"))
+                    .child(div().line_height(rems(0.125)).child("I"))
+                    .child("J");
+                window.set_rem_size(px(12.));
+                labels
+            }
+        }
+        let view = Entity(Rc::new(RefCell::new(Labels)));
+        let scene = view
+            .scene(&mut Window::new(size(px(160.), px(240.))))
+            .unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist[wght].ttf");
+        let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        for scale in [1., 2.] {
+            let frame = host
+                .frame(&scene.ir, &scene.data, 160., 240., scale)
+                .unwrap();
+            let mut rows: Vec<_> = frame
+                .screen
+                .nodes
+                .iter()
+                .zip(frame.layout.nodes.iter())
+                .filter_map(|(node, layout)| {
+                    let text = layout.text?;
+                    Some((
+                        node.text,
+                        node.style.font_weight,
+                        text.lines,
+                        text.height / scale,
+                    ))
+                })
+                .collect();
+            rows.sort_by_key(|row| row.0);
+            assert_eq!(
+                rows,
+                [
+                    ("A\nB", 600, 2, 43.),
+                    ("C", 400, 1, 18.),
+                    ("D", 600, 1, 25.),
+                    ("E", 600, 1, 15.),
+                    ("F", 600, 1, 20.),
+                    ("G\nH", 600, 2, 4.),
+                    ("I", 600, 1, 1.5),
+                    ("J", 600, 1, 21.5),
+                ]
+            );
+        }
+    }
 
     #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
     #[test]

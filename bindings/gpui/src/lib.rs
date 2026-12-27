@@ -44,30 +44,74 @@ impl From<Rems> for AbsoluteLength {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum DefiniteLength {
+    Absolute(AbsoluteLength),
+    Fraction(f32),
+}
+impl From<Pixels> for DefiniteLength {
+    fn from(value: Pixels) -> Self {
+        Self::Absolute(value.into())
+    }
+}
+impl From<Rems> for DefiniteLength {
+    fn from(value: Rems) -> Self {
+        Self::Absolute(value.into())
+    }
+}
+impl From<AbsoluteLength> for DefiniteLength {
+    fn from(value: AbsoluteLength) -> Self {
+        Self::Absolute(value)
+    }
+}
+pub const fn relative(fraction: f32) -> DefiniteLength {
+    DefiniteLength::Fraction(fraction)
+}
+const PHI: f32 = 1.618_034;
+pub fn phi() -> DefiniteLength {
+    relative(PHI)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub struct FontWeight(pub f32);
+impl From<f32> for FontWeight {
+    fn from(value: f32) -> Self {
+        Self(value)
+    }
+}
+impl Default for FontWeight {
+    fn default() -> Self {
+        Self::NORMAL
+    }
+}
+impl FontWeight {
+    pub const THIN: Self = Self(100.);
+    pub const EXTRA_LIGHT: Self = Self(200.);
+    pub const LIGHT: Self = Self(300.);
+    pub const NORMAL: Self = Self(400.);
+    pub const MEDIUM: Self = Self(500.);
+    pub const SEMIBOLD: Self = Self(600.);
+    pub const BOLD: Self = Self(700.);
+    pub const EXTRA_BOLD: Self = Self(800.);
+    pub const BLACK: Self = Self(900.);
+    pub const ALL: [Self; 9] = [
+        Self::THIN,
+        Self::EXTRA_LIGHT,
+        Self::LIGHT,
+        Self::NORMAL,
+        Self::MEDIUM,
+        Self::SEMIBOLD,
+        Self::BOLD,
+        Self::EXTRA_BOLD,
+        Self::BLACK,
+    ];
+}
+
 // The window's rem size can change during render, after children are built.
 fn length(value: impl Into<AbsoluteLength>) -> Value {
     match value.into() {
         AbsoluteLength::Pixels(px) => px.0.into(),
         AbsoluteLength::Rems(rem) => json!({"rem":rem.0}),
-    }
-}
-fn resolve_rems(value: &mut Value, rem: Pixels) {
-    match value {
-        Value::Object(fields) => {
-            if let Some(n) = fields.get("rem").and_then(Value::as_f64) {
-                *value = (n as f32 * rem.0).into();
-            } else {
-                for field in fields.values_mut() {
-                    resolve_rems(field, rem);
-                }
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                resolve_rems(item, rem);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -494,6 +538,18 @@ impl Div {
     }
     pub fn text_size(self, n: impl Into<AbsoluteLength>) -> Self {
         self.style("fontSize", length(n))
+    }
+    pub fn font_weight(self, weight: FontWeight) -> Self {
+        self.style("fontWeight", weight.0)
+    }
+    pub fn line_height(self, height: impl Into<DefiniteLength>) -> Self {
+        self.style(
+            "lineHeight",
+            match height.into() {
+                DefiniteLength::Absolute(n) => length(n),
+                DefiniteLength::Fraction(n) => json!({"fraction": n}),
+            },
+        )
     }
     pub fn border_color(self, c: Rgba) -> Self {
         self.style("borderColor", format!("#{:08x}", c.0))

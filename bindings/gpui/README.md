@@ -44,6 +44,10 @@ Text and listener changes retain the screen. Changing styles, IDs or children re
 
 The window starts at 16 px per rem. `window.set_rem_size(px(20.))` changes the base font, `rems()` lengths and presets for spacing, size, text and corner radius. Explicit `px()` values and border widths stay fixed. As in GPUI 0.2.2, the default line height is 1.618034 times the effective font size.
 
+Labels inherit `.font_weight(FontWeight::SEMIBOLD)` and `.line_height(px(24.))` independently. The last setting on a div wins. `rems(1.5)` uses the window's rem size at the end of render; `relative(1.5)` uses each label's own font size. `phi()` restores the default ratio. Fractional line spacing is preserved, including absolute heights of 2 px or less and ratios above 2.
+
+Use a variable font such as `examples/fonts/Geist[wght].ttf` to see different weights. A single static face cannot supply other weights. Inuit accepts whole weights from 1 through 1000, including the nine named weights from `FontWeight::THIN` to `FontWeight::BLACK`.
+
 The binding uses `Host::with_device_layout()`. After fractional measurement, Inuit rounds each child's offset in device pixels and adds it to the placed parent. It sizes each box from the original screen edges. Paint, clips, accessibility and hit testing use those same boxes. Other hosts keep fractional layout by default. See [GPUI's layout pass](https://docs.rs/crate/gpui/0.2.2/source/src/taffy.rs) and [Taffy's rounding rules](https://docs.rs/taffy/0.9.0/src/taffy/compute/mod.rs.html).
 
 This is a source subset, not GPUI binary compatibility. `open_window` blocks until close or PNG completion and returns `Result<(), String>`. A second window fails. `Bounds::centered` passes the size only; the desktop controls placement and activation (`activate` has no effect). `ClickEvent` carries no payload. There are no async tasks, actions, custom painting or GPUI macros. Unsupported methods fail to compile. Layout and fonts follow Inuit; `flex_1` sets grow and shrink to 1 with a 0% basis in definite, nonwrapping, nonscrolling stacks. `border_dashed()` uses Inuit's dash spacing and `shadow_lg` uses a single shadow.
