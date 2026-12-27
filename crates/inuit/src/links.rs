@@ -81,12 +81,12 @@ impl<'a> Frame<'a> {
     }
 
     /// Clip before taking the union: a hidden line can be wider than the visible one.
-    pub(super) fn visible_parts(&self, index: usize, bounds: &mut Bounds) -> Option<impl Iterator<Item = Part<'a>>> {
+    pub(super) fn visible_parts(&self, index: usize, bounds: &mut Bounds, target: crate::ReaderTarget) -> Option<impl Iterator<Item = Part<'a>>> {
         self.parts(index, bounds, move |cell| {
             let local = if self.screen.nodes[index].style.clip {
                 cell.intersect(self.layout.nodes[index].rect)?
             } else { cell };
-            Some(crate::reader_rect(self, index, local))
+            Some(crate::reader_rect(self, index, local, target))
         })
     }
 

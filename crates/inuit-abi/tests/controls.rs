@@ -286,6 +286,75 @@ fn fractional_scroll_between_the_arcs_still_uses_pixel_centres() {
 }
 
 #[test]
+fn fractional_viewport_separates_software_pixels_from_live_centres() {
+    use inuit_window::Frames;
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    for turn in [0, 30] {
+        let ir = r##"{"version":7,"root":[
+            {"kind":"stack","axis":"column","style":{"width":28,"height":24,"cornerRadius":9,"overflowHidden":true},"children":[
+                {"kind":"stack","axis":"column","style":{"width":24,"height":20,"cornerRadius":6,"overflowHidden":true,"rotate":TURN},"children":[
+                    {"kind":"button","onClick":"open","style":{"width":24,"height":20,"padding":0,"cornerRadius":0,"backgroundColor":"#ff0000"}}]}]}
+        ]}"##.replace("TURN", &turn.to_string());
+        let mut live = inuit::ScreenFrames::from_ir(inuit::Host::new(FONT.to_vec(), 0).unwrap(), ir.as_bytes().to_vec(), CONTEXT).unwrap();
+        for scale in [1., 2.] {
+            for (w, h) in [
+                (21.25, 14.), (21.5, 14.), (21.75, 14.),
+                (21., 14.25), (21., 14.5), (21., 14.75),
+                (21.25, 14.25), (21.5, 14.5), (21.75, 14.5),
+                (21.75, 14.75), (22., 15.), (21.75, 14.75), (21., 14.),
+            ] {
+                let (width, height) = (w / scale, h / scale);
+                let frame = host.frame(ir.as_bytes(), CONTEXT, width, height, scale).unwrap();
+                let pixels = inuit::software(&frame);
+                let (_, [button]) = accessibility(&RenderRequest { width, height, scale, ..request(&ir, &mut scratch) });
+                live.frame(width, height, scale, &[], &mut |_| {}).unwrap();
+                // Dropping the last row can move the left edge of a rounded clip.
+                let mut painted = [22, 15, 0, 0];
+                let mut active = painted;
+                for y in 0..15 {
+                    for x in 0..22 {
+                        let at = (y * w as usize + x) * 4;
+                        let red = x < w as usize && y < h as usize && pixels[at + 2] > pixels[at + 1];
+                        let tap = inuit::tap_line(&frame, x as f32 + 0.5, y as f32 + 0.5, serde_json::Value::Null);
+                        for (bounds, inside) in [(&mut painted, red), (&mut active, tap["event"] == "open")] {
+                            if inside {
+                                let [l, t, r, b] = *bounds;
+                                *bounds = [l.min(x), t.min(y), r.max(x + 1), b.max(y + 1)];
+                            }
+                        }
+                    }
+                }
+                let rect = |[l, t, r, b]: [usize; 4]| [l, t, r - l, b - t].map(|v| v as f32 / scale);
+                let c = button.base;
+                assert_eq!([c.x, c.y, c.w, c.h].map(|v| v / scale), rect(painted));
+                assert_eq!(inuit::tree_json(&frame)["accessibility"][0]["rect"], serde_json::json!(rect(painted)));
+                assert_eq!(live.accessibility()[0].rect, rect(active), "{turn}° {w} × {h} at {scale}×");
+            }
+        }
+    }
+}
+
+#[test]
+fn last_column_between_rounded_arcs_needs_an_eligible_centre() {
+    use inuit_window::Frames;
+    let ir = br#"{"version":7,"root":[
+        {"kind":"stack","axis":"column","style":{"width":28,"height":24,"cornerRadius":4,"overflowHidden":true},"children":[
+            {"kind":"button","onClick":"open","style":{"marginLeft":21,"marginTop":6,"width":0.75,"height":2,"padding":0,"cornerRadius":0}}]}
+    ]}"#;
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let mut live = inuit::ScreenFrames::from_ir(inuit::Host::new(FONT.to_vec(), 0).unwrap(), ir.to_vec(), CONTEXT).unwrap();
+    for width in [21.5, 21.75] {
+        let frame = host.frame(ir, CONTEXT, width, 14., 1.).unwrap();
+        assert_eq!(inuit::tree_json(&frame)["accessibility"][0]["rect"], serde_json::json!([0., 0., 0., 0.]));
+        live.frame(width, 14., 1., &[], &mut |_| {}).unwrap();
+        let tap = inuit::tap_line(&frame, 21.5, 6.5, serde_json::Value::Null);
+        assert_eq!(tap["event"] == "open", width > 21.5);
+        assert_eq!(live.accessibility()[0].rect, if width > 21.5 { [21., 6., 1., 2.] } else { [0.; 4] });
+    }
+}
+
+#[test]
 fn rounded_reader_rows_match_the_pixel_centres_inside_both_clips() {
     let ir = r#"{"version":7,"root":[
         {"kind":"stack","axis":"column","style":{"width":40,"height":40,"cornerRadius":20,"overflowHidden":true},"children":[

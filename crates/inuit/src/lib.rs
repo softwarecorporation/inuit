@@ -756,12 +756,15 @@ fn crc32(bytes: &[u8]) -> u32 {
     !sum
 }
 
-fn control_rect<'a>(frame: &'a Frame<'_>) -> impl FnMut(usize) -> Rect + 'a {
+#[derive(Clone, Copy)]
+enum ReaderTarget { Software, Live }
+
+fn control_rect<'a>(frame: &'a Frame<'_>, target: ReaderTarget) -> impl FnMut(usize) -> Rect + 'a {
     let mut objects = inuit_scene::mesh::object_bounds(&frame.screen, &frame.layout);
-    move |index| objects(index).unwrap_or_else(|| reader_rect(frame, index, frame.layout.nodes[index].rect))
+    move |index| objects(index).unwrap_or_else(|| reader_rect(frame, index, frame.layout.nodes[index].rect, target))
 }
 
-fn reader_rect(frame: &Frame<'_>, index: usize, rect: Rect) -> Rect {
+fn reader_rect(frame: &Frame<'_>, index: usize, rect: Rect, target: ReaderTarget) -> Rect {
     // A control's own clip constrains its contents, not its layout box.
     let parent = frame.screen.nodes[index].parent as usize;
     if frame.layout.nodes[parent].clip.is_none() && !inuit_scene::transformed(&frame.screen, index) {
@@ -784,22 +787,40 @@ fn reader_rect(frame: &Frame<'_>, index: usize, rect: Rect) -> Rect {
     let Some(bounds) = inuit_scene::projected_rect(&frame.screen, &frame.layout, index, rect) else {
         return Rect::ZERO;
     };
+    let edge = |v: f32| (v - 0.5).ceil().max(0.);
+    let limit = |v: f32| match target {
+        // A live centre exactly on the viewport edge is outside the hit area.
+        ReaderTarget::Live if v.fract() > 0.5 => v.ceil(),
+        _ => v.floor(),
+    };
+    let (width, height) = (limit(frame.layout.width), limit(frame.layout.height));
+    if [bounds.x, bounds.y, bounds.w, bounds.h].iter().all(|v| v.fract() == 0.) {
+        // Only a pixel scan can extend past the continuous viewport. Losing
+        // the last row can move the left edge too, so rescan instead of cropping.
+        if bounds.right() > width || bounds.bottom() > height {
+            let clipped = Layout {
+                width: width.min(frame.layout.width),
+                height: height.min(frame.layout.height),
+                ..frame.layout
+            };
+            return inuit_scene::projected_rect(&frame.screen, &clipped, index, rect).unwrap_or(Rect::ZERO);
+        }
+        return bounds;
+    }
     // Projection preserves fractional edges when all four corners fit. The
     // guest reader counts pixel centres even between a scroll's corner arcs.
     let mut ancestors = std::iter::successors(Some(parent), |&i| {
         let next = frame.screen.nodes[i].parent as usize;
         (next != i).then_some(next)
     });
-    if [bounds.x, bounds.y, bounds.w, bounds.h].iter().all(|v| v.fract() == 0.)
-        || !ancestors.any(|i| inuit_scene::clip_radii(&frame.screen.nodes[i]).is_some())
+    if !ancestors.any(|i| inuit_scene::clip_radii(&frame.screen.nodes[i]).is_some())
         || inuit_scene::transformed(&frame.screen, index)
     {
         return bounds;
     }
-    let edge = |v: f32| (v - 0.5).ceil().max(0.);
     let (x, y) = (edge(bounds.x), edge(bounds.y));
-    let w = edge(bounds.right()).min(frame.layout.width.floor()) - x;
-    let h = edge(bounds.bottom()).min(frame.layout.height.floor()) - y;
+    let w = edge(bounds.right()).min(width) - x;
+    let h = edge(bounds.bottom()).min(height) - y;
     if w > 0. && h > 0. { Rect::new(x, y, w, h) } else { Rect::ZERO }
 }
 
@@ -881,9 +902,9 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
         .collect();
     let mut accessibility = Vec::new();
     let mut bounds = links::Bounds::default();
-    let mut control_rect = control_rect(frame);
+    let mut control_rect = control_rect(frame, ReaderTarget::Software);
     visit(&frame.screen, 0, &mut |index, node| {
-        if let Some(parts) = frame.visible_parts(index, &mut bounds) {
+        if let Some(parts) = frame.visible_parts(index, &mut bounds, ReaderTarget::Software) {
             for part in parts {
                 accessibility.push(json!({
                     "path": part.path, "key": part.link.map_or(node.key, |l| l.key),
@@ -946,7 +967,7 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
 /// button alone, whoever lies over its middle. A mesh object must still
 /// own a visible sample, even if it held focus before a resize.
 pub fn focused_press(frame: &Frame<'_>, fields: &Fields) -> Option<Value> {
-    focused_target(frame, fields, &mut control_rect(frame)).map(Press::line)
+    focused_target(frame, fields, &mut control_rect(frame, ReaderTarget::Software)).map(Press::line)
 }
 
 enum Press<'a> {
@@ -2721,7 +2742,7 @@ mod live {
                 if std::mem::take(&mut refresh_focus) && self.fields.refresh_focus(&frame)? {
                     continue;
                 }
-                let mut control_rect = control_rect(&frame);
+                let mut control_rect = control_rect(&frame, ReaderTarget::Live);
                 let mut before_focus_change = |fields: &mut Fields| {
                     fields.bind_confirmed(&mut self.context);
                     // A replacement model can reuse the old path and binding.
@@ -2884,7 +2905,7 @@ mod live {
                 let mut next_control = 0;
                 let mut bounds = links::Bounds::default();
                 visit(&frame.screen, 0, &mut |index, node| {
-                    if let Some(parts) = frame.visible_parts(index, &mut bounds) {
+                    if let Some(parts) = frame.visible_parts(index, &mut bounds, ReaderTarget::Live) {
                         for (i, part) in parts.enumerate() {
                             let rect = part.rect;
                             let mut semantics = inuit_window::Semantics::default();

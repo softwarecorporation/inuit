@@ -314,6 +314,14 @@ caret or control, clip in the corresponding ancestor spaces and report the
 enclosing axis-aligned rectangle in screen coordinates. Do not use that
 larger rectangle for taps.
 
+When a rounded or transformed control needs a pixel scan, `tree_json` and
+the guest control export count only complete pixels of the software target.
+Live `ScreenFrames` controls count centres strictly inside the logical
+viewport. At 21.75 × 14.75 device pixels this admits 22 columns and 15 rows
+live, but only 21 and 14 in software. At 21.5 the last centre is outside
+even if the drawable rounds up. `Frames` does not identify an arbitrary
+draw callback's target. Simple boxes keep their continuous edges.
+
 One transformed node costs one pair (128 bytes), or no additional records
 if it already has opacity or blur. Expect four multiplies and four additions
 per mapped point, plus the existing layer composite. Software bounds work

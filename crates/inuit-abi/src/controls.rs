@@ -214,7 +214,18 @@ fn control_bounds(request: &RenderRequest, screen: &Screen<'_>, layout: &Layout<
     }
     let placed = layout.nodes.get(id as usize)?;
     if inuit_scene::transformed(screen, id as usize) {
-        return inuit_scene::projected_rect(screen, layout, id as usize, placed.rect);
+        let bounds = inuit_scene::projected_rect(screen, layout, id as usize, placed.rect)?;
+        // A projected pixel scan can include a partial viewport row or column
+        // beyond the ABI target. Recompute all four edges without those samples.
+        if bounds.right() as u32 > layout.width as u32 || bounds.bottom() as u32 > layout.height as u32 {
+            let clipped = Layout {
+                width: layout.width as u32 as f32,
+                height: layout.height as u32 as f32,
+                ..*layout
+            };
+            return inuit_scene::projected_rect(screen, &clipped, id as usize, placed.rect);
+        }
+        return Some(bounds);
     }
     let viewport = Rect::new(0.0, 0.0, request.width * request.scale, request.height * request.scale);
     let rect = placed.rect.intersect(placed.clip.unwrap_or(viewport))?.intersect(viewport)?;
