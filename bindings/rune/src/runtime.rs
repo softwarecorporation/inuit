@@ -643,6 +643,7 @@ pub struct Runtime<S> {
     preview_path: Vec<usize>,
     focused: Option<Focused>,
     presence: HashMap<Vec<PathPart>, Presence>,
+    focus_exits: Vec<super::FocusExit>,
     key_focus: Option<Box<KeyFocus>>,
     focus_visible: bool,
     activation: Option<Box<HeldActivation>>,
@@ -870,6 +871,7 @@ impl<S: 'static> Runtime<S> {
             preview_path: vec![],
             focused: None,
             presence: HashMap::new(),
+            focus_exits: Vec::new(),
             key_focus: None,
             focus_visible: false,
             activation: None,
@@ -1360,6 +1362,11 @@ impl<S: 'static> Runtime<S> {
         if self.presence.is_empty() {
             self.presence.shrink_to_fit();
         }
+        self.focus_exits
+            .retain(|exit| self.presence.contains_key(&exit.path));
+        if self.focus_exits.is_empty() {
+            self.focus_exits.shrink_to_fit();
+        }
         if let Some((path, _)) = &self.exiting_scroll
             && !self.exiting(path)
             && !self.order.has_path(path)
@@ -1802,6 +1809,7 @@ impl<S: 'static> Runtime<S> {
         if previous.node_count == 0 || previous.slots == self.order.slots {
             return;
         }
+        self.focus_exits.clear();
         for (from, other, entering) in [
             (&self.order, previous, true),
             (previous, &self.order, false),
@@ -1819,14 +1827,16 @@ impl<S: 'static> Runtime<S> {
             // Follow preorder through passive parents too: they can start
             // entering before a focusable descendant has been added.
             let mut stack = Vec::new();
-            for (at, parent, id) in from.slots.iter().flatten() {
+            let mut nodes = from.slots.iter().flatten().peekable();
+            while let Some((at, parent, id)) = nodes.next() {
                 while stack.last().is_some_and(|(n, _, _)| n != parent) {
                     stack.pop();
                 }
                 let source = stack.last().map_or(Some(0), |(_, n, _)| *n);
                 let matched = source.and_then(|n| slots.get(&(n, id)).copied());
                 stack.push((*at, matched, id));
-                if source.is_none() || matched.is_some() {
+                let Some(source) = source else { continue };
+                if matched.is_some() {
                     continue;
                 }
                 let path: Vec<_> = stack.iter().map(|(_, _, id)| (*id).clone()).collect();
@@ -1843,6 +1853,24 @@ impl<S: 'static> Runtime<S> {
                     < 1. / 512.
                 {
                     continue;
+                }
+                if !entering {
+                    // A returning path participates in keyboard rescue in its
+                    // original order, after live nodes. Never retain callbacks.
+                    let mut slots = vec![(other.node_count + at, source, id.clone())];
+                    while let Some((child, parent, part)) =
+                        nodes.next_if(|(_, parent, _)| parent >= at)
+                    {
+                        slots.push((
+                            other.node_count + child,
+                            other.node_count + parent,
+                            part.clone(),
+                        ));
+                    }
+                    self.focus_exits.push(super::FocusExit {
+                        path: path.clone(),
+                        slots,
+                    });
                 }
                 self.presence
                     .insert(path, Presence::retarget(old, entering, self.cx.reduced));
@@ -1970,8 +1998,13 @@ impl<S: 'static> Runtime<S> {
                         return None;
                     }
                 }
+                let exits = if self.focus_visible && matches!(f, Focused::Live(_)) {
+                    &self.focus_exits[..]
+                } else {
+                    &[]
+                };
                 self.order
-                    .restore(source, i, exiting.then_some(&previous))
+                    .restore(source, i, exiting.then_some(&previous), exits)
                     .map(Focused::Live)
             });
         }

@@ -298,8 +298,10 @@ members of other groups. Otherwise it falls back to any surviving target.
 Each search starts in the nearest container and works outwards, trying later
 children in the old order, then earlier children, then the container itself.
 A sibling or container that just became focusable can inherit focus if its
-path existed in the old view. A newly inserted path cannot. If no eligible
-path survives, focus clears.
+path existed in the old view. For keyboard focus, paths from the preceding
+structural view that return before their exit finishes also count. They
+follow the live paths in their former order. A newly inserted path cannot
+inherit focus. If no eligible path survives, focus clears.
 
 Use `.focus_group()` on a container to make its members one Tab stop. Tab and
 Shift+Tab enter at the first member. If the group is the only stop, Tab keeps

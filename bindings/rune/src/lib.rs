@@ -134,6 +134,11 @@ enum Capture {
     FocusOnly(usize),
 }
 
+struct FocusExit {
+    path: Vec<PathPart>,
+    slots: Vec<(u32, u32, PathPart)>,
+}
+
 #[derive(Default)]
 struct FocusOrder {
     targets: Vec<FocusTarget>,
@@ -253,7 +258,13 @@ impl FocusOrder {
         })
     }
 
-    fn restore(&self, old: &Self, i: usize, middle: Option<&Self>) -> Option<usize> {
+    fn restore(
+        &self,
+        old: &Self,
+        i: usize,
+        middle: Option<&Self>,
+        exits: &[FocusExit],
+    ) -> Option<usize> {
         if self.targets.is_empty() {
             None
         } else if let Some(same) = self.find_target(old, i) {
@@ -267,6 +278,7 @@ impl FocusOrder {
                 .slots
                 .as_ref()?
                 .iter()
+                .chain(exits.iter().flat_map(|exit| &exit.slots))
                 .map(|(at, parent, id)| ((*parent, id), *at))
                 .collect();
             // Rune appends exiting nodes in their previous order, after the
@@ -282,8 +294,27 @@ impl FocusOrder {
             }
             let rank = |at: u32| remap.get(at as usize).copied().unwrap_or(at);
             let lost = rank(old.targets[i].preorder);
-            let scopes: Vec<_> = old.parents(i).collect();
-            let home = scopes.iter().find(|s| s.group).map(|s| rank(s.nodes.start));
+            let home = old
+                .parents(i)
+                .find(|s| s.group)
+                .map(|s| rank(s.nodes.start));
+            let scopes: Vec<_> = old
+                .parents(i)
+                .map(|s| {
+                    let mut range = s.nodes.clone();
+                    // The scan stops at the first node outside this container,
+                    // even when more of its children are exiting farther on.
+                    if range.end == old.node_count + 1 {
+                        for exit in exits {
+                            if !s.nodes.contains(&exit.slots[0].1) {
+                                break;
+                            }
+                            range.end = exit.slots.last().unwrap().0 + 1;
+                        }
+                    }
+                    range
+                })
+                .collect();
             let independent = old.run_at(i).is_none();
             // Walk both lists backwards: scopes close in postorder, so each
             // parent arrives before its children. Visit each scope only once.
@@ -312,12 +343,12 @@ impl FocusOrder {
                         }
                     }
                     let at = *paths.get(&(at, &target.id))?;
-                    let depth = scopes.iter().position(|s| match middle {
-                        None => s.nodes.contains(&at),
+                    let depth = scopes.iter().position(|range| match middle {
+                        None => range.contains(&at),
                         // The backward scan starts at the appended exit, even
                         // when live siblings follow the container's subtree.
-                        Some(_) if at < lost => rank(s.nodes.start) <= at,
-                        Some(live) => s.nodes.contains(&at.saturating_sub(live.node_count)),
+                        Some(_) if at < lost => rank(range.start) <= at,
+                        Some(live) => range.contains(&at.saturating_sub(live.node_count)),
                     })?;
                     let pass = match self.run_at(k) {
                         Some(_) if home.is_some() && group == home => 0,

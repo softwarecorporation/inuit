@@ -660,6 +660,50 @@ fn lost_positional_focus_can_pass_to_a_newly_focusable_sibling_or_parent() {
 }
 
 #[test]
+fn keyboard_focus_can_pass_to_a_returning_row_until_its_exit_finishes() {
+    for (reduced, delay, expected) in [
+        (false, 0.121, "a0a1"),
+        (false, 1.2, "-a0"),
+        (true, 0.171, "a0a1"),
+        (true, 0.172, "-a0"),
+    ] {
+        let mut rt = Runtime::new(
+            String::new(),
+            |_, cx| {
+                let page = if cx.system_dark() { 'b' } else { 'a' };
+                col().size(80., 100.).children((0..2).map(|i| {
+                    el().key(format!("{page}{i}"))
+                        .size(80., 40.)
+                        .focusable(true)
+                }))
+            },
+            (80., 100.),
+            Env::new(false, 1.),
+        );
+        rt.on_key = Some(|log, event, tx| {
+            if event.key == Key::Tab {
+                return false;
+            }
+            log.push_str(tx.focused().unwrap_or("-"));
+            true
+        });
+        rt.set_system_reduced_motion(reduced);
+        rt.frame(0.);
+        rt.set_system_dark(true);
+        rt.frame(0.);
+        rt.key(Key::Tab.into());
+        rt.frame(delay);
+        rt.set_system_dark(false);
+        rt.frame(0.);
+        rt.key(Key::Text("x".into()).into());
+        rt.key(Key::Tab.into());
+        rt.key(Key::Text("x".into()).into());
+        rt.frame(0.);
+        assert_eq!(rt.state, expected);
+    }
+}
+
+#[test]
 fn lost_keyed_focus_can_pass_to_an_enabled_sibling_but_not_a_new_one() {
     type State = (bool, Vec<&'static str>);
     let view = |(present, pressed): &State, _: &mut Cx<State>| {
