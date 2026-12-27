@@ -109,22 +109,30 @@ pub fn png_keyed(line: &[u8], key: &[u8], out: &mut [[u8; 4]], step: usize) -> b
     }
 }
 
-/// Expand a grey-alpha or RGBA pass row to straight RGBA8.
+/// Expand an opaque grey, grey-alpha or RGBA pass row to straight RGBA8.
 pub fn png_alpha(line: &[u8], depth: u8, colour: u8, out: &mut [[u8; 4]], step: usize) -> bool {
     #[cfg(inauguration_png)]
     {
         unsafe extern "C" {
             #[link_name = "inuit-png-alpha"]
             fn alpha(line: *const u8, depth: usize, colour: usize, count: usize, out: *mut [u8; 4], step: usize) -> usize;
+            #[link_name = "inuit-png-grey"]
+            fn grey(line: *const u8, depth: usize, count: usize, out: *mut [u8; 4], step: usize) -> usize;
         }
         let Some(expand) = crate::given(&alpha) else { return false };
-        assert!(matches!(depth, 8 | 16) && matches!(colour, 4 | 6) && matches!(step, 1 | 2 | 4 | 8));
+        assert!(matches!(depth, 8 | 16) && matches!(colour, 0 | 4 | 6) && matches!(step, 1 | 2 | 4 | 8));
         let count = out.len().div_ceil(step);
-        let bytes = usize::from(depth / 8) * if colour == 4 { 2 } else { 4 };
+        let bytes = usize::from(depth / 8) * match colour { 0 => 1, 4 => 2, _ => 4 };
         assert_eq!(line.len(), count * bytes);
         // SAFETY: each input pixel supplies all channels, and every strided
         // four-byte store is within the exclusively borrowed output.
-        unsafe { expand(line.as_ptr(), depth.into(), colour.into(), count, out.as_mut_ptr(), step * 4) };
+        unsafe {
+            if colour == 0 {
+                grey(line.as_ptr(), depth.into(), count, out.as_mut_ptr(), step * 4);
+            } else {
+                expand(line.as_ptr(), depth.into(), colour.into(), count, out.as_mut_ptr(), step * 4);
+            }
+        }
         true
     }
     #[cfg(not(inauguration_png))]

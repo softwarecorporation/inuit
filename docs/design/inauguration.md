@@ -2192,7 +2192,7 @@ before dropping the low bytes and writes only the current pass's columns.
 For 16-bit RGB it reads eight bytes and masks off the following sample.
 The last pixel uses two overlapping four-byte reads inside its six bytes,
 including when an Adam7 pass has only one pixel in a row.
-Packed samples still use the palette. Opaque images keep their Rust loop:
+Packed samples still use the palette. Opaque RGB images keep their Rust loop:
 using the same native comparison for them slowed the RGB controls.
 
 On Apple Silicon, nine alternating pairs against `c83558b1` timed 20 full
@@ -2212,6 +2212,11 @@ alternating key matches took 3.615 versus 3.356 ms per ordinary image
 and 3.496 versus 3.194 ms per Adam7 image at 513 × 385.
 
 ### PNG alpha samples
+
+[`inuit-png-grey`](../../inaug/image/png.in) expands opaque grey8 and grey16
+rows when the image is at least 16 pixels wide, including short Adam7 passes.
+Narrower images stay in Rust to avoid the call per row. The PNG library must
+export this separate entry before the binding can use it.
 
 [`inuit-png-alpha`](../../inaug/image/png.in) places grey-alpha and RGBA
 pixels directly in the output row, skipping the columns of other Adam7

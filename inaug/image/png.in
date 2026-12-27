@@ -336,3 +336,15 @@ fn inuit-png-row(line: Int, depth: Int, count: Int, colors: Int, entries: Int, o
   }
   return 1;
 }
+
+// Keep the high byte of each opaque grey sample in this pass.
+fn inuit-png-grey(line: Int, depth: Int, count: Int, out: Int, step: Int) -> Int {
+  let sample = depth / 8;
+  while count > 0 {
+    store32(out, load8(line) * 0x010101 | 0xff000000);
+    line = line + sample;
+    out = out + step;
+    count = count - 1;
+  }
+  return 1;
+}

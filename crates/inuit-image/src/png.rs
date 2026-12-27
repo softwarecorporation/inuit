@@ -192,6 +192,8 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Image, ImageError> {
             match colour {
                 _ if depth < 8 => packed_row(line, depth, colors, out, dx)?,
                 0 | 2 if !transparency.is_empty() && inuit_inaug::png_keyed(line, transparency, out, dx) => {}
+                // Avoid a call per row on narrow images, including their short Adam7 passes.
+                0 if width >= 16 && transparency.is_empty() && inuit_inaug::png_alpha(line, depth, colour, out, dx) => {}
                 4 | 6 if inuit_inaug::png_alpha(line, depth, colour, out, dx) => {}
                 _ => {
                     for (dst, pixel) in out.iter_mut().step_by(dx).zip(line.chunks_exact(bpp)) {
@@ -503,6 +505,18 @@ mod tests {
         header[9] = 0;
         let image = decode(&picture(header, &[9, 1], &[0, 9, 1, 4, 9, 2])).unwrap();
         assert_eq!(image.pixels, [9, 9, 9, 0, 9, 9, 9, 255]);
+
+        // Without a key, keep only the high byte, even in the short first pass.
+        header[3] = 17;
+        let mut rows = Vec::new();
+        for (start, step) in [(0, 8), (4, 8), (2, 4), (1, 2)] {
+            rows.push(0);
+            for x in (start..17).step_by(step) {
+                rows.extend_from_slice(&[x, 255 - x]);
+            }
+        }
+        let image = decode(&picture(header, &[], &rows)).unwrap();
+        assert_eq!(image.pixels, (0..17).flat_map(|x| [x, x, x, 255]).collect::<Vec<_>>());
     }
 
     #[test]
