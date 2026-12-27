@@ -91,6 +91,13 @@ for offscreen rows during a reorder.
 
 ### When a held press ends
 
+Pointer motion checks the captured button's bounds where it was drawn. A
+keyboard reveal under a still pointer leaves the last hit unchanged. Dragging
+back to the press point checks that point again, even if another row now
+occupies it. If the captured row scrolls far enough that Rune no longer
+retains its hit rectangle, motion checks its unscrolled layout bounds instead.
+The other row needs a fresh press.
+
 A held press follows a keyed button while its path stays present and unique
 through every rebuild. A resize, scale change or removal cancels the press.
 Even one missing frame with `frame(0.)` is enough. If you press A, remove it

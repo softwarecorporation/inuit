@@ -2106,6 +2106,10 @@ impl<S: 'static> inuit_window::Frames for Runtime<S> {
                         displayed = None;
                     }
                 }
+                Input::Drag(x, y) => {
+                    self.track_press(x / scale, y / scale);
+                    continue;
+                }
                 Input::PressUp(x, y) => self.pointer_up(x / scale, y / scale),
                 _ => continue,
             }
@@ -3648,6 +3652,58 @@ fn wheel_keeps_batched_taps_on_the_painted_row() {
     }
     send(&[Input::PressDown(60., 60.), wheel(60., 1e-7)]);
     assert_eq!(send(&[Input::PressUp(60., 60.)]), "KABHCCC");
+}
+
+#[test]
+fn a_held_press_tracks_motion_not_the_keyboard_reveal() {
+    use inuit::Input::{Drag, Key, PressDown, PressUp, Tap};
+    use inuit_window::Frames;
+
+    let tab = Key(inuit::Key::Tab);
+    let away = Drag(40., 21.);
+    let back = Drag(40., 20.);
+    for (tabs, before, after, up, expected) in [
+        (2, vec![], vec![], 20., "AB"),
+        (2, vec![], vec![back.clone()], 20., "AB"),
+        (2, vec![], vec![away.clone(), back.clone()], 20., "B"),
+        (2, vec![], vec![away.clone()], 21., "B"),
+        (2, vec![away.clone()], vec![], 21., "AB"),
+        (2, vec![away.clone()], vec![back.clone()], 20., "B"),
+        (2, vec![away.clone(), back.clone()], vec![], 20., "AB"),
+        // Once A leaves the retained paint band Rune uses its layout target.
+        (4, vec![], vec![away, back], 20., "AD"),
+        (4, vec![], vec![], 60., "D"),
+    ] {
+        let mut rt = Runtime::new(
+            String::new(),
+            |_, _| {
+                crate::col()
+                    .size(80., 40.)
+                    .scroll(crate::ScrollSpec::default())
+                    .children(['A', 'B', 'C', 'D', 'E'].map(|id| {
+                        crate::row()
+                            .key(id.to_string())
+                            .size(80., 20.)
+                            .focusable(true)
+                            .on_press(move |s: &mut String| s.push(id))
+                    }))
+            },
+            (80., 40.),
+            Env::new(false, 2.),
+        );
+        rt.set_system_reduced_motion(true);
+        for events in [
+            vec![],
+            vec![PressDown(40., 20.)],
+            before,
+            vec![tab.clone(); tabs],
+            after,
+            vec![PressUp(40., up), Tap(40., 20.)],
+        ] {
+            Frames::frame(&mut rt, 80., 40., 2., &events, &mut |_| {}).unwrap();
+        }
+        assert_eq!(rt.state, expected);
+    }
 }
 
 #[test]
