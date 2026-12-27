@@ -27,6 +27,11 @@ stationary columns alone. It repaints changed bands and exposed strips. Fraction
 unsupported effects and short history fall back to ordinary painting. A stationary edit
 still uses the original damage rectangle. No offscreen pixels survive.
 
+Validated groups that fit in history also use ordinary damage repair, never
+band copies. Even identical groups check blur scratch and repaint pictures.
+A failed frame or invalid scene drops the history, so the next valid frame
+repaints the whole target.
+
 The cache skips rows outside the band before computing horizontal bounds.
 It allows half a pixel above and below each row for antialiasing, then
 compares clips only inside each draw's bounds in the band. A fixed

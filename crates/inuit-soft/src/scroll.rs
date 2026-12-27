@@ -24,7 +24,8 @@ pub struct ScrollCache<'a> {
 
 struct Frame {
     count: usize,
-    translation: [f32; 2],
+    // Groups supply damage history only, never a source for band moves.
+    translation: Option<[f32; 2]>,
     revision: u64,
 }
 
@@ -68,15 +69,23 @@ impl<'a> ScrollCache<'a> {
     ) -> Result<ScrollWork, Full> {
         let previous = self.previous.take().filter(|p| p.revision == revision);
         let old = previous.as_ref().and_then(|p| self.history.get(..p.count));
-        // Saved records already passed eligibility. Only picture bytes can
-        // change without changing a record or the mask revision.
-        if old == Some(records) {
-            let repainted = if records.iter().any(|r| r.operation() == op::IMAGE) {
+        let source = previous.and_then(|p| p.translation);
+        // Even an identical group needs validation and a scratch check.
+        // Compare clip words exactly: reserved -0.0 is invalid.
+        let mut picture = false;
+        if source.is_some() && let Some(before) = old
+            && before.len() == records.len()
+            && before.iter().zip(records).all(|(a, b)| {
+                picture |= a.operation() == op::IMAGE;
+                if a.op == op::CLIP_DATA { a.effect() == b.effect() } else { a == b }
+            })
+        {
+            let repainted = if picture {
                 repaint_with_scratch(old, records, pages, &mut self.target, scratch)?
             } else {
                 0
             };
-            self.previous = Some(Frame { count: records.len(), translation, revision });
+            self.previous = Some(Frame { count: records.len(), translation: Some(translation), revision });
             return Ok(ScrollWork { repainted, ..Default::default() });
         }
         let (w, h) = (self.target.width as i32, self.target.height as i32);
@@ -93,9 +102,14 @@ impl<'a> ScrollCache<'a> {
                     && r.border.is_finite()
             })
             && (clips.is_empty() || (clips.iter().all(|c| c.op == op::CLIP_DATA) && validate_effects(records).is_ok()));
-        let old = old.filter(|_| eligible);
-        let motion = previous.map(|frame| {
-            (delta(frame.translation[0], translation[0], w), delta(frame.translation[1], translation[1], h))
+        // Invalid scenes also return zero work from repaint_with_scratch.
+        // Check before publishing a group as the next damage baseline.
+        let retain = eligible || (records.len() <= self.history.len()
+            && items.iter().any(|r| r.operation() == op::BEGIN)
+            && validate_effects(records).is_ok());
+        let old = old.filter(|_| retain);
+        let motion = source.filter(|_| eligible).map(|from| {
+            (delta(from[0], translation[0], w), delta(from[1], translation[1], h))
         });
         let work = if let (Some((before, previous_clips)), Some((dx, dy))) = (old.map(split_effects), motion)
             && before.first() == items.first()
@@ -110,9 +124,9 @@ impl<'a> ScrollCache<'a> {
             let repainted = repaint_with_scratch(old, records, pages, &mut self.target, scratch)?;
             ScrollWork { repainted, ..Default::default() }
         };
-        if eligible && let Some(saved) = self.history.get_mut(..records.len()) {
+        if retain && let Some(saved) = self.history.get_mut(..records.len()) {
             saved.copy_from_slice(records);
-            self.previous = Some(Frame { count: records.len(), translation, revision });
+            self.previous = Some(Frame { count: records.len(), translation: eligible.then_some(translation), revision });
         }
         Ok(work)
     }

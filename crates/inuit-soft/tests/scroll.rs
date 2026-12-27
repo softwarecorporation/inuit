@@ -343,6 +343,47 @@ fn invalidate_only_the_bands_touched_by_an_edit_clip_or_cover() {
 }
 
 #[test]
+fn groups_repair_damage_but_never_move_bands_or_skip_validation() {
+    let mut pixels = vec![0x55; STRIDE * H];
+    let mut scene = [
+        DrawRecord::fill(SCREEN, SCREEN, 0x112233ff),
+        DrawRecord { op: op::BEGIN, border: 0.8, extra: 2, ..DrawRecord::fill(SCREEN, [32., 0., 60., 200.], 1) },
+        DrawRecord::fill([25., 63., 7., 8.], SCREEN, 0xff0080ff),
+        DrawRecord::end(),
+    ];
+    let mut history = scene;
+    let mut cache = ScrollCache::new(target(&mut pixels), &mut history).unwrap();
+    let pages: (&[MaskPage], &[RgbaPage]) = (&[], &[]);
+    let offset = [0., 0.];
+    assert_eq!(check(&mut cache, &scene, offset, &[], 1).repainted, AREA);
+    let saved = cache.pixels().to_vec();
+    scene[2].color = 0x00ff00ff;
+    let edit = check(&mut cache, &scene, [0., -1.], &[], 1);
+    assert_eq!(edit, ScrollWork { repainted: 21 * 22, ..Default::default() });
+    assert!(cache.pixels() != saved);
+    assert_eq!(check(&mut cache, &scene, offset, &[], 1), ScrollWork::default());
+    let saved = cache.pixels().to_vec();
+    let needed = scratch_bytes(&scene);
+    assert_eq!(cache.repaint(&scene, &pages, offset, 1, &mut vec![0; needed - 1]).unwrap_err().needed, needed);
+    assert!(cache.pixels() == saved);
+    assert_eq!(check(&mut cache, &scene, offset, &[], 1).repainted, AREA);
+    // Signed zero compares equal to zero but is invalid in a reserved word.
+    scene[1].detail[0] = -0.;
+    assert_eq!(cache.repaint(&scene, &pages, offset, 1, &mut []).unwrap(), ScrollWork::default());
+    assert!(cache.pixels() == saved);
+    scene[1].detail[0] = 0.;
+    assert_eq!(check(&mut cache, &scene, offset, &[], 1).repainted, AREA);
+    assert_eq!(check(&mut cache, &scene, offset, &[], 2).repainted, AREA);
+
+    let mut flat = [scene[0], DrawRecord::rounded_clip(SCREEN, [4.; 4], 0)];
+    assert_eq!(check(&mut cache, &flat, offset, &[], 2).repainted, AREA);
+    flat[1].border = -0.;
+    assert_eq!(cache.repaint(&flat, &pages, offset, 2, &mut []).unwrap(), ScrollWork::default());
+    flat[1].border = 0.;
+    assert_eq!(check(&mut cache, &flat, offset, &[], 2).repainted, AREA);
+}
+
+#[test]
 fn short_storage_and_failed_blur_do_not_publish_a_frame() {
     let mut pixels = vec![0x55; STRIDE * H];
     let mut history = list([0., 0.]);
