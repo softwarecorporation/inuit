@@ -1,14 +1,46 @@
 use gpui::{
-    Application, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb,
-    size,
+    Application, Bounds, Context, Hsla, Window, WindowBounds, WindowOptions, div, hsla, prelude::*,
+    px, rgb, rgba, size,
 };
 use inuit_gpui as gpui;
+
+#[test]
+fn color_conversions() {
+    let red = hsla(-0.25, 2., 0.5, 1.5);
+    assert_eq!(red.to_rgb(), rgb(0xff0000));
+    assert_eq!(hsla(1.25, 1., 0.5, -1.).to_rgb(), rgba(0xff000000));
+    assert_eq!(hsla(0.5, -1., 2., 1.).to_rgb(), rgb(0xffffff));
+    assert_eq!(red.opacity(0.5).alpha(0.75).a, 0.75);
+    assert_eq!(red.alpha(0.75).opacity(0.5).a, 0.375);
+    assert_eq!(red.alpha(0.5).opacity(2.).a, 0.5);
+    assert_eq!(u32::from(hsla(0., 0., 0.5, 0.5).to_rgb()), 0x7f7f7f7f);
+    assert_eq!(Hsla::from(rgba(0xff00ff33)), hsla(5. / 6., 1., 0.5, 0.2));
+    assert_eq!(Hsla::from(rgb(0x808080)), hsla(0., 0., 128. / 255., 1.));
+}
 
 struct Palette;
 
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         assert_eq!(window.viewport_size(), size(px(128.), px(96.)));
+        if std::env::var("PALETTE_CHILD").as_deref() == Ok("colors") {
+            let cyan = hsla(0.5, 1., 0.5, 1.);
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .bg(cyan)
+                .bg(rgb(0))
+                .border(px(4.))
+                .border_color(rgb(0xffffff))
+                .border_color(hsla(1. / 12., 1., 0.5, 1.))
+                .text_color(rgba(0xff0000ff))
+                .text_color(cyan)
+                .child("Ink")
+                .child(div().w(px(48.)).h(px(12.)).bg(cyan.opacity(0.5)));
+        }
         if std::env::var("PALETTE_CHILD").as_deref() == Ok("padding") {
             let rows = [
                 div().px_4().py_1().p(px(3.)),
@@ -129,6 +161,11 @@ fn palette() {
                 image.pixels[start..start + 3].try_into().unwrap()
             }
         };
+        let colors = render("colors");
+        assert_eq!(colors(1, 48), [255, 128, 0]);
+        assert_eq!(colors(12, 48), [0, 0, 0]);
+        assert_eq!(colors(64, 60), [0, 128, 128]);
+        assert!((28..54).any(|y| (40..88).any(|x| colors(x, y) == [0, 255, 255])));
         let padding = render("padding");
         let insets = [(3, 3, 3, 3), (20, 5, 20, 5), (10, 5, 8, 0), (0, 5, 7, 5)];
         for (row, (left, top, right, bottom)) in insets.into_iter().enumerate() {

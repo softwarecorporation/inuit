@@ -18,6 +18,10 @@ The comparison target is Linux. The binding shapes common Latin punctuation pair
 
 `Application::run` calls the launch closure once. `open_window` builds one entity with `cx.new`, calls `Render::render`, and converts nested `div()` and string children to Inuit View IR. Inuit lays out and paints that scene. The binding supports window size and title, pixel dimensions, row and column stacks, gaps, alignment, padding, colors, text sizes, borders, rounded corners and selected spacing presets. See `src/lib.rs` for the exact methods.
 
+`bg`, `text_color` and `border_color` accept `rgb`, `rgba` and `hsla` in any order. The last call for each property wins. `hsla(h, s, l, a)` clamps each channel to 0 through 1. Hue is measured in turns, so both endpoints give red at full saturation and half lightness. On `Hsla`, `alpha` replaces alpha and `opacity` multiplies it. Both clamp their argument.
+
+Convert with `Hsla::from(rgb(0x336699))` or `color.to_rgb()`. Like [GPUI 0.2.2](https://docs.rs/crate/gpui/0.2.2/source/src/color.rs), `u32::from(rgba_color)` truncates channels. For painting, Inuit rounds each channel to the nearest byte before blending, so translucent pixels can differ from GPUI.
+
 Padding accepts `px()` and `rems()` lengths. `p` sets all four edges, `px` and `py` set an axis, and `pl`, `pr`, `pt` and `pb` set one edge. The last call affecting each edge wins, including presets. For example, `.px_4().p(px(3.))` leaves 3 px on every side, while `.p(px(3.)).px_4()` leaves 1 rem on the left and right.
 
 Run `cargo run --manifest-path bindings/gpui/counter/Cargo.toml` from the Inuit root for a two-button example. Give each clickable div a unique nonempty string `id` and one `on_click(cx.listener(...))`. Inuit handles hit testing and release cancellation. Call `cx.notify()` in the listener after changing the view. The binding renders again after each notified click or a resize. It dispatches queued clicks by ID against the latest listeners and skips removed IDs.

@@ -324,14 +324,125 @@ impl App {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct Rgba(u32);
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rgba {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+
 pub const fn rgba(color: u32) -> Rgba {
-    Rgba(color)
+    let [r, g, b, a] = color.to_be_bytes();
+    Rgba {
+        r: r as f32 / 255.,
+        g: g as f32 / 255.,
+        b: b as f32 / 255.,
+        a: a as f32 / 255.,
+    }
 }
 pub const fn rgb(color: u32) -> Rgba {
     rgba(color << 8 | 255)
 }
+
+impl From<Rgba> for u32 {
+    fn from(Rgba { r, g, b, a }: Rgba) -> Self {
+        u32::from_be_bytes([r, g, b, a].map(|v| (v * 255.) as u8))
+    }
+}
+
+impl Rgba {
+    fn paint(self) -> String {
+        // GPUI's integer conversion truncates. Round instead at the View IR boundary.
+        let bytes = [self.r, self.g, self.b, self.a].map(|v| (v * 255.).round() as u8);
+        format!("#{:08x}", u32::from_be_bytes(bytes))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Hsla {
+    pub h: f32,
+    pub s: f32,
+    pub l: f32,
+    pub a: f32,
+}
+
+/// Hue is a fraction of one turn. GPUI clamps all four inputs, including hue.
+pub fn hsla(h: f32, s: f32, l: f32, a: f32) -> Hsla {
+    let [h, s, l, a] = [h, s, l, a].map(|v| v.clamp(0., 1.));
+    Hsla { h, s, l, a }
+}
+
+impl Hsla {
+    pub fn alpha(&self, a: f32) -> Self {
+        Self {
+            a: a.clamp(0., 1.),
+            ..*self
+        }
+    }
+
+    pub fn opacity(&self, factor: f32) -> Self {
+        Self {
+            a: self.a * factor.clamp(0., 1.),
+            ..*self
+        }
+    }
+
+    pub fn to_rgb(self) -> Rgba {
+        self.into()
+    }
+}
+
+impl From<Hsla> for Rgba {
+    fn from(Hsla { h, s, l, a }: Hsla) -> Self {
+        let sector = h * 6.;
+        let chroma = s * (1. - (2. * l - 1.).abs());
+        let low = l - chroma * 0.5;
+        let high = low + chroma;
+        let mid = low + chroma * (1. - (sector % 2. - 1.).abs());
+        let channels = match sector.floor() as i32 {
+            0 | 6 => [high, mid, low],
+            1 => [mid, high, low],
+            2 => [low, high, mid],
+            3 => [low, mid, high],
+            4 => [mid, low, high],
+            _ => [high, low, mid],
+        };
+        let [r, g, b] = channels.map(|v| v.clamp(0., 1.));
+        Self { r, g, b, a }
+    }
+}
+
+impl From<Rgba> for Hsla {
+    fn from(Rgba { r, g, b, a }: Rgba) -> Self {
+        let high = r.max(g).max(b);
+        let low = r.min(g).min(b);
+        let l = (high + low) * 0.5;
+        let range = high - low;
+        if range == 0. {
+            return Self { h: 0., s: 0., l, a };
+        }
+        let sector = if high == r {
+            ((g - b) / range).rem_euclid(6.)
+        } else if high == g {
+            2. + (b - r) / range
+        } else {
+            4. + (r - g) / range
+        };
+        let s = if l == 0. || l == 1. {
+            0.
+        } else {
+            range / (2. * l.min(1. - l))
+        };
+        Self {
+            h: sector / 6.,
+            s,
+            l,
+            a,
+        }
+    }
+}
+
 pub fn red() -> Rgba {
     rgb(0xff0000)
 }
@@ -546,11 +657,11 @@ impl Div {
         let n = n.into();
         self.w(n).h(n)
     }
-    pub fn bg(self, c: Rgba) -> Self {
-        self.style("backgroundColor", format!("#{:08x}", c.0))
+    pub fn bg(self, c: impl Into<Rgba>) -> Self {
+        self.style("backgroundColor", c.into().paint())
     }
-    pub fn text_color(self, c: Rgba) -> Self {
-        self.style("foregroundColor", format!("#{:08x}", c.0))
+    pub fn text_color(self, c: impl Into<Rgba>) -> Self {
+        self.style("foregroundColor", c.into().paint())
     }
     pub fn text_size(self, n: impl Into<AbsoluteLength>) -> Self {
         self.style("fontSize", length(n))
@@ -567,8 +678,8 @@ impl Div {
             },
         )
     }
-    pub fn border_color(self, c: Rgba) -> Self {
-        self.style("borderColor", format!("#{:08x}", c.0))
+    pub fn border_color(self, c: impl Into<Rgba>) -> Self {
+        self.style("borderColor", c.into().paint())
     }
     pub fn border(self, n: Pixels) -> Self {
         self.style("borderWidth", n.0)
