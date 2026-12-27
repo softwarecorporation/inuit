@@ -348,3 +348,14 @@ fn inuit-png-grey(line: Int, depth: Int, count: Int, out: Int, step: Int) -> Int
   }
   return 1;
 }
+
+// Each opaque RGB16 pixel has three big-endian samples, even at the row tail.
+fn inuit-png-rgb16(line: Int, count: Int, out: Int, step: Int) -> Int {
+  let end = line + count * 6;
+  while line < end {
+    store32(out, 0xff000000 + load8(line) + load8(line + 2) * 256 + load8(line + 4) * 65536);
+    line = line + 6;
+    out = out + step;
+  }
+  return 1;
+}

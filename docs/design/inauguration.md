@@ -2192,8 +2192,10 @@ before dropping the low bytes and writes only the current pass's columns.
 For 16-bit RGB it reads eight bytes and masks off the following sample.
 The last pixel uses two overlapping four-byte reads inside its six bytes,
 including when an Adam7 pass has only one pixel in a row.
-Packed samples still use the palette. Opaque RGB images keep their Rust loop:
-using the same native comparison for them slowed the RGB controls.
+Packed samples still use the palette. Opaque RGB8 and narrow RGB16 images
+keep their Rust loop. For opaque RGB16 images at least 16 pixels wide,
+`inuit-png-rgb16` reads the three high bytes of each six-byte pixel and
+writes straight RGBA8 at the pass stride, without a key comparison.
 
 On Apple Silicon, nine alternating pairs against `c83558b1` timed 20 full
 release decodes per sample. Each 513 × 256 unfiltered fixture cycled through
