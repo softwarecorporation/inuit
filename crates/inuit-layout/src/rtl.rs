@@ -381,7 +381,6 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // A retained row already has visual ink. Read shared glyphs by logical
     // index only in Latin paragraphs, where the two orders agree.
     let ligatures = runs.compositions == 0 && count < slots && fold_first && runs.hebrew_joiners
-        && !text.contains("\u{200d}\u{200d}")
         && text.split('\n').all(|p| !p.as_bytes().contains(&0xd7) || !inuit_text::has_latin_pair(p));
     // An expansion and a ligature can cancel in the glyph count.
     if (count != slots && !ligatures) || text.chars().any(|ch| face.expanded_accent(ch).is_some())
@@ -461,10 +460,12 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 pair
             } else { ch };
             // Measured letters sharing an ink slot belong to one ligature.
-            // Its terminal joiners still have their own glyph slots.
+            // Each terminal joiner takes a glyph slot even when measurement
+            // folds it into the last letter's cell.
             let shared = ligatures && ch.is_ascii_alphabetic() && source < measured_start
                 && chars.peek().is_some_and(|(_, next)| next.is_ascii_alphabetic())
-                && cells.as_slice().get(source).is_some_and(|c| c.glyph_end == glyph_end + index + 1);
+                && cells.as_slice().get(source).is_some_and(|c| text.get(c.start..c.end)
+                    .is_some_and(|part| c.glyph_end == glyph_end + index + part.chars().count()));
             let advance = if shared { 0. } else if blank(start) { if ch == '\t' { 4. * space } else { space } } else {
                 let id = if ligatures && cursor > first && cells.as_slice().get(cursor - 1).is_some_and(|c| c.glyph_end > index) {
                     let Some(glyph) = glyphs.get(index) else { return Ok(&[]) };

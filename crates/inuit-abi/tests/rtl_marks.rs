@@ -819,7 +819,10 @@ fn a_ligature_before_a_joiner_keeps_both_paragraphs_visual_stops() {
     let mut host = inuit::Host::new(font.clone(), 0).expect("open host face");
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
         "style":{"height":128,"padding":0,"fontSize":12,"lineHeight":16,"letterSpacing":1.5}}]}"#;
-    for text in ["fi\u{200d}\nאב\u{200d}\na", "אב\u{200d}\noffi\u{200d}\na"] {
+    for text in [
+        "fi\u{200d}\nאב\u{200d}\na", "אב\u{200d}\noffi\u{200d}\na",
+        "fi\u{200d}\u{200d}\nאב\u{200d}\na", "אב\u{200d}\u{200d}\nxfi\u{200d}\u{200d}\u{200d}\na",
+    ] {
         let data = serde_json::json!({"s":text}).to_string();
         for width in [10., 27.] {
             let frame = host.frame(ir, data.as_bytes(), width, 128., 1.).expect("shape host field");

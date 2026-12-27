@@ -150,8 +150,9 @@ uses the editor's Unicode boundary tables to recognise this case.
 Before a line feed, terminal joiners share the preceding left-to-right
 cell's stop. The line feed keeps its own cell. With Hebrew on another
 row, this replay needs a nonblank base. When Latin and Hebrew rows each
-end in a single joiner, a Latin-only paragraph can also have a ligature. The
-guest reads the measured glyph boundaries, places the shared glyph once
+end in one or more joiners, a Latin-only paragraph can also have a ligature.
+Each joiner keeps its glyph slot even when it shares the last letter's cell.
+The guest reads the measured glyph boundaries, places the shared glyph once
 and divides its advance among the letters. A retained frame can use the
 same glyph indices because that paragraph stays in source order.
 It skips spaces and tabs as bases because a wrapped blank can have no ink
