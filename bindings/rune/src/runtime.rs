@@ -644,6 +644,8 @@ pub struct Runtime<S> {
     focused: Option<Focused>,
     presence: HashMap<Vec<PathPart>, Presence>,
     focus_exits: Vec<super::FocusExit>,
+    // Parent of a single batch of sibling departures, in the live order.
+    exit_parent: Option<u32>,
     key_focus: Option<Box<KeyFocus>>,
     focus_visible: bool,
     activation: Option<Box<HeldActivation>>,
@@ -872,6 +874,7 @@ impl<S: 'static> Runtime<S> {
             focused: None,
             presence: HashMap::new(),
             focus_exits: Vec::new(),
+            exit_parent: None,
             key_focus: None,
             focus_visible: false,
             activation: None,
@@ -1365,6 +1368,7 @@ impl<S: 'static> Runtime<S> {
         self.focus_exits
             .retain(|exit| self.presence.contains_key(&exit.path));
         if self.focus_exits.is_empty() {
+            self.exit_parent = None;
             self.focus_exits.shrink_to_fit();
         }
         if let Some((path, _)) = &self.exiting_scroll
@@ -1809,7 +1813,10 @@ impl<S: 'static> Runtime<S> {
         if previous.node_count == 0 || previous.slots == self.order.slots {
             return;
         }
-        self.focus_exits.clear();
+        let mut older = std::mem::take(&mut self.focus_exits);
+        let mut parents = None;
+        let mut survivor = None;
+        let mut siblings = previous.single_branch() && self.order.single_branch();
         for (from, other, entering) in [
             (&self.order, previous, true),
             (previous, &self.order, false),
@@ -1820,8 +1827,6 @@ impl<S: 'static> Runtime<S> {
                 .flatten()
                 .map(|(at, parent, id)| ((*parent, id), *at))
                 .collect();
-            // Retain the current and preceding tree only, even if a native
-            // caller repeatedly replaces keys without advancing the clock.
             // Rune removes only a node whose parent stayed. Its descendants
             // ride that exit, even when a child's own entrance was unseen.
             // Follow preorder through passive parents too: they can start
@@ -1836,11 +1841,42 @@ impl<S: 'static> Runtime<S> {
                 let matched = source.and_then(|n| slots.get(&(n, id)).copied());
                 stack.push((*at, matched, id));
                 let Some(source) = source else { continue };
-                if matched.is_some() {
+                if let Some(next) = matched {
+                    // A pure insertion or reorder need not retire the tail.
+                    if !entering && self.exit_parent == Some(*at) {
+                        survivor = Some((*at, next));
+                    }
                     continue;
                 }
                 let path: Vec<_> = stack.iter().map(|(_, _, id)| (*id).clone()).collect();
-                let old = self.presence.remove(&path);
+                if !entering && siblings {
+                    // Compare numbers only within one order. `source` is the
+                    // parent matched through the entire path in the new tree.
+                    siblings = *parents.get_or_insert((*parent, source)) == (*parent, source)
+                        && !(1..path.len()).any(|n| self.presence.contains_key(&path[..n]));
+                }
+                let old = self.presence.remove(&path).filter(|_| {
+                    if !entering {
+                        return true;
+                    }
+                    let Some(exit) = older
+                        .iter()
+                        .rev()
+                        .take_while(|e| e.older)
+                        .find(|e| e.path == path)
+                    else {
+                        return true;
+                    };
+                    // Reversing an older panel's fade for a different subtree
+                    // would make its unseen new children eligible on departure.
+                    let first = exit.slots[0].0;
+                    siblings
+                        && nodes
+                            .clone()
+                            .take_while(|(_, up, _)| up >= at)
+                            .map(|(_, up, id)| (up - at, id))
+                            .eq(exit.slots[1..].iter().map(|(_, up, id)| (up - first, id)))
+                });
                 // A new plain fade rides the closest early entrance. A
                 // reversal instead resumes its own interrupted transition.
                 let mut ancestors = (1..path.len()).filter_map(|n| self.presence.get(&path[..n]));
@@ -1870,11 +1906,67 @@ impl<S: 'static> Runtime<S> {
                     self.focus_exits.push(super::FocusExit {
                         path: path.clone(),
                         slots,
+                        older: false,
                     });
                 }
                 self.presence
                     .insert(path, Presence::retarget(old, entering, self.cx.reduced));
             }
+            if entering {
+                continue;
+            }
+            // A global tail cannot represent independent branches or a
+            // departing ancestor. Extend only consecutive sibling batches
+            // under one settled parent, with unambiguous slots throughout.
+            let batch = parents.or(survivor).filter(|_| {
+                siblings
+                    && slots.len() == other.node_count as usize
+                    && from
+                        .slots
+                        .as_ref()
+                        .is_some_and(|s| s.len() == from.node_count as usize)
+            });
+            let prior = self.exit_parent;
+            self.exit_parent = batch.map(|(_, next)| next);
+            // Append older exits after the latest departures in their old
+            // order. Bound metadata even under endless zero-time churn.
+            let mut budget = 1024;
+            let mut end = other.node_count + from.node_count;
+            for mut exit in older.drain(..) {
+                let Some((_, parent)) = batch.filter(|(prev, _)| Some(*prev) == prior) else {
+                    break;
+                };
+                if self.presence.get(&exit.path).is_none_or(|p| p.entering) {
+                    continue;
+                }
+                let cost = exit.path.len() + exit.slots.len();
+                if cost > budget {
+                    break;
+                }
+                // A positional replacement is not evidence of a returning control.
+                if !exit
+                    .slots
+                    .iter()
+                    .all(|(_, _, id)| matches!(id, PathPart::Key(k) if !k.is_empty()))
+                {
+                    continue;
+                }
+                budget -= cost;
+                let first = exit.slots[0].0;
+                exit.older = true;
+                for (at, up, _) in &mut exit.slots {
+                    *up = if *at == first {
+                        parent
+                    } else {
+                        end + 1 + (*up - first)
+                    };
+                    *at = end + 1 + (*at - first);
+                }
+                end = exit.slots.last().unwrap().0;
+                self.focus_exits.push(exit);
+            }
+            let exits: std::collections::HashSet<_> =
+                self.focus_exits.iter().map(|exit| &exit.path).collect();
             // Multiple key handlers may rebuild before the next draw. Keep
             // both the displayed and the preceding column's exits until then.
             let displayed = self
@@ -1883,16 +1975,17 @@ impl<S: 'static> Runtime<S> {
                 .and_then(|v| v.order.scroll_path.as_ref());
             let preceding = self.exiting_scroll.as_ref().map(|(path, _)| path);
             self.presence.retain(|path, p| {
-                p.entering == entering
-                    || (!p.entering
-                        && [displayed, preceding]
-                            .into_iter()
-                            .flatten()
-                            .any(|s| s.starts_with(path)))
-                    || path
-                        .iter()
+                if p.entering {
+                    path.iter()
                         .try_fold(0, |parent, id| slots.get(&(parent, id)).copied())
                         .is_some()
+                } else {
+                    exits.contains(path)
+                        || [displayed, preceding]
+                            .into_iter()
+                            .flatten()
+                            .any(|s| s.starts_with(path))
+                }
             });
         }
     }

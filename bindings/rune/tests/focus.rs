@@ -660,6 +660,128 @@ fn lost_positional_focus_can_pass_to_a_newly_focusable_sibling_or_parent() {
 }
 
 #[test]
+fn keyboard_rescue_uses_returning_paths_not_a_saved_selection() {
+    for (reduced, idle, panel, expected) in [
+        (false, 0.194, "a", "r0r1"),
+        (false, 0.195, "a", ""),
+        (true, 0.071, "a", "r0r1"),
+        (true, 0.072, "a", ""),
+        (false, 0., "other", ""),
+    ] {
+        let mut rt = Runtime::new(
+            ('a', String::new(), panel),
+            |&(page, _, back), _| {
+                let group = match page {
+                    'r' => back,
+                    'a' => "a",
+                    'b' => "b",
+                    _ => "c",
+                };
+                col().size(100., 100.).child(
+                    col()
+                        .key(group)
+                        .size(100., 100.)
+                        .focus_group()
+                        .children((0..2).map(|i| {
+                            el().key(format!("row{i}"))
+                                .size(80., 40.)
+                                .focusable(true)
+                                .on_press(move |s: &mut (char, String, &str)| {
+                                    s.1.push_str(&format!("{page}{i}"));
+                                })
+                        })),
+                )
+            },
+            (100., 100.),
+            Env::default(),
+        );
+        rt.on_key = Some(|s, e, _| {
+            let Key::Text(k) = &e.key else { return false };
+            if k == " " {
+                return false;
+            }
+            s.0 = k.chars().next().unwrap();
+            true
+        });
+        rt.set_system_reduced_motion(reduced);
+        rt.frame(0.);
+        for key in [Key::Tab, Key::Down] {
+            rt.key(key.into());
+            rt.frame(0.);
+        }
+        for page in ["b", "c"] {
+            rt.key(Key::Text(page.into()).into());
+            rt.frame(0.05);
+            rt.key(Key::Tab.into());
+            rt.frame(0.);
+        }
+        rt.frame(idle);
+        let space = Key::Text(" ".into());
+        for key in [Key::Text("r".into()), space.clone(), Key::Down, space] {
+            rt.key(key.into());
+            rt.frame(0.);
+        }
+        assert_eq!(rt.state.1, expected);
+    }
+}
+
+#[test]
+fn returning_panels_do_not_redirect_space_to_a_replacement_or_sibling() {
+    type State = (usize, String, [&'static str; 6]);
+    for (pages, initial_press, expected) in [
+        (["Bc", "Cb", "Ac", "Ba", "Bc", "Ba"], true, "Ba"),
+        (["Aa", "Cb", "Ba", "Bc/Ac", "Aa", "Ac/Bc"], true, "BcAc"),
+        // Two panels return together. Tab must not skip B for E.
+        (["E0/B0", "D0", "B0", "E0", "A0", "B0/E0"], false, "B0"),
+    ] {
+        let mut rt = Runtime::new(
+            (0usize, String::new(), pages),
+            |s, _| {
+                col()
+                    .key("root")
+                    .size(160., 200.)
+                    .children(s.2[s.0].split('/').map(|id| {
+                        col().key(&id[..1]).size(130., 75.).focus_group().child(
+                            el().key(id)
+                                .size(110., 18.)
+                                .focusable(true)
+                                .on_press(move |s: &mut State| s.1.push_str(id)),
+                        )
+                    }))
+            },
+            (160., 200.),
+            Env::default(),
+        );
+        rt.on_key = Some(|s, e, _| {
+            if matches!(&e.key, Key::Text(k) if k == "n") {
+                s.0 += 1;
+                return true;
+            }
+            false
+        });
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        for i in 1..pages.len() {
+            rt.key(Key::Text("n".into()).into());
+            rt.frame(0.005);
+            if i + 1 < pages.len() {
+                rt.key(Key::Tab.into());
+                rt.frame(0.);
+            }
+        }
+        if initial_press {
+            rt.key(Key::Text(" ".into()).into());
+            rt.frame(0.);
+        }
+        for k in [Key::Tab, Key::Text(" ".into())] {
+            rt.key(k.into());
+            rt.frame(0.);
+        }
+        assert_eq!(rt.state.1, expected);
+    }
+}
+
+#[test]
 fn keyboard_focus_can_pass_to_a_returning_row_until_its_exit_finishes() {
     for (reduced, delay, expected) in [
         (false, 0.121, "a0a1"),

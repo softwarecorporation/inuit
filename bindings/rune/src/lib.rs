@@ -137,6 +137,7 @@ enum Capture {
 struct FocusExit {
     path: Vec<PathPart>,
     slots: Vec<(u32, u32, PathPart)>,
+    older: bool,
 }
 
 #[derive(Default)]
@@ -158,10 +159,19 @@ struct FocusOrder {
     has_unnamed: bool,
     node_count: u32,
     measure_targets: bool,
+    ambiguous_press: bool,
     has_preview: bool,
 }
 
 impl FocusOrder {
+    fn single_branch(&self) -> bool {
+        !self.ambiguous_press
+            && self
+                .scopes
+                .iter()
+                .all(|s| s.children == (0..self.targets.len()))
+    }
+
     fn group_target(&mut self, head: &mut Option<usize>, start: usize) {
         let runs = &mut self.runs;
         let next = runs.len();
@@ -278,9 +288,41 @@ impl FocusOrder {
                 .slots
                 .as_ref()?
                 .iter()
-                .chain(exits.iter().flat_map(|exit| &exit.slots))
                 .map(|(at, parent, id)| ((*parent, id), *at))
                 .collect();
+            // A previously passive sibling can still win. But if new targets
+            // arrive under competing parents, a partial exit history cannot
+            // rank them reliably. Keep only the preceding view in that case.
+            let exits = if exits.last().is_none_or(|e| !e.older) || self.single_branch() {
+                exits
+            } else {
+                let mut parent = None;
+                let mut live = vec![None; self.node_count as usize + 1];
+                live[0] = Some(0);
+                let mut targets = self.targets.iter().peekable();
+                if !self.ambiguous_press
+                    && self.slots.as_ref().is_some_and(|slots| {
+                        slots.len() == self.node_count as usize
+                            && slots.iter().all(|(at, up, id)| {
+                                live[*at as usize] =
+                                    live[*up as usize].and_then(|n| paths.get(&(n, id)).copied());
+                                targets.next_if(|t| t.preorder == *at).is_none()
+                                    || live[*at as usize].is_some()
+                                    || parent.get_or_insert(*up) == up
+                            })
+                    })
+                {
+                    exits
+                } else {
+                    &exits[..exits.partition_point(|e| !e.older)]
+                }
+            };
+            paths.extend(
+                exits
+                    .iter()
+                    .flat_map(|e| &e.slots)
+                    .map(|(at, parent, id)| ((*parent, id), *at)),
+            );
             // Rune appends exiting nodes in their previous order, after the
             // live tree. A path that returned can still be a later neighbour.
             let mut remap = Vec::new();
@@ -700,6 +742,7 @@ impl El {
             }
         }
         let focusable = self.focusable && (self.unique_focus_key || self.press.is_none());
+        order.ambiguous_press |= self.focusable && !focusable;
         // View IR reads zero as auto. A Rune zero-size box has room only for
         // its padding, so it must not stretch into a visible focus target.
         let style = self.node.get_mut("style").unwrap();

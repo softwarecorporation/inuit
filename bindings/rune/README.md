@@ -246,8 +246,7 @@ when its control disappeared follows the usual recovery rules below.
 
 For a detached hit, rescue searches the live order followed by exiting paths
 in their former order. A surviving group peer still has priority. The binding
-tracks entrance and exit opacity and velocity across reversals for focus
-paths in the current and preceding structural views. New transitions use
+tracks entrance and exit opacity and velocity across reversals. New transitions use
 the view's effective preference: default springs or a 180 ms ease-in-out
 fade under reduced motion. Native frames use the window gap limits above.
 An explicit `Runtime::frame(dt)` uses only the supplied time and resets
@@ -298,10 +297,18 @@ members of other groups. Otherwise it falls back to any surviving target.
 Each search starts in the nearest container and works outwards, trying later
 children in the old order, then earlier children, then the container itself.
 A sibling or container that just became focusable can inherit focus if its
-path existed in the old view. For keyboard focus, paths from the preceding
-structural view that return before their exit finishes also count. They
-follow the live paths in their former order. A newly inserted path cannot
-inherit focus. If no eligible path survives, focus clears.
+path existed in the old view. For keyboard focus, paths that return before
+their exit finishes also count. They follow live paths, newest departures
+first, in their former order within each departure. This is not a saved
+selection: returning to a page can focus its first row even if the second
+row was selected. Beyond the preceding view, recovery only tracks fully
+keyed subtrees that leave as siblings under the same settled parent. It
+stops at competing focus branches or duplicate sibling keys in intervening
+views. When new targets arrive under different parents or focus keys clash
+on buttons, only the preceding view's exits count. A changed subtree cannot
+reverse an older panel's fade. Older exits share a limit of 1,024 path
+components and node slots, even when no time elapses. A newly inserted path
+cannot inherit focus. If no eligible path survives, focus clears.
 
 Use `.focus_group()` on a container to make its members one Tab stop. Tab and
 Shift+Tab enter at the first member. If the group is the only stop, Tab keeps
