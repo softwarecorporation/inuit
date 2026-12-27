@@ -781,6 +781,7 @@ fn hebrew_joiners_keep_the_line_feed_at_the_visual_start() {
         ("א\u{200d}\n", 100, 0., 0..5), ("אב\u{200d}\na", 100, 0., 2..7),
         ("\tא\u{200d}\u{200d}\n\na", 100, 0., 1..9), ("\tא\u{200d}\u{200d}\n", 12, 16., 1..9),
         ("א  ב\u{200d}\u{200d}\na", 12, 16., 4..12), ("א  ב\u{200d}\u{200d}\na", 7, 32., 4..12),
+        ("a\u{200d}\nא\u{200d}\n", 100, 16., 5..10),
     ] {
         let ir = serde_json::json!({"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
             "style":{"width":width,"height":64,"padding":0,"fontSize":12,"lineHeight":16}}]}).to_string();

@@ -1859,15 +1859,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             && self.text.plain_face().is_some();
         let rtl_field = plain_field_rows && rtl;
         let hebrew_rows = rtl_field && node.text.chars().all(|ch| matches!(ch, 'א'..='ת'));
-        let mixed_rows = plain_field_rows && !hebrew_rows && style.line_clamp == 0
-            && node.text.as_bytes().contains(&0xd7) && (rtl::Levels::simple_rows(node.text)
-            || (rtl && style.letter_spacing == 0. && node.text.split_inclusive('\n').all(|part| {
-                let row = part.strip_suffix('\n').unwrap_or(part);
-                let base = row.trim_end_matches('\u{200d}');
-                (base == row || (part.ends_with('\n')
-                    && base.ends_with(|c| matches!(c, 'א'..='ת')) && inuit_text::starts_right(base)))
-                    && rtl::Levels::simple_label(base)
-            })));
+        let rows = if plain_field_rows && !hebrew_rows && style.line_clamp == 0 && node.text.as_bytes().contains(&0xd7) {
+            rtl::MixedRows::new(node.text, rtl, style.letter_spacing)
+        } else { None };
+        let mixed_rows = rows.is_some();
         // With a one-line clamp the visible row can hide a suffix.
         let joined = rtl_field && !hebrew_rows && style.line_clamp != 1 && node.text.contains('\u{200d}');
         let joined_row = joined && rtl::field_run(node.text, self.text.plain_face()) == rtl::FieldRun::Controls;
@@ -1947,8 +1942,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         } else if plain_rtl && (laid.lines == 1 || visual_rows) && laid.cells().is_empty() && let Some(face) = self.text.plain_face() {
             // Previous frames already have visual glyphs. Measurements from
             // the guest's font cache are still in logical order.
-            if mixed_rows && (old.is_none() || self.previous.get(index as usize).is_none_or(|prev| prev.plain_cells.is_empty())) {
-                rtl::mixed_rows(face, node, &mut laid, rtl, old.is_some(), room, scratch)?
+            if let Some(rows) = rows && (old.is_none() || self.previous.get(index as usize).is_none_or(|prev| prev.plain_cells.is_empty())) {
+                rtl::mixed_rows(face, node, &mut laid, rows, old.is_some(), room, scratch)?
             } else if old.is_some() {
                 match self.borrowed.get(index as usize) {
                     Some(saved) => saved.plain_cells,

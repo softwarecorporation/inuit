@@ -324,9 +324,34 @@ fn spread_limits(text: &str, cells: &mut ScratchVec<'_, Cell>, count: usize) -> 
     (end == 0 && limit == 0).then_some(())
 }
 
+pub(super) struct MixedRows {
+    rtl: bool,
+    latin_joiners: bool,
+    hebrew_joiners: bool,
+}
+
+impl MixedRows {
+    pub(super) fn new(text: &str, rtl: bool, spacing: f32) -> Option<Self> {
+        let mut rows = Self { rtl, latin_joiners: false, hebrew_joiners: false };
+        for part in text.split_inclusive('\n') {
+            if Levels::simple_rows(part) {
+                rows.latin_joiners |= part.ends_with("\u{200d}\n");
+            } else {
+                let base = part.strip_suffix("\u{200d}\n")?.trim_end_matches('\u{200d}');
+                if !base.ends_with(|c| matches!(c, 'א'..='ת')) || !inuit_text::starts_right(base)
+                    || !Levels::simple_label(base) { return None; }
+                rows.hebrew_joiners = true;
+            }
+        }
+        // Only the Hebrew-only path reorders individual joiner slots.
+        if rows.hebrew_joiners && !rows.latin_joiners && (!rtl || spacing != 0.) { return None; }
+        Some(rows)
+    }
+}
+
 // Resolve direction across the paragraph, but reorder only within a measured
 // row. Explicit breaks delimit paragraphs even when a row has no ink.
-pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, rtl: bool,
+pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLayout<'a>, runs: MixedRows,
     retained: bool, room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
     let text = node.text;
     let blank = |at: usize| matches!(text.as_bytes().get(at), Some(b' ' | b'\t'));
@@ -335,22 +360,21 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let no_ink = |p: &str| p.bytes().all(|b| matches!(b, b' ' | b'\t'));
     let empty = text.split('\n').filter(|p| no_ink(p)).count();
     let missing_row = rows().count() + empty != laid.lines as usize;
-    // A field may start in Hebrew even when its joiners end Latin rows.
-    // Fold Latin clusters before reordering, Hebrew clusters afterwards.
-    let joined = text.contains('\u{200d}');
-    let fold_ltr = joined && Levels::simple_rows(text);
-    let fold_rtl = joined && !fold_ltr;
+    // When both paragraphs have joiners, reorder whole clusters so the
+    // invisible glyphs cannot acquire a tracking interval of their own.
+    let fold_first = runs.latin_joiners;
+    let fold_rtl = runs.hebrew_joiners && !fold_first;
     // An expansion and a ligature can cancel in the glyph count.
     if count != text.chars().count() || text.chars().any(|ch| face.expanded_accent(ch).is_some())
         || laid.glyphs.iter().any(|g| g.fallback != 0)
-        || (missing_row && !fold_ltr && (node.style.letter_spacing != 0.
+        || (missing_row && !fold_first && (node.style.letter_spacing != 0.
             || !(text.contains('\t') || fold_rtl && text.contains("  ")))) {
         return Ok(&[]);
     }
     let style = &node.style;
     let styled = face.varied(style.font_weight, style.axes);
     let face = styled.as_ref().unwrap_or(face);
-    if fold_rtl {
+    if runs.hebrew_joiners {
         let id = face.glyph('\u{200d}');
         if id == 0 || face.advance(id) != 0. { return Ok(&[]); }
     }
@@ -376,16 +400,18 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let Some(mut paragraph) = paragraphs.next() else { return Ok(&[]) };
     let mut blank_row = no_ink(paragraph);
     let mut base = 0;
-    let mut right = rtl;
+    let mut right = runs.rtl;
     let mut levels = Levels::new(paragraph, right);
     let mut chars = paragraph.char_indices().peekable();
     let mut cursor = 0;
+    let mut measured_start = 0;
     for i in 0..laid.lines {
         let top = i as f32 * line;
         let first = cursor;
         let (glyphs, limit) = if measured {
-            let Some(rest) = cells.as_slice().get(first..) else { return Ok(&[]) };
-            let last = rest.iter().take_while(|c| c.top == top).last();
+            let Some(rest) = cells.as_slice().get(measured_start..) else { return Ok(&[]) };
+            // A folded output cell may consume several measured slots.
+            let last = rest.iter().take_while(|c| c.top == top).inspect(|_| measured_start += 1).last();
             let stop = last.map_or(glyph_end, |c| c.glyph_end);
             let Some(row) = laid.glyphs.get(glyph_end..stop) else { return Ok(&[]) };
             (row, last.map_or(text.len(), |c| c.end))
@@ -398,7 +424,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let mut index = 0;
         while let Some((at, ch)) = chars.next_if(|&(at, _)| base + at < limit && (index < glyphs.len() || blank(base + at))) {
             let start = base + at;
-            if fold_ltr && ch == '\u{200d}' {
+            if fold_first && ch == '\u{200d}' {
                 let Some([.., base]) = cells.as_mut_slice().get_mut(first..cursor) else { return Ok(&[]) };
                 base.end = start + ch.len_utf8();
                 attached += 1;
@@ -489,7 +515,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let mut first = 0;
     let mut start = 0;
     for part in text.split_inclusive('\n') {
-        let end = first + part.chars().filter(|&c| !fold_ltr || c != '\u{200d}').count();
+        let end = first + part.chars().filter(|&c| !fold_first || c != '\u{200d}').count();
         let Some(group) = cells.as_mut_slice().get_mut(first..end) else { return Ok(&[]) };
         if inuit_text::starts_right(part) {
             align_rows(node, group, ink.as_mut_slice(), widest, line, start);

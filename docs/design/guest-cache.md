@@ -238,10 +238,14 @@ blank moves to the paragraph edge but keeps its level for selection. This
 replay needs one glyph per nonblank in one face. In a right-to-left field
 without tracking, zero-advance joiners after a Hebrew letter at the end of
 a right-to-left paragraph share the letter's stop before the line feed.
-When measurement folds repeated joiners into one cell, the guest copies
+When only Hebrew paragraphs end in joiners and measurement folds
+repeated joiners into one cell, the guest copies
 the row limits backwards into the reserved scalar slots before visual
 ordering. The copy has no space to grow. Empty or invalid byte ranges
 fall back to logical stops.
+When Latin and Hebrew paragraphs both end in joiners before a line feed,
+the guest orders whole clusters, even with tracking. It reads measured
+wrap boundaries by measured cell because one stop can cover several cells.
 After a caret change the guest normally rebuilds the stops from the measured
 baselines without wrapping again. A tab can wrap onto a row with no ink.
 For these Hebrew endings, a wrap between adjacent spaces can also leave
