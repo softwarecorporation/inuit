@@ -365,30 +365,24 @@ impl Keys {
         self.route(event, window, app, None)
     }
 
-    // Follow the hit's ancestors back through the sparse key tree. A text
-    // leaf or untracked child keeps the nearest tracked ancestor's handle.
-    pub fn hit(
-        &self,
-        frame: &inuit::Frame<'_>,
-        index: u32,
-    ) -> (Option<&Self>, Option<&FocusHandle>) {
+    // Only this div's own bounds qualify it for pointer focus. The hit walk
+    // tests ancestors separately, including when a child overflows.
+    pub fn hit(&self, frame: &inuit::Frame<'_>, index: u32) -> Option<&Self> {
         if index == 0 || self.invisible {
-            return (None, None);
+            return None;
         }
         let nodes = frame.screen.nodes;
         let parent = nodes[index as usize].parent;
         if parent == 0 {
-            return (Some(self), self.focus.as_ref());
+            return Some(self);
         }
-        let (ancestor, focus) = self.hit(frame, parent);
+        let ancestor = self.hit(frame, parent)?;
         let slot = (index - nodes[parent as usize].first_child) as usize;
-        let child = ancestor.and_then(|keys| {
-            keys.children
-                .iter()
-                .find(|(i, child)| *i == Some(slot) && !child.invisible)
-                .map(|(_, child)| child)
-        });
-        (child, child.and_then(|keys| keys.focus.as_ref()).or(focus))
+        ancestor
+            .children
+            .iter()
+            .find(|(i, child)| *i == Some(slot) && !child.invisible)
+            .map(|(_, child)| child)
     }
 
     fn contains_focus(&self, window: &Window) -> bool {

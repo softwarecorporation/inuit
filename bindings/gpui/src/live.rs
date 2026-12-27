@@ -229,7 +229,7 @@ fn hit_boxes(
         if focus.is_none()
             && let Some(keys) = keys
         {
-            *focus = keys.hit(frame, i).0.and_then(|k| k.focus.clone());
+            *focus = keys.hit(frame, i).and_then(|k| k.focus.clone());
         }
         if node.is_pressable() {
             hits.push(Target {
@@ -606,11 +606,7 @@ impl<T: Render> Frames for Live<T> {
                 start = i + 1;
                 self.screen
                     .show(&input[i..start], width, height, scale, &mut |frame| {
-                        if self.clicks.is_empty() {
-                            if !up && let Some(index) = frame.hit(*x, *y) {
-                                target = self.keys.hit(frame, index).1.cloned();
-                            }
-                        } else {
+                        if !self.clicks.is_empty() || (!up && tracked) {
                             (hits, target) = hit_boxes(
                                 frame,
                                 *x,
@@ -1216,6 +1212,46 @@ mod tests {
             ]),
             "DADE"
         );
+    }
+
+    #[test]
+    fn pointer_focus_includes_zero_sized_divs_without_click_listeners() {
+        struct Row(FocusHandle, FocusHandle);
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .track_focus(&self.0)
+                    .child(div().flex_none().size(px(0.)).track_focus(&self.1))
+            }
+        }
+        let mut app = App {
+            opened: true,
+            notified: false,
+            stopped: false,
+        };
+        let view = app.new(|cx| Row(cx.focus_handle(), cx.focus_handle()));
+        let mut window = Window::new(size(px(20.), px(20.)));
+        let scene = view.scene(&mut window).unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut live = Live::new(
+            inuit::Host::new(font.to_vec(), 0).unwrap(),
+            view,
+            window,
+            scene,
+        )
+        .unwrap();
+        for (input, child) in [
+            (PressDown(0., 0.), true),
+            (PressUp(1., 1.), true),
+            (Input::Tap(1., 1.), false),
+            (Input::Tap(0., 0.), true),
+        ] {
+            live.frame(20., 20., 1., &[input], &mut |_| {}).unwrap();
+            let row = live.view.0.borrow();
+            assert_eq!(row.1.is_focused(&live.window), child);
+            assert_eq!(row.0.is_focused(&live.window), !child);
+        }
     }
 
     #[test]

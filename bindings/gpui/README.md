@@ -34,7 +34,7 @@ Call `cx.notify()` after changing the view. Listeners see live state and focus. 
 
 A notified key can change the click targets. The binding draws that update first and requests another frame for the next physical click and remaining input, even if no more input arrives. This boundary is the host draw, not confirmation that pixels reached the display. The host supplies one viewport per batch, so intermediate sizes and exact resize timing are unavailable.
 
-For keyboard input, store a `cx.focus_handle()` in the view and attach `.track_focus(&handle)` to one div. Call `window.focus(&handle)` for initial focus. Otherwise the view starts unfocused. In a clickable view, a left mouse press or tap focuses the frontmost tracked div under the pointer, even without an ID or click listener. Releasing elsewhere keeps focus. With no click listeners the binding uses Inuit's hit and its nearest tracked ancestor.
+For keyboard input, store a `cx.focus_handle()` in the view and attach `.track_focus(&handle)` to one div. Call `window.focus(&handle)` for initial focus. Otherwise the view starts unfocused. A left mouse press or tap focuses the frontmost tracked div under the pointer, even without an ID or any click listeners in the view. Releasing elsewhere keeps focus.
 
 As in GPUI 0.2.2 on X11, Tab does not move focus automatically. In an `on_key_down` listener on a target or its ancestor, handle `event.keystroke.key == "tab"`. Call `window.focus_prev()` if `event.keystroke.modifiers.shift` is set, otherwise `window.focus_next()`. Call `cx.notify()` to redraw. Without a focused target neither key reaches a listener. Calling the methods directly starts at the last or first stop, respectively.
 
