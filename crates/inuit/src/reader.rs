@@ -249,6 +249,7 @@ impl Readers {
             return self;
         };
         let mut previous = None;
+        let mut deferred = false;
         let mut offset = 0;
         if rows.len() > self.last.capacity() { self.last.reserve(rows.len().next_power_of_two() - self.last.len()); }
         self.first.clear();
@@ -286,7 +287,8 @@ impl Readers {
                 let key = Key { template, items: &scope, part: &target, name: &name, event };
                 if let [old, rest @ ..] = &self.last[at..] {
                     let prior = &old.identity;
-                    if prior.same_target(&key) {
+                    let same = prior.same_target(&key);
+                    if same {
                         let same_event = prior.event.as_ref() == event;
                         if keep && same_event && prior.name == name {
                             if old.index != index {
@@ -297,8 +299,10 @@ impl Readers {
                         }
                         // Links sharing a key can trade places within a node.
                         // Only retire in place if neither side can still move.
-                        if !matches!(target, Part::Link(_)) || (node.inline.len() == 1
-                            && rest.first().is_none_or(|next| next.index != old.index)) {
+                        // After a branch switch, keep moving whole actions
+                        // instead of cloning old labels and events for rollback.
+                        if !deferred && (!matches!(target, Part::Link(_)) || (node.inline.len() == 1
+                            && rest.first().is_none_or(|next| next.index != old.index))) {
                             published.retire(&self.last, at);
                             let old = &mut self.last[at];
                             old.index = index;
@@ -309,9 +313,20 @@ impl Readers {
                             return;
                         }
                     }
-                    // Only the unmatched suffix can still lend an action.
                     published.remember(&self.last);
-                    previous = Some(Suffix::new(self.last.drain(at..)));
+                    // Lower marks the other arm of the same conditional with
+                    // the high bit. For one uniquely keyed item the arms cannot
+                    // coexist, so neither action can match later in the list.
+                    let replace = keyed == 1 && scope.len() == 1
+                        && matches!(target, Part::Position(_)) && prior.part == target
+                        && prior.items.as_ref() == scope.as_slice()
+                        && ((deferred && same) || prior.template.iter().zip(template).find(|(a, b)| a != b)
+                            .is_some_and(|(a, b)| a ^ b == 1 << 31));
+                    if replace {
+                        deferred = true;
+                    } else {
+                        previous = Some(Suffix::new(self.last.drain(at..)));
+                    }
                 }
                 let (identity, id) = if keep && let Some(action) = previous.as_mut().and_then(|old| old.take(&key)) {
                     action
@@ -324,7 +339,15 @@ impl Readers {
                     self.next += 1;
                     (identity, self.next)
                 };
-                self.last.push(Entry { index, identity, keyed, id });
+                let entry = Entry { index, identity, keyed, id };
+                if let Some(slot) = self.last.get_mut(at) {
+                    // A branch switch leaves its slot in place. Move the old
+                    // action into the same rollback buffer as any later suffix.
+                    let old = std::mem::replace(slot, entry);
+                    if old.id <= published.next { published.retired.push(old); }
+                } else {
+                    self.last.push(entry);
+                }
             };
             if let Some(groups) = frame.reading_groups(index) {
                 let duplicates = if items.is_empty() { &unscoped } else {

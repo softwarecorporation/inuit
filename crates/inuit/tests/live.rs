@@ -1124,8 +1124,20 @@ fn a_node_inside_a_scrolled_list_is_given_as_it_is_seen_on_the_screen() {
 
 #[test]
 fn a_failed_press_pass_keeps_the_published_row_actions() {
-    let source = "div\n  for row in {rows}\n    button h-10 w-full @click=\"open:{row.id}\"\n      \"{row.name}\"\n  if {inuit.pressPath}\n    for item in {extra}\n      button h-10\n        \"extra\"";
-    let data = br#"{"rows":[{"id":7,"name":"A"},{"id":9,"name":"B"}],"extra":[]}"#;
+    let source = r#"div
+  for row in {rows}
+    if {row.selected}
+      button h-10 w-full @click="close:{row.id}"
+        "{row.name}"
+    else
+      button h-10 w-full @click="open:{row.id}"
+        "{row.name}"
+  if {inuit.pressPath}
+    for item in {extra}
+      button h-10
+        "extra""#;
+    let data = br#"{"rows":[{"id":7,"name":"A"},{"id":9,"name":"B"},
+        {"id":11,"name":"C"},{"id":13,"name":"D"}],"extra":[]}"#;
     let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let events = Rc::new(RefCell::new(Vec::new()));
     let log = events.clone();
@@ -1137,23 +1149,29 @@ fn a_failed_press_pass_keeps_the_published_row_actions() {
         .map(|(i, c)| (app.reader_key(i).into_owned(), c.activate.clone())).collect::<Vec<_>>();
     let published = buttons(&app);
 
-    // The tap sees the temporary label and removal. Only the press overflows.
-    let temporary = json!({"rows":[{"id":7,"name":"Changed"}],"extra":vec![1;100]});
-    let fail = |app: &mut ScreenFrames| {
-        app.handle().set_data(temporary.to_string().as_bytes()).unwrap();
+    // The tap sees the temporary rows. Only the press overflows.
+    let fail = |app: &mut ScreenFrames, rows: &Value, event: &str| {
+        app.handle().set_data(json!({"rows":rows,"extra":vec![1;100]}).to_string().as_bytes()).unwrap();
         let err = app.show(&[Input::Tap(8., 8.), Input::PressDown(8., 8.)], 200., 120., 1., &mut |_| panic!("published")).unwrap_err();
         assert!(err.contains("arena is full"));
-        assert_eq!(events.take()[0]["event"], "open:7");
+        assert_eq!(events.take()[0]["event"], event);
+        assert!(buttons(app).iter().map(|b| &b.0).eq(published.iter().map(|b| &b.0)));
     };
-    fail(&mut app);
-    app.handle().set_data(data).unwrap();
-    for (_, press) in &published { press(); }
-    app.show(&[], 200., 120., 1., &mut |_| {}).unwrap();
-    assert_eq!(events.take().iter().map(|v| v["event"].as_str().unwrap()).collect::<Vec<_>>(), ["open:7", "open:9"]);
-    assert!(buttons(&app).iter().map(|b| &b.0).eq(published.iter().map(|b| &b.0)));
+    let removed = json!([{"id":7,"name":"Changed"}]);
+    let switched = json!([{"id":7,"name":"A","selected":true},{"id":9,"name":"Edited"},
+        {"id":13,"name":"D"},{"id":11,"name":"C"}]);
+    for (rows, event) in [(&switched, "close:7"), (&removed, "open:7")] {
+        fail(&mut app, rows, event);
+        app.handle().set_data(data).unwrap();
+        for (_, press) in &published { press(); }
+        app.show(&[], 200., 120., 1., &mut |_| {}).unwrap();
+        assert_eq!(events.take().iter().map(|v| v["event"].as_str().unwrap()).collect::<Vec<_>>(),
+            ["open:7", "open:9", "open:11", "open:13"]);
+        assert!(buttons(&app).iter().map(|b| &b.0).eq(published.iter().map(|b| &b.0)));
+    }
 
     // Retrying the changed label must not complete a press on an unpublished button.
-    fail(&mut app);
+    fail(&mut app, &removed, "open:7");
     app.handle().set_data(br#"{"rows":[{"id":7,"name":"Changed"}],"extra":[]}"#).unwrap();
     app.show(&[Input::PressUp(8., 8.)], 200., 120., 1., &mut |_| {}).unwrap();
     assert!(events.borrow().is_empty());

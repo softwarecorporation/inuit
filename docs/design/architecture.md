@@ -59,8 +59,14 @@ and redraw storage. It keeps small buffers and ordinary growth room.
 The reader checks each row's keys once for all its spoken parts. It borrows
 the keys for both ordered and reordered matches. Only new identities copy
 the template and keys into fixed-size slices. A label or event edit at the same
-position gets a fresh number in place. When links might trade places or a
-row moves, the reader indexes the remaining actions with one slot per action.
+position gets a fresh number in place. So does a positional part when the
+same uniquely keyed item in a single loop switches arms of one conditional.
+Neither arm can move elsewhere in that item's remaining actions. The reader
+moves the old action into the rollback buffer without cloning it. Later edits
+to positional parts with the same single-key scope use the same move in that
+pass. For other edits after a switch, possible link swaps or row moves, the
+reader indexes the remaining actions.
+The index uses one slot per remaining action.
 A match takes the old identity and number once. The reader writes both
 matches and new entries directly into the original list in reading order.
 Removed actions expire when the replacement is published, even if the same
