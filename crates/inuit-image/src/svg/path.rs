@@ -372,10 +372,61 @@ fn rounded(out: &mut Path, [x, y]: Point, [w, h]: Point, radii: Point) -> Result
     out.finish(true)
 }
 
-pub(super) fn shape(node: &Node<'_>, scale: f64) -> Result<Vec<Contour>, ImageError> {
+// Dividing first moves 7% of 6.25 above an exact scan sample. Even
+// multiplying first can do that for .07% of 625. Use integer factors when
+// they round-trip to both inputs and the product and divisor fit exactly.
+fn percentage(percent: f64, base: f64) -> Result<f64, ImageError> {
+    if !percent.is_finite() {
+        return Err(INVALID);
+    }
+    if percent == 100. {
+        return Ok(base);
+    }
+    let mut product = 1.;
+    let mut divisor = 100.;
+    for value in [percent, base] {
+        let mut scale = 1.;
+        loop {
+            let integer = libm::round(value * scale);
+            // 10^22 is the largest exact power of ten in binary64.
+            if divisor > 1e22 || (product * integer).abs() > (1u64 << 53) as f64 {
+                // A finite quotient can have an overflowing numerator.
+                let raw = percent * base;
+                let result = if raw.is_finite() {
+                    raw / 100.
+                } else {
+                    percent * (base / 100.)
+                };
+                return result.is_finite().then_some(result).ok_or(INVALID);
+            }
+            if integer / scale == value {
+                product *= integer;
+                break;
+            }
+            scale *= 10.;
+            divisor *= 10.;
+        }
+    }
+    Ok(product / divisor)
+}
+
+pub(super) fn shape(node: &Node<'_>, scale: f64, [w, h]: Point) -> Result<Vec<Contour>, ImageError> {
     let mut out = Path::new(scale);
     let length = |name: &str| {
         let s = node.attr(name).unwrap_or("0").trim();
+        if let Some(number) = s.strip_suffix('%') {
+            let base = match name {
+                "x" | "x1" | "x2" | "cx" | "width" | "rx" => w,
+                "y" | "y1" | "y2" | "cy" | "height" | "ry" => h,
+                "r" => {
+                    // Normalize before squaring, even for very large viewBoxes.
+                    let ratio = w.min(h) / w.max(h);
+                    w.max(h) * libm::sqrt((1. + ratio * ratio) / 2.)
+                }
+                _ => return Err(INVALID),
+            };
+            return percentage(number.parse().map_err(|_| INVALID)?, base);
+        }
         let mut input = Input(s.strip_suffix("px").unwrap_or(s));
         let value = input.number()?;
         if input.0.is_empty() {
@@ -427,6 +478,15 @@ pub(super) fn shape(node: &Node<'_>, scale: f64) -> Result<Vec<Contour>, ImageEr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percentage_limits_apply_to_the_result() {
+        assert_eq!(percentage(100., f64::MAX), Ok(f64::MAX));
+        assert_eq!(percentage(f64::MAX, 100.), Ok(f64::MAX));
+        assert_eq!(percentage(50., 1e308), Ok(5e307));
+        assert_eq!(percentage(1e-320, 100.), Ok(1e-320));
+        assert_eq!(percentage(200., f64::MAX), Err(INVALID));
+    }
 
     #[test]
     fn compact_coordinates_and_numbers() {

@@ -185,6 +185,64 @@ fn viewbox_centres_both_winding_rules() {
 }
 
 #[test]
+fn shape_percentages_use_local_axes_before_fitting_and_clipping() {
+    // A 140 by 20 viewBox has a normalized diagonal of 100.
+    let relative = "<rect x='-5%' y='10%' width='40%' height='80%' rx='5%'/>
+        <circle cx='50%' cy='50%' r='7%'/>
+        <ellipse cx='80%' cy='40%' rx='10%' ry='25%'/>
+        <line x1='5%' y1='95%' x2='105%' y2='80%'/>";
+    let absolute = "<rect x='-7' y='2' width='56' height='16' rx='7' ry='7'/>
+        <circle cx='70' cy='10' r='7'/>
+        <ellipse cx='112' cy='8' rx='14' ry='5'/>
+        <line x1='7' y1='19' x2='147' y2='16'/>";
+    for fit in ["xMaxYMin meet", "xMidYMid slice", "none"] {
+        let render = |body| {
+            let svg = format!("<svg width='160' height='80' viewBox='3 1 140 20' preserveAspectRatio='{fit}'>
+                <g transform='translate(2 1)' fill='red' stroke='blue' stroke-dasharray='5 3'>{body}</g></svg>");
+            decode(svg.as_bytes()).unwrap()
+        };
+        let expected = render(absolute);
+        assert!(expected.pixels.iter().any(|&v| v != 0));
+        assert!(render(relative) == expected, "{fit}");
+    }
+}
+
+#[test]
+fn percentage_edges_keep_exact_scanline_ties() {
+    for (height, percent, absolute) in [
+        ("6.25", "7", ".4375"),
+        ("25", "13.75", "3.4375"),
+        ("625", ".07", ".4375"),
+        ("625", "7e-2", ".4375"),
+        ("6.25", "6.999", ".4374375"),
+        ("6.25", "7.001", ".4375625"),
+    ] {
+        let render = |edge: &str| {
+            let svg = format!("<svg width='8' height='{height}'><rect width='100%' height='{edge}'/></svg>");
+            decode(svg.as_bytes()).unwrap()
+        };
+        let image = render(&format!("{percent}%"));
+        assert!(image == render(absolute), "{percent}% of {height}");
+        if absolute == ".4375" {
+            assert_eq!(image.pixels[3], 96);
+        }
+    }
+}
+
+#[test]
+fn percentages_use_unrounded_dimensions_and_require_a_single_number() {
+    let render = |width| {
+        let svg = format!("<svg width='5' height='3'><rect width='{width}' height='100%'/></svg>");
+        decode_svg(svg.as_bytes(), 1.5, |_| panic!())
+    };
+    let image = render("5e1%").unwrap();
+    assert_eq!(image, render("2.5px").unwrap());
+    for invalid in ["%", "10%%", "2px%", "1 2%", "1e999%", "calc(50% - 1px)", "2em"] {
+        assert!(render(invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
 fn viewbox_aligns_spare_space_and_crops_the_requested_edge() {
     for (fit, columns, rows) in [
         ("xMinYMax", 0..2, 0..2),

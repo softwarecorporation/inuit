@@ -2310,6 +2310,23 @@ rotation and skew angles. Inauguration composes the parent and local affine
 matrices in list order for shapes, groups, gradients and glyphs. Only the
 origin receives the parent's translation. The [guest comparison](../../crates/inuit-abi/tests/inauguration-svg-guest.rs)
 checks meet, slice, stretch and all ordered pairs of five transforms against Rust.
+
+The [shape reader](../../crates/inuit-image/src/svg/path.rs) accepts numbers,
+`px` and percentages for `rect`, `circle`, `ellipse` and `line` geometry.
+Horizontal lengths use the viewBox width, vertical lengths its height and
+circle radii its diagonal divided by √2. Without a viewBox the bases are
+the unrounded picture dimensions or the glyph em square. A missing `rx` or
+`ry` copies the other resolved length. Fitting, transforms and clipping happen
+after resolution. This does not add nested viewports, root percentage sizes,
+CSS expressions or percentages in path data, point lists or stroke lengths.
+
+For ordinary decimal percentages the reader forms an exact integer product
+and divides once. Dividing 7 by 100 first would move 7% of 6.25 just above
+the 0.4375 scan sample. Both scaled integers must round-trip to the parsed
+numbers, the product must fit within 2^53 and the divisor within 10^22.
+Beyond those bounds the reader uses floating-point multiplication and
+division, rejecting nonfinite results. The scan rules do not change.
+
 For each gradient, Inauguration maps a unit line or circle to the endpoints
 or centre and radius, then composes that axis with the parent transform.
 Rust still parses the XML and inverts the result. Moving

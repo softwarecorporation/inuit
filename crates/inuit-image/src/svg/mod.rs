@@ -151,15 +151,16 @@ pub(super) fn decode(
     let root = xml::parse(bytes)?;
     let view = view_box(&root)?;
     let [_, _, w, h] = view.unwrap_or([0., 0., 300., 150.]);
-    let dimension = |name, default| -> Result<u32, ImageError> {
-        let size = root.attr(name).map(length).transpose()?.unwrap_or(default) * scale;
+    let dimension = |name, default| -> Result<(u32, f64), ImageError> {
+        let units = root.attr(name).map(length).transpose()?.unwrap_or(default);
+        let size = units * scale;
         if !(size > 0. && size <= 65535.) {
             return Err(INVALID);
         }
-        Ok(libm::round(size).max(1.) as u32)
+        Ok((libm::round(size).max(1.) as u32, units))
     };
-    let width = dimension("width", w)?;
-    let height = dimension("height", h)?;
+    let (width, user_width) = dimension("width", w)?;
+    let (height, user_height) = dimension("height", h)?;
     let count = width as usize * height as usize;
     if count > 67_108_864 {
         return Err(FULL);
@@ -187,6 +188,9 @@ pub(super) fn decode(
     let scene = Scene {
         root: &root,
         width: width as usize,
+        // Rounding the raster must not move percentage geometry. Keep the
+        // existing pixel-aligned viewport for user-space gradients.
+        shape_viewport: if view.is_some() { [w, h] } else { [user_width, user_height] },
         viewport: if view.is_some() {
             [w, h]
         } else {
@@ -318,6 +322,7 @@ pub(super) fn decode_glyph(
     let mut scene = Scene {
         root: &root,
         width: 0,
+        shape_viewport: viewport,
         viewport,
     };
     let mut bounds = Bounds::empty();
@@ -432,6 +437,7 @@ impl<'a> Style<'a> {
 struct Scene<'a> {
     root: &'a Node<'a>,
     width: usize,
+    shape_viewport: Point,
     viewport: Point,
 }
 impl<'a> Scene<'a> {
@@ -503,7 +509,7 @@ impl<'a> Scene<'a> {
         } else {
             let [a, b, c, d, _, _] = m.0;
             let scale = libm::sqrt(a * a + b * b + c * c + d * d);
-            let mut paths = path::shape(node, scale)?;
+            let mut paths = path::shape(node, scale, self.shape_viewport)?;
             let brush = |value| {
                 Paint::resolve(
                     if value == "currentColor" {
