@@ -1,0 +1,9 @@
+scroll #viewport w-[390px] h-[844px] p-[20px] gap-[16px] bg-[#ffffff]
+  for item in {items}
+    if {item.selected}
+      button @click="toggle:{item.id}" shrink-0 w-[100px] h-[50px] p-0 rounded-none bg-[#0000ff]
+    else
+      if {item.red}
+        button @click="toggle:{item.id}" shrink-0 w-[100px] h-[50px] p-0 rounded-none bg-[#ff0000]
+      else
+        button @click="toggle:{item.id}" shrink-0 w-[100px] h-[50px] p-0 rounded-none bg-[#00ff00]

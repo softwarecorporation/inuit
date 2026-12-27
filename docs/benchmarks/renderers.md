@@ -4,6 +4,38 @@ On December 26, 2026, Inuit submitted a one-byte label edit in **640 µs**
 on the current 320-row fixture. The Rune and GPUI numbers below use an older
 fixture. These runs measure submission, not time to display.
 
+## Stationary selection on Linux
+
+This separate [320-button list](../../examples/bench-selection/list.inui)
+measures a change from no selection to one blue rectangle, without scrolling.
+From the repository root, with the Inauguration compiler on `PATH`, Python 3,
+Xvfb, xauth and ImageMagick's `import`, run:
+
+```sh
+xvfb-run -a -s '-screen 0 780x1688x24 -noreset -nolisten tcp' python3 examples/bench-selection/run.py
+```
+
+The [release client](../../crates/inuit/examples/selection.rs) sends hover,
+down and up through `ScreenFrames`, rebuilds the JSON after the click and
+draws at 2×. Each cycle selects and clears the same row. Repeat row 2 for
+15 cycles, alternate 9 and 2 for 30, then repeat 9 for 15 (zero-based).
+Each pattern has 30 selections and 30 clears, equally split between targets.
+The middle block always alternates, so order and warm-up can affect the result.
+
+The [driver](../../examples/bench-selection/run.py) requires one matching click
+per tap and checks every RGB pixel of the X root against independently drawn
+rectangles at startup and after every tap. Each change covers exactly 200 × 100
+pixels. This checks visible differences, not bytes transferred. Only a complete
+run prints JSON. `select_cpu_ns` sums client process CPU for the 30 selections
+of each pattern. `frames` also records clears. CPU includes pipe handling,
+input, data, rendering and X11 submission, excluding startup, server and reader.
+`root_ns` includes scheduling and the external screenshot command through the
+first matching readback. It bounds X server visibility, **not presentation**.
+The next tap waits for verification. After the final clear, `memory_kib` gives
+Linux's approximate peak RSS (`VmHWM`) and retained `Rss` and `Pss` from
+`smaps_rollup` for the whole client. Record driver availability when comparing
+runs: Xvfb alone does not force software painting.
+
 ## December 26 Inuit run
 
 Five release runs of `f6c6fa7d` on the M5 Pro used the current hiking data.
