@@ -1295,9 +1295,17 @@ impl<S: 'static> Runtime<S> {
         if let Some(held) = self.down.take()
             && held.inside
         {
+            // A rebuild can attach a handler before the next successful draw.
+            // Check the displayed path at release, including after refusal.
+            let displayed = match &self.shown {
+                Some(view) => view.order.remap_capture(&self.order, held.capture),
+                None => Some(held.capture),
+            };
+            if !matches!(displayed, Some(Capture::Button(_))) {
+                return;
+            }
             if held.start != self.queued.len() {
-                // Intervening keys can add a handler or restore a drawable
-                // layout. Resolve both at Release. Hold intervals never overlap.
+                // Release still checks the current handler and layout after keys.
                 self.queued
                     .insert(held.start, Pending::Down(Box::new(held)));
                 self.queued.push(Pending::Release);
@@ -6083,19 +6091,21 @@ fn a_press_waits_for_a_drawn_view_after_a_refused_first_frame() {
     use crate::{El, col, el, row};
     use inuit_window::Frames;
     struct State {
-        // 0: ABC. 1: BCA, too large to be drawn while `heavy`. 2: CAB.
+        // 0: ABC. 1: BCA, too large while `heavy`. 2: CAB. 3: ABC with A focus-only.
         order: usize,
         heavy: bool,
         actions: Vec<String>,
     }
     fn view(s: &State, _: &mut Cx<State>) -> El {
-        let ids = ["ABC", "BCA", "CAB"][s.order];
+        let ids = ["ABC", "BCA", "CAB", "ABC"][s.order];
         col()
             .size(4000., 4000.)
             .child(row().size(240., 40.).children(ids.chars().map(|id| {
-                el().key(id.to_string())
-                    .size(80., 30.)
-                    .on_press(move |s: &mut State| s.actions.push(format!("press:{id}")))
+                let tile = el().key(id.to_string()).size(80., 30.);
+                if s.order == 3 && id == 'A' {
+                    return tile.focusable(true);
+                }
+                tile.on_press(move |s: &mut State| s.actions.push(format!("press:{id}")))
             })))
             .children((0..if s.order == 1 && s.heavy { 360 } else { 0 }).map(|_| {
                 row()
@@ -6138,8 +6148,9 @@ fn a_press_waits_for_a_drawn_view_after_a_refused_first_frame() {
     let refused =
         |result: Result<(), String>| assert!(result.unwrap_err().contains("the arena is full"));
     // A's hold survives refusal, but only a fit rebuild can supply the release.
-    for fit in [false, true] {
+    for (order, fit) in [(0, false), (0, true), (3, true)] {
         let mut rt = new();
+        rt.state.order = order;
         frame(&mut rt, &[]).unwrap();
         rt.pointer_down(15., 15.);
         rt.key(Key::Text("bad".into()).into());
@@ -6150,7 +6161,12 @@ fn a_press_waits_for_a_drawn_view_after_a_refused_first_frame() {
         rt.key(Key::Text("live".into()).into());
         rt.pointer_up(15., 15.);
         rt.frame(0.);
-        assert_eq!(rt.state.actions, if fit { vec!["press:A"] } else { vec![] });
+        let expected = if fit && order == 0 {
+            vec!["press:A"]
+        } else {
+            vec![]
+        };
+        assert_eq!(rt.state.actions, expected);
     }
 
     // A queued release can rebind to A in the oversized view before it draws.
@@ -6227,20 +6243,23 @@ fn a_press_waits_for_a_drawn_view_after_a_refused_first_frame() {
         assert_eq!(rt.state.actions, ["press:C"]);
     }
 
-    // A press begun on a drawn view is kept across a refused frame. Its
-    // release is delivered once a newer view can be drawn.
-    let mut rt = new();
-    frame(&mut rt, &[]).unwrap();
-    refused(frame(
-        &mut rt,
-        &[Input::PressDown(15., 15.), Input::Text("bad".into())],
-    ));
-    frame(
-        &mut rt,
-        &[Input::Text("small".into()), Input::PressUp(15., 15.)],
-    )
-    .unwrap();
-    assert_eq!(rt.state.actions, ["press:A"]);
+    // A refused frame preserves the native hold but cannot enable A.
+    for order in [0, 3] {
+        let mut rt = new();
+        rt.state.order = order;
+        frame(&mut rt, &[]).unwrap();
+        refused(frame(
+            &mut rt,
+            &[Input::PressDown(15., 15.), Input::Text("bad".into())],
+        ));
+        frame(
+            &mut rt,
+            &[Input::Text("small".into()), Input::PressUp(15., 15.)],
+        )
+        .unwrap();
+        let expected = if order == 0 { vec!["press:A"] } else { vec![] };
+        assert_eq!(rt.state.actions, expected);
+    }
 
     // The first frame takes input as usual when it can be drawn.
     let mut rt = new();

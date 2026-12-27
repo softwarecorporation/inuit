@@ -2,6 +2,104 @@
 use rune::{Env, Runtime, col, el};
 
 #[test]
+fn a_fit_rebuild_after_failed_measurement_must_draw_before_release() {
+    use inuit_window::Frames;
+    type State = (usize, usize);
+    let mut presses = Vec::new();
+    for draw_before_up in [false, true] {
+        let mut rt = Runtime::new(
+            (0, 0),
+            |&(step, _): &State, _| {
+                let mut tile = el().key("tile").size(80., 40.).focusable(true);
+                if step > 0 {
+                    tile = tile.on_press(|s: &mut State| s.1 += 1);
+                }
+                let mut root = col().size(80., 80.).child(tile);
+                if step == 1 {
+                    // Force measurement of a view too deep to draw.
+                    let mut deep = el().focusable(true);
+                    for _ in 0..40 {
+                        deep = col().child(deep);
+                    }
+                    root = root.child(deep);
+                }
+                root
+            },
+            (80., 80.),
+            Env::default(),
+        );
+        rt.on_key = Some(|s, _, _| {
+            s.0 += 1;
+            true
+        });
+        let draw = |rt: &mut Runtime<State>| {
+            let mut drawn = false;
+            let result = Frames::frame(rt, 80., 80., 1., &[], &mut |_| drawn = true);
+            assert_eq!(drawn, result.is_ok());
+            result
+        };
+        draw(&mut rt).unwrap();
+        rt.pointer_down(20., 20.);
+        rt.key(rune::Key::Right.into());
+        rt.key(rune::Key::Left.into());
+        assert!(draw(&mut rt).unwrap_err().contains("TooDeep"));
+        assert_eq!(rt.state.0, 2);
+        if draw_before_up {
+            draw(&mut rt).unwrap();
+        }
+        rt.pointer_up(20., 20.);
+        draw(&mut rt).unwrap();
+        presses.push(rt.state.1);
+    }
+    assert_eq!(presses, [0, 1]);
+}
+
+#[test]
+fn native_release_needs_a_drawn_button_but_uses_its_live_handler() {
+    use inuit_window::{Frames, Input};
+    type State = (char, String);
+    let mut rt = Runtime::new(
+        ('f', String::new()),
+        |&(mode, _): &State, _| {
+            let tile = el().key("tile").size(80., 40.).focusable(true);
+            if mode == 'f' {
+                tile
+            } else {
+                tile.on_press(move |s: &mut State| s.1.push(mode))
+            }
+        },
+        (80., 40.),
+        Env::default(),
+    );
+    rt.on_key = Some(|s, k, _| {
+        if let rune::Key::Text(text) = &k.key {
+            s.0 = text.chars().next().unwrap();
+        }
+        true
+    });
+    let frame = |rt: &mut Runtime<State>, events: &[Input]| {
+        Frames::frame(rt, 80., 40., 1., events, &mut |_| {}).unwrap();
+    };
+    let down = Input::PressDown(20., 20.);
+    let up = Input::PressUp(20., 20.);
+    let tap = Input::Tap(20., 20.);
+    frame(&mut rt, &[]);
+    frame(
+        &mut rt,
+        &[
+            Input::Text("a".into()),
+            down.clone(),
+            up.clone(),
+            tap.clone(),
+            down,
+        ],
+    );
+    assert_eq!(rt.state.1, "");
+    frame(&mut rt, &[up, Input::Text("b".into()), tap]);
+    assert_eq!(rt.state.1, "ab");
+}
+
+#[test]
 fn a_held_focus_target_uses_its_current_handler_only_while_its_path_survives() {
     type State = (char, String);
     let view = |&(mode, _): &State, _: &mut rune::Cx<State>| {
@@ -60,23 +158,36 @@ fn a_held_focus_target_uses_its_current_handler_only_while_its_path_survives() {
         assert_eq!(rt.state.1, expected, "{history}, y={y}");
     }
 
-    // The queued rebuild supplies the first handler before up is dispatched.
-    let mut rt = Runtime::new(('f', String::new()), view, (80., 80.), Env::default());
-    rt.on_key = Some(|s, k, tx| {
-        if k.key == rune::Key::Right {
-            s.0 = 'a';
-        } else {
-            tx.live_only();
+    // A queued rebuild alone cannot make a displayed focus stop clickable.
+    for (initial, draw_enabled, expected) in [('f', false, ""), ('a', false, ""), ('f', true, "a")]
+    {
+        let mut rt = Runtime::new((initial, String::new()), view, (80., 80.), Env::default());
+        rt.on_key = Some(|s, k, tx| {
+            match k.key {
+                rune::Key::Right => s.0 = 'a',
+                rune::Key::Left => s.0 = 'f',
+                _ => tx.live_only(),
+            }
+            true
+        });
+        rt.frame(0.);
+        rt.pointer_down(20., 20.);
+        if initial == 'a' {
+            rt.key(rune::Key::Left.into());
+            rt.frame(0.);
         }
-        true
-    });
-    rt.frame(0.);
-    rt.pointer_down(20., 20.);
-    rt.key(rune::Key::Right.into());
-    rt.key(rune::Key::Left.into());
-    rt.pointer_up(20., 20.);
-    rt.frame(0.);
-    assert_eq!(rt.state.1, "a");
+        rt.key(rune::Key::Right.into());
+        rt.key(rune::Key::Down.into());
+        if draw_enabled {
+            rt.frame(0.);
+        }
+        rt.pointer_up(20., 20.);
+        rt.frame(0.);
+        assert_eq!(
+            rt.state.1, expected,
+            "{initial}, draw_enabled={draw_enabled}"
+        );
+    }
 }
 
 #[test]

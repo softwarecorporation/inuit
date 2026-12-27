@@ -111,8 +111,7 @@ occupies it. If the captured row scrolls far enough that Rune no longer
 retains its hit rectangle, motion checks its unscrolled layout bounds instead.
 The other row needs a fresh press.
 
-A focusable control captures a press even without `.on_press(...)`. If a
-rebuild adds a handler during the hold, releasing inside runs that handler.
+A focusable control captures a press even without `.on_press(...)`.
 Removing the handler while keeping the control focusable preserves the hold,
 but releasing without a handler does nothing, even inside a button.
 
@@ -233,6 +232,13 @@ start a new press in that same frame, provided it hit the drawn control.
 If the restoring key's rebuild is pending, a hold spanning the next key or
 frame boundary checks the drawn path against that rebuild.
 The binding does not pick a new button by the old coordinates.
+
+For both queued and native input, a release or tap on a control that was
+focus-only in the last drawn view does nothing. Draw the enabled control before
+releasing to use its new handler. A refused frame does not replace the last
+drawn view. If the displayed control already had a handler, intervening keys
+can replace it or restore a layout that fits. The release uses the current
+handler only if the path survived and the layout fits.
 
 Pointer downs in one native input batch, taps included, hit the layout from
 the start of that batch, even if a key or an earlier release rebuilds the
