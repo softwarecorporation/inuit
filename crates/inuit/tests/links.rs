@@ -8,6 +8,169 @@ const INDENT: &str = include_str!("../../../examples/inline/links.inui");
 const MARKUP: &str = include_str!("../../../examples/inline/links-html.inui");
 
 #[test]
+fn an_equal_length_sibling_cannot_take_the_focused_links_place() {
+    let ir = br#"{"version":7,"root":[{"kind":"text","parts":[
+        {"kind":"expr","value":"a","link":"x","onClick":"edit"},
+        {"kind":"expr","value":"b","link":"x","onClick":"open"}]}]}"#;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let host = Host::new(FONT.to_vec(), 0).unwrap();
+    let mut app = ScreenFrames::from_ir(host, ir.to_vec(), br#"{"a":"","b":"Open"}"#).unwrap()
+        .on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()));
+    app.show(&[Input::Key(Key::Tab)], 300., 80., 1., &mut |_| {}).unwrap();
+    events.take();
+    app.handle().set_data(br#"{"a":"Edit","b":"Open"}"#).unwrap();
+    app.show(&[Input::Key(Key::Enter)], 300., 80., 1., &mut |_| {}).unwrap();
+    assert_eq!(events.take()[0]["event"], "open");
+    assert!(!app.accessibility()[0].focused && app.accessibility()[1].focused);
+    app.handle().activate(&app.accessibility()[0].path);
+    app.show(&[], 300., 80., 1., &mut |_| {}).unwrap();
+    assert!(events.take().is_empty());
+}
+
+#[test]
+fn repeated_text_ids_give_each_anchor_one_stop_before_the_next_button() {
+    // The enclosing stack puts the child nodes in a different storage order
+    // from their reading order. Both anchors have the same public path.
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"column","children":[
+        {"kind":"text","style":{"id":"line"},"parts":[{"kind":"literal","value":"Edit","link":"x","onClick":"edit"}]},
+        {"kind":"text","style":{"id":"line"},"parts":[{"kind":"expr","value":"label","link":"x","onClick":"{action}"}]}]},
+        {"kind":"button","style":{"id":"go"},"onClick":"go"}]}"#;
+    for (label, action) in [("Open", "open"), ("Visit", "visit")] {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        let data = serde_json::json!({"label":label,"action":action}).to_string();
+        let mut app = ScreenFrames::from_ir(Host::new(FONT.to_vec(), 0).unwrap(), ir.to_vec(), data.as_bytes()).unwrap()
+            .on_event(move |line| {
+                if let Some(event) = serde_json::from_str::<Value>(line).unwrap().get("event") {
+                    log.borrow_mut().push(event.clone());
+                }
+            });
+        let show = |app: &mut ScreenFrames, input: &[Input]| app.show(input, 300., 120., 1., &mut |_| {}).unwrap();
+        for (key, name, event) in [(Key::Tab, "Edit", "edit"), (Key::Tab, label, action),
+            (Key::Tab, "go", "go"), (Key::BackTab, label, action)] {
+            show(&mut app, &[Input::Key(key), Input::Key(Key::Enter)]);
+            let focused: Vec<_> = app.accessibility().iter().filter(|c| c.focused).map(|c| c.name.as_str()).collect();
+            assert_eq!(focused, [name]);
+            assert_eq!(events.take(), [event]);
+        }
+        let first_key = app.reader_key(0).into_owned();
+        let second_key = app.reader_key(1).into_owned();
+        assert_ne!(first_key, second_key);
+        let lookup = |app: &ScreenFrames, key: &str| (0..app.accessibility().len()).find(|&i| app.reader_key(i) == key);
+        let second = &app.accessibility()[lookup(&app, &second_key).unwrap()];
+        app.handle().activate(&second.path);
+        let saved = second.activate.clone();
+        let first = app.accessibility()[0].activate.clone();
+        saved();
+        show(&mut app, &[]);
+        assert_eq!(events.take(), [action]);
+        assert_eq!(lookup(&app, &second_key), Some(1));
+        // Both nodes now expose the same name, event and path.
+        app.handle().set_data(br#"{"label":"Edit","action":"edit"}"#).unwrap();
+        app.apply(&Input::Key(Key::Enter)).unwrap();
+        first();
+        saved();
+        show(&mut app, &[]);
+        assert_eq!(lookup(&app, &first_key), None);
+        assert_eq!(lookup(&app, &second_key), None);
+        assert_ne!(app.reader_key(0), app.reader_key(1));
+        assert!(app.accessibility().iter().all(|c| !c.focused));
+        assert!(events.take().is_empty());
+    }
+}
+
+#[test]
+fn repeated_text_ids_follow_the_keyed_row_even_after_a_refused_reorder() {
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemName":"row","itemBody":[
+        {"kind":"text","style":{"id":"line"},"parts":[{"kind":"literal","value":"View","link":"x","onClick":"view:{row.id}"}]}]},
+        {"kind":"text","bind":"body","adaptive":[{"tier":1,"style":{"hidden":true}}]}]}"#;
+    for refuse in [false, true] {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        let host = Host::with_room(FONT.to_vec(), 0, 524_288).unwrap();
+        let mut app = ScreenFrames::from_ir(host, ir.to_vec(), br#"{"rows":[{"id":7},{"id":9}],"body":""}"#).unwrap()
+            .on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()["event"].clone()));
+        app.show(&[Input::Key(Key::Tab)], 800., 240., 1., &mut |_| {}).unwrap();
+        events.take();
+        let saved = app.accessibility()[0].activate.clone();
+        let data = serde_json::json!({"rows":[{"id":9},{"id":7}],"body":"wrap me ".repeat(2000)});
+        app.handle().set_data(data.to_string().as_bytes()).unwrap();
+        if refuse {
+            let error = app.show(&[], 180., 240., 1., &mut |_| panic!("refused frame drew")).unwrap_err();
+            assert!(error.contains("arena is full"));
+            assert!(app.accessibility()[0].focused && !app.accessibility()[1].focused);
+        }
+        app.apply(&Input::Key(Key::Enter)).unwrap();
+        saved();
+        app.show(&[Input::Key(Key::Enter)], 800., 240., 1., &mut |_| {}).unwrap();
+        assert_eq!(events.take(), ["view:7"; 3]);
+        assert!(!app.accessibility()[0].focused && app.accessibility()[1].focused);
+    }
+}
+
+#[test]
+fn resizing_past_a_hidden_sibling_keeps_the_focused_anchor() {
+    let ir = br#"{"version":7,"root":[
+        {"kind":"text","content":"prefix","adaptive":[{"tier":1,"style":{"hidden":true}}]},
+        {"kind":"text","style":{"id":"line"},"parts":[{"kind":"literal","value":"Edit","link":"x","onClick":"edit"}]},
+        {"kind":"text","style":{"id":"line"},"parts":[{"kind":"literal","value":"Open","link":"x","onClick":"open"}]},
+        {"kind":"text","style":{"id":"line"},"parts":[{"kind":"literal","value":"Save","link":"x","onClick":"save"}]}]}"#;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let mut app = ScreenFrames::from_ir(Host::new(FONT.to_vec(), 0).unwrap(), ir.to_vec(), b"{}").unwrap()
+        .on_event(move |line| {
+            if let Some(event) = serde_json::from_str::<Value>(line).unwrap().get("event") {
+                log.borrow_mut().push(event.clone());
+            }
+        });
+    let tab = Input::Key(Key::Tab);
+    app.show(&[tab.clone(), tab.clone()], 320., 160., 1., &mut |_| {}).unwrap();
+    for width in [800., 320.] {
+        app.apply(&Input::Key(Key::Enter)).unwrap();
+        app.show(&[Input::Key(Key::Enter)], width, 160., 1., &mut |_| {}).unwrap();
+        assert_eq!(events.take(), ["open", "open"]);
+        let focused: Vec<_> = app.accessibility().iter().filter(|c| c.focused).map(|c| c.name.as_str()).collect();
+        assert_eq!(focused, ["Open"]);
+    }
+    app.show(&[tab, Input::Key(Key::Enter)], 320., 160., 1., &mut |_| {}).unwrap();
+    assert_eq!(events.take(), ["save"]);
+}
+
+#[test]
+fn a_refused_tab_into_an_editor_restores_only_the_published_link() {
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemName":"row","itemBody":[
+        {"kind":"text","parts":[{"kind":"expr","value":"row.name","link":"x","onClick":"open"}]}]},
+        {"kind":"input","bind":"q","style":{"id":"q","width":140,"height":34}}]}"#;
+    let initial = br#"{"rows":[{"id":7,"name":"Open"},{"id":9,"name":""}]}"#;
+    let tab = Input::Key(Key::Tab);
+    for next in [initial.as_slice(), br#"{"rows":[{"id":9,"name":""},{"id":7,"name":"Open"}]}"#, br#"{"rows":[]}"#] {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        let host = Host::with_room(FONT.to_vec(), 0, 524_288).unwrap();
+        let mut app = ScreenFrames::from_ir(host, ir.to_vec(), initial).unwrap().on_event(move |line| {
+            if let Some(event) = serde_json::from_str::<Value>(line).unwrap().get("event") {
+                log.borrow_mut().push(event.clone());
+            }
+        });
+        app.show(&[tab.clone()], 800., 144., 1., &mut |_| {}).unwrap();
+        app.handle().set_data(next).unwrap();
+        let input = [tab.clone(), Input::Text("a ".repeat(12_000))];
+        let error = app.show(&input, 800., 144., 1., &mut |_| panic!("refused frame drew")).unwrap_err();
+        assert!(error.contains("arena is full"));
+        assert!(app.field().is_none());
+        app.handle().set_data(initial).unwrap();
+        app.apply(&Input::Key(Key::Enter)).unwrap();
+        app.show(&[Input::Text(" ".into()), Input::Text("Z".into())], 800., 144., 1., &mut |_| {}).unwrap();
+        assert_eq!(events.take(), ["open", "open"]);
+        assert!(app.field().is_none());
+        assert!(app.accessibility()[0].focused);
+        app.show(&[tab.clone()], 800., 144., 1., &mut |_| {}).unwrap();
+        assert_eq!(app.field().unwrap().text, "");
+    }
+}
+
+#[test]
 fn plain_links_answer_before_focus() {
     let face = inuit_text::Face::new(FONT, 0, 400).unwrap();
     let mut host = Host::new(FONT.to_vec(), 0).unwrap();

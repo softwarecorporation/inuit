@@ -800,15 +800,18 @@ graphics processor from 307 to 140 microseconds.
 ### Keyboard focus
 
 Tab and Shift+Tab walk enabled buttons, inputs and inline link groups in
-opposite directions. The walk skips disabled subtrees and stops one control
-past the first matching path. It remembers the first stop for wraparound or
+opposite directions. The walk skips disabled subtrees. Scripts advance from
+the first matching control path. Live screens advance from the selected node,
+even when explicit ids repeat. The walk remembers the first stop for wraparound or
 a missing path, so memory depends on tree depth, not the number of controls.
 `ScreenHandle::focus_next` queues the same steps against the last drawn
 screen. The field keeps its text when focus leaves it, but loses its caret.
-Keyboard focus follows the full node path because rows can reuse local keys.
-The editor of a field is matched by the path of its input in the same way, so
-two inputs that share a key, each under another group, keep their own text and
-binding, and new data gives the focus back to the input at the same path.
+A live screen resolves the published reader identity before handling input.
+A keyed row can move without losing its keyboard ring or marked text. Its
+editor writes to the new address. Outside a list the path and button event or
+input binding must identify one control before and after the change. A missing,
+disabled or ambiguous target loses focus. `inuit.focusNode` selects the stop
+in reading order so only that node takes the focus style and caret.
 The reader ignores surrounding whitespace when it builds the write address,
 just as it does when reading the value. This applies to [nested loops](../../crates/inuit/tests/editing.rs)
 and their fields. Each trailing `iter()` preserves item positions, so
@@ -848,14 +851,28 @@ leave out a text inside a button or an input, whose name the control joins.
 `docs/design/phones.md` says what each does.
 `ScreenHandle::activate` resolves the key or full path on the next frame,
 ignores disabled and missing controls and uses the pointer's event format.
+If layout runs out of room during a reorder, the next frame resolves
+keyboard focus against the last published reader actions. Enter follows
+the original button or activates nothing if that row disappeared.
 Inside a keyed row, [focus and retained actions](../../crates/inuit/tests/accessibility.rs)
-follow an inline link by its key, spoken name and event. An empty sibling
-can appear before it without taking focus. If the link itself disappears,
-another link with the same name and event cannot take its queued press.
-If separate anchors in one text share all three values, only an unchanged
-redraw can identify them by position. A data change retires their actions
-if either the old or the new text has that ambiguity. Adjacent styled runs
-of one anchor still count as one link.
+follow an inline link by its key, spoken name and event. Siblings can share
+a path, even across [paragraphs with the same explicit id](../../crates/inuit/tests/links.rs).
+After each data change the reader resolves the original action by template
+location and item keys. Outside a loop the template has no item keys.
+Tab, scroll reveal and Enter use the current text node and the end of the
+anchor's UTF-8 span. For the underline, `linkNode` names that node in reading
+order before siblings are grouped, and `linkEnd` selects the anchor. Older
+contexts without either selector still highlight every matching path.
+A path-only activation with multiple matches does nothing.
+An ambiguous non-row action cannot be saved for a later press. Tab can
+still select either anchor within the current text.
+If anchors share path, spoken name and event in one text or across paragraphs
+outside loops, the reader distinguishes them by position. A data change
+clears focus and retires their actions if either text has that ambiguity.
+Width alone can also retire keys: if an adaptive rule hides one of two
+identical links, the remaining link gets a new key. Showing both again
+gives each a fresh key. Rewrapping the same links keeps their keys.
+Adjacent styled runs of one anchor still count as one link.
 
 Every node of a screen has a key and a path of its own. A node with an `id`
 has it for its key. An unnamed child is `#` and its place among the children
@@ -935,6 +952,18 @@ Without an override it uses `disabledStyle`, resolved from `disabled:` by
 the template's class cache so a single headless frame works too. The IR
 keeps the handler and binding. The resolved node exposes neither an event
 nor an editable binding while disabled, but still displays its value.
+
+`ScreenFrames` also checks every ancestor before it opens or keeps an
+editor. Hiding the field or disabling it or its parent drops keyboard focus
+and discards unconfirmed composition before the frame processes input.
+A resize keeps confirmed text. When the application replaces the data,
+its value wins. Showing or enabling the field again does not restore focus.
+If layout fails after a focus change, the last visible editor keeps the text,
+selection and composition from its last departure in the batch, even if
+focus left and returned several times. Tapping the same field
+does not freeze an earlier value. An edit before retry goes to that editor.
+Retrying an unrelated data change does not overwrite the edit. The host
+cannot retract callbacks it already delivered for the refused frame.
 
 ### The guest interface
 

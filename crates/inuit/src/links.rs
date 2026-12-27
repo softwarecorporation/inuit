@@ -3,11 +3,33 @@ use crate::{Frame, Rect, boxed};
 use inuit_core::tree::{Inline, Link};
 use serde_json::{Value, json};
 
+// Count spoken anchors, not the styled runs within each anchor.
+pub(super) fn repeated<'a>(
+    groups: impl Iterator<Item = (usize, &'a [Inline<'a>], &'a str)>,
+    seen: &mut std::collections::HashMap<(&'a str, &'a str, &'a str), bool>,
+) {
+    for (_, group, text) in groups {
+        if let Some(link) = group[0].link {
+            seen.entry((link.path, text, link.event)).and_modify(|v| *v = true).or_insert(false);
+        }
+    }
+}
+
 pub(super) fn event(link: &Link<'_>) -> Value {
     json!({"type":"event", "event":link.event, "key":link.key, "path":link.path})
 }
 
+// The live screen groups siblings together, but lowering visits a subtree
+// before its next sibling. Keep both coordinates local to this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Anchor {
+    pub node: usize,
+    pub order: usize,
+    pub end: Option<usize>,
+}
+
 pub(super) struct Part<'a> {
+    pub end: usize,
     pub path: String,
     pub text: &'a str,
     pub link: Option<&'a Link<'a>>,
@@ -28,19 +50,29 @@ impl<'a> Frame<'a> {
         inuit_scene::link_at(&self.screen, &self.layout, hit, x, y)
     }
 
-    pub(super) fn link_by_path(&self, path: &str, name: Option<&str>) -> Option<&'a Link<'a>> {
-        let (parent, _) = path.rsplit_once('/')?;
-        let node = self.screen.nodes.iter().find(|n| n.path == parent)?;
-        if node.disabled || boxed(&self.screen, node.parent) { return None; }
-        let mut start = 0;
-        for group in node.inline.chunk_by(|a, b| a.link == b.link) {
-            let end = group.last()?.end;
-            if let Some(link) = group[0].link && link.path == path && name.is_none_or(|s| s == link.label.unwrap_or(&node.text[start..end])) {
-                return Some(link);
+    pub(super) fn anchor(&self, node: usize, end: Option<usize>) -> Anchor {
+        let mut order = 0;
+        let mut found = false;
+        super::visit(&self.screen, 0, &mut |index, _| {
+            found |= index == node;
+            if !found { order += 1; }
+        });
+        Anchor { node, order, end }
+    }
+
+    pub(super) fn link_by_path(&self, path: &str) -> Option<&'a Link<'a>> {
+        let mut found = None;
+        for (index, node) in self.screen.nodes.iter().enumerate() {
+            let Some(groups) = self.reading_groups(index) else { continue };
+            for (_, group, _) in groups {
+                let Some(link) = group[0].link else { continue };
+                if link.path != path { continue; }
+                if found.is_some() { return None; }
+                if node.disabled || boxed(&self.screen, node.parent) { return None; }
+                found = Some(link);
             }
-            start = end;
         }
-        None
+        found
     }
 
     /// Keep local cells for focus reveal, including those outside the scroll view.
@@ -98,6 +130,7 @@ impl<'a> Frame<'a> {
         Some(groups.zip(rects.iter()).map(move |((start, group, text), &rect)| {
             let link = group[0].link;
             Part {
+                end: group.last().unwrap().end,
                 path: link.map_or_else(|| format!("{}/#text:{start}", node.path), |l| l.path.to_owned()),
                 text, link, focused: group[0].focused, rect,
             }

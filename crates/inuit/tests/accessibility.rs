@@ -204,6 +204,43 @@ fn keyboard_focus_and_enter_follow_the_same_keyed_button() {
 }
 
 #[test]
+fn a_refused_reorder_keeps_keyboard_and_reader_on_the_published_row() {
+    use inuit_window::{Frames, Input, Key};
+    use std::{cell::RefCell, rc::Rc};
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let template = "div w-full\n  for row in {rows}\n    button h-[32px] w-full @click=\"open:{row.id}\"\n      \"{row.label}\"\n  span w-full\n    \"{body}\"";
+    let data = |a, b, n| serde_json::to_vec(&json!({"body":"wrap me ".repeat(n), "rows":[
+        {"id":a,"label":format!("row {a}")}, {"id":b,"label":format!("row {b}")}
+    ]})).unwrap();
+    for second in [7, 11] {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        let host = Host::with_room(font.to_vec(), 0, 1 << 20).unwrap();
+        let mut app = inuit::ScreenFrames::new(host, template, &data(7, 9, 1)).unwrap()
+            .on_event(move |line| {
+                if let Some(event) = serde_json::from_str::<Value>(line).unwrap().get("event") {
+                    log.borrow_mut().push(event.clone());
+                }
+            });
+        app.show(&[Input::Key(Key::Tab)], 800., 240., 1., &mut |_| {}).unwrap();
+        let press = app.accessibility()[0].activate.clone();
+        app.handle().set_data(&data(9, second, 2000)).unwrap();
+        // The long visible text exhausts the arena on reorder but fits on retry at the same width.
+        let error = app.show(&[], 800., 240., 1., &mut |_| panic!("refused frame drew")).unwrap_err();
+        assert!(error.contains("arena is full"), "{error}");
+        assert!(app.accessibility()[0].focused);
+        app.show(&[Input::Key(Key::Enter)], 800., 240., 1., &mut |_| {}).unwrap();
+        let focused = app.accessibility().iter().find(|c| c.focused).map(|c| c.name.as_str());
+        assert_eq!(focused, (second == 7).then_some("row 7"));
+        let expected = if second == 7 { vec![json!("open:7")] } else { vec![] };
+        assert_eq!(events.take(), expected);
+        press();
+        app.show(&[], 800., 240., 1., &mut |_| {}).unwrap();
+        assert_eq!(events.take(), expected);
+    }
+}
+
+#[test]
 fn a_reader_action_follows_the_original_item_through_enumeration() {
     use inuit_window::Frames;
     use std::{cell::RefCell, rc::Rc};
@@ -347,6 +384,68 @@ fn reordered_links_distinguish_key_types_and_retire_removed_actions() {
     presses[4]();
     app.frame(320., 240., 1., &[], &mut |_| {}).unwrap();
     assert!(events.take().is_empty());
+}
+
+#[test]
+fn sibling_links_with_one_path_keep_separate_keyboard_stops_across_retries() {
+    use inuit_window::{Frames, Input, Key};
+    use std::{cell::RefCell, rc::Rc};
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"groups","itemName":"group","itemBody":[
+        {"kind":"forEach","bind":"group.rows","itemName":"row","itemBody":[{"kind":"text","parts":[
+            {"kind":"expr","value":"row.left","link":"x","onClick":"{row.action}"},
+            {"kind":"expr","value":"row.gap"},
+            {"kind":"expr","value":"row.right","link":"x","onClick":"open"}]}]}]},
+        {"kind":"text","bind":"body","adaptive":[{"tier":1,"style":{"hidden":true}}]}]}"#;
+    let data = |left, action, gap, moved, n| {
+        let group = |id, left, right| json!({"id":id,"rows":[{"id":7,"left":left,"action":action,"gap":gap,"right":right}]});
+        let mut groups = [group(1, left, "Open"), group(2, "", "")];
+        if moved { groups.reverse(); }
+        serde_json::to_vec(&json!({"groups":groups,"body":"wrap me ".repeat(n)})).unwrap()
+    };
+    for refuse in [false, true] {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let host = Host::with_room(font.to_vec(), 0, 524_288).unwrap();
+        let mut app = inuit::ScreenFrames::from_ir(host, ir.to_vec(), &data("", "other", "", false, 1)).unwrap()
+            .on_event(move |line| {
+                if let Some(event) = serde_json::from_str::<Value>(line).unwrap().get("event") {
+                    log.borrow_mut().push(event.clone());
+                }
+            });
+        let show = |app: &mut inuit::ScreenFrames, input: &[Input]| app.show(input, 800., 240., 1., &mut |_| {}).unwrap();
+        let focused = |app: &inuit::ScreenFrames| app.accessibility().iter().filter(|c| c.focused)
+            .map(|c| c.name.clone()).collect::<Vec<_>>();
+        show(&mut app, &[Input::Key(Key::Tab)]);
+        let saved = app.accessibility()[0].activate.clone();
+        app.handle().set_data(&data("Other", "other", "", true, 2000)).unwrap();
+        if refuse {
+            assert!(app.show(&[], 180., 240., 1., &mut |_| panic!("refused frame drew")).is_err());
+            assert_eq!(focused(&app), ["Open"]);
+        }
+        app.apply(&Input::Key(Key::Enter)).unwrap();
+        show(&mut app, &[Input::Key(Key::Enter)]);
+        assert_eq!(focused(&app), ["Open"]);
+        assert_eq!(events.take(), ["open", "open"]);
+        show(&mut app, &[Input::Key(Key::BackTab), Input::Key(Key::Enter)]);
+        assert_eq!(focused(&app), ["Other"]);
+        assert_eq!(events.take(), ["other"]);
+        saved();
+        show(&mut app, &[Input::Key(Key::Tab)]);
+        assert_eq!(events.take(), ["open"]);
+        assert_eq!(focused(&app), ["Open"]);
+        // Change the byte range without changing the path, then make the identity ambiguous.
+        app.handle().set_data(&data("猫", "other", "", true, 1)).unwrap();
+        show(&mut app, &[Input::Key(Key::Enter)]);
+        assert_eq!(focused(&app), ["Open"]);
+        assert_eq!(events.take(), ["open"]);
+        app.handle().set_data(&data("Open", "open", " / ", true, 1)).unwrap();
+        saved();
+        app.apply(&Input::Key(Key::Enter)).unwrap();
+        show(&mut app, &[Input::Key(Key::Enter)]);
+        assert!(focused(&app).is_empty());
+        assert!(events.take().is_empty());
+    }
 }
 
 #[test]

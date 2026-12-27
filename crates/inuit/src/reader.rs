@@ -108,7 +108,7 @@ impl Suffix {
 
 #[derive(Default)]
 pub(super) struct Readers {
-    changed: bool,
+    pub(super) changed: bool,
     last: Vec<Entry>,
     first: Vec<usize>,
     next: u64,
@@ -117,6 +117,8 @@ pub(super) struct Readers {
 // A hit pass may change the reader before a later pass fails. Remember
 // the original order only on divergence. Moving an action need not copy it.
 pub(super) struct Published {
+    pub(super) ring: Option<super::fields::Ring>,
+    pub(super) editor: Option<Box<super::fields::SavedEditor>>,
     len: usize,
     nodes: usize,
     next: u64,
@@ -171,11 +173,20 @@ fn keys<'a>(data: &'a Value, list: &str) -> Option<Vec<Option<(&'static str, &'a
     Some(keys.into_iter().zip(unique).map(|(key, valid)| key.filter(|_| valid == 1)).collect())
 }
 
-impl Readers {
-    pub fn changed(&mut self) { self.changed = true; }
+// An unlabelled input borrows its key as its spoken name. Inside a list
+// that key can be an address like rows[1], which changes on reorder.
+fn identity_name(frame: &super::Frame<'_>, index: usize) -> String {
+    let node = &frame.screen.nodes[index];
+    if node.role == inuit_core::tree::Role::Input && std::ptr::eq(node.name, node.key) {
+        String::new()
+    } else {
+        super::label_of(&frame.screen, index)
+    }
+}
 
+impl Readers {
     pub fn published(&self) -> Published {
-        Published { len: self.last.len(), nodes: self.first.len(), next: self.next,
+        Published { ring: None, editor: None, len: self.last.len(), nodes: self.first.len(), next: self.next,
             changed: self.changed, order: Vec::new(), edits: Vec::new(), retired: Vec::new() }
     }
 
@@ -206,6 +217,11 @@ impl Readers {
         self.last.get(start.checked_add(part)?).map(|entry| entry.id)
     }
 
+    pub fn can_save(&self, index: usize, part: usize) -> bool {
+        let identity = &self.last[self.first[index] + part].identity;
+        !identity.items.is_empty() || !matches!(identity.part, Part::RepeatedLink(_))
+    }
+
     pub fn target(&self, id: u64) -> Option<(usize, usize)> {
         let offset = self.last.iter().position(|entry| entry.id == id)?;
         let index = self.last[offset].index;
@@ -220,7 +236,7 @@ impl Readers {
         let Some(rows) = frame.rows else {
             for at in 0..self.last.len() {
                 let entry = &self.last[at];
-                let name = (!frame.rebound[entry.index].reused()).then(|| super::label_of(&frame.screen, entry.index));
+                let name = (!frame.rebound[entry.index].reused()).then(|| identity_name(frame, entry.index));
                 if !inuit_inaug::reader_keep(changed, entry.identity.items.len(), entry.keyed)
                     || name.as_ref().is_some_and(|s| s != &entry.identity.name) {
                     published.retire(&self.last, at);
@@ -238,6 +254,12 @@ impl Readers {
         self.first.clear();
         if !rows.is_empty() { self.first.resize(frame.screen.nodes.len(), usize::MAX); }
         let mut lists = HashMap::new();
+        let mut unscoped = HashMap::new();
+        for row in rows {
+            if row.items.is_empty() && let Some(groups) = frame.reading_groups(row.index) {
+                super::links::repeated(groups, &mut unscoped);
+            }
+        }
         let mut repeated = HashMap::new();
         let mut scope = Vec::new();
         for &Row { index, template, items } in rows {
@@ -305,18 +327,16 @@ impl Readers {
                 self.last.push(Entry { index, identity, keyed, id });
             };
             if let Some(groups) = frame.reading_groups(index) {
-                // Count spoken groups, not the styled runs of one anchor.
-                repeated.clear();
-                if node.inline.len() > 1 {
-                    for (_, group, text) in groups.clone() {
-                        if let Some(link) = group[0].link {
-                            repeated.entry((link.key, text, link.event)).and_modify(|v| *v = true).or_insert(false);
-                        }
+                let duplicates = if items.is_empty() { &unscoped } else {
+                    repeated.clear();
+                    if node.inline.len() > 1 {
+                        super::links::repeated(groups.clone(), &mut repeated);
                     }
-                }
+                    &repeated
+                };
                 for (i, (_, group, text)) in groups.enumerate() {
                     if let Some(link) = group[0].link {
-                        let part = if repeated.get(&(link.key, text, link.event)) == Some(&true) {
+                        let part = if duplicates.get(&(link.path, text, link.event)) == Some(&true) {
                             Part::RepeatedLink(i)
                         } else {
                             Part::Link(link.key.into())
@@ -327,7 +347,7 @@ impl Readers {
                     }
                 }
             } else {
-                add(Part::Position(0), super::label_of(&frame.screen, index), node.event);
+                add(Part::Position(0), identity_name(frame, index), node.event);
             }
         }
         if let Some(suffix) = previous {

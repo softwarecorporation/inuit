@@ -777,10 +777,13 @@ impl<'a> Lower<'a, '_> {
         self.inherited = outer;
         if let Some(entry) = self.nodes.as_mut_slice().get_mut(at as usize) {
             #[cfg(not(target_os = "none"))]
-            if let (Some(scope), Some(location)) = (scope, &self.location)
-                && (matches!(role, Role::Button | Role::Input | Role::Text | Role::Image) || semantics != Semantics::default()) {
+            if let Some(location) = &self.location
+                && (entry.inline.iter().any(|run| run.link.is_some()) || (scope.is_some()
+                    && (matches!(role, Role::Button | Role::Input | Role::Text | Role::Image) || semantics != Semantics::default()))) {
+                // Outside lists, repeated paragraph ids still need a template address.
                 let template = scratch.put_slice(&location[1..=depth as usize])?;
-                self.rows.push(scratch, Row { index: at as usize, template, items: scope.items })?;
+                let items = scope.map_or(&[][..], |scope| scope.items);
+                self.rows.push(scratch, Row { index: at as usize, template, items })?;
             }
             if !spoken.is_empty() { entry.name = spoken; }
             if semantics != Semantics::default() {
@@ -822,7 +825,10 @@ impl<'a> Lower<'a, '_> {
         let state = self.context.field("inuit").unwrap_or(Model::Null);
         let pressed = control && !disabled && state.field("pressPath").and_then(Model::str) == Some(path);
         let style_for = |group| self.state(group, path).map(StyleSource::State);
-        let focus = if control && !disabled { style_for("focus") } else { None };
+        // Explicit ids can repeat. The host resolves a single stop in reading
+        // order before the children are grouped for layout.
+        let focusable = control && !disabled && state.field("focusNode").and_then(Model::num).is_none_or(|n| n == at as f64);
+        let focus = if focusable { style_for("focus") } else { None };
         let (hover, active) = if disabled {
             (None, style_for("disabled").or_else(|| visual.field("disabledStyle").map(StyleSource::View)))
         } else {
@@ -907,7 +913,7 @@ impl<'a> Lower<'a, '_> {
             classes: base.field("classes").map(Json::arr).unwrap_or(&[]),
             disabled,
             name: "",
-            focused: control && !disabled && state.field("focusPath").and_then(Model::str) == Some(path),
+            focused: focusable && state.field("focusPath").and_then(Model::str) == Some(path),
             focus_ring: focus.is_some(),
             pressed,
             scroll: 0.0,
@@ -1714,7 +1720,7 @@ impl<'a> Lower<'a, '_> {
                 let run = crate::tree::Inline {
                     end,
                     link,
-                    focused: !target.disabled && link.is_some_and(|l| self.state("focus", l.path).is_some()),
+                    focused: false,
                     family: named.family.unwrap_or(target.style.family),
                     font_weight: named.font_weight.unwrap_or(target.style.font_weight),
                     font_size: named.font_size.map_or(target.style.font_size, |points| points * self.scale),
@@ -1731,7 +1737,21 @@ impl<'a> Lower<'a, '_> {
                 }
             }
         }
-        if let Some((target, runs)) = inline {
+        if let Some((target, mut runs)) = inline {
+            // Apply the host's selector to the entire anchor, including all
+            // styled runs. A path alone can address more than one anchor.
+            if !target.disabled && let Some(focus) = self.context.field("inuit").and_then(|s| s.field("focus")) {
+                for group in runs.as_mut_slice().chunk_by_mut(|a, b| a.link == b.link) {
+                    let Some(state) = group[0].link.and_then(|link| focus.field(link.path)) else { continue };
+                    // `at` is the node's reading order before group_children.
+                    // Older callers supplied only a path or an anchor end.
+                    if state.field("linkNode").and_then(Model::num).is_some_and(|node| node != at as f64) { continue; }
+                    let end = state.field("linkEnd").and_then(Model::num);
+                    if end.is_none_or(|end| end == group.last().unwrap().end as f64) {
+                        for run in group { run.focused = true; }
+                    }
+                }
+            }
             target.inline = runs.into_slice();
         }
         if parts.len() == 1 { return Ok(single); }

@@ -525,6 +525,249 @@ fn hover_and_scroll_follow_visible_rows() {
 }
 
 #[test]
+fn hiding_an_editor_drops_keyboard_and_ime_focus_but_keeps_confirmed_text() {
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"q","style":{"id":"q","width":100,"height":32},
+        "adaptive":[{"tier":1,"style":{"hidden":true}}]}]}"#;
+    for same_frame in [false, true] {
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let log = changes.clone();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut app = ScreenFrames::from_ir(Host::new(font.to_vec(), 0).unwrap(), ir.to_vec(), b"{}").unwrap()
+            .on_event(move |line| {
+                if let Some(text) = serde_json::from_str::<Value>(line).unwrap().get("change") {
+                    log.borrow_mut().push(text.clone());
+                }
+            });
+        let tab = Input::Key(Key::Tab);
+        let show = |app: &mut ScreenFrames, width, input: &[Input]| app.show(input, width, 180., 1., &mut |_| {}).unwrap();
+        show(&mut app, 400., &[tab.clone(), Input::Text("a".into())]);
+        show(&mut app, 500., &[Input::Marked { text: "猫".into(), selected: 0..1 }]);
+        assert_eq!(app.field().unwrap().text, "a猫");
+        if !same_frame { show(&mut app, 800., &[]); }
+        show(&mut app, 800., &[Input::Unmarked, Input::Text("Z".into()), tab.clone()]);
+        assert!(app.accessibility().is_empty() && app.field().is_none());
+        app.apply(&Input::Text("x".into())).unwrap();
+        show(&mut app, 400., &[]);
+        assert!(app.field().is_none() && !app.accessibility()[0].focused);
+        show(&mut app, 400., &[tab, Input::Text("b".into())]);
+        assert_eq!(app.field().unwrap().text, "ab");
+        assert_eq!(changes.take(), ["a", "ab"]);
+    }
+}
+
+#[test]
+fn repeated_button_paths_keep_only_the_selected_row() {
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemName":"r","itemBody":[
+        {"kind":"button","style":{"id":"x"},"onClick":"open:{r.id}","label":"Open"}]}]}"#;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let mut app = ScreenFrames::from_ir(Host::new(font.to_vec(), 0).unwrap(), ir.to_vec(), br#"{"rows":[{"id":7},{"id":9}]}"#).unwrap()
+        .on_event(move |s| {
+            if let Some(event) = serde_json::from_str::<Value>(s).unwrap().get("event") { log.borrow_mut().push(event.clone()); }
+        });
+    let show = |app: &mut ScreenFrames, key| app.show(&[Input::Key(key)], 360., 180., 1., &mut |_| {}).unwrap();
+    show(&mut app, Key::Tab);
+    assert_eq!(app.accessibility().iter().filter(|c| c.focused).count(), 1);
+    app.handle().set_data(br#"{"rows":[{"id":9},{"id":7}]}"#).unwrap();
+    show(&mut app, Key::Enter);
+    assert_eq!(events.take(), ["open:7"]);
+    app.handle().set_data(br#"{"rows":[{"id":9}]}"#).unwrap();
+    show(&mut app, Key::Enter);
+    assert!(events.borrow().is_empty() && app.accessibility().iter().all(|c| !c.focused));
+    show(&mut app, Key::Tab);
+    app.handle().set_data(br#"{"rows":[{"id":9},{"id":9}]}"#).unwrap();
+    show(&mut app, Key::Enter);
+    assert!(events.borrow().is_empty());
+}
+
+#[test]
+fn a_reordered_editor_keeps_its_mark_until_its_own_parent_locks() {
+    let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemName":"r","itemBody":[
+        {"kind":"stack","axis":"column","style":{"id":"p"},"disabled":"r.lock","children":[
+            {"kind":"input","style":{"id":"x","width":160,"height":38},"bind":"r.name"}]}]}]}"#;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    for select in [Input::Key(Key::BackTab), Input::Tap(150., 57.)] {
+        let first = br#"{"rows":[{"id":7,"name":"Alpha"},{"id":9,"name":"Beta"}]}"#;
+        let mut app = ScreenFrames::from_ir(Host::new(font.to_vec(), 0).unwrap(), ir.to_vec(), first).unwrap()
+            .on_event(|s| assert!(serde_json::from_str::<Value>(s).unwrap().get("change").is_none(), "{s}"));
+        let show = |app: &mut ScreenFrames, inputs: &[Input]| app.show(inputs, 360., 180., 1., &mut |_| {}).unwrap();
+        show(&mut app, &[select, Input::Marked { text: "猫".into(), selected: 0..1 }]);
+        app.handle().set_data(br#"{"rows":[{"id":9,"name":"Beta"},{"id":7,"name":"Alpha"}]}"#).unwrap();
+        show(&mut app, &[]);
+        assert_eq!(app.field().unwrap().marked, Some((4, 5)));
+        assert_eq!(app.accessibility()[0].value.as_deref(), Some("Beta猫"));
+        assert!(app.accessibility()[0].focused && !app.accessibility()[1].focused);
+        app.handle().set_data(br#"{"rows":[{"id":9,"name":"Beta","lock":true},{"id":7,"name":"Alpha"}]}"#).unwrap();
+        show(&mut app, &[Input::Text("Z".into())]);
+        assert!(app.field().is_none() && app.accessibility().iter().all(|c| !c.focused));
+        assert_eq!(app.accessibility()[1].value.as_deref(), Some("Alpha"));
+    }
+}
+
+#[test]
+fn disabling_a_parent_ends_composition_and_blocks_refocus_until_unlock() {
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"column","disabled":"locked","children":[
+        {"kind":"input","bind":"q","style":{"id":"q","width":100,"height":32}}]}]}"#;
+    let locked = br#"{"locked":true,"q":"new"}"#;
+    let open = br#"{"locked":false,"q":"new"}"#;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let log = changes.clone();
+    let mut app = ScreenFrames::from_ir(Host::new(font.to_vec(), 0).unwrap(), ir.to_vec(), locked).unwrap()
+        .autofocus().on_event(move |line| {
+            if let Some(text) = serde_json::from_str::<Value>(line).unwrap().get("change") {
+                log.borrow_mut().push(text.clone());
+            }
+        });
+    let handle = app.handle();
+    let show = |app: &mut ScreenFrames, input: &[Input]| app.show(input, 400., 180., 1., &mut |_| {}).unwrap();
+    show(&mut app, &[]);
+    assert!(app.field().is_none() && !handle.focus_next(false));
+    handle.set_data(br#"{"locked":false,"q":"old"}"#).unwrap();
+    show(&mut app, &[Input::Key(Key::Tab), Input::Marked { text: "猫".into(), selected: 0..1 }]);
+    assert_eq!(app.field().unwrap().text, "old猫");
+    let activate = app.accessibility()[0].activate.clone();
+    activate();
+    handle.set_data(locked).unwrap();
+    show(&mut app, &[Input::Unmarked, Input::Text("Z".into())]);
+    let field = &app.accessibility()[0];
+    assert!(field.disabled && !field.focused && app.field().is_none());
+    assert_eq!(field.value.as_deref(), Some("new"));
+    let [x, y, w, h] = field.rect;
+    show(&mut app, &[Input::Tap(x + w / 2., y + h / 2.), Input::Text("X".into())]);
+    assert!(app.field().is_none() && changes.borrow().is_empty());
+    handle.set_data(open).unwrap();
+    show(&mut app, &[]);
+    assert!(app.field().is_none());
+    activate();
+    show(&mut app, &[Input::Text("!".into())]);
+    assert_eq!(changes.take(), ["new!"]);
+}
+
+#[test]
+fn a_refused_layout_keeps_the_last_visible_editor_and_composition() {
+    let ir = br#"{"version":7,"root":[
+        {"kind":"input","bind":"q","style":{"id":"q","width":100,"height":32},"adaptive":[{"tier":1,"style":{"hidden":true}}]},
+        {"kind":"input","bind":"r","style":{"id":"r","width":100,"height":32}}]}"#;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let host = Host::with_room(font.to_vec(), 0, 524_288).unwrap();
+    let mut app = ScreenFrames::from_ir(host, ir.to_vec(), b"{}").unwrap().on_event(|_| {});
+    let tab = Input::Key(Key::Tab);
+    app.show(&[tab.clone(), Input::Marked { text: "猫".into(), selected: 0..1 }], 400., 180., 1., &mut |_| {}).unwrap();
+    // The wide layout hides q. The redraw after editing r runs out of room.
+    let input = [tab, Input::Text("a ".repeat(12_000))];
+    let err = app.show(&input, 800., 180., 1., &mut |_| panic!("refused frame drew")).unwrap_err();
+    assert!(err.contains("arena is full"));
+    assert_eq!(app.field().unwrap().marked, Some((0, 1)));
+    assert!(app.accessibility()[0].focused);
+    app.apply(&Input::Text("Z".into())).unwrap();
+    app.show(&[], 400., 180., 1., &mut |_| {}).unwrap();
+    assert_eq!(app.field().unwrap().text, "Z");
+    assert!(app.accessibility()[0].focused);
+}
+
+#[test]
+fn a_refused_editor_switch_keeps_the_published_composition_on_retry() {
+    let ir = br#"{"version":7,"root":[
+        {"kind":"input","bind":"q","style":{"id":"q","width":160,"height":32}},
+        {"kind":"input","bind":"r","style":{"id":"r","width":160,"height":32}},
+        {"kind":"stack","axis":"column","disabled":"locked","children":[{"kind":"input","bind":"s"}]}]}"#;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    for update in [false, true] {
+        let host = Host::with_room(font.to_vec(), 0, 524_288).unwrap();
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let log = changes.clone();
+        let mut app = ScreenFrames::from_ir(host, ir.to_vec(), br#"{"q":"Q","r":"R","locked":false}"#).unwrap()
+            .on_event(move |line| {
+                let event: Value = serde_json::from_str(line).unwrap();
+                if event.get("change").is_some() { log.borrow_mut().push(event["key"].clone()); }
+            });
+        let tab = Input::Key(Key::Tab);
+        let mark = Input::Marked { text: "猫".into(), selected: 0..1 };
+        app.show(&[tab.clone(), mark], 400., 180., 1., &mut |_| {}).unwrap();
+        let prior = app.field().unwrap();
+        assert_eq!(prior.marked, Some((1, 2)));
+        if update { app.handle().set_data(br#"{"q":"Q","r":"R","locked":true}"#).unwrap(); }
+        let input = [tab, Input::Text("a ".repeat(12_000))];
+        for _ in 0..2 {
+            let err = app.show(&input, 400., 180., 1., &mut |_| panic!("refused frame drew")).unwrap_err();
+            assert!(err.contains("arena is full"));
+            assert_eq!(changes.take(), ["r"]);
+            assert!(app.accessibility()[0].focused && app.field().as_ref() == Some(&prior));
+        }
+        if !update {
+            app.show(&[], 400., 180., 1., &mut |_| {}).unwrap();
+            assert!(app.accessibility()[0].focused && app.field() == Some(prior));
+        }
+        app.apply(&Input::Text("!".into())).unwrap();
+        app.show(&[], 400., 180., 1., &mut |_| {}).unwrap();
+        assert_eq!(app.accessibility()[2].disabled, update);
+        assert!(app.accessibility()[0].focused);
+        assert_eq!(changes.take(), ["q"]);
+        assert_eq!(app.field().unwrap().text, "Q!");
+    }
+}
+
+#[test]
+fn refocusing_the_same_field_does_not_undo_an_edit_before_a_refused_switch() {
+    let ir = br#"{"version":7,"root":[
+        {"kind":"input","bind":"q","style":{"id":"q","width":160,"height":32}},
+        {"kind":"input","bind":"r","style":{"id":"r","width":160,"height":32}},
+        {"kind":"text","parts":[{"kind":"literal","value":"Edit","link":"x","onClick":"edit"},
+            {"kind":"literal","value":"Open","link":"x","onClick":"open"}]}]}"#;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let host = Host::with_room(font.to_vec(), 0, 524_288).unwrap();
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let log = changes.clone();
+    let mut app = ScreenFrames::from_ir(host, ir.to_vec(), br#"{"q":"Q","r":"R"}"#).unwrap()
+        .on_event(move |line| {
+            let event: Value = serde_json::from_str(line).unwrap();
+            assert!(event.get("event").is_none());
+            if event["key"] == "q" { log.borrow_mut().push(event["change"].clone()); }
+        });
+    let tab = Input::Key(Key::Tab);
+    app.show(&[tab.clone()], 400., 180., 1., &mut |_| {}).unwrap();
+    assert_eq!(app.accessibility()[2].path, app.accessibility()[3].path);
+    app.handle().activate(&app.accessibility()[2].path);
+    app.handle().activate("missing");
+    (app.accessibility()[0].activate)();
+    let input = [Input::Text("x".into()), tab, Input::Text("a ".repeat(12_000))];
+    let err = app.show(&input, 400., 180., 1., &mut |_| panic!("refused frame drew")).unwrap_err();
+    assert!(err.contains("arena is full"));
+    assert_eq!(changes.take(), ["Qx"]);
+    let field = app.field().unwrap();
+    assert_eq!((field.text.as_str(), field.caret), ("Qx", 2));
+    app.show(&[], 400., 180., 1., &mut |_| {}).unwrap();
+    assert_eq!(app.accessibility()[0].value.as_deref(), Some("Qx"));
+    assert!(changes.borrow().is_empty());
+}
+
+#[test]
+fn a_refused_switch_restores_the_last_departure_from_the_original_field() {
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"q"},{"kind":"input","bind":"r"}]}"#;
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let host = Host::with_room(font.to_vec(), 0, 524_288).unwrap();
+    let mut app = ScreenFrames::from_ir(host, ir.to_vec(), br#"{"q":"Q","r":"R"}"#).unwrap().on_event(|_| {});
+    let tab = Input::Key(Key::Tab);
+    app.show(&[tab.clone()], 400., 180., 1., &mut |_| {}).unwrap();
+    let input = [
+        tab.clone(), tab.clone(), Input::Text("x".into()),
+        tab.clone(), tab.clone(), Input::Marked { text: "猫".into(), selected: 0..1 },
+        tab.clone(), Input::Text("a ".repeat(12_000)),
+    ];
+    let err = app.show(&input, 400., 180., 1., &mut |_| panic!("refused frame drew")).unwrap_err();
+    assert!(err.contains("arena is full"));
+    let field = app.field().unwrap();
+    assert_eq!(field.text, "Qx猫");
+    assert_eq!(field.marked, Some((2, 3)));
+    app.show(&[], 400., 180., 1., &mut |_| {}).unwrap();
+    assert_eq!(app.field(), Some(field));
+    app.show(&[tab.clone(), tab], 400., 180., 1., &mut |_| {}).unwrap();
+    assert_eq!(app.field().unwrap().text, "Qx");
+}
+
+#[test]
 fn adaptive_focus_follows_the_same_button_across_width_and_appearance_changes() {
     let mut bar = screen("button #save h-10 focus:bg-[#112233] sm:focus:bg-[#445566] dark:focus:bg-[#778899]\n  \"Save\"", b"{}");
     let handle = bar.handle();

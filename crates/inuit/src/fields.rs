@@ -22,7 +22,7 @@ use crate::Frame;
 
 fn value<'a>(frame: &Frame<'a>, node: &inuit_core::Node<'a>) -> &'a str {
     if node.muted { return ""; }
-    frame.secure_fields.iter().find(|(path, _)| *path == node.path).map_or(node.text, |(_, text)| *text)
+    frame.secure_fields.iter().find(|(path, _)| std::ptr::eq(*path, node.path)).map_or(node.text, |(_, text)| *text)
 }
 
 /// A change made to the text of a field.
@@ -49,6 +49,7 @@ enum ArrowOrder {
 struct Focused {
     key: String,
     path: String,
+    location: crate::links::Anchor,
     /// The binding of the input, which names where its text lives in the
     /// context.
     bind: String,
@@ -63,6 +64,8 @@ struct Focused {
     marked: Option<(usize, usize)>,
     paragraph: Option<Paragraph>,
 }
+
+pub(super) struct SavedEditor(Focused, Option<Ring>);
 
 #[derive(Debug, Default)]
 struct Paragraph {
@@ -80,11 +83,19 @@ impl Paragraph {
     }
 }
 
+// Both the text node and the anchor can share a path with a sibling.
+#[derive(Clone, Debug)]
+pub(crate) struct Ring {
+    path: String,
+    anchor: crate::links::Anchor,
+    style: Value,
+}
+
 /// The fields of a screen: which input has the focus, and its state.
 #[derive(Debug, Default)]
 pub struct Fields {
     focused: Option<Focused>,
-    keyboard: Option<(String, Value)>,
+    keyboard: Option<Ring>,
     /// The styles of the `focus:` utilities of the screen, each resolved once.
     styles: std::collections::HashMap<String, Value>,
     /// The memory the edits of the core write into.
@@ -102,38 +113,43 @@ impl Fields {
         self.focused.as_ref().map(|focused| focused.key.as_str())
     }
 
-    /// The path of the input that has the focus, when one does. Two inputs
-    /// can share a key, under two groups, but no two share a path.
+    /// The path of the input that has the focus. Explicit ids can repeat.
     pub fn focused_path(&self) -> Option<&str> {
         self.focused.as_ref().map(|focused| focused.path.as_str())
     }
 
+    pub(super) fn has_controls(frame: &Frame<'_>) -> bool {
+        Self::controls(frame, 0, false, &mut |_| true)
+    }
+
     // Siblings are contiguous in storage, but Tab visits their subtrees in order.
-    fn controls<'a>(frame: &Frame<'a>, index: u32, backward: bool, visit: &mut impl FnMut((u32, &'a str)) -> bool) -> bool {
+    fn controls<'a>(frame: &Frame<'a>, index: u32, backward: bool, visit: &mut impl FnMut((u32, &'a str, Option<usize>)) -> bool) -> bool {
         let node = &frame.screen.nodes[index as usize];
         if node.disabled { return false; }
         let control = matches!(node.kind, Kind::Button | Kind::Input);
         let mut links = node.inline.chunk_by(|a, b| a.link == b.link)
-            .filter_map(|group| group[0].link.map(|link| (index, link.path)));
+            .filter_map(|group| group[0].link.map(|link| (index, link.path, Some(group.last().unwrap().end))));
         if backward {
             node.children().rev().any(|child| Self::controls(frame, child, true, visit))
                 || links.rev().any(&mut *visit)
-                || (control && visit((index, node.path)))
+                || (control && visit((index, node.path, None)))
         } else {
-            (control && visit((index, node.path)))
+            (control && visit((index, node.path, None)))
                 || links.any(&mut *visit)
                 || node.children().any(|child| Self::controls(frame, child, false, visit))
         }
     }
 
-    pub(crate) fn advance(&mut self, frame: &Frame<'_>, backward: bool) -> Result<Option<(u32, Value)>, String> {
+    pub(crate) fn advance(&mut self, frame: &Frame<'_>, backward: bool, current_node: Option<usize>, leave: impl FnOnce(&mut Self)) -> Result<Option<(u32, Value)>, String> {
         let path = self.keyboard_focus().or_else(|| self.focused_path());
+        let current_end = self.anchor().and_then(|a| a.end);
         let mut take_next = path.is_none();
         let mut next = None;
         let mut objects = inuit_scene::mesh::object_bounds(&frame.screen, &frame.layout);
-        Self::controls(frame, 0, backward, &mut |control @ (index, target)| {
+        Self::controls(frame, 0, backward, &mut |control @ (index, target, end)| {
+            let current = Some(target) == path && current_end == end && current_node.is_none_or(|i| i == index as usize);
             if objects(index as usize).is_some_and(|rect| rect.is_empty()) {
-                take_next |= Some(target) == path;
+                take_next |= current;
                 return false;
             }
             if take_next {
@@ -142,20 +158,21 @@ impl Fields {
             }
             // Keep the first stop for wraparound or a path that disappeared.
             next.get_or_insert(control);
-            take_next = Some(target) == path;
+            take_next = current;
             false
         });
-        let Some((i, target)) = next else { return Ok(None) };
+        let Some((i, target, link_end)) = next else { return Ok(None) };
         let node = &frame.screen.nodes[i as usize];
-        if target != node.path {
-            self.focus_node(frame, None);
-            self.keyboard = Some((target.to_owned(), json!({})));
+        let anchor = frame.anchor(i as usize, link_end);
+        if link_end.is_some() {
+            self.focus_node(frame, None, leave);
+            self.keyboard = Some(Ring { path: target.to_owned(), anchor, style: Value::Null });
             return Ok(Some((i, json!({"focus":target, "type":"focus"}))));
         }
         let style = self.focus_style(node)?;
-        self.focus_node(frame, Some(node));
+        self.focus_node(frame, Some(anchor), leave);
         self.reflow(frame);
-        self.keyboard = Some((node.path.to_owned(), style));
+        self.keyboard = Some(Ring { path: node.path.to_owned(), anchor, style });
         let focus = if node.key.starts_with('#') { node.path.to_owned() } else { format!("#{}", node.key) };
         Ok(Some((i, json!({"focus": focus, "type": "focus"}))))
     }
@@ -168,11 +185,11 @@ impl Fields {
     }
 
     pub(crate) fn refresh_focus(&mut self, frame: &Frame<'_>) -> Result<bool, String> {
-        let Some(path) = self.keyboard_focus() else { return Ok(false) };
-        let Some(node) = frame.screen.nodes.iter().find(|n| n.path == path) else { return Ok(false) };
+        let Some(ring) = &self.keyboard else { return Ok(false) };
+        let Some(node) = frame.screen.nodes.get(ring.anchor.node).filter(|n| n.path == ring.path) else { return Ok(false) };
         let style = self.focus_style(node)?;
-        if let Some((_, current)) = &mut self.keyboard && *current != style {
-            *current = style;
+        if let Some(ring) = &mut self.keyboard && ring.style != style {
+            ring.style = style;
             return Ok(true);
         }
         Ok(false)
@@ -180,32 +197,73 @@ impl Fields {
 
     /// The path of the control that has the focus of the keyboard, when one does.
     pub fn keyboard_focus(&self) -> Option<&str> {
-        self.keyboard.as_ref().map(|(path, _)| path.as_str())
+        self.keyboard.as_ref().map(|ring| ring.path.as_str())
     }
 
-    pub(crate) fn move_ring(&mut self, target: Option<&str>) -> bool {
-        if self.keyboard_focus() == target { return false; }
-        self.keyboard = self.keyboard.take().and_then(|(_, style)| target.map(|path| (path.to_owned(), style)));
-        true
+    pub(crate) fn anchor(&self) -> Option<crate::links::Anchor> {
+        self.keyboard.as_ref().map(|ring| ring.anchor).or_else(|| self.focused.as_ref().map(|field| field.location))
+    }
+
+    pub(crate) fn move_ring(&mut self, target: Option<(&str, crate::links::Anchor)>) -> Option<Ring> {
+        if self.keyboard_focus().zip(self.anchor()) == target { return None; }
+        let old = self.keyboard.take()?;
+        self.keyboard = target.map(|(path, anchor)| Ring { path: path.to_owned(), anchor, style: old.style.clone() });
+        Some(old)
+    }
+
+    pub(crate) fn ring(&self) -> Option<&Ring> {
+        self.keyboard.as_ref()
+    }
+
+    pub(super) fn save_departure(&mut self, saved: &mut Option<Box<SavedEditor>>) {
+        let Some(field) = self.focused.take() else { return };
+        // A batch can visit the published editor more than once. Keep its
+        // latest departure, never the editor visited between two departures.
+        match saved {
+            Some(old) if old.0.location == field.location && old.0.path == field.path && old.0.bind == field.bind => {
+                **old = SavedEditor(field, self.keyboard.take());
+            }
+            Some(_) => {}
+            None => *saved = Some(Box::new(SavedEditor(field, self.keyboard.take()))),
+        }
+    }
+
+    pub(super) fn restore_editor(&mut self, editor: SavedEditor) {
+        self.focused = Some(editor.0);
+        self.keyboard = editor.1;
+    }
+
+    pub(crate) fn restore_ring(&mut self, ring: Option<Ring>) {
+        // An editor opened during the refused frame cannot receive text.
+        self.focused = None;
+        self.keyboard = ring;
     }
 
     pub(crate) fn bind_focus(&self, context: &mut Value) {
-        if let Some(path) = self.keyboard.as_ref().map(|(path, _)| path)
-            .or_else(|| self.focused.as_ref().map(|field| &field.path))
-        {
-            context["inuit"]["focusPath"] = json!(path);
-        }
-        if let Some((path, style)) = &self.keyboard {
-            context["inuit"]["focus"] = json!({(path): style});
+        let Some(path) = self.keyboard_focus().or_else(|| self.focused_path()) else { return };
+        let state = match context.get_mut("inuit") {
+            Some(state) => state,
+            None => &mut context["inuit"],
+        };
+        state["focusPath"] = json!(path);
+        state["focusNode"] = json!(self.anchor().unwrap().order);
+        if let Some(ring) = &self.keyboard {
+            state["focus"] = match ring.anchor.end {
+                Some(end) => json!({(&ring.path): {"linkNode": ring.anchor.order, "linkEnd": end}}),
+                None => json!({(&ring.path): ring.style}),
+            };
         }
     }
 
     /// Move focus in a script and prepare the context for its next frame.
     pub fn focus_step(&mut self, frame: &Frame<'_>, context: &mut Value, backward: bool) -> Result<Option<Value>, String> {
         self.bind(context);
-        let Some((index, line)) = self.advance(frame, backward)? else { return Ok(None) };
+        // Scripts address ordinary controls by path. Only inline links have
+        // a node selector without the live screen's identity remapping.
+        let link = self.anchor().filter(|a| a.end.is_some()).map(|a| a.node);
+        let Some((index, line)) = self.advance(frame, backward, link, |_| {})? else { return Ok(None) };
         let mut scroll = crate::pointer::Pointer::default();
-        scroll.reveal_focus(frame, frame.screen.scale, index, self.keyboard_focus());
+        scroll.reveal_focus(frame, frame.screen.scale, index, self.anchor().and_then(|a| a.end));
         scroll.bind(context);
         Ok(Some(line))
     }
@@ -217,29 +275,44 @@ impl Fields {
         context
     }
 
-    /// A host may echo a change while updating the results. Keep the caret
-    /// and marked text unless it actually replaced the bound value.
-    pub(crate) fn sync(&mut self, frame: &Frame<'_>, node: Option<&inuit_core::Node<'_>>) -> bool {
-        if let (Some(field), Some(node)) = (&self.focused, node) {
-            let text = value(frame, node);
-            if field.bind != node.bind || field.confirmed != text {
-                self.focused = None;
+    pub(super) fn binding(&self) -> Option<&str> {
+        self.focused.as_ref().map(|f| f.bind.as_str())
+    }
+
+    /// Only called after resolving the same control. A moved row gets a new
+    /// binding address, but an echo of its confirmed value keeps its preedit.
+    pub(super) fn sync(&mut self, frame: &Frame<'_>, index: usize, replaced: bool, saved: &mut Option<Box<SavedEditor>>) -> bool {
+        let node = &frame.screen.nodes[index];
+        let location = frame.anchor(index, None);
+        if let Some(field) = &mut self.focused {
+            if replaced && field.confirmed != value(frame, node) {
+                *saved = self.focused.take().map(|old| Box::new(SavedEditor(old, self.keyboard.clone())));
+            } else {
+                let moved = field.location != location || field.path != node.path || field.bind != node.bind;
+                if moved {
+                    field.location = location;
+                    node.key.clone_into(&mut field.key);
+                    node.path.clone_into(&mut field.path);
+                    node.bind.clone_into(&mut field.bind);
+                    self.move_ring(Some((node.path, location)));
+                }
+                return moved || replaced;
             }
         }
-        self.focus_node(frame, node);
-        self.focused.is_some()
+        self.move_ring(Some((node.path, location)));
+        self.focus_node(frame, Some(location), |_| {})
     }
 
     /// Gives the focus to the input a point of the screen is on, or takes it
     /// from every input when the point is on none or on one that is bound to
     /// nothing. Says whether the focus changed, so the caller knows to draw.
     pub fn focus(&mut self, frame: &Frame<'_>, x: f32, y: f32) -> bool {
-        self.focus_reporting(frame, x, y, &mut None)
+        self.focus_reporting(frame, x, y, &mut None, |_| {})
     }
 
-    pub(crate) fn focus_reporting(&mut self, frame: &Frame<'_>, x: f32, y: f32, change: &mut Option<Change>) -> bool {
-        let Some(index) = frame.hit(x, y) else { return self.tap(frame, None) };
-        let changed = self.tap(frame, frame.screen.node(index));
+    pub(crate) fn focus_reporting(&mut self, frame: &Frame<'_>, x: f32, y: f32, change: &mut Option<Change>, leave: impl FnOnce(&mut Self)) -> bool {
+        let Some(index) = frame.hit(x, y) else { return self.tap(frame, None, leave) };
+        let changed = self.tap(frame, Some(index as usize), leave);
         let Some(map) = inuit_scene::mapping(&frame.screen, &frame.layout, index as usize) else { return changed };
         let [x, y] = map.point(x, y);
         if self.multiline() {
@@ -262,7 +335,7 @@ impl Fields {
             && field.text == value(frame, &frame.screen.nodes[index as usize])
             && let Some(stop) = stops.iter().min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
         {
-            let at = if frame.secure_fields.iter().any(|(path, _)| *path == field.path) {
+            let at = if frame.secure_fields.iter().any(|(path, _)| std::ptr::eq(*path, frame.screen.nodes[index as usize].path)) {
                 source_byte(&field.text, stop.byte)
             } else { stop.byte };
             if field.selection == Selection::at(at) { return changed; }
@@ -272,9 +345,10 @@ impl Fields {
         changed
     }
 
-    pub(crate) fn tap(&mut self, frame: &Frame<'_>, hit: Option<&inuit_core::Node<'_>>) -> bool {
-        let had_ring = self.keyboard.take().is_some();
-        self.focus_node(frame, hit) || had_ring
+    pub(crate) fn tap(&mut self, frame: &Frame<'_>, hit: Option<usize>, leave: impl FnOnce(&mut Self)) -> bool {
+        let input = hit.filter(|&i| Self::editable(frame, &frame.screen.nodes[i]));
+        let changed = self.focus_node(frame, input.map(|i| frame.anchor(i, None)), leave);
+        self.keyboard.take().is_some() || changed
     }
 
     /// Gives the focus to the input a key names, as a script does. The node
@@ -286,7 +360,7 @@ impl Fields {
             return Err(format!("the node `{key}` is a {}, not an input", crate::kind_name(node.kind)));
         }
         self.keyboard = None;
-        let changed = self.focus_node(frame, Some(node));
+        let changed = self.focus_node(frame, Some(frame.anchor(index as usize, None)), |_| {});
         self.reflow(frame);
         Ok(changed)
     }
@@ -302,7 +376,8 @@ impl Fields {
     pub(crate) fn reflow(&mut self, frame: &Frame<'_>) {
         let Some(field) = &mut self.focused else { return };
         let Some(p) = &mut field.paragraph else { return };
-        let Some(i) = frame.screen.nodes.iter().position(|n| n.path == field.path) else { return };
+        let i = field.location.node;
+        if frame.screen.nodes.get(i).is_none_or(|n| n.path != field.path) { return; }
         let laid = &frame.layout.nodes[i];
         if let Some(text) = laid.text {
             p.dirty = false;
@@ -317,15 +392,16 @@ impl Fields {
         }
     }
 
-    /// Gives the focus to an input, when it is one that is bound to something.
-    fn focus_node(&mut self, frame: &Frame<'_>, node: Option<&inuit_core::Node<'_>>) -> bool {
-        let input = node.filter(|node| node.kind == Kind::Input && !node.bind.is_empty());
-        match input {
-            Some(input) => {
-                // The editor is told from another by the path of its input,
-                // not by its key: two inputs under two groups can share a key,
-                // and each keeps its own text and binding.
-                if self.focused_path() == Some(input.path) {
+    pub(super) fn editable(frame: &Frame<'_>, node: &inuit_core::Node<'_>) -> bool {
+        node.kind == Kind::Input && !node.bind.is_empty()
+            && !node.disabled && !inuit_scene::disabled(&frame.screen, node.parent)
+    }
+
+    fn focus_node(&mut self, frame: &Frame<'_>, location: Option<crate::links::Anchor>, leave: impl FnOnce(&mut Self)) -> bool {
+        match location.filter(|a| Self::editable(frame, &frame.screen.nodes[a.node])) {
+            Some(location) => {
+                let input = &frame.screen.nodes[location.node];
+                if self.focused.as_ref().is_some_and(|f| f.location == location && f.path == input.path && f.bind == input.bind) {
                     return false;
                 }
                 // Another input with the same binding also shows the preview
@@ -334,9 +410,13 @@ impl Fields {
                     Some(old) if old.bind == input.bind => old.confirmed.clone(),
                     _ => value(frame, input).to_owned(),
                 };
+                // Only now are we leaving the old editor. A tap on the same
+                // field can still be followed by edits before the real switch.
+                leave(self);
                 self.focused = Some(Focused {
                     key: input.key.to_string(),
                     path: input.path.to_string(),
+                    location,
                     bind: input.bind.to_string(),
                     selection: Selection::at(text.len()),
                     confirmed: text.clone(),
@@ -347,11 +427,12 @@ impl Fields {
                 });
                 true
             }
-            None if self.focused.is_some() => {
+            None => {
+                let changed = self.focused.is_some();
+                leave(self);
                 self.focused = None;
-                true
+                changed
             }
-            None => false,
         }
     }
 
@@ -854,10 +935,10 @@ pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Op
         // A step that names no field edits the input that has the focus of the keyboard.
         None => {
             let path = fields.keyboard_focus().ok_or_else(|| format!("a step that types names the field by its key: {step}"))?;
-            let Some(node) = frame.screen.nodes.iter().find(|node| node.path == path && node.kind == Kind::Input) else {
+            let Some(anchor) = fields.anchor().filter(|a| frame.screen.nodes.get(a.node).is_some_and(|node| node.path == path && node.kind == Kind::Input)) else {
                 return Err(format!("a step that types names the field by its key: {step}"));
             };
-            fields.focus_node(frame, Some(node))
+            fields.focus_node(frame, Some(anchor), |_| {})
         }
     };
     let text = |name: &str| step.get(name).and_then(Value::as_str).map(str::to_string);

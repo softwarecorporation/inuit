@@ -231,7 +231,13 @@ accessibility of AppKit with the same controls.
 A text inside a button or an input is not listed: the name of the control joins
 the text inside it, and an element of its own would take the touch from the
 control, where pressing it would do nothing. Outside a loop a control keeps its
-element by path and name. Inside `forEach`, a path names a position. The phone
+element by path and name, except that inline links use opaque reader keys.
+Two paragraphs with the same explicit `id` can expose the same link path.
+Use the reader key to find the right paragraph and anchor. If the path,
+spoken name and event become ambiguous, the old keys retire. A width change
+that hides one of two identical links also retires both keys. Look up the
+remaining link by its new key, even when the application data is unchanged.
+Inside `forEach`, a path names a position. The phone
 instead keeps an opaque reader key for the same template control, name and
 action in the same item. Each enclosing list must identify its item by a unique
 `id`, or `key` if there is no usable `id` (nonempty string or integer, with
@@ -258,6 +264,9 @@ of an image and the label linked to a field. A linked label is read with the
 field even when another control stands between them. A field without a label
 can take its name from its placeholder. A disabled box disables its controls
 for the screen reader too: they are read but cannot be activated.
+When a field disappears or a box around it becomes disabled, the next
+successful frame ends editing and drops marked text without committing it.
+The user must focus the field again after it returns or becomes enabled.
 
 - **On iOS** a plain view around the view that draws is an accessibility
   container of UIKit with one element for each control. UIKit takes the view

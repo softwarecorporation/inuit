@@ -965,9 +965,15 @@ impl Press<'_> {
 
 fn focused_target<'a>(frame: &'a Frame<'_>, fields: &Fields, rect: &mut impl FnMut(usize) -> Rect) -> Option<Press<'a>> {
     let path = fields.keyboard_focus()?;
-    if let Some(link) = frame.link_by_path(path, None) { return Some(Press::Link(link)); }
-    let (index, node) = frame.screen.nodes.iter().enumerate().find(|(_, node)| node.path == path)?;
-    (node.role == Role::Button && !node.disabled && !boxed(&frame.screen, node.parent) && node.is_pressable()
+    let anchor = fields.anchor()?;
+    let index = anchor.node;
+    let node = frame.screen.nodes.get(index)?;
+    if node.disabled || boxed(&frame.screen, node.parent) { return None; }
+    if let Some(end) = anchor.end {
+        let run = node.inline.iter().find(|run| run.end == end)?;
+        return run.link.filter(|link| link.path == path).map(Press::Link);
+    }
+    (node.path == path && node.role == Role::Button && node.is_pressable()
         && (!node.is_mesh_object() || !rect(index).is_empty()))
         .then_some(Press::Node(node))
 }
@@ -2013,22 +2019,72 @@ mod live {
         }
     }
 
+    // A node number belongs to one layout. Resolve the published identity
+    // before choosing an enabled control, never the first enabled sibling.
+    enum KeyboardTarget {
+        Button(Box<str>),
+        Editor,
+        Ambiguous,
+        Row(u64),
+    }
+
+    impl KeyboardTarget {
+        fn resolve(&self, frame: &Frame<'_>, ids: &reader::Readers, fields: &Fields) -> Option<(usize, usize)> {
+            let (role, path, action) = match self {
+                Self::Row(id) => return ids.target(*id),
+                Self::Ambiguous => return None,
+                Self::Button(event) => (Role::Button, fields.keyboard_focus()?, event.as_ref()),
+                Self::Editor => (Role::Input, fields.focused_path()?, fields.binding()?),
+            };
+            let current = fields.anchor()?.node;
+            let mut matches = frame.screen.nodes.iter().enumerate().filter(|(i, node)| {
+                // A disabled node no longer exposes its action. Do not let
+                // its newly enabled twin at another slot claim the focus.
+                node.role == role && node.path == path && ids.id(*i, 0).is_none()
+                    && (Activation::action(node) == action || (*i == current && node.disabled))
+            });
+            let (index, _) = matches.next()?;
+            matches.next().is_none().then_some((index, 0))
+        }
+
+        fn remap(&self, frame: &Frame<'_>, ids: &reader::Readers, fields: &mut Fields) -> Option<fields::Ring> {
+            let target = self.resolve(frame, ids, fields).and_then(|(index, part)| {
+                let node = &frame.screen.nodes[index];
+                if node.disabled || boxed(&frame.screen, node.parent) { return None; }
+                if let Some(mut groups) = frame.reading_groups(index) {
+                    let (_, group, _) = groups.nth(part)?;
+                    return Some((group[0].link?.path, frame.anchor(index, Some(group.last()?.end))));
+                }
+                Some((node.path, frame.anchor(index, None)))
+            });
+            fields.move_ring(target)
+        }
+    }
+
     enum Activation {
         Key(String),
         Keyboard,
         Row(u64),
-        Link { path: String, name: String, event: String },
-        Reader { path: String, name: String, event: String, role: Role },
+        Reader { target: String, path_len: usize, name: String, role: Role },
     }
 
     impl Activation {
+        fn action<'a>(node: &inuit_core::Node<'a>) -> &'a str {
+            if node.role == Role::Input { node.bind } else { node.event }
+        }
+
         fn target<'s, 'a>(&self, screen: &'s Screen<'a>, ids: &reader::Readers) -> Option<(usize, &'s inuit_core::Node<'a>)> {
             let mut controls = screen.nodes.iter().enumerate().filter(|(_, n)| matches!(n.role, Role::Button | Role::Input));
             match self {
-                Self::Keyboard | Self::Link { .. } | Self::Row(_) => None,
+                Self::Keyboard | Self::Row(_) => None,
                 Self::Key(key) => controls.find(|(_, n)| n.path == key || n.key == key),
-                Self::Reader { path, name, event, role } => controls.filter(|(i, _)| ids.id(*i, 0).is_none())
-                    .find(|(i, n)| n.path == path && n.role == *role && n.event == event && label_of(screen, *i) == *name),
+                Self::Reader { target, path_len, name, role } => {
+                    let (path, action) = target.split_at(*path_len);
+                    let mut matches = controls.filter(|(i, n)| ids.id(*i, 0).is_none() && n.path == path && n.role == *role
+                        && Self::action(n) == action && label_of(screen, *i) == *name);
+                    let target = matches.next()?;
+                    matches.next().is_none().then_some(target)
+                }
             }
         }
     }
@@ -2075,7 +2131,7 @@ mod live {
             self.0.borrow_mut().activations.push(Activation::Key(key.to_owned()));
         }
 
-        /// Queue a Tab step if the last frame contained a button, input or link.
+        /// Queue a Tab step if the last frame contained an enabled button, input or link.
         pub fn focus_next(&self, backward: bool) -> bool {
             let mut updates = self.0.borrow_mut();
             if updates.has_controls {
@@ -2146,6 +2202,7 @@ mod live {
         event: Box<dyn FnMut(&str)>,
         handlers: Option<Box<Handlers>>,
         autofocus: bool,
+        resync_editor: bool,
         native_keyboard: bool,
         host: Host,
         ir: Vec<u8>,
@@ -2154,7 +2211,7 @@ mod live {
         controls: Vec<inuit_window::Control>,
         row_ids: Vec<Option<u64>>,
         // The paint cache keeps neither paths nor events.
-        keyboard_pressable: bool,
+        keyboard_target: Option<KeyboardTarget>,
         readers: reader::Readers,
         document: u64,
         caret: Option<(f32, f32, f32, f32)>,
@@ -2223,7 +2280,7 @@ mod live {
                 fields: Fields::new(),
                 controls: Vec::new(),
                 row_ids: Vec::new(),
-                keyboard_pressable: false,
+                keyboard_target: None,
                 readers: reader::Readers::default(),
                 document: 0,
                 caret: None,
@@ -2232,6 +2289,7 @@ mod live {
                 event: Box::new(|line| println!("{line}")),
                 handlers: None,
                 autofocus: false,
+                resync_editor: false,
                 native_keyboard: false,
                 pointer: pointer::Pointer::default(),
             })
@@ -2268,13 +2326,14 @@ mod live {
             self.row_ids.clear();
             self.readers = reader::Readers::default();
             self.document += 1;
-            self.keyboard_pressable = false;
+            self.keyboard_target = None;
             self.caret = None;
             self.autofocus = false;
+            self.resync_editor = false;
             Ok(())
         }
 
-        /// Makes the first field that is bound take the focus when the screen
+        /// Makes the first enabled, bound field take the focus when the screen
         /// is first drawn, so that typing starts at once.
         pub fn autofocus(mut self) -> Self {
             self.autofocus = true;
@@ -2326,7 +2385,7 @@ mod live {
             // when the next frame is drawn, as they do in a frame, and reach no
             // field.
             let press = matches!(input, Input::Key(Key::Enter)) || matches!(input, Input::Text(text) if text == " ");
-            if press && self.keyboard_pressable {
+            if press && self.keyboard_target.is_some() && self.fields.focused_path().is_none() {
                 self.handle.0.borrow_mut().activations.push(Activation::Keyboard);
                 return Ok(());
             }
@@ -2452,8 +2511,14 @@ mod live {
             draw: &mut dyn FnMut(&Frame<'_>),
         ) -> Result<(), String> {
             let mut published = self.readers.published();
+            let had_editor = self.fields.focused_path().is_some();
             let result = self.try_show(input, width, height, scale, draw, &mut published);
             if result.is_err() {
+                if had_editor {
+                    if let Some(editor) = published.editor.take() { self.fields.restore_editor(*editor); }
+                } else if published.ring.is_some() || self.fields.focused_path().is_some() {
+                    self.fields.restore_ring(published.ring.take());
+                }
                 self.readers.restore(published);
             }
             result
@@ -2469,10 +2534,10 @@ mod live {
             published: &mut reader::Published,
         ) -> Result<(), String> {
             self.redraw.clear();
-            let mut refocus = None;
-            let mut focused_row = None;
-            let mut refresh_focus = self.retained.as_ref().is_none_or(|r| r.viewport.0 != width);
+            let mut refresh_focus = self.retained.as_ref().is_none_or(|r| !r.presented || r.viewport.0 != width);
             let mut updates = self.handle.0.borrow_mut();
+            if updates.data.is_some() { self.resync_editor = self.fields.focused_path().is_some(); }
+            let mut refocus = self.resync_editor;
             let mut same_controls = updates.data.is_none() && self.retained.as_ref().is_some_and(|r| r.presented);
             if let Some(data) = updates.data.take() {
                 let changed = match data {
@@ -2494,19 +2559,12 @@ mod live {
                         changed
                     }
                 };
-                if changed {
-                    // Loop paths name positions, so follow the published action instead.
-                    if let Some(path) = self.fields.keyboard_focus() {
-                        focused_row = self.controls.iter().zip(&self.row_ids)
-                            .find(|(c, _)| c.role == Role::Button && c.path == path)
-                            .and_then(|(_, id)| *id);
-                    }
-                    self.readers.changed();
-                }
-                // The field that had the focus is found again by its path,
-                // because two inputs can share a key.
-                refocus = self.fields.focused_path().map(str::to_owned);
+                self.readers.changed |= changed;
             }
+            // Adaptive styles can hide a sibling without changing the data.
+            // Resolve the published action before using this frame's node indices.
+            let mut remap = self.readers.changed || refresh_focus || refocus;
+            let had_action = self.keyboard_target.is_some() && self.fields.focused_path().is_none();
             let mut reveal = updates.reveal.take();
             drop(updates);
             let mut edited = self.handle.0.borrow().edited;
@@ -2518,7 +2576,7 @@ mod live {
             let mut hovered = false;
             'frame: loop {
                 if let Some(program) = &mut self.handlers { program.begin()?; }
-                let context = self.frame_context(refocus.is_none())?;
+                let context = self.frame_context(!refocus)?;
                 let frame = match self.host.make_frame(&self.ir, &context, width, height, scale, false, self.retained.as_mut()) {
                     Ok(frame) => frame,
                     Err(error) => {
@@ -2544,18 +2602,33 @@ mod live {
                     Ok(())
                 };
                 self.pointer.clamp(&frame, &self.context["inuit"]["scroll"]);
-                self.handle.0.borrow_mut().has_controls = frame.screen.nodes.iter()
-                    .any(|node| !node.disabled && (matches!(node.kind, Kind::Button | Kind::Input) || node.inline.iter().any(|r| r.link.is_some())));
                 let mut changed = false;
-                if self.autofocus || refocus.is_some() {
-                    let field = frame.screen.nodes.iter().find(|node| {
-                        node.kind == Kind::Input
-                            && !node.bind.is_empty()
-                            && refocus.as_deref().is_none_or(|path| path == node.path)
-                    });
+                let ids = if same_controls { &self.readers } else { self.readers.frame(&self.context, &frame, published) };
+                let resolve = std::mem::take(&mut remap);
+                if self.autofocus || (resolve && self.fields.focused_path().is_some()) {
+                    let field = if self.autofocus {
+                        frame.screen.nodes.iter().position(|node| Fields::editable(&frame, node))
+                    } else {
+                        self.keyboard_target.as_ref().and_then(|key| key.resolve(&frame, ids, &self.fields))
+                            .map(|(index, _)| index).filter(|&i| Fields::editable(&frame, &frame.screen.nodes[i]))
+                    };
+                    if let Some(index) = field {
+                        changed = self.fields.sync(&frame, index, refocus, &mut published.editor);
+                        // Replaying an already consumed model would erase edits before retry.
+                        self.resync_editor = published.editor.is_some();
+                    } else if self.fields.focused_path().is_some() {
+                        // Drop preedit before handling this frame's input. A replacement
+                        // model already owns its value; a resize needs our confirmed text.
+                        if !refocus { self.fields.bind_confirmed(&mut self.context); }
+                        self.fields.save_departure(&mut published.editor);
+                        refocus = false;
+                        continue;
+                    }
                     self.autofocus = false;
-                    refocus = None;
-                    changed = self.fields.sync(&frame, field);
+                    refocus = false;
+                } else if resolve && let Some(key) = &self.keyboard_target {
+                    published.ring = key.remap(&frame, ids, &mut self.fields);
+                    changed |= published.ring.is_some();
                 }
                 if let Some(key) = reveal.take() {
                     if self.pointer.reveal(&frame, scale, &key) {
@@ -2571,23 +2644,22 @@ mod live {
                 {
                     continue;
                 }
-                let ids = if same_controls { &self.readers } else { self.readers.frame(&self.context, &frame, published) };
-                if let Some(id) = focused_row.take() {
-                    let path = ids.target(id).and_then(|(index, part)| {
-                        let node = &frame.screen.nodes[index];
-                        if node.disabled || boxed(&frame.screen, node.parent) { return None; }
-                        if let Some(mut groups) = frame.reading_groups(index) {
-                            let (_, group, _) = groups.nth(part)?;
-                            return Some(group[0].link?.path);
-                        }
-                        Some(node.path)
-                    });
-                    changed |= self.fields.move_ring(path);
-                }
                 if std::mem::take(&mut refresh_focus) && self.fields.refresh_focus(&frame)? {
                     continue;
                 }
                 let mut control_rect = control_rect(&frame);
+                let mut before_focus_change = |fields: &mut Fields| {
+                    fields.bind_confirmed(&mut self.context);
+                    // A replacement model can reuse the old path and binding.
+                    // Its editor must not replace the one from the visible model.
+                    if !self.resync_editor && !had_action {
+                        fields.save_departure(&mut published.editor);
+                    }
+                    // A reorder may already have saved the original action.
+                    if had_action && published.ring.is_none() {
+                        published.ring = fields.ring().cloned();
+                    }
+                };
                 for activation in activations.by_ref() {
                     if let Activation::Keyboard = activation {
                         if let Some(target) = focused_target(&frame, &self.fields, &mut control_rect) {
@@ -2595,13 +2667,7 @@ mod live {
                         }
                         continue;
                     }
-                    if let Activation::Link { path, name, event } = activation {
-                        if let Some(link) = frame.link_by_path(path, Some(name)) && link.event == event {
-                            deliver(Some(Press::Link(link)), &mut self.event)?;
-                        }
-                        continue;
-                    }
-                    if let Activation::Key(path) = activation && let Some(link) = frame.link_by_path(path, None) {
+                    if let Activation::Key(path) = activation && let Some(link) = frame.link_by_path(path) {
                         deliver(Some(Press::Link(link)), &mut self.event)?;
                         continue;
                     }
@@ -2628,9 +2694,8 @@ mod live {
                     if node.is_pressable() {
                         deliver(Some(Press::Node(node)), &mut self.event)?;
                     }
-                    self.fields.bind_confirmed(&mut self.context);
                     // A queued activation must not read the previous editor's preview.
-                    if self.fields.tap(&frame, Some(node)) {
+                    if self.fields.tap(&frame, Some(index), &mut before_focus_change) {
                         continue 'frame;
                     }
                 }
@@ -2669,17 +2734,16 @@ mod live {
                             if matches!(input, Input::Tap(..)) {
                                 deliver(tap_target(&frame, *x, *y), &mut self.event)?;
                             }
-                            self.fields.bind_confirmed(&mut self.context);
                             let mut change = None;
-                            changed |= self.fields.focus_reporting(&frame, *x, *y, &mut change);
+                            changed |= self.fields.focus_reporting(&frame, *x, *y, &mut change, &mut before_focus_change);
                             if let Some(change) = change {
                                 (self.event)(&change_line(&change, &new_id()?).to_string());
                             }
                         }
                         Input::Key(key @ (Key::Tab | Key::BackTab)) => {
-                            self.fields.bind_confirmed(&mut self.context);
-                            if let Some((index, line)) = self.fields.advance(&frame, *key == Key::BackTab)? {
-                                self.pointer.reveal_focus(&frame, scale, index, self.fields.keyboard_focus());
+                            let current = self.fields.anchor().map(|a| a.node);
+                            if let Some((index, line)) = self.fields.advance(&frame, *key == Key::BackTab, current, &mut before_focus_change)? {
+                                self.pointer.reveal_focus(&frame, scale, index, self.fields.anchor().and_then(|a| a.end));
                                 (self.event)(&line.to_string());
                                 changed = true;
                                 break;
@@ -2731,6 +2795,8 @@ mod live {
                     continue;
                 }
                 self.caret = caret_rect(&frame);
+                self.resync_editor = false;
+                self.handle.0.borrow_mut().has_controls = Fields::has_controls(&frame);
                 self.handle.0.borrow_mut().edited = false;
                 // Direct edits preserve control order and actions. A changed
                 // descendant invalidates its button's spoken label too.
@@ -2739,7 +2805,7 @@ mod live {
                     self.controls.clear();
                     self.row_ids.clear();
                 }
-                self.keyboard_pressable = false;
+                self.keyboard_target = None;
                 let mut next_control = 0;
                 let mut bounds = links::Bounds::default();
                 visit(&frame.screen, 0, &mut |index, node| {
@@ -2750,18 +2816,14 @@ mod live {
                             let row_id = ids.id(index, i);
                             self.row_ids.push(row_id);
                             let activate: Rc<dyn Fn()> = if let Some(link) = part.link {
-                                self.keyboard_pressable |= part.focused && self.fields.keyboard_focus() == Some(link.path)
-                                    && !node.disabled && !boxed(&frame.screen, node.parent);
-                                semantics.role = "link".into();
-                                if let Some(id) = row_id {
-                                    self.handle.row_action(id)
-                                } else {
-                                    let handle = self.handle.clone();
-                                    let (path, name, event) = (part.path.clone(), part.text.to_owned(), link.event.to_owned());
-                                    Rc::new(move || handle.0.borrow_mut().activations.push(Activation::Link {
-                                        path: path.clone(), name: name.clone(), event: event.clone(),
-                                    }))
+                                if part.focused && self.fields.keyboard_focus() == Some(link.path)
+                                    && !node.disabled && !boxed(&frame.screen, node.parent) {
+                                    self.keyboard_target = row_id.map(KeyboardTarget::Row);
                                 }
+                                semantics.role = "link".into();
+                                if let Some(id) = row_id && ids.can_save(index, i) {
+                                    self.handle.row_action(id)
+                                } else { Rc::new(|| {}) }
                             } else { Rc::new(|| {}) };
                             self.controls.push(inuit_window::Control {
                                 path: part.path, role: if part.link.is_some() { Role::Button } else { Role::Text },
@@ -2783,9 +2845,16 @@ mod live {
                     let slot = next_control;
                     next_control += 1;
                     let row_id = ids.id(index, 0);
-                    self.keyboard_pressable |= node.focused && node.role == Role::Button && node.is_pressable()
-                        && self.fields.keyboard_focus() == Some(node.path) && !boxed(&frame.screen, node.parent)
-                        && (!node.is_mesh_object() || rect[2] > 0.);
+                    if node.focused && self.fields.anchor().is_some_and(|a| a.node == index && a.end.is_none())
+                        && (node.role == Role::Input || (node.role == Role::Button && node.is_pressable())) && !boxed(&frame.screen, node.parent)
+                        && (!node.is_mesh_object() || rect[2] > 0.) {
+                        self.keyboard_target = Some(if let Some(id) = row_id {
+                            KeyboardTarget::Row(id)
+                        } else {
+                            let key = if node.role == Role::Input { KeyboardTarget::Editor } else { KeyboardTarget::Button(node.event.into()) };
+                            if key.resolve(&frame, ids, &self.fields).is_some() { key } else { KeyboardTarget::Ambiguous }
+                        });
+                    }
                     if same_controls || (frame.rebound.get(index).is_some_and(Memo::reused)
                         && self.row_ids[slot] == row_id) {
                         self.controls[slot].rect = rect;
@@ -2799,9 +2868,12 @@ mod live {
                         self.handle.row_action(id)
                     } else {
                         let handle = self.handle.clone();
-                        let (path, name, event) = (node.path.to_owned(), name.clone(), node.event.to_owned());
+                        // Keep both strings in one allocation. The byte boundary
+                        // is unambiguous even when the action contains a slash.
+                        let target = [node.path, Activation::action(node)].concat();
+                        let (path_len, name) = (node.path.len(), name.clone());
                         Rc::new(move || handle.0.borrow_mut().activations.push(Activation::Reader {
-                            path: path.clone(), name: name.clone(), event: event.clone(), role,
+                            target: target.clone(), path_len, name: name.clone(), role,
                         }))
                     };
                     let control = inuit_window::Control {
