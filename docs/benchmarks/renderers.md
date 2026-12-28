@@ -1,8 +1,57 @@
 # Inuit, Rune and GPUI on a 320-row screen
 
-On December 26, 2026, Inuit submitted a one-byte label edit in **640 µs**
-on the current 320-row fixture. The Rune and GPUI numbers below use an older
-fixture. These runs measure submission, not time to display.
+On December 28, 2026, Inuit submitted a one-byte edit to the 320-row list in
+**203 µs**, down from **256 µs** for the December 26 revision rerun alongside
+it. Peak resident memory fell from **32.4 to 29.6 MiB**. The Rune and GPUI
+results below use an older fixture. Neither ran in this comparison.
+
+## December 28: the 320-row edit took less CPU time
+
+Twelve pairs of release runs on the same M5 Pro alternated which revision
+went first. Both used Rust 1.98.1, Inauguration 0.9.322 with required linkage,
+and the [same input bytes](#repeat-the-320-row-trace). The one-minute load
+average ranged from 7.7 to 8.3. Each cell gives the median of the run
+statistics and their range. Submission ends at Metal commit, before display.
+
+| 320-row trace | `f6c6fa7d` rerun | `d881d153` |
+|---|---:|---:|
+| First submission, ms | 32.1 [29.7–34.1] | 32.3 [29.9–36.7] |
+| Unchanged submission, µs | 49.8 [48.7–50.0] | 49.5 [47.6–49.8] |
+| Edited submission, µs | 256 [253–259] | 203 [200–208] |
+| Edited submission p95, µs | 402 [286–547] | 248 [222–448] |
+| Edited process CPU, µs | 256 [253–260] | 203 [201–208] |
+| Edited GPU, µs | 54.7 [54.6–54.8] | 54.8 [54.6–55.0] |
+| Peak RSS, MiB | 32.4 [31.6–32.6] | 29.6 [29.5–29.8] |
+| Peak footprint, MiB | 103.0 [102.2–103.1] | 100.0 [100.0–100.2] |
+
+Edited submission, peak RSS and peak footprint fell in all 12 pairs. Most of
+the time difference came before Metal encoding: 246 µs versus 193 µs. Encoding
+took about 10 µs on both builds. All 6,744 timed frames passed the sequence,
+size, record count and GPU checks. Separate captures matched across builds.
+The edit changed 102 pixels and undoing it restored the original PNG exactly.
+The December 26 run below had a higher load, so its 640 µs is a poor baseline
+for attributing the change to code.
+
+## December 28: software rendering improved on two screens
+
+Eight more alternating pairs ran the [stage benchmark](../../crates/inuit/examples/bench.rs).
+These times cover `inuit_render` from empty scratch. The [history](history.json)
+records the last run on `d881d153` and keeps earlier measurements. The charts
+show the shortest samples from that run.
+
+| Software render, µs | `f6c6fa7d` rerun [range] | `d881d153` [range] | Recorded median / minimum |
+|---|---:|---:|---:|
+| [Companion](companion.svg) | 1,109 [1,072–1,156] | 1,012 [1,008–1,028] | 1,012 / 963 |
+| [Panel](panel.svg) | 278 [277–280] | 237 [236–239] | 238 / 232 |
+| [Keycap](keycap.svg) | 25.8 [25.6–25.9] | 25.7 [25.5–25.8] | 25.8 / 24.0 |
+
+Companion and panel rendered faster in every pair. Keycap ranges overlapped.
+One smaller edit regressed: the companion's `changed` stage, which updates
+the example data and builds records without GPU submission, rose from 17.9 µs
+[17.7–18.1] to 19.6 µs [19.4–19.7] in all eight pairs. The full three-screen
+process peaked at 66.3 MiB RSS [65.2–66.4] and 130.6 MiB footprint [130.5–130.6].
+Both ranges overlap those of the rerun, 65.1 MiB [65.0–66.2] and 130.5 MiB
+[130.4–130.6], respectively.
 
 ## Stationary selection on Linux
 
@@ -59,15 +108,9 @@ The edit took 50 µs longer than the December 25 median, while peak RSS and
 footprint were 1.0 and 1.1 MiB lower. The input and edit changed, and the
 ranges overlap. These differences cannot establish a performance change.
 
-The [stage benchmark](../../crates/inuit/examples/bench.rs) separately times
-software rendering from empty scratch through `inuit_render`. The [raw history](history.json)
-records both medians and minima. Each chart shows the shortest sample.
-
-| Screen | Median software render | Shortest software render |
-|---|---:|---:|
-| [Companion](companion.svg) | 2,483 µs | 2.12 ms |
-| [Panel](panel.svg) | 652 µs | 482 µs |
-| [Keycap](keycap.svg) | 48 µs | 44 µs |
+Median software rendering took 2,483 µs for the companion, 652 µs for the
+panel and 48 µs for the keycap. The shortest samples were 2.12 ms, 482 µs
+and 44 µs respectively.
 
 ## December 24 comparison
 
@@ -122,7 +165,7 @@ separately because reading back pixels redraws the scene.
 Both input flags work on any platform. The edited file inserts one `!` after
 `Ridge map` in the second row (id 1) and preserves every other byte. The
 previous edit also sorted the top-level JSON keys. Compare both files when
-checking reference programs. The December 26 SHA-256 hashes are:
+checking reference programs. The December 26 and 28 SHA-256 hashes are:
 
 - Original: `5213cb7f8d26eef80999b6d8fd65c9356007ee0fc53623db345795f967cb7997`
 - Edited: `7ee25d4b97d61cd02cdf12a3fd4bb3b40bcda5873048c2123e731b3fd8e5e9d3`
