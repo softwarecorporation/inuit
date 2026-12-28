@@ -115,13 +115,13 @@ pub(super) struct Readers {
 }
 
 // Before any movement the slot still owns its template, scope and part.
-// An event-only change can also borrow the spoken name from that slot.
+// It can also lend its name or event until a pass replaces that string.
 struct Edit {
     at: usize,
     index: usize,
     id: u64,
     name: Option<Box<str>>,
-    event: Box<str>,
+    event: Option<Box<str>>,
 }
 
 // A hit pass may change the reader before a later pass fails. Remember
@@ -146,7 +146,7 @@ impl Published {
                 self.order[edit.at] = (edit.index, edit.id);
             }
             // A suffix move leaves earlier slots available for rollback. Check
-            // once; a second move or name replacement takes ownership below.
+            // once; a second move or string replacement takes ownership below.
             if self.edits.iter().all(|edit| edit.at < from) { return; }
         }
         if !self.edits.is_empty() {
@@ -155,27 +155,28 @@ impl Published {
                 let current = &entry.identity;
                 let identity = Identity {
                     template: current.template.clone(), items: current.items.clone(), part: current.part.clone(),
-                    name: edit.name.map_or_else(|| current.name.clone(), String::from), event: edit.event,
+                    name: edit.name.map_or_else(|| current.name.clone(), String::from),
+                    event: edit.event.unwrap_or_else(|| current.event.clone()),
                 };
                 self.retired.push(Entry { index: edit.index, id: edit.id, keyed: entry.keyed, identity });
             }
         }
     }
 
-    fn retire(&mut self, entries: &[Entry], at: usize, same_name: bool) {
+    fn retire(&mut self, entries: &[Entry], at: usize, same_name: bool, same_event: bool) {
         let entry = &entries[at];
         if entry.id <= self.next {
             if self.order.is_empty() {
                 self.edits.push(Edit {
                     at, index: entry.index, id: entry.id,
                     name: (!same_name).then(|| entry.identity.name.as_str().into()),
-                    event: entry.identity.event.clone(),
+                    event: (!same_event).then(|| entry.identity.event.clone()),
                 });
             } else {
                 self.retired.push(entry.clone());
             }
-        } else if !same_name && at < self.len {
-            // A later pass could replace a name borrowed by an earlier edit.
+        } else if (!same_name || !same_event) && at < self.len {
+            // This pass could replace a string borrowed by an earlier edit.
             self.remember(entries, at);
         }
     }
@@ -228,7 +229,7 @@ impl Readers {
             let entry = &mut self.last[edit.at];
             entry.index = edit.index;
             entry.id = edit.id;
-            entry.identity.event = edit.event;
+            if let Some(event) = edit.event { entry.identity.event = event; }
             if let Some(name) = edit.name {
                 entry.identity.name = name.into();
             } else {
@@ -280,7 +281,7 @@ impl Readers {
                 let name = (!frame.rebound[entry.index].reused()).then(|| identity_name(frame, entry.index));
                 if !inuit_inaug::reader_keep(changed, entry.identity.items.len(), entry.keyed)
                     || name.as_ref().is_some_and(|s| s != &entry.identity.name) {
-                    published.retire(&self.last, at, name.is_none());
+                    published.retire(&self.last, at, name.is_none(), true);
                     let entry = &mut self.last[at];
                     if let Some(name) = name { entry.identity.name = name; }
                     self.next += 1;
@@ -344,7 +345,7 @@ impl Readers {
                         // instead of cloning old labels and events for rollback.
                         if !deferred && (!matches!(target, Part::Link(_)) || (node.inline.len() == 1
                             && rest.first().is_none_or(|next| next.index != old.index))) {
-                            published.retire(&self.last, at, prior.name == name);
+                            published.retire(&self.last, at, prior.name == name, same_event);
                             let old = &mut self.last[at];
                             old.index = index;
                             old.identity.name = name;
