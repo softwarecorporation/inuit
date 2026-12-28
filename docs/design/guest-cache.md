@@ -264,8 +264,14 @@ A clamped ellipsis adds no caret stop.
 Plain text without a span still gives a missing nonspacing mark zero advance.
 
 In an unclamped multiline field with Hebrew, Latin and digits, the guest
-resolves levels across soft wraps and [orders each row](../../inaug/layout/rtl.in)
-separately. A line feed keeps a zero-width stop on the row it ends, even
+resolves levels across soft wraps and orders each row separately.
+[Inauguration](../../inaug/layout/rtl.in) scans the borrowed text once for
+scalar and blank counts, empty paragraphs and adjacent blanks. In the same
+call it compares the measured glyphs and rows with those counts and either
+declines replay, uses baselines or requests measured ends. The shaper still
+checks the font before sharing a glyph between stops. A paragraph
+made of spaces or tabs alone has no ink, but it still needs a row. A line
+feed keeps a zero-width stop on the row it ends, even
 on an empty row. The next paragraph resolves its own direction. A trailing
 blank moves to the paragraph edge but keeps its level for selection. This
 replay needs one glyph per nonblank in one face. In a right-to-left field

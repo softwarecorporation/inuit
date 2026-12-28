@@ -2,6 +2,113 @@
 // their glyph ranges, when changing from logical to visual order.
 extern c fn inuit_reverse_cells(cells: Int, first: Int, end: Int) -> void;
 
+// Text is borrowed, valid UTF-8. A blank contributes a stop but no ink.
+// Separate replay needs each paragraph to be all ASCII or all Hebrew letters.
+fn inuit-layout-field-paragraphs(text: Int, len: Int, out: Int, runs: Int) -> Int {
+  let scalars = 0;
+  let blanks = 0;
+  let paragraphs = 1;
+  let empty = 0;
+  let ink = false;
+  let ascii = true;
+  let hebrew = true;
+  let previous-blank = false;
+  let flags = 0;
+  let at = 0;
+  while at < len {
+    let byte = load8(text + at);
+    at = at + 1;
+    scalars = scalars + 1;
+    if byte == 10 {
+      if !ink { empty = empty + 1; }
+      if !ascii && !hebrew { flags = flags | 4; }
+      paragraphs = paragraphs + 1;
+      ink = false;
+      ascii = true;
+      hebrew = true;
+      previous-blank = false;
+    } else if byte < 128 {
+      hebrew = false;
+      let blank = byte == 32 || byte == 9;
+      if blank {
+        blanks = blanks + 1;
+        if byte == 9 { flags = flags | 1; }
+        if previous-blank { flags = flags | 2; }
+      } else {
+        // In a run of ink, eight ASCII bytes above space have no separators.
+        if ink {
+          while len - at >= 8 {
+            let word = load64(text + at);
+            if ((word | (word - 0x2121212121212121)) & (0x0101010101010101 << 7)) != 0 { break; }
+            at = at + 8;
+            scalars = scalars + 8;
+          }
+        }
+        ink = true;
+      }
+      previous-blank = blank;
+    } else {
+      ascii = false;
+      previous-blank = false;
+      // U+05D0 through U+05EA share the same UTF-8 lead byte.
+      if byte == 0xd7 {
+        let second = load8(text + at);
+        if second < 0x90 || second > 0xaa { hebrew = false; }
+        at = at + 1;
+        if ink {
+          // Four letters have four D7 leads and tails in 90..AA. A borrow
+          // from either bound sets bit eight of its sixteen-bit lane.
+          while len - at >= 8 {
+            let word = load64(text + at);
+            if (word & 0x00ff00ff00ff00ff) != 0x00d700d700d700d7 { break; }
+            let tails = (word >> 8) & 0x00ff00ff00ff00ff;
+            if (((tails - 0x0090009000900090) | (0x00aa00aa00aa00aa - tails)) & 0x0100010001000100) != 0 { break; }
+            at = at + 8;
+            scalars = scalars + 4;
+          }
+        }
+      } else {
+        hebrew = false;
+        if byte < 0xe0 { at = at + 1; }
+        else if byte < 0xf0 { at = at + 2; }
+        else { at = at + 3; }
+      }
+      ink = true;
+    }
+  }
+  if !ink { empty = empty + 1; }
+  if !ascii && !hebrew { flags = flags | 4; }
+  // Exchange measured glyphs, compositions, visible rows and lines for
+  // replay counts. Zero rejects; otherwise use baselines (1) or ends (2).
+  let count = out[0] + blanks + paragraphs - 1;
+  let composed = out[1];
+  let slots = scalars - composed;
+  let lines = out[3];
+  let missing = out[2] + empty != lines;
+  out[0] = count;
+  out[1] = slots;
+  out[2] = blanks;
+  let separate = (runs & 3) == 0 && paragraphs > 1 && (flags & 4) == 0;
+  let fold = (runs & 4) != 0;
+  let punctuation = (runs & 16) != 0;
+  if punctuation && (count != slots || (flags & 1) != 0 || !separate) { return 0; }
+  if count > slots || (missing && !fold && (runs & 2) != 0) { return 0; }
+  let plan = 2;
+  if count < slots {
+    // A composed mark cannot also stand for a shared Latin glyph (4).
+    if composed != 0 { return 0; }
+    if (runs & 12) == 12 { return 2 | 4; }
+    if !separate { return 0; }
+    plan = plan | 4;
+  } else if !missing && !punctuation && (lines <= paragraphs || (flags & 2) == 0) { return 1; }
+  // A wrapped space without a baseline (8) needs separate paragraphs.
+  if missing && !fold && (flags & 1) == 0 && ((runs & 8) == 0 || (flags & 2) == 0) {
+    if !separate { return 0; }
+    plan = plan | 8;
+  }
+  return plan;
+}
+
 fn inuit-layout-field-order(cells: Int, count: Int, levels: Int, stride: Int) -> void {
   let at = 0;
   while at < count {

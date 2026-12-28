@@ -355,8 +355,9 @@ fn ascii_punctuation_preserves_the_next_hebrew_paragraphs_visual_stops() {
     let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
         "style":{"textAlign":"center","height":120,"fontSize":20,"lineHeight":24,"padding":0}}]}"#;
-    let data = r#"{"s":"ab! \n\n\nכח"}"#;
-    for (width, top) in [(38., 96.), (96., 72.)] {
+    let short = r#"{"s":"ab! \n\n\nכח"}"#;
+    let long = r#"{"s":"abcdefghi!  \n  \nאבגדאת"}"#;
+    for (data, width, top) in [(short, 38., 96.), (short, 96., 72.), (long, 192., 48.)] {
         let mut bytes = [0; 8192];
         let scratch = &mut Scratch::new(&mut bytes);
         let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();

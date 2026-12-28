@@ -369,38 +369,38 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     retained: bool, room: f32, scratch: &mut Scratch<'a>) -> Result<&'a [Cell], Full> {
     let text = node.text;
     let blank = |at: usize| matches!(text.as_bytes().get(at), Some(b' ' | b'\t'));
-    let count = laid.glyphs.len() + text.bytes().filter(|b| matches!(b, b' ' | b'\t' | b'\n')).count();
-    let rows = || laid.glyphs.chunk_by(|a, b| a.baseline == b.baseline);
     let no_ink = |p: &str| p.bytes().all(|b| matches!(b, b' ' | b'\t'));
-    let empty = text.split('\n').filter(|p| no_ink(p)).count();
-    let missing_row = rows().count() + empty != laid.lines as usize;
+    let rows = || laid.glyphs.chunk_by(|a, b| a.baseline == b.baseline);
+    let visible = rows().count();
     // When both paragraphs have joiners, reorder whole clusters so the
     // invisible glyphs cannot acquire a tracking interval of their own.
     let fold_first = runs.latin_joiners;
     let fold_rtl = runs.hebrew_joiners && !fold_first;
-    // A composed pair already occupies one slot. Do not infer a ligature
-    // from its missing mark or mix the two kinds of measured boundaries.
-    let slots = text.chars().count() - runs.compositions;
-    let separate = || !runs.rtl && node.style.letter_spacing == 0. && text.contains('\n')
-        && text.split('\n').all(|p| p.is_ascii() || p.chars().all(|c| matches!(c, 'א'..='ת')));
-    // Printable punctuation has level zero in an ASCII-only paragraph.
-    // Require one measured slot per character before replaying these rows.
-    if runs.punctuation && (count != slots || text.contains('\t') || !separate()) { return Ok(&[]); }
-    // A retained row already has visual ink. Read shared glyphs by logical
-    // index only in Latin paragraphs, where the two orders agree.
-    let ligatures = runs.compositions == 0 && count < slots && if fold_first && runs.hebrew_joiners {
-        text.split('\n').all(|p| !p.as_bytes().contains(&0xd7) || !inuit_text::has_latin_pair(p))
+    let tracked = node.style.letter_spacing != 0.;
+    let flags = runs.rtl as usize | (tracked as usize) << 1 | (fold_first as usize) << 2
+        | (runs.hebrew_joiners as usize) << 3 | (runs.punctuation as usize) << 4;
+    let facts = inuit_inaug::field_paragraphs_of(text, [laid.glyphs.len(), runs.compositions, visible, laid.lines as usize], flags);
+    let (count, slots, ligatures, space_row, need_ends) = if let Some(p) = &facts {
+        if p.plan == 0 { return Ok(&[]); }
+        (p.count, p.slots, p.plan & 4 != 0, p.plan & 8 != 0, p.plan & 2 != 0)
     } else {
-        // A deficit alone does not identify which letters shared a glyph.
-        separate()
+        let count = laid.glyphs.len() + text.bytes().filter(|b| matches!(b, b' ' | b'\t' | b'\n')).count();
+        let missing = visible + text.split('\n').filter(|p| no_ink(p)).count() != laid.lines as usize;
+        let slots = text.chars().count() - runs.compositions;
+        let separate = || !runs.rtl && !tracked && text.contains('\n')
+            && text.split('\n').all(|p| p.is_ascii() || p.chars().all(|c| matches!(c, 'א'..='ת')));
+        if runs.punctuation && (count != slots || text.contains('\t') || !separate()) { return Ok(&[]); }
+        let ligatures = runs.compositions == 0 && count < slots && ((fold_first && runs.hebrew_joiners) || separate());
+        let space_row = missing && !fold_first && !text.contains('\t') && !(fold_rtl && text.contains("  "));
+        if (count != slots && !ligatures) || (missing && !fold_first && tracked)
+            || (space_row && !ligatures && !separate()) { return Ok(&[]); }
+        (count, slots, ligatures, space_row, ligatures || runs.punctuation || missing)
     };
-    // A soft wrap can put a space on a row with no glyph baseline. For
-    // separate Latin and Hebrew paragraphs the measured ends identify it.
-    let space_row = missing_row && !fold_first && !text.contains('\t') && !(fold_rtl && text.contains("  "));
+    // Retained Hebrew ink is already visual. Only Latin paragraphs may share glyphs.
+    if ligatures && fold_first && runs.hebrew_joiners
+        && text.split('\n').any(|p| p.as_bytes().contains(&0xd7) && inuit_text::has_latin_pair(p)) { return Ok(&[]); }
     // An expansion and a ligature can cancel in the glyph count.
-    if (count != slots && !ligatures) || text.chars().any(|ch| face.expanded_accent(ch).is_some())
-        || laid.glyphs.iter().any(|g| g.fallback != 0)
-        || (missing_row && !fold_first && node.style.letter_spacing != 0.) || (space_row && !ligatures && !separate()) {
+    if text.chars().any(|ch| face.expanded_accent(ch).is_some()) || laid.glyphs.iter().any(|g| g.fallback != 0) {
         return Ok(&[]);
     }
     let style = &node.style;
@@ -456,7 +456,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
             // With no separators or neighbours, each nonempty Latin
             // paragraph is one verified cluster. All Hebrew slots use
             // the same missing-glyph advance, including on restore.
-            !other_neighbors && (kerned_space || pair_tail || (!text.contains([' ', '\t'])
+            !other_neighbors && (kerned_space || pair_tail || (facts.as_ref().map_or_else(|| !text.contains([' ', '\t']), |p| p.blanks == 0)
                 && text.chars().filter(|c| !c.is_ascii()).all(|c| face.glyph(c) == 0)))
         } else {
             !kerned_space || !(other_neighbors || pair_tail)
@@ -471,7 +471,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let space = face.advance(face.glyph(' ')) * style.font_size;
     // A baseline cannot tell which of two adjacent blanks wrapped, even
     // when both lines have ink. Read the measured ends before reordering.
-    let measured = ligatures || runs.punctuation || missing_row || (laid.lines as usize > text.split('\n').count()
+    let measured = need_ends || (facts.is_none() && laid.lines as usize > text.split('\n').count()
         && text.as_bytes().windows(2).any(|pair| matches!(pair, [b' ' | b'\t', b' ' | b'\t'])));
     let mut cells = if measured {
         inuit_text::plain_cell_buffer(face, text, style, line, room, scratch)?

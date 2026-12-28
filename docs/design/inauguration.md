@@ -2564,6 +2564,22 @@ It also checks all cells if the nearest span starts with an attached mark:
 a row made entirely of such marks has no insertion point of its own.
 Mixed-direction single lines keep their separate visual stops.
 
+Before reordering a multiline field, `inuit-layout-field-paragraphs` in
+[rtl.in](../../inaug/layout/rtl.in) counts Unicode scalars, spaces and tabs,
+paragraphs and paragraphs without ink. It borrows valid UTF-8. A run of
+eight ASCII bytes above space or four Hebrew letters can pass in one read;
+a partial word or a separator takes the scalar path.
+
+The [binding](../../crates/inuit-inaug/src/rtl.rs) passes the measured glyph
+count, compositions, visible rows and line count in four caller-owned words.
+The same call compares those measurements with the text. It can keep the
+logical stops, recover rows from glyph baselines or ask the shaper for the
+measured ends. A soft wrap between adjacent spaces needs those ends: either
+space could belong to the next row. The shaper still checks the font before
+sharing a glyph. Without the library, [layout](../../crates/inuit-layout/src/rtl.rs)
+makes the same choice. [Field tests](../../crates/inuit-layout/tests/audit_space_wrap.rs)
+check the visual stop after a blank paragraph and a soft wrap.
+
 [Field ordering](../../inaug/layout/rtl.in) reads the levels resolved by the
 shaper. It reverses each level-2 run before reversing the enclosing group of
 nonzero levels, so embedded digits keep their reading order. The Rust callback
