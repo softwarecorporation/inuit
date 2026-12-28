@@ -2,29 +2,36 @@
 
 ## December 28: less CPU work before Metal submission
 
-Inuit used **9.8% less process CPU per edit** in the median of 16 paired
-rounds. CPU time fell in 15 pairs. Submission time fell in 13 pairs, with
-a median reduction of 11.6%. We could not distinguish a change in time
-through GPU completion from variation between runs.
+Inuit used **13.9% less process CPU per edit** in the median of 16 paired
+rounds. CPU time fell in 15 pairs and submission time fell in 14, with a
+median submission reduction of 24.4%. Across the whole trace, Inuit retired
+4.4% fewer instructions in the median pair and fewer in every round.
+
+Time through GPU completion fell in 13 pairs, with a median reduction of
+26.6%. The GPU itself took about the same time. The wait after submission
+varied enough that an earlier 16-round run on `b61d9a1f` showed no clear
+completion gain, even though it also used less CPU (9.8%). Neither run
+measured presentation to a screen.
 
 Each round ran two Inuit revisions, Rune and GPUI once each, rotating and
 reversing their order. All four used release builds, Rust 1.100.1, Geist,
 offscreen Metal and the [same 320 rows](#repeat-the-320-row-trace). Both
 Inuit builds required Inauguration 0.9.323. The shared M5 Pro's one-minute
-load average ranged from 16 to 90. Each cell gives the median and range of
+load average ranged from 12 to 37. Each cell gives the median and range of
 16 run statistics, including stalls. The paired percentages above compare
 the builds within each round, so they differ from ratios of table medians.
 
-| Measure | Inuit `64df92fb` | Inuit `b61d9a1f` | Rune `076336d7` | GPUI 0.3.0 |
+| Measure | Inuit `64df92fb` | Inuit `698c352d` | Rune `076336d7` | GPUI 0.3.0 |
 |---|---:|---:|---:|---:|
-| Unchanged submission, µs | 143 [62–216] | 145 [91–194] | 762 [438–1,041] | 3,705 [2,061–5,293] |
-| Edited submission, µs | 642 [269–1,348] | 576 [363–735] | 958 [561–1,373] | 3,987 [2,108–5,912] |
-| Edited submission p95, µs | 1,368 [390–16,526] | 1,212 [604–14,358] | 2,024 [845–16,372] | 6,022 [2,850–81,504] |
-| Edited process CPU, µs | 569 [247–792] | 514 [343–598] | 846 [537–1,176] | 3,317 [2,016–4,387] |
-| Edited GPU, µs | 264 [60–266] | 264 [59–267] | 430 [99–432] | 123 [32–124] |
-| Edit through completion, µs | 1,319 [701–3,783] | 1,265 [846–2,115] | 1,821 [1,254–3,526] | 5,025 [2,688–7,902] |
-| Peak RSS, MiB | 30.9 [29.9–31.6] | 31.0 [29.9–31.6] | 45.6 [44.6–46.1] | 42.3 [41.6–43.3] |
-| Peak footprint, MiB | 101.3 [100.3–102.0] | 101.5 [100.2–103.1] | 103.4 [102.8–103.9] | 109.1 [108.5–110.0] |
+| Unchanged submission, µs | 166 [128–210] | 145 [109–177] | 894 [506–1,481] | 4,671 [2,624–6,133] |
+| Edited submission, µs | 876 [502–1,201] | 581 [425–896] | 1,434 [597–2,257] | 5,254 [2,920–7,753] |
+| Edited submission p95, µs | 2,562 [1,102–6,700] | 1,622 [679–4,534] | 4,260 [1,239–38,089] | 19,691 [3,776–76,098] |
+| Edited process CPU, µs | 665 [470–805] | 541 [390–628] | 1,081 [578–1,332] | 3,758 [2,673–4,034] |
+| Edited GPU, µs | 266 [264–268] | 264 [264–266] | 432 [429–433] | 124 [123–126] |
+| Edit through completion, µs | 2,137 [1,192–4,458] | 1,231 [996–2,340] | 2,866 [1,354–3,983] | 7,026 [3,680–10,863] |
+| Trace instructions, millions | 1,022 [1,009–1,034] | 976 [965–990] | 1,790 [1,756–1,834] | 8,261 [8,239–8,299] |
+| Peak RSS, MiB | 31.1 [30.0–31.6] | 31.2 [30.3–31.6] | 45.6 [45.0–45.9] | 42.4 [41.8–43.2] |
+| Peak footprint, MiB | 101.6 [100.4–103.4] | 101.5 [100.6–103.9] | 103.5 [103.1–103.7] | 109.3 [108.6–110.0] |
 
 Inuit received replacement JSON. Rune toggled view state and GPUI updated
 one parsed label. Submission ends at commit. Completion includes the wait
@@ -46,7 +53,7 @@ serialized frame for consecutive edits to one plain string, checks UTF-8
 once per document and combines layout restore lookups. Node initialization
 led the follow-up profile on `d6fe83c3`. JSON escaping fell below the
 five-sample reporting threshold. In the Metal runs, median time per edit
-before encoding fell from 564 to 488 µs. Encoding took 72 µs on both builds.
+before encoding fell from 750 to 502 µs. Encoding took 89 and 79 µs.
 The comparison includes the native box and inset changes, so it cannot
 separate their cost from the savings on these paths.
 
