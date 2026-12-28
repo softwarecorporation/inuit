@@ -160,6 +160,10 @@ ligature in separate ASCII and Hebrew-only paragraphs. The guest checks
 the font's Latin substitutions against the measured glyphs before using
 scratch. A kerned space can replay when each Latin word occupies one
 glyph. The space consumes no ink slot and keeps only pairs on its row.
+If the space wraps alone before a newline, the measured row ends still
+identify its row without a glyph baseline. The ligature on the previous
+row recovers its unkerned advance. This extra case still requires one
+glyph per Latin word, even in a separate paragraph.
 On this path a missing Hebrew letter still occupies one slot. With a
 missing Hebrew glyph, a separate three-letter paragraph can also use a
 verified two-letter ligature followed by one ordinary letter, even without

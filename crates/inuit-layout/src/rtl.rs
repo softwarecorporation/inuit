@@ -387,11 +387,13 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
         !runs.rtl && node.style.letter_spacing == 0. && text.contains('\n')
             && text.split('\n').all(|p| p.is_ascii() || p.chars().all(|c| matches!(c, 'א'..='ת')))
     };
+    // A soft wrap can put a space on a row with no glyph baseline. Only
+    // measured, kerned-space replay below can recover that extra row here.
+    let space_row = missing_row && !fold_first && !text.contains('\t') && !(fold_rtl && text.contains("  "));
     // An expansion and a ligature can cancel in the glyph count.
     if (count != slots && !ligatures) || text.chars().any(|ch| face.expanded_accent(ch).is_some())
         || laid.glyphs.iter().any(|g| g.fallback != 0)
-        || (missing_row && !fold_first && (node.style.letter_spacing != 0.
-            || !(text.contains('\t') || fold_rtl && text.contains("  ")))) {
+        || (missing_row && !fold_first && node.style.letter_spacing != 0.) || (space_row && !ligatures) {
         return Ok(&[]);
     }
     let style = &node.style;
@@ -435,7 +437,9 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
         // Latin ink was checked above, so a missing glyph is a Hebrew slot.
         // In a three-letter paragraph a verified pair leaves just one letter:
         // no second substitution can compete for the remaining slot.
-        let supported = if laid.glyphs.iter().any(|g| g.glyph == 0) {
+        let supported = if space_row {
+            kerned_space && !other_neighbors && !pair_tail
+        } else if laid.glyphs.iter().any(|g| g.glyph == 0) {
             !other_neighbors && (kerned_space || pair_tail)
         } else {
             !kerned_space || !(other_neighbors || pair_tail)
