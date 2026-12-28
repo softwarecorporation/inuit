@@ -405,7 +405,8 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
         let mut ink = laid.glyphs.iter();
         let mut join = inuit_text::latin_ligatures(face);
         let mut kerned_space = false;
-        let mut isolated = true;
+        let mut other_neighbors = false;
+        let mut pair_tail = false;
         for part in text.split('\n') {
             if !part.is_ascii() {
                 if ink.nth(part.chars().count() - 1).is_none() { return Ok(&[]); }
@@ -416,23 +417,29 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
             while let Some(ch) = chars.next() {
                 if ch == '\t' { previous = None; continue; }
                 let mut look = chars.clone();
-                let id = if let Some((id, len)) = look.next().and_then(|next| join(ch, next, look.next())) {
+                let (id, len) = if let Some((id, len)) = look.next().and_then(|next| join(ch, next, look.next())) {
                     chars.nth(usize::from(len - 2));
-                    id
-                } else { face.glyph(ch) };
+                    (id, len)
+                } else { (face.glyph(ch), 1) };
                 if ch != ' ' && (id == 0 || ink.next().map(|g| g.glyph) != Some(id)) { return Ok(&[]); }
-                if let Some((left, space)) = previous {
+                if let Some((left, space, pair)) = previous {
                     if space || ch == ' ' { kerned_space |= face.kerning(left, id) != 0.; }
-                    else { isolated = false; }
+                    else if pair && part.len() == 3 && ch.is_ascii_alphabetic() {
+                        pair_tail = true;
+                    } else { other_neighbors = true; }
                 }
-                previous = Some((id, ch == ' '));
+                previous = Some((id, ch == ' ', len == 2));
             }
         }
         if ink.next().is_some() { return Ok(&[]); }
-        // Neighbouring substitutions can disagree even at the same glyph count.
-        // Only isolated Latin clusters can opt into space replay. A missing
-        // Hebrew letter still consumes exactly one slot on that path.
-        let supported = if kerned_space { isolated } else { laid.glyphs.iter().all(|g| g.glyph != 0) };
+        // Latin ink was checked above, so a missing glyph is a Hebrew slot.
+        // In a three-letter paragraph a verified pair leaves just one letter:
+        // no second substitution can compete for the remaining slot.
+        let supported = if laid.glyphs.iter().any(|g| g.glyph == 0) {
+            !other_neighbors && (kerned_space || pair_tail)
+        } else {
+            !kerned_space || !(other_neighbors || pair_tail)
+        };
         if !supported { return Ok(&[]); }
     }
     if runs.hebrew_joiners {

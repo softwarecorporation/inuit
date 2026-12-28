@@ -160,8 +160,11 @@ ligature in separate ASCII and Hebrew-only paragraphs. The guest checks
 the font's Latin substitutions against the measured glyphs before using
 scratch. A kerned space can replay when each Latin word occupies one
 glyph. The space consumes no ink slot and keeps only pairs on its row.
-On this path a missing Hebrew letter still occupies one slot. Missing
-Latin glyphs and different substitutions keep the logical stops.
+On this path a missing Hebrew letter still occupies one slot. With a
+missing Hebrew glyph, a separate three-letter paragraph can also use a
+verified two-letter ligature followed by one ordinary letter, even without
+a kerned space. Other Latin words must still occupy one glyph each.
+Missing Latin glyphs and different substitutions keep the logical stops.
 Kerning uses the next measured Latin glyph or space, and the
 interior stops divide the cluster advance before adding the row pen.
 It skips spaces and tabs as bases because a wrapped blank can have no ink
