@@ -241,7 +241,7 @@ pub(super) struct Keys {
     pub(super) clickable: bool,
     pub(super) disabled: bool,
     tab: Option<(isize, bool)>,
-    group: Option<isize>,
+    group: bool,
     capture: Vec<Handler>,
     handlers: Vec<Handler>,
     pub invisible: bool,
@@ -251,15 +251,12 @@ pub(super) struct Keys {
 
 impl Div {
     pub fn tab_group(mut self) -> Self {
-        self.keys.group = Some(self.keys.tab.map_or(0, |(index, _)| index));
+        self.keys.group = true;
         self
     }
 
     pub fn tab_index(mut self, index: isize) -> Self {
         self.keys.tab = Some((index, true));
-        if self.keys.group.is_some() {
-            self.keys.group = Some(index);
-        }
         self
     }
 
@@ -372,7 +369,7 @@ impl Keys {
         if self.invisible {
             return true;
         }
-        if self.group.is_some() {
+        if self.group {
             return false;
         }
         if let Some(handle) = &self.focus {
@@ -394,13 +391,13 @@ impl Keys {
             visit(prefix, handle);
             prefix.pop();
         }
-        if let Some(index) = self.group {
-            prefix.push(index);
+        if self.group {
+            prefix.push(self.tab.map_or(0, |(index, _)| index));
         }
         for (_, child) in &self.children {
             child.visit_paths(prefix, visit);
         }
-        if self.group.is_some() {
+        if self.group {
             prefix.pop();
         }
     }
