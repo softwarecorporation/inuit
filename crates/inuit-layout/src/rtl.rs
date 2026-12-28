@@ -378,22 +378,23 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     // A composed pair already occupies one slot. Do not infer a ligature
     // from its missing mark or mix the two kinds of measured boundaries.
     let slots = text.chars().count() - runs.compositions;
+    let separate = || !runs.rtl && node.style.letter_spacing == 0. && text.contains('\n')
+        && text.split('\n').all(|p| p.is_ascii() || p.chars().all(|c| matches!(c, 'א'..='ת')));
     // A retained row already has visual ink. Read shared glyphs by logical
     // index only in Latin paragraphs, where the two orders agree.
     let ligatures = runs.compositions == 0 && count < slots && if fold_first && runs.hebrew_joiners {
         text.split('\n').all(|p| !p.as_bytes().contains(&0xd7) || !inuit_text::has_latin_pair(p))
     } else {
         // A deficit alone does not identify which letters shared a glyph.
-        !runs.rtl && node.style.letter_spacing == 0. && text.contains('\n')
-            && text.split('\n').all(|p| p.is_ascii() || p.chars().all(|c| matches!(c, 'א'..='ת')))
+        separate()
     };
-    // A soft wrap can put a space on a row with no glyph baseline. Only
-    // measured, kerned-space replay below can recover that extra row here.
+    // A soft wrap can put a space on a row with no glyph baseline. For
+    // separate Latin and Hebrew paragraphs the measured ends identify it.
     let space_row = missing_row && !fold_first && !text.contains('\t') && !(fold_rtl && text.contains("  "));
     // An expansion and a ligature can cancel in the glyph count.
     if (count != slots && !ligatures) || text.chars().any(|ch| face.expanded_accent(ch).is_some())
         || laid.glyphs.iter().any(|g| g.fallback != 0)
-        || (missing_row && !fold_first && node.style.letter_spacing != 0.) || (space_row && !ligatures) {
+        || (missing_row && !fold_first && node.style.letter_spacing != 0.) || (space_row && !ligatures && !separate()) {
         return Ok(&[]);
     }
     let style = &node.style;
@@ -526,7 +527,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 && chars.peek().is_some_and(|(_, next)| next.is_ascii_alphabetic())
                 && cells.as_slice().get(source).is_some_and(|c| text.get(c.start..c.end)
                     .is_some_and(|part| c.glyph_end == glyph_end + index + part.chars().count()));
-            let latin = plain && !right;
+            let latin = (plain || space_row) && !right;
             let advance = if shared { 0. } else if ch == '\t' { 4. * space } else if ch == ' ' && !latin { space } else {
                 let id = if ch != ' ' && ligatures && cursor > first && cells.as_slice().get(cursor - 1).is_some_and(|c| c.glyph_end > index) {
                     let Some(glyph) = glyphs.get(index) else { return Ok(&[]) };

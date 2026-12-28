@@ -166,6 +166,9 @@ row recovers its unkerned advance. A separate three-letter paragraph can
 share this replay if the font's full substitution lookup selects the
 measured two-letter pair ahead of any competing triple and the remaining
 letter matches the next glyph. The space consumes no part of that pair.
+Without ligatures the measured ends also handle ordinary ASCII words
+and spaces in separate paragraphs from Hebrew, with zero tracking and
+no tabs. A space on its own row has no kerning with the previous word.
 On this path a missing Hebrew letter still occupies one slot. With a
 missing Hebrew glyph, a separate three-letter paragraph can also use a
 verified two-letter ligature followed by one ordinary letter, even without
