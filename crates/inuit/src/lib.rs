@@ -3460,6 +3460,7 @@ mod live {
             compare(&mut live, &mut full, &[], size);
             for (a, b, direct) in [
                 ("cats", "cat", true), ("cats", "猫", true), ("c", "猫", true),
+                ("猫🐾", "猫", true), ("山", "川", false), ("山", "川岸", true),
                 ("d", "bird", false), ("", "bird", false), ("line\nbreak", "bird", false),
                 ("line\nbreak", "dog", true),
             ] {

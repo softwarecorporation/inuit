@@ -1687,20 +1687,21 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         Ok(size)
     }
 
-    fn restore_node(&mut self, index: u32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
+    #[inline]
+    fn restore_node(&mut self, index: u32, reused: bool, scratch: &mut Scratch<'a>) -> Result<(), Full> {
         let at = index as usize;
-        let Some(old) = self.previous.get(at) else { return Ok(()) };
-        if let Some(node) = self.nodes.get_mut(at) {
-            *node = match self.borrowed.get(at) {
-                Some(saved) => *saved,
-                None => LayoutNode {
-                    text: old.text.map(|t| t.copy_into(scratch)).transpose()?,
-                    plain_cells: scratch.put_slice(old.plain_cells)?,
-                    ..*old
-                },
+        let Some(node) = self.nodes.get_mut(at) else { return Ok(()) };
+        if let Some(saved) = self.borrowed.get(at) {
+            *node = *saved;
+        } else if let Some(old) = self.previous.get(at) {
+            *node = LayoutNode {
+                text: old.text.map(|t| t.copy_into(scratch)).transpose()?,
+                plain_cells: scratch.put_slice(old.plain_cells)?,
+                ..*old
             };
         }
-        if let Some(entry) = self.memo.get(at) {
+        if let Some(entry) = self.memo.get_mut(at) {
+            entry.reused = reused;
             for kind in entry.warnings.into_iter().flatten() {
                 self.warnings.push(scratch, Warning { node: index, kind })?;
             }
@@ -1711,10 +1712,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     // Children are grouped by parent, not contiguous by subtree. Visit them
     // in placement order so warnings retain their order as well.
     fn restore(&mut self, index: u32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
-        self.restore_node(index, scratch)?;
-        if let Some(entry) = self.memo.get_mut(index as usize) {
-            entry.reused = true;
-        }
+        self.restore_node(index, true, scratch)?;
         if let Some(node) = self.screen.node(index) {
             for child in node.children() {
                 self.restore(child, scratch)?;
@@ -1754,7 +1752,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 // the real inherited clip, not an assumed empty rectangle.
                 let replay = entry.replay;
                 if !matches!(replay, Replay::None) && clip.is_some_and(|area| area.intersect(rect).is_none()) {
-                    self.restore_node(index, scratch)?;
+                    self.restore_node(index, false, scratch)?;
                     let clip = if node.style.clip { clipped_through(clip, rect) } else { clip };
                     let pad = inset(&node.style);
                     if let Some(out) = self.nodes.get_mut(index as usize) {
