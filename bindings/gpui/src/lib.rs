@@ -149,6 +149,7 @@ pub struct Window {
     viewport_read: Cell<bool>,
     rem_size: Pixels,
     focus: Option<FocusHandle>,
+    focus_changed: bool,
     tabs: Vec<FocusHandle>,
 }
 impl Window {
@@ -158,6 +159,7 @@ impl Window {
             viewport_read: Cell::new(false),
             rem_size: px(16.),
             focus: None,
+            focus_changed: false,
             tabs: Vec::new(),
         }
     }
@@ -498,40 +500,30 @@ impl IntoElement for SharedString {
 
 pub struct Div {
     node: Value,
-    hidden: bool,
     children: Vec<Value>,
     clicks: Vec<(String, Vec<Click>)>,
     listeners: Vec<Click>,
     keys: Keys,
-    tab: Option<(isize, bool)>,
 }
 pub fn div() -> Div {
     Div {
         node: json!({"kind":"stack", "style":{"flexShrink":1}}),
-        hidden: false,
         children: vec![],
         clicks: vec![],
         listeners: vec![],
         keys: Keys::default(),
-        tab: None,
     }
 }
 impl IntoElement for Div {
     fn into_element(mut self) -> AnyElement {
-        if let Some((index, stop)) = self.tab
-            && let Some(id) = self.node["style"]["id"].as_str()
-        {
-            self.keys.index_div(id, index, stop);
-        }
-        if self.hidden {
-            // GPUI registers the div itself but skips its children in prepaint.
-            self.keys.children.clear();
+        if self.keys.hidden {
             return AnyElement(None, vec![], self.keys);
         }
         if self.node.get("axis").is_none() {
             self.node["axis"] = "column".into();
         }
         if !self.listeners.is_empty() {
+            self.keys.clickable = true;
             let id = self.node["style"]["id"]
                 .as_str()
                 .unwrap_or_default()
@@ -582,8 +574,10 @@ macro_rules! presets {
     };
 }
 impl Div {
-    pub fn id(self, id: impl Into<SharedString>) -> Self {
-        self.style("id", id.into().as_ref())
+    pub fn id(mut self, id: impl Into<SharedString>) -> Self {
+        let id = id.into();
+        self.keys.id = Some(id.clone());
+        self.style("id", id.as_ref())
     }
     pub fn on_click(
         mut self,
@@ -595,7 +589,7 @@ impl Div {
     pub fn child(mut self, child: impl IntoElement) -> Self {
         let AnyElement(node, clicks, keys) = child.into_element();
         self.clicks.extend(clicks);
-        if !keys.is_empty() {
+        if keys.id.is_some() || !keys.is_empty() {
             let slot = node.as_ref().map(|_| self.children.len());
             self.keys.children.push((slot, keys));
         }
@@ -607,6 +601,9 @@ impl Div {
     }
     fn field(mut self, key: &str, value: impl Into<Value>) -> Self {
         self.node[key] = value.into();
+        if key == "disabled" {
+            self.keys.disabled = self.node[key] == true;
+        }
         self
     }
     fn style(mut self, key: &str, value: impl Into<Value>) -> Self {
@@ -614,7 +611,7 @@ impl Div {
         self
     }
     pub fn hidden(mut self) -> Self {
-        self.hidden = true;
+        self.keys.hidden = true;
         self
     }
     pub fn invisible(mut self) -> Self {
@@ -626,7 +623,7 @@ impl Div {
         self
     }
     pub fn flex(mut self) -> Self {
-        self.hidden = false;
+        self.keys.hidden = false;
         if self.node.get("axis").is_some() {
             self
         } else {

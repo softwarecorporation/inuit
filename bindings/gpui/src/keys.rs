@@ -1,13 +1,21 @@
-use super::{App, Context, Div, Rc, Window};
+use super::{App, Context, Div, Rc, SharedString, Window};
 use inuit_core::edit::Move;
 use inuit_window::{Input, Key};
 use std::cell::Cell;
+
+// A leaf owns its ID; siblings share their named ancestors. Compare the
+// segments by value across renders, never by pointer or a joined string.
+#[derive(Clone, PartialEq)]
+pub(super) struct NamedPath {
+    id: SharedString,
+    parent: Option<Rc<NamedPath>>,
+}
 
 #[derive(Default)]
 struct Focus {
     index: Cell<isize>,
     stop: Cell<bool>,
-    div_id: Option<Box<str>>,
+    path: Option<NamedPath>,
 }
 
 #[derive(Clone)]
@@ -38,7 +46,10 @@ impl FocusHandle {
 
 impl Window {
     pub fn focus(&mut self, handle: &FocusHandle) {
-        self.focus = Some(handle.clone());
+        if !handle.is_focused(self) {
+            self.focus = Some(handle.clone());
+            self.focus_changed = true;
+        }
     }
 
     pub fn focus_next(&mut self) {
@@ -64,12 +75,22 @@ impl Window {
         } else {
             order.find(|h| h.0.stop.get())
         };
-        if let Some(handle) = next {
-            self.focus = Some(handle.clone());
+        if let Some(handle) = next.cloned() {
+            self.focus(&handle);
         }
     }
 
-    pub(super) fn update_tabs(&mut self, keys: &Keys) {
+    pub(super) fn update_tabs(
+        &mut self,
+        keys: &mut Keys,
+        mut visit: impl FnMut(&str, Option<&Rc<NamedPath>>, bool),
+    ) {
+        // Layout registers indexed identities before prepaint skips hidden
+        // descendants and paint excludes invisible divs from tab traversal.
+        let indexed = self.focus.as_ref().filter(|h| h.0.path.is_some());
+        if !keys.prepare(None, indexed, true, Some(&mut visit)) && indexed.is_some() {
+            self.focus = None;
+        }
         self.tabs.clear();
         if keys.collect_flat(&mut self.tabs) {
             self.tabs.sort_by_key(|h| h.0.index.get());
@@ -85,14 +106,6 @@ impl Window {
             });
             paths.sort_by(|a, b| indices[a.0.clone()].cmp(&indices[b.0.clone()]));
             self.tabs.extend(paths.into_iter().map(|(_, h)| h));
-        }
-        // A div without an explicit handle keeps focus by ID across renders.
-        if let Some(id) = self.focus.as_ref().and_then(|h| h.0.div_id.as_ref()) {
-            self.focus = self
-                .tabs
-                .iter()
-                .find(|h| h.0.div_id.as_ref() == Some(id))
-                .cloned();
         }
     }
 }
@@ -223,6 +236,11 @@ type Handler = Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 #[derive(Default)]
 pub(super) struct Keys {
     pub(super) focus: Option<FocusHandle>,
+    pub(super) id: Option<SharedString>,
+    pub(super) hidden: bool,
+    pub(super) clickable: bool,
+    pub(super) disabled: bool,
+    tab: Option<(isize, bool)>,
     group: Option<isize>,
     capture: Vec<Handler>,
     handlers: Vec<Handler>,
@@ -233,12 +251,12 @@ pub(super) struct Keys {
 
 impl Div {
     pub fn tab_group(mut self) -> Self {
-        self.keys.group = Some(self.tab.map_or(0, |(index, _)| index));
+        self.keys.group = Some(self.keys.tab.map_or(0, |(index, _)| index));
         self
     }
 
     pub fn tab_index(mut self, index: isize) -> Self {
-        self.tab = Some((index, true));
+        self.keys.tab = Some((index, true));
         if self.keys.group.is_some() {
             self.keys.group = Some(index);
         }
@@ -246,7 +264,7 @@ impl Div {
     }
 
     pub fn tab_stop(mut self, stop: bool) -> Self {
-        if let Some((_, enabled)) = &mut self.tab {
+        if let Some((_, enabled)) = &mut self.keys.tab {
             *enabled = stop;
         }
         self
@@ -296,14 +314,57 @@ impl Capture<'_> {
 }
 
 impl Keys {
-    pub(super) fn index_div(&mut self, id: &str, index: isize, stop: bool) {
-        self.focus.get_or_insert_with(|| {
-            FocusHandle(Rc::new(Focus {
-                index: Cell::new(index),
-                stop: Cell::new(stop),
-                div_id: Some(id.into()),
-            }))
+    fn prepare(
+        &mut self,
+        parent: Option<&Rc<NamedPath>>,
+        focused: Option<&FocusHandle>,
+        visible: bool,
+        mut visit: Option<&mut impl FnMut(&str, Option<&Rc<NamedPath>>, bool)>,
+    ) -> bool {
+        if self.disabled {
+            visit = None;
+        }
+        let visible = visible && !self.hidden && !self.invisible;
+        let mut present = false;
+        let mut branch = None;
+        if let Some(id) = self.id.take() {
+            if let Some(visit) = visit.as_mut() {
+                visit(&id, parent, visible && self.clickable);
+            }
+            let path = NamedPath {
+                id,
+                parent: parent.cloned(),
+            };
+            let current = focused.filter(|h| h.0.path.as_ref() == Some(&path));
+            present = current.is_some();
+            if let Some((index, stop)) = self.tab
+                && self.focus.is_none()
+            {
+                let handle = current.cloned().unwrap_or_else(|| {
+                    FocusHandle(Rc::new(Focus {
+                        path: Some(path.clone()),
+                        ..Focus::default()
+                    }))
+                });
+                self.focus = Some(handle.tab_index(index).tab_stop(stop));
+            }
+            if !self.children.is_empty() {
+                branch = Some(Rc::new(path));
+            }
+        }
+        self.children.retain_mut(|(_, child)| {
+            present |= child.prepare(
+                branch.as_ref().or(parent),
+                focused,
+                visible,
+                visit.as_deref_mut(),
+            );
+            !self.hidden && !child.is_empty()
         });
+        if self.children.is_empty() {
+            self.children = Vec::new();
+        }
+        present
     }
 
     // Keep the common ungrouped case on the window's reusable handle buffer.

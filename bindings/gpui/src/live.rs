@@ -1,14 +1,20 @@
+use super::keys::NamedPath;
 use super::*;
 use inuit_window::{Frames, Input};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[cfg(all(target_os = "linux", feature = "linux-key-origin"))]
 mod origin;
 
+pub(super) struct ClickRoute {
+    listeners: Vec<Click>,
+    ancestors: Option<Rc<NamedPath>>,
+}
+
 pub(super) struct Scene {
     pub ir: Vec<u8>,
     pub data: Vec<u8>,
-    pub clicks: HashMap<String, Vec<Click>>,
+    pub clicks: HashMap<String, ClickRoute>,
     pub keys: Keys,
 }
 
@@ -111,16 +117,23 @@ fn bind_text(node: &mut Value, data: &mut serde_json::Map<String, Value>) {
 
 impl<T: Render> Entity<T> {
     pub(super) fn scene(&self, window: &mut Window) -> Result<Scene, String> {
+        self.render_scene(window, None)
+    }
+
+    fn render_scene(
+        &self,
+        window: &mut Window,
+        mut held: Option<&mut Press>,
+    ) -> Result<Scene, String> {
         let mut cx = Context {
             view: Rc::downgrade(&self.0),
             notified: false,
             stopped: false,
         };
-        let AnyElement(root, handlers, keys) =
+        let AnyElement(root, handlers, mut keys) =
             self.0.borrow_mut().render(window, &mut cx).into_element();
         let mut root =
             root.unwrap_or_else(|| json!({"kind":"stack","axis":"column","children":[]}));
-        window.update_tabs(&keys);
         let style = &mut root["style"];
         if style.get("fontSize").is_none() {
             style["fontSize"] = window.rem_size().0.into();
@@ -129,12 +142,26 @@ impl<T: Render> Entity<T> {
         if style.get("lineHeight").is_none() {
             style["lineHeight"] = json!({"fraction": PHI});
         }
-        let mut clicks = HashMap::new();
-        for (id, handler) in handlers {
-            if id.is_empty() || clicks.insert(id, handler).is_some() {
+        let mut clicks = HashMap::with_capacity(handlers.len());
+        for (id, listeners) in handlers {
+            let route = ClickRoute {
+                listeners,
+                ancestors: None,
+            };
+            if id.is_empty() || clicks.insert(id, route).is_some() {
                 return Err("each clickable div needs a unique nonempty id".into());
             }
         }
+        // A press survives a redraw while its named div exists, even if it
+        // temporarily loses its listener or cannot receive pointer events.
+        window.update_tabs(&mut keys, |id, parent, clickable| {
+            if clickable && let Some(route) = clicks.get_mut(id) {
+                route.ancestors = parent.cloned();
+            }
+            if let Some(target) = held.as_mut().and_then(|press| press.targets.get_mut(id)) {
+                target.present |= target.ancestors.as_ref() == parent;
+            }
+        });
         let mut data = serde_json::Map::new();
         if !clicks.is_empty() || !keys.is_empty() {
             bind_text(&mut root, &mut data);
@@ -157,7 +184,7 @@ pub(super) struct Live<T> {
     window: Window,
     screen: inuit::ScreenFrames,
     ir: Vec<u8>,
-    clicks: HashMap<String, Vec<Click>>,
+    clicks: HashMap<String, ClickRoute>,
     pressed: Option<Press>,
     deferred: Vec<Input>,
     deferred_repeats: Vec<usize>,
@@ -169,28 +196,13 @@ pub(super) struct Live<T> {
     events: Rc<RefCell<Vec<String>>>,
 }
 
-#[derive(Eq, Hash, PartialEq)]
 struct Target {
-    id: String,
-    path: String,
-}
-
-// Keep the route's order. Most releases have exactly the press's hit list.
-fn intersect(route: &mut Vec<Target>, other: &[Target]) {
-    if route == other {
-        return;
-    }
-    if route.len() <= 1 || other.len() <= 1 {
-        route.retain(|hit| other.contains(hit));
-    } else {
-        let index: HashSet<_> = other.iter().collect();
-        route.retain(|hit| index.contains(hit));
-    }
+    ancestors: Option<Rc<NamedPath>>,
+    present: bool,
 }
 
 struct Press {
-    targets: Vec<Target>,
-    point: (f32, f32),
+    targets: HashMap<String, Target>,
     scale: f32,
     tracked: bool,
 }
@@ -203,13 +215,13 @@ fn hit_boxes(
     y: f32,
     wayland: bool,
     keys: Option<&Keys>,
-) -> (Vec<Target>, Option<FocusHandle>) {
+) -> (Vec<String>, Option<FocusHandle>) {
     fn visit(
         frame: &inuit::Frame<'_>,
         i: u32,
         point: (f32, f32),
         keys: Option<&Keys>,
-        hits: &mut Vec<Target>,
+        hits: &mut Vec<String>,
         focus: &mut Option<FocusHandle>,
     ) {
         let node = &frame.screen.nodes[i as usize];
@@ -232,10 +244,7 @@ fn hit_boxes(
             *focus = keys.hit(frame, i).and_then(|k| k.focus.clone());
         }
         if node.is_pressable() {
-            hits.push(Target {
-                id: node.key.to_owned(),
-                path: node.path.to_owned(),
-            });
+            hits.push(node.key.to_owned());
         }
     }
     let mut hits = vec![];
@@ -293,8 +302,8 @@ impl<T: Render> Live<T> {
 
     fn refresh(&mut self) -> Result<(), String> {
         // Only restore a press after the entire replacement scene was accepted.
-        let held = self.pressed.take();
-        let scene = self.view.scene(&mut self.window)?;
+        let mut held = self.pressed.take();
+        let scene = self.view.render_scene(&mut self.window, held.as_mut())?;
         if scene.ir != self.ir {
             self.screen.replace_ir(scene.ir.clone(), &scene.data)?;
             self.ir = scene.ir;
@@ -303,21 +312,11 @@ impl<T: Render> Live<T> {
         }
         self.clicks = scene.clicks;
         self.keys = scene.keys;
-        // A redraw may remove or move a target. Never re-arm it if a later
-        // render brings it back before release.
+        // A missing identity cannot be re-armed by a later redraw.
         if let Some(mut press) = held {
-            let size = self.window.size;
-            self.screen.show(
-                &[],
-                size.width.0,
-                size.height.0,
-                press.scale,
-                &mut |frame| {
-                    let (x, y) = press.point;
-                    let (hits, _) = hit_boxes(frame, x, y, self.wayland, None);
-                    intersect(&mut press.targets, &hits);
-                },
-            )?;
+            press
+                .targets
+                .retain(|_, target| std::mem::take(&mut target.present));
             if !press.targets.is_empty() {
                 self.pressed = Some(press);
             }
@@ -331,18 +330,13 @@ impl<T: Render> Live<T> {
             notified: false,
             stopped: false,
         };
-        let focus = self.window.focus.clone();
+        // A key can move focus away and back before the listener returns.
+        self.window.focus_changed = false;
         let routed = self.keys.dispatch(event, &mut self.window, &mut app);
-        if app.notified {
+        if app.notified || self.window.focus_changed {
             *redraw |= !self.clicks.is_empty();
             self.refresh()?;
             *redraw |= !self.clicks.is_empty();
-        }
-        if focus
-            .as_ref()
-            .map_or(self.window.focus.is_some(), |f| !f.is_focused(&self.window))
-        {
-            self.pressed = None;
         }
         Ok(routed)
     }
@@ -354,10 +348,10 @@ impl<T: Render> Live<T> {
             stopped: false,
         };
         for key in route {
-            let Some(listeners) = self.clicks.get(key) else {
+            let Some(route) = self.clicks.get(key) else {
                 break;
             };
-            for click in listeners {
+            for click in &route.listeners {
                 click(&ClickEvent, &mut self.window, &mut app);
             }
             if app.stopped {
@@ -499,7 +493,7 @@ impl<T: Render> Frames for Live<T> {
         }
         if !pending
             && self.keys.is_empty()
-            && (self.clicks.is_empty()
+            && ((self.clicks.is_empty() && self.pressed.is_none())
                 || !input.iter().any(|item| {
                     matches!(
                         item,
@@ -642,9 +636,20 @@ impl<T: Render> Frames for Live<T> {
                 // Keep the native press state; GPUI routes the click below.
                 self.events.borrow_mut().clear();
                 if !up {
-                    self.pressed = (!hits.is_empty()).then_some(Press {
-                        targets: hits,
-                        point: (*x, *y),
+                    self.pressed = (!hits.is_empty()).then(|| Press {
+                        targets: hits
+                            .iter()
+                            .filter_map(|id| {
+                                let route = self.clicks.get(id)?;
+                                Some((
+                                    id.clone(),
+                                    Target {
+                                        ancestors: route.ancestors.clone(),
+                                        present: false,
+                                    },
+                                ))
+                            })
+                            .collect(),
                         scale,
                         tracked,
                     });
@@ -654,17 +659,33 @@ impl<T: Render> Frames for Live<T> {
                         // replacement requested by an earlier queued click.
                         if !pending {
                             self.refresh()?;
+                            // A synthetic tap has no later up event to hit-test
+                            // the layout after focus moved.
+                            if tap && self.pressed.is_some() {
+                                self.screen.show(&[], width, height, scale, &mut |frame| {
+                                    hits = hit_boxes(frame, *x, *y, self.wayland, None).0;
+                                })?;
+                            }
                         }
                     }
-                    if tap
-                        && let Some(press) = self.pressed.take()
-                        && self.dispatch_click(press.targets.iter().map(|hit| hit.id.as_str()))
-                    {
-                        self.refresh()?;
+                }
+                if (tap || up)
+                    && let Some(press) = self.pressed.take()
+                {
+                    hits.retain(|id| {
+                        press
+                            .targets
+                            .get(id)
+                            .zip(self.clicks.get(id))
+                            .is_some_and(|(target, route)| target.ancestors == route.ancestors)
+                    });
+                    if self.dispatch_click(hits.iter().map(String::as_str)) {
+                        if tap {
+                            self.refresh()?;
+                        } else {
+                            pending = true;
+                        }
                     }
-                } else if let Some(press) = self.pressed.take() {
-                    intersect(&mut hits, &press.targets);
-                    pending |= self.dispatch_click(hits.iter().map(|hit| hit.id.as_str()));
                 }
                 if presented {
                     return Ok(());
@@ -1143,6 +1164,7 @@ mod tests {
         struct Row {
             a: FocusHandle,
             skipped: FocusHandle,
+            renamed: bool,
             log: String,
         }
         impl Render for Row {
@@ -1159,13 +1181,21 @@ mod tests {
                     .flex()
                     .size_full()
                     .child(item("A").track_focus(&self.a))
-                    .child(item("B").tab_index(-1))
+                    .child(
+                        div()
+                            .id(if self.renamed { "new" } else { "parent" })
+                            .child(item("B").tab_index(-1)),
+                    )
                     .child(item("C").tab_index(2))
                     .child(item("D").track_focus(&self.skipped).tab_index(1))
                     .child(item("E").tab_index(0))
                     .child(item("F").tab_index(1).tab_stop(false))
                     .child(div().tab_index(-2).on_key_down(|_, _, _| panic!()))
-                    .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
+                    .on_key_down(cx.listener(|row, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "r" {
+                            row.renamed = true;
+                            cx.notify();
+                        }
                         if event.keystroke.key == "tab" {
                             if event.keystroke.modifiers.shift {
                                 window.focus_prev();
@@ -1185,6 +1215,7 @@ mod tests {
         let view = app.new(|cx| Row {
             a: cx.focus_handle().tab_index(2).tab_stop(true),
             skipped: cx.focus_handle().tab_index(1),
+            renamed: false,
             log: String::new(),
         });
         let mut window = Window::new(size(px(140.), px(20.)));
@@ -1220,6 +1251,8 @@ mod tests {
             ]),
             "DADE"
         );
+        assert_eq!(send(&[Input::Tap(30., 10.), Input::Text("r".into())]), "B");
+        assert_eq!(send(&[Input::Key(Up)]), "");
     }
 
     #[test]
@@ -1616,6 +1649,12 @@ mod tests {
                     "d" => button.field("disabled", true).on_click(|_, _, _| panic!()),
                     _ => button.on_click(cx.listener(move |v, _, _, _| v.clicks.push_str(&mode))),
                 };
+                let button = match self.mode.as_str() {
+                    "p" => div().id("pa/new").child(button),
+                    "b" => div().id("pa").child(div().id("new").child(button)),
+                    "u" => div().child(button),
+                    _ => button,
+                };
                 let other = div().size(px(30.)).bg(blue());
                 let other = match self.mode.as_str() {
                     "j" => other.invisible(),
@@ -1634,6 +1673,11 @@ mod tests {
                         v.mode = key.keystroke.key.clone();
                         if v.mode == "f" {
                             w.focus(&cx.focus_handle());
+                            return;
+                        }
+                        if v.mode == "s" {
+                            w.focus(&v.focus);
+                            return;
                         }
                         cx.notify();
                     }))
@@ -1673,7 +1717,15 @@ mod tests {
         assert_eq!(frame(&[DOWN, key("j")]), "");
         assert_eq!(frame(&[key("v"), UP, key("k"), UP]), "v");
         assert_eq!(frame(&[DOWN, key("g"), UP]), "g");
-        for mode in ["h", "i", "d", "n", "r", "f"] {
+        assert_eq!(frame(&[DOWN, key("u"), UP]), "u");
+        assert_eq!(frame(&[key("p"), DOWN, key("b"), UP]), "");
+        assert_eq!(frame(&[key("v")]), "");
+        for mode in ["h", "i", "n"] {
+            assert_eq!(frame(&[DOWN, key(mode), key("v"), UP]), "v", "{mode}");
+        }
+        assert_eq!(frame(&[DOWN, key("s"), UP]), "v");
+        assert_eq!(frame(&[DOWN, key("f"), UP]), "f");
+        for mode in ["d", "r"] {
             assert_eq!(frame(&[DOWN, key(mode), key("v"), UP]), "", "{mode}");
         }
         for mode in ["h", "i", "d"] {
