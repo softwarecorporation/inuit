@@ -135,6 +135,8 @@ unsafe extern "C" {
     fn wrap(items: *mut usize, count: usize, start: usize, room: usize, gap: usize, state: *mut usize) -> usize;
     #[link_name = "inuit-layout-balance"]
     safe fn balance(room: usize, used: usize, gap: usize, count: usize) -> usize;
+    #[link_name = "inuit-layout-inset"]
+    fn inset(padding: *mut usize, borders: *const usize) -> usize;
     #[link_name = "inuit-layout-box"]
     fn box_size(w: usize, h: usize, min_w: usize, min_h: usize, max_w: usize, max_h: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-scroll"]
@@ -517,6 +519,22 @@ pub fn stack_balance_of(room: f32, used: f32, gap: f32, count: usize) -> Option<
 
 #[cfg(not(inauguration_layout))]
 pub fn stack_balance_of(_: f32, _: f32, _: f32, _: usize) -> Option<f32> {
+    None
+}
+
+/// Content insets in top, right, bottom, left order.
+#[cfg(inauguration_layout)]
+pub fn inset_of(padding: [f32; 4], borders: [f32; 4]) -> Option<[f32; 4]> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    let mut edges = padding.map(bits);
+    // SAFETY: both arrays hold four words. Only the padding array is writable.
+    unsafe { inset(edges.as_mut_ptr(), borders.map(bits).as_ptr()) };
+    Some(edges.map(|v| f32::from_bits(v as u32)))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn inset_of(_: [f32; 4], _: [f32; 4]) -> Option<[f32; 4]> {
     None
 }
 

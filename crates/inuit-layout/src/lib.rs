@@ -1416,9 +1416,12 @@ pub fn fixed(size: Size) -> Option<f32> {
 /// The room between the edge of a box and its content: the padding of the box
 /// and its border, which lies inside the box and takes room from it.
 fn inset(style: &Style) -> Edges {
-    let [top, right, bottom, left] = style.borders();
-    let padding = style.padding;
-    Edges { top: padding.top + top, right: padding.right + right, bottom: padding.bottom + bottom, left: padding.left + left }
+    let Edges { top, right, bottom, left } = style.padding;
+    let padding = [top, right, bottom, left];
+    let borders = style.borders();
+    let [top, right, bottom, left] = inuit_inaug::inset_of(padding, borders)
+        .unwrap_or_else(|| core::array::from_fn(|i| padding[i] + borders[i]));
+    Edges { top, right, bottom, left }
 }
 
 fn final_box(style: &Style, x: f32, y: f32, w: f32, h: f32) -> Rect {
