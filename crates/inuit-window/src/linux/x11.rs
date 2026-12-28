@@ -432,8 +432,14 @@ pub(super) fn run<F: super::host::WindowFrames + ?Sized>(mut host: super::Host<F
             let next = if !waiting_for_map && let Some(queued) = deferred.pop_front() {
                 queued
             } else {
-                if input.buffer().is_empty() && (index != 0 || !super::readable(&socket, None)?) {
-                    break;
+                if input.buffer().is_empty() {
+                    if index != 0 {
+                        break;
+                    }
+                    // A settled event-driven client can wait in packet below.
+                    if !host.x11_can_block() && !super::readable(&socket, None)? {
+                        break;
+                    }
                 }
                 let bytes = packet(&mut input)?;
                 if xkb.is_some_and(|xkb| bytes[0] == xkb.event && bytes[1] <= 1) {

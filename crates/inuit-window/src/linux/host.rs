@@ -15,6 +15,11 @@ pub fn show(options: Options, frames: Box<dyn Frames>) -> Result<(), String> {
 
 #[doc(hidden)]
 pub trait LinuxFrames: Frames {
+    /// Opt in only if a settled window cannot need another frame until an X event.
+    fn x11_event_driven(&self) -> bool {
+        false
+    }
+
     /// Request vertical wheel metadata, including fractional Wayland detents.
     fn linux_scroll_metadata(&self) -> bool {
         false
@@ -209,6 +214,7 @@ fn release_and_cancel_can_each_wake_an_idle_window_once() {
         }
     }
     impl LinuxFrames for Probe {
+        fn x11_event_driven(&self) -> bool { true }
         fn linux_press(&mut self, _: usize, _: u32, _: u32, _: bool, _: bool, _: bool) {}
         fn linux_release(&mut self, index: usize, code: u32, sym: u32, mods: u32) -> bool {
             assert_eq!((index, sym, mods), (0, 0xff0d, 1));
@@ -219,13 +225,18 @@ fn release_and_cancel_can_each_wake_an_idle_window_once() {
             true
         }
     }
+    // The ordinary window entry point must still check for independent deadlines.
+    assert!(!Host::<dyn Frames>::software(Box::new(Probe)).x11_can_block());
     let mut host = Host::<dyn LinuxFrames>::software(Box::new(Probe));
     let pending = super::compose::Pending::None;
     assert!(!host.needs_frame());
+    assert!(host.x11_can_block());
     host.physical_key(28, false, 0x2101, 0xff0d, &pending);
     assert!(host.needs_frame());
+    assert!(!host.x11_can_block());
     host.draw(1.).unwrap();
     assert!(!host.needs_frame());
+    assert!(host.x11_can_block());
     host.cancel_keys();
     host.physical_key(96, false, 1, 0xff0d, &pending);
     assert!(host.needs_frame());
@@ -290,6 +301,10 @@ impl<F: WindowFrames + ?Sized> Host<F> {
 
     pub fn needs_frame(&self) -> bool {
         !self.input.is_empty() || (F::ORIGIN && self.origin_pending) || self.frames.needs_frame()
+    }
+
+    pub fn x11_can_block(&self) -> bool {
+        self.frames.x11_event_driven() && !self.needs_frame()
     }
 
     pub fn draw(&mut self, scale: f32) -> io::Result<(&[u8], [u32; 4])> {

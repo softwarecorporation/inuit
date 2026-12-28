@@ -2203,6 +2203,10 @@ impl<S: 'static> Runtime<S> {
 
 #[cfg(target_os = "linux")]
 impl<S: 'static> inuit_window::LinuxFrames for Runtime<S> {
+    fn x11_event_driven(&self) -> bool {
+        true
+    }
+
     fn linux_scroll_metadata(&self) -> bool {
         true
     }

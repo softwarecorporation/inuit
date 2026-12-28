@@ -215,8 +215,12 @@ accept CPU devices. To check both paths, set `VK_DRIVER_FILES` to the Lavapipe
 ICD JSON alone and run `cargo test -p inuit-gpu --features vulkan --lib
 cpu_vulkan_is_explicit_only -- --ignored`.
 
-The host polls for program
-updates every 16 ms when idle. The [KMS module](../../crates/inuit-gpu/src/kms.rs)
+By default the host checks for program updates every 16 ms when idle.
+On X11, a settled Rune window waits for the next event instead. Pending
+input and animations keep the timed checks. A client with an independent
+timer or a background update must keep the default: neither wakes an X11 read.
+
+The [KMS module](../../crates/inuit-gpu/src/kms.rs)
 covers flip state and event decoding only. KMS and DMA-BUF below are proposals.
 
 ## Step 1: host pixels

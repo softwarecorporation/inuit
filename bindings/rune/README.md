@@ -148,6 +148,10 @@ host does not read this preference from the OS. `cx.system_reduced_motion()`
 reports the host setting. `cx.reduced_motion(on)` overrides it for this
 view build. `Runtime::reduced_motion()` reads the result.
 
+On X11, a settled Rune window waits for the next X event instead of
+polling for another frame. Input, exposure and resize still wake it.
+Other Inuit windows keep their timed checks unless they opt in.
+
 When the window asks for the same settled frame again, the binding reuses
 the last placement and Inuit's drawing records. It keeps separate records
 only if snapping changed the draw. Text shares Inuit's glyph masks when
