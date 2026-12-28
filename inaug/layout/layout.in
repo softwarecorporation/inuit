@@ -170,7 +170,9 @@ fn inuit-layout-balance(room: Int, used: Int, gap: Int, count: Int) -> Int {
 fn inuit-layout-inset(padding: Int, borders: Int) -> Int {
   let i = 0;
   while i < 4 {
-    padding[i] = (f32_from_bits(padding[i]) + f32_from_bits(borders[i])).to_bits();
+    let pad = padding[i];
+    let border = borders[i];
+    padding[i] = (f32_from_bits(pad) + f32_from_bits(border)).to_bits();
     i = i + 1;
   }
   return 1;
