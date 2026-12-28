@@ -62,7 +62,7 @@ Each auto-repeat delivers another key-down. As in GPUI 0.2.2, `KeyDownEvent.is_h
 
 Pressing a clickable div keeps its background color, as in GPUI 0.2.2. Native Inuit buttons still darken by default.
 
-Text and listener changes retain the screen. Changing styles, IDs or children replaces the document and resets Inuit control focus and pointer state. A press follows the div's ID and named ancestors through temporary movement, hiding or listener changes. Anonymous wrappers do not count. Moving keyboard focus does not cancel or transfer a press. Release must hit the same path with an active listener. Removing a path cancels that target. Finger scrolling or a rejected scene cancels the whole press.
+Text and listener changes retain the screen. Changing styles, IDs or children replaces the document and resets Inuit control focus and pointer state. A press follows the div's ID and named ancestors through temporary movement, hiding or listener changes. Anonymous wrappers do not count. Moving keyboard focus does not cancel or transfer a press. Release must hit the same path with an active listener. Removing a path cancels that target. Finger scrolling or a rejected scene cancels the whole press. If the caller handles a rejected document and continues drawing, the last accepted view keeps its indexed focus and tab order. The native window loop propagates the error instead of retrying.
 
 Unlike GPUI 0.2.2 on X11, leaving the window cancels a press even if the pointer returns. A viewport or scale change also cancels a press begun with key routes, even when the button stays under the pointer. The native window, font, glyph cache and explicit focus handle stay in place. Only a matching `track_focus` in the current view receives keys.
 

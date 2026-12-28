@@ -117,20 +117,18 @@ fn bind_text(node: &mut Value, data: &mut serde_json::Map<String, Value>) {
 
 impl<T: Render> Entity<T> {
     pub(super) fn scene(&self, window: &mut Window) -> Result<Scene, String> {
-        self.render_scene(window, None)
+        let mut scene = self.render_scene(window)?;
+        scene.install_routes(window, None);
+        Ok(scene)
     }
 
-    fn render_scene(
-        &self,
-        window: &mut Window,
-        mut held: Option<&mut Press>,
-    ) -> Result<Scene, String> {
+    fn render_scene(&self, window: &mut Window) -> Result<Scene, String> {
         let mut cx = Context {
             view: Rc::downgrade(&self.0),
             notified: false,
             stopped: false,
         };
-        let AnyElement(root, handlers, mut keys) =
+        let AnyElement(root, handlers, keys) =
             self.0.borrow_mut().render(window, &mut cx).into_element();
         let mut root =
             root.unwrap_or_else(|| json!({"kind":"stack","axis":"column","children":[]}));
@@ -152,30 +150,36 @@ impl<T: Render> Entity<T> {
                 return Err("each clickable div needs a unique nonempty id".into());
             }
         }
+        let mut data = serde_json::Map::new();
+        if !clicks.is_empty() || keys.will_route() {
+            bind_text(&mut root, &mut data);
+        }
+        // Number text bindings before adding any shared size binding.
+        let rem = window.rem_size();
+        resolve_lengths(&mut root, &mut data, rem, rem.0, None)?;
+        let mut document = json!({"version":7,"producer":"inuit-gpui"});
+        document["root"] = Value::Array(vec![root]);
+        Ok(Scene {
+            ir: serde_json::to_vec(&document).map_err(|e| e.to_string())?,
+            data: serde_json::to_vec(&data).map_err(|e| e.to_string())?,
+            clicks,
+            keys,
+        })
+    }
+}
+
+impl Scene {
+    fn install_routes(&mut self, window: &mut Window, mut held: Option<&mut Press>) {
         // A press survives a redraw while its named div exists, even if it
         // temporarily loses its listener or cannot receive pointer events.
-        window.update_tabs(&mut keys, |id, parent, clickable| {
-            if clickable && let Some(route) = clicks.get_mut(id) {
+        window.update_tabs(&mut self.keys, |id, parent, clickable| {
+            if clickable && let Some(route) = self.clicks.get_mut(id) {
                 route.ancestors = parent.cloned();
             }
             if let Some(target) = held.as_mut().and_then(|press| press.targets.get_mut(id)) {
                 target.present |= target.ancestors.as_ref() == parent;
             }
         });
-        let mut data = serde_json::Map::new();
-        if !clicks.is_empty() || !keys.is_empty() {
-            bind_text(&mut root, &mut data);
-        }
-        // Number text bindings before adding any shared size binding.
-        let rem = window.rem_size();
-        resolve_lengths(&mut root, &mut data, rem, rem.0, None)?;
-        Ok(Scene {
-            ir: serde_json::to_vec(&json!({"version":7,"producer":"inuit-gpui","root":[root]}))
-                .map_err(|e| e.to_string())?,
-            data: serde_json::to_vec(&data).map_err(|e| e.to_string())?,
-            clicks,
-            keys,
-        })
     }
 }
 
@@ -303,13 +307,15 @@ impl<T: Render> Live<T> {
     fn refresh(&mut self) -> Result<(), String> {
         // Only restore a press after the entire replacement scene was accepted.
         let mut held = self.pressed.take();
-        let scene = self.view.render_scene(&mut self.window, held.as_mut())?;
+        let mut scene = self.view.render_scene(&mut self.window)?;
         if scene.ir != self.ir {
             self.screen.replace_ir(scene.ir.clone(), &scene.data)?;
-            self.ir = scene.ir;
         } else {
             self.screen.handle().set_data(&scene.data)?;
         }
+        // Preparing tabs can change the focused handle shared with the old scene.
+        scene.install_routes(&mut self.window, held.as_mut());
+        self.ir = scene.ir;
         self.clicks = scene.clicks;
         self.keys = scene.keys;
         // A missing identity cannot be re-armed by a later redraw.
@@ -1165,10 +1171,15 @@ mod tests {
             a: FocusHandle,
             skipped: FocusHandle,
             renamed: bool,
+            too_deep: bool,
             log: String,
         }
         impl Render for Row {
             fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                if std::mem::take(&mut self.too_deep) {
+                    return (0..inuit_core::json::MAX_DEPTH)
+                        .fold(div(), |child, _| div().child(child));
+                }
                 let item = |id: &'static str| {
                     div()
                         .size(px(20.))
@@ -1216,6 +1227,7 @@ mod tests {
             a: cx.focus_handle().tab_index(2).tab_stop(true),
             skipped: cx.focus_handle().tab_index(1),
             renamed: false,
+            too_deep: false,
             log: String::new(),
         });
         let mut window = Window::new(size(px(140.), px(20.)));
@@ -1253,6 +1265,13 @@ mod tests {
         );
         assert_eq!(send(&[Input::Tap(30., 10.), Input::Text("r".into())]), "B");
         assert_eq!(send(&[Input::Key(Up)]), "");
+        // A rejected document must not remove B or change its next tab stop.
+        assert_eq!(send(&[Input::Tap(30., 10.)]), "");
+        live.view.0.borrow_mut().too_deep = true;
+        assert!(live.refresh().is_err());
+        live.frame(140., 20., 1., &[Up, Tab, Up].map(Input::Key), &mut |_| {})
+            .unwrap();
+        assert_eq!(live.view.0.borrow().log, "BBE");
     }
 
     #[test]

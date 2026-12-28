@@ -402,11 +402,20 @@ impl Keys {
         }
     }
 
+    fn has_local_route(&self) -> bool {
+        self.focus.is_some() || !self.capture.is_empty() || !self.handlers.is_empty()
+    }
+
+    // Before prepare, an indexed ID still needs its handle and hidden
+    // descendants and bare IDs have not yet left the key tree.
+    pub(super) fn will_route(&self) -> bool {
+        self.has_local_route()
+            || (self.id.is_some() && self.tab.is_some())
+            || (!self.hidden && self.children.iter().any(|(_, child)| child.will_route()))
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.focus.is_none()
-            && self.capture.is_empty()
-            && self.handlers.is_empty()
-            && self.children.is_empty()
+        !self.has_local_route() && self.children.is_empty()
     }
 
     #[cfg(target_os = "macos")]
