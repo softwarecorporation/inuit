@@ -373,14 +373,6 @@ fn link_labels<'a>(nodes: &mut [Node<'a>], scratch: &mut Scratch<'a>) -> Result<
     Ok(())
 }
 
-/// How many of the nodes from `first` on have the parent `parent`.
-///
-/// A node lowered inside another is appended after it, so the children of a
-/// node are found by their parent rather than counted.
-fn nodes_with_parent(nodes: &[Node<'_>], first: u32, parent: u32) -> u32 {
-    nodes[first as usize..].iter().filter(|node| node.parent == parent).count() as u32
-}
-
 /// The node that holds the whole screen: a column that fills the viewport.
 fn root_node(scale: f32) -> Node<'static> {
     Node {
@@ -801,18 +793,9 @@ impl<'a> Lower<'a, '_> {
         };
         if matches!(kind, Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem) {
             let children = node.field("children").map(Json::arr).unwrap_or(&[]);
-            // A child that is an `if` or a `forEach` becomes any number of
-            // nodes, so the children are counted after they are read.
-            let first = self.nodes.len() as u32;
             for (index, child) in children.iter().enumerate() {
                 self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
             }
-            let count = nodes_with_parent(self.nodes.as_slice(), first, at);
-            let Some(stack) = self.nodes.as_mut_slice().get_mut(at as usize) else {
-                return Err(ReadError::NoKind { at });
-            };
-            stack.first_child = first;
-            stack.child_count = count;
         } else if kind == Kind::Button {
             self.button_content(node, scope, at, depth, scratch)?;
         }
@@ -1248,7 +1231,6 @@ impl<'a> Lower<'a, '_> {
             && self.nodes.as_slice().get(at as usize).is_some_and(Node::is_mesh_object) {
             return Ok(());
         }
-        let first = self.nodes.len() as u32;
         if !children.is_empty() {
             for (index, child) in children.iter().enumerate() {
                 self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
@@ -1312,10 +1294,6 @@ impl<'a> Lower<'a, '_> {
                 self.nodes.push(scratch, text)?;
             }
         }
-        let count = nodes_with_parent(self.nodes.as_slice(), first, at);
-        let button = self.nodes.as_mut_slice().get_mut(at as usize).ok_or(ReadError::NoKind { at })?;
-        button.first_child = first;
-        button.child_count = count;
         Ok(())
     }
 

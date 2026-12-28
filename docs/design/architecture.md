@@ -8,8 +8,9 @@ The companion measurements below used a previous fixture, not the current exampl
 
 ## What the host keeps
 
-The reader groups siblings in place in the caller's scratch space. It assigns
-child ranges before moving nodes, then reuses the traversal stack to track
+The reader records each parent while expanding loops and conditions. Grouping
+assigns child ranges once, without rescanning descendants when a stack or
+button closes. It moves nodes in place, reusing the traversal stack to track
 their destinations. This saves a second array of nodes. Paths, loop rows and
 point sizes use the original index map. Once the reader has remapped them,
 it returns all four temporary index arrays to the arena. Label links and
