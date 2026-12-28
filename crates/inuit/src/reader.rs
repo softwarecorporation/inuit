@@ -114,6 +114,16 @@ pub(super) struct Readers {
     next: u64,
 }
 
+// Before any movement the slot still owns its template, scope and part.
+// An event-only change can also borrow the spoken name from that slot.
+struct Edit {
+    at: usize,
+    index: usize,
+    id: u64,
+    name: Option<Box<str>>,
+    event: Box<str>,
+}
+
 // A hit pass may change the reader before a later pass fails. Remember
 // the original order only on divergence. Moving an action need not copy it.
 pub(super) struct Published {
@@ -124,29 +134,49 @@ pub(super) struct Published {
     next: u64,
     changed: bool,
     order: Vec<(usize, u64)>,
-    edits: Vec<(usize, Entry)>,
+    edits: Vec<Edit>,
     retired: Vec<Entry>,
 }
 
 impl Published {
-    fn remember(&mut self, entries: &[Entry]) {
+    fn remember(&mut self, entries: &[Entry], from: usize) {
         if self.len != 0 && self.order.is_empty() {
             self.order = entries[..self.len].iter().map(|e| (e.index, e.id)).collect();
-            // Earlier edits still occupied their published slots before this move.
-            for (at, old) in self.edits.drain(..) {
-                self.order[at] = (old.index, old.id);
-                self.retired.push(old);
+            for edit in &self.edits {
+                self.order[edit.at] = (edit.index, edit.id);
+            }
+            // A suffix move leaves earlier slots available for rollback. Check
+            // once; a second move or name replacement takes ownership below.
+            if self.edits.iter().all(|edit| edit.at < from) { return; }
+        }
+        if !self.edits.is_empty() {
+            for edit in self.edits.drain(..) {
+                let entry = &entries[edit.at];
+                let current = &entry.identity;
+                let identity = Identity {
+                    template: current.template.clone(), items: current.items.clone(), part: current.part.clone(),
+                    name: edit.name.map_or_else(|| current.name.clone(), String::from), event: edit.event,
+                };
+                self.retired.push(Entry { index: edit.index, id: edit.id, keyed: entry.keyed, identity });
             }
         }
     }
 
-    fn retire(&mut self, entries: &[Entry], at: usize) {
-        if entries[at].id <= self.next {
+    fn retire(&mut self, entries: &[Entry], at: usize, same_name: bool) {
+        let entry = &entries[at];
+        if entry.id <= self.next {
             if self.order.is_empty() {
-                self.edits.push((at, entries[at].clone()));
+                self.edits.push(Edit {
+                    at, index: entry.index, id: entry.id,
+                    name: (!same_name).then(|| entry.identity.name.as_str().into()),
+                    event: entry.identity.event.clone(),
+                });
             } else {
-                self.retired.push(entries[at].clone());
+                self.retired.push(entry.clone());
             }
+        } else if !same_name && at < self.len {
+            // A later pass could replace a name borrowed by an earlier edit.
+            self.remember(entries, at);
         }
     }
 }
@@ -194,9 +224,20 @@ impl Readers {
         // Never recycle a number seen by an in-flight press. The application
         // data can still be pending, so retry the original retention policy.
         self.changed |= published.changed;
+        for edit in published.edits {
+            let entry = &mut self.last[edit.at];
+            entry.index = edit.index;
+            entry.id = edit.id;
+            entry.identity.event = edit.event;
+            if let Some(name) = edit.name {
+                entry.identity.name = name.into();
+            } else {
+                // Match a restored clone even for a name built from many children.
+                entry.identity.name.shrink_to_fit();
+            }
+        }
         if published.order.is_empty() {
             self.last.truncate(published.len);
-            for (at, old) in published.edits { self.last[at] = old; }
         } else {
             self.last.retain(|e| e.id <= published.next);
             self.last.extend(published.retired);
@@ -239,7 +280,7 @@ impl Readers {
                 let name = (!frame.rebound[entry.index].reused()).then(|| identity_name(frame, entry.index));
                 if !inuit_inaug::reader_keep(changed, entry.identity.items.len(), entry.keyed)
                     || name.as_ref().is_some_and(|s| s != &entry.identity.name) {
-                    published.retire(&self.last, at);
+                    published.retire(&self.last, at, name.is_none());
                     let entry = &mut self.last[at];
                     if let Some(name) = name { entry.identity.name = name; }
                     self.next += 1;
@@ -292,7 +333,7 @@ impl Readers {
                         let same_event = prior.event.as_ref() == event;
                         if keep && same_event && prior.name == name {
                             if old.index != index {
-                                published.remember(&self.last);
+                                published.remember(&self.last, at);
                                 self.last[at].index = index;
                             }
                             return;
@@ -303,7 +344,7 @@ impl Readers {
                         // instead of cloning old labels and events for rollback.
                         if !deferred && (!matches!(target, Part::Link(_)) || (node.inline.len() == 1
                             && rest.first().is_none_or(|next| next.index != old.index))) {
-                            published.retire(&self.last, at);
+                            published.retire(&self.last, at, prior.name == name);
                             let old = &mut self.last[at];
                             old.index = index;
                             old.identity.name = name;
@@ -313,7 +354,7 @@ impl Readers {
                             return;
                         }
                     }
-                    published.remember(&self.last);
+                    published.remember(&self.last, at);
                     // Lower marks the other arm of the same conditional with
                     // the high bit. For one uniquely keyed item the arms cannot
                     // coexist, so neither action can match later in the list.
@@ -376,7 +417,7 @@ impl Readers {
         if let Some(suffix) = previous {
             published.retired.extend(suffix.slots.into_iter().filter_map(|s| s.action).filter(|e| e.id <= published.next));
         } else if offset < self.last.len() {
-            published.remember(&self.last);
+            published.remember(&self.last, offset);
             published.retired.extend(self.last.drain(offset..).filter(|e| e.id <= published.next));
         }
         super::trim_tree_buffer(&mut self.last);

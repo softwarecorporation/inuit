@@ -63,8 +63,14 @@ and redraw storage. It keeps small buffers and ordinary growth room.
 The reader checks each row's keys once for all its spoken parts. It borrows
 the keys for both ordered and reordered matches. Only new identities copy
 the template and keys into fixed-size slices. A label or event edit at the same
-position gets a fresh number in place. So does a positional part when the
-same uniquely keyed item in a single loop switches arms of one conditional.
+position gets a fresh number in place. Until an action moves, rollback needs
+only its original index, number, event and any name the edit replaces. The
+slot still owns the template, keys and part. Reordering a later suffix leaves
+those earlier slots intact. A move that could overwrite them first saves the
+complete actions.
+
+A positional part also gets a fresh number when the same uniquely keyed
+item in a single loop switches arms of one conditional.
 Neither arm can move elsewhere in that item's remaining actions. The reader
 moves the old action into the rollback buffer without cloning it. Later edits
 to positional parts with the same single-key scope use the same move in that

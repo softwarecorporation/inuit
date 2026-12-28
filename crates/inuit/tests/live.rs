@@ -1178,6 +1178,57 @@ fn a_failed_press_pass_keeps_the_published_row_actions() {
 }
 
 #[test]
+fn a_failed_rename_keeps_the_original_row_action() {
+    // Moving focus between fields with the same key inserts a node after B.
+    // A's event changed before the move, but its label changes only on typing.
+    let source = r#"div
+  div #one
+    input #focus bind=one w-full h-8
+  div #two
+    input #focus bind="rows.0.name" w-full h-8
+  for row in {rows}
+    button label="{row.name}" h-10 w-full @click="{row.event}"
+      div
+    if {row.hook}
+      if {inuit.fields.focus}
+        div"#;
+    let mut ir: Value = serde_json::from_str(&inuit_crepus::lower_for_inuit(source).unwrap()).unwrap();
+    // Only the final hover pass fails.
+    ir["root"][0]["style"]["classes"] = json!(["hover:{"]);
+    let data = |event| json!({"one":"one","rows":[
+        {"id":"a","name":"Alpha","event":event,"hook":false},
+        {"id":"b","name":"Beta","event":"open:b","hook":true},
+        {"id":"c","name":"Cyan","event":"open:c","hook":false}
+    ]}).to_string();
+    let initial = data("open:a");
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let mut app = ScreenFrames::from_ir(Host::new(font.to_vec(), 0).unwrap(),
+        serde_json::to_vec(&ir).unwrap(), initial.as_bytes()).unwrap().on_event(move |line| {
+        let value: Value = serde_json::from_str(line).unwrap();
+        if let Some(event) = value.get("event") { log.borrow_mut().push(event.clone()); }
+    });
+    app.show(&[], 240., 300., 1., &mut |_| {}).unwrap();
+    let buttons = |app: &ScreenFrames| app.accessibility().iter().enumerate()
+        .filter(|(_, c)| c.role == inuit_core::tree::Role::Button)
+        .map(|(i, c)| (app.reader_key(i).into_owned(), c.name.clone())).collect::<Vec<_>>();
+    let published = buttons(&app);
+    let activate = app.accessibility().iter().find(|c| c.role == inuit_core::tree::Role::Button).unwrap().activate.clone();
+    app.handle().set_data(data("open:a2").as_bytes()).unwrap();
+    let error = app.show(&[Input::Tap(8., 16.), Input::Tap(8., 48.), Input::Text("X".into()),
+        Input::Hover(Some((8., 8.)))], 240., 300., 1., &mut |_| panic!("published")).unwrap_err();
+    assert!(error.contains("unclosed interpolation placeholder"), "{error}");
+
+    app.handle().set_data(initial.as_bytes()).unwrap();
+    app.show(&[Input::Hover(None)], 240., 300., 1., &mut |_| {}).unwrap();
+    activate();
+    app.show(&[], 240., 300., 1., &mut |_| {}).unwrap();
+    assert_eq!(events.borrow().as_slice(), [json!("open:a")]);
+    assert_eq!(buttons(&app), published);
+}
+
+#[test]
 fn reader_key_follows_a_row_reordered_during_scroll() {
     let source = "scroll #list h-[72px] w-full\n  for row in {rows}\n    button h-[40px] @click=\"open:{row.id}\"\n      \"{row.id}\"";
     let mut app = screen(source, br#"{"rows":[{"id":7},{"id":9},{"id":11}]}"#);
