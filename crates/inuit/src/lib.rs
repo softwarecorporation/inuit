@@ -2712,7 +2712,7 @@ mod live {
                     event(&line.to_string());
                     Ok(())
                 };
-                self.pointer.clamp(&frame, &self.context["inuit"]["scroll"]);
+                let clamped = self.pointer.clamp(&frame, &self.context["inuit"]["scroll"]);
                 let mut changed = false;
                 let ids = if same_controls { &self.readers } else { self.readers.frame(&self.context, &frame, published) };
                 let resolve = std::mem::take(&mut remap);
@@ -3022,14 +3022,16 @@ mod live {
                     });
                     placed(&nodes);
                 }
-                if self.layout.is_none() && frame.images.is_empty() && !hovered
-                    && !frame.screen.nodes.iter().any(|n| matches!(n.kind, Kind::Image | Kind::Input)) {
+                let settled = !hovered || (!clamped && matches!(input.last(), Some(Input::PressUp(..)))
+                    && self.pointer.release_settled(&frame, scale));
+                if self.layout.is_none() && frame.images.is_empty() && settled
+                    && !frame.screen.nodes.iter().any(|n| matches!(n.kind, Kind::Image | Kind::Input) || (hovered && n.pressed)) {
                     self.redraw.extend_from_slice(frame.records);
                 }
                 if frame.rebound.is_empty() {
                     trim_tree_buffer(&mut self.controls);
                     trim_tree_buffer(&mut self.row_ids);
-                    if !hovered { trim_tree_buffer(&mut self.redraw); }
+                    if settled { trim_tree_buffer(&mut self.redraw); }
                 }
                 draw(&frame);
                 if let Some(cache) = &mut self.retained {

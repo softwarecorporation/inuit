@@ -1123,6 +1123,43 @@ fn a_node_inside_a_scrolled_list_is_given_as_it_is_seen_on_the_screen() {
 }
 
 #[test]
+fn the_idle_cursor_follows_a_button_that_moved_on_release() {
+    let mut app = screen(r#"div w-[200px]
+  if {inuit.pressPath}
+    div h-[40px]
+  button #go @click="go" w-[160px] h-[40px] p-0
+    spacer"#, b"{}");
+    let mut draw = |input: &[Input]| {
+        app.frame(200., 120., 1., input, &mut |_| {}).unwrap();
+        app.pointing_hand()
+    };
+    draw(&[Input::PressDown(100., 20.)]);
+    assert!(draw(&[Input::PressUp(100., 60.)]));
+    assert!(!draw(&[]));
+}
+
+#[test]
+fn an_idle_frame_drops_the_scroll_marker_when_release_shortens_the_list() {
+    let mut app = screen(r#"div w-[200px]
+  scroll #box h-[64px] w-full
+    button #go @click="go" h-[64px] w-full shrink-0 p-0
+      spacer
+    if {inuit.pressPath}
+      div h-[80px] shrink-0
+  if {inuit.scroll}
+    button #marker @click="state" h-[32px] w-full p-0
+      spacer"#, b"{}");
+    let mut draw = |input: &[Input]| {
+        app.frame(200., 120., 1., input, &mut |_| {}).unwrap();
+        app.accessibility().iter().any(|control| control.path.ends_with("/marker"))
+    };
+    draw(&[Input::PressDown(20., 20.)]);
+    assert!(draw(&[Input::Scroll { x: 20., y: 20., dx: 0., dy: 20. }]));
+    draw(&[Input::PressUp(20., 20.)]);
+    assert!(!draw(&[]));
+}
+
+#[test]
 fn a_failed_press_pass_keeps_the_published_row_actions() {
     let source = r#"div
   for row in {rows}

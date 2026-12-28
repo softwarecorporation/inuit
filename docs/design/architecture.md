@@ -52,8 +52,13 @@ independent copies.
 
 An idle `ScreenFrames::frame` can submit its previous records again when
 there is no input, pending update or layout callback. The host keeps the
-accessibility controls. An edit still binds the document and visits its
-nodes. Unchanged branches lend their glyphs and cells until the frame ends.
+accessibility controls. After a release clears the pressed state, the host
+checks the pointer against the final layout before saving the frame. A change
+in the cursor, a hover rule or a scroll offset clamped by that layout still
+requires another pass on the next call.
+
+An edit still binds the document and visits its nodes. Unchanged branches
+lend their glyphs and cells until the frame ends.
 The host keeps one layout input per node and updates it in place. Pending
 placements replace the old ones after those borrows end. Staging grows up
 to the node count. A cold frame hands its buffer to the retained tree, and a

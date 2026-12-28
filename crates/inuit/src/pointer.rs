@@ -171,17 +171,28 @@ impl Pointer {
         }
     }
 
+    fn hover_at(frame: &Frame<'_>, point: Option<(f32, f32)>) -> (bool, Option<(String, String)>) {
+        let Some((x, y)) = point else { return (false, None) };
+        let Some(hit) = frame.hit(x, y) else { return (false, None) };
+        let hand = frame.link_at(hit, x, y).is_some() || frame.screen.pressable(hit).is_some();
+        let hover = ancestors(frame, hit).take_while(|&i| !frame.screen.nodes[i].disabled)
+            .find_map(|i| utilities(&frame.screen.nodes[i], "hover:"));
+        (hand, hover)
+    }
+
+    /// Clearing pressPath can move a button even without hover utilities.
+    pub fn release_settled(&self, frame: &Frame<'_>, scale: f32) -> bool {
+        let point = self.position.map(|(x, y)| (x * scale, y * scale));
+        self.down.is_none() && self.pressed.is_none() && self.hover.is_none()
+            && Self::hover_at(frame, point) == (self.pointing_hand, None)
+    }
+
     /// Re-hit the stationary pointer after scrolling or replacing rows.
     pub fn hover(&mut self, frame: &Frame<'_>, ids: &Readers, scale: f32) -> Result<bool, String> {
         let point = self.position.map(|(x, y)| (x * scale, y * scale));
         self.track(frame, ids, point, scale);
-        self.pointing_hand = false;
-        let next = point.and_then(|(x, y)| {
-            let hit = frame.hit(x, y)?;
-            self.pointing_hand = frame.link_at(hit, x, y).is_some() || frame.screen.pressable(hit).is_some();
-            ancestors(frame, hit).take_while(|&i| !frame.screen.nodes[i].disabled)
-                .find_map(|i| utilities(&frame.screen.nodes[i], "hover:"))
-        });
+        let (hand, next) = Self::hover_at(frame, point);
+        self.pointing_hand = hand;
         let held = self.down.as_ref().and_then(|(path, ..)| frame.screen.nodes.iter().find(|n| n.path == path));
         let pressed = held.and_then(|n| utilities(n, "active:"));
         if self.hover == next && self.pressed == pressed {
@@ -198,12 +209,13 @@ impl Pointer {
         Ok(true)
     }
 
-    /// An explicit return to the top overrides a positive seed. A positive
-    /// offset clamped to zero by layout releases the path instead.
-    pub fn clamp(&mut self, frame: &Frame<'_>, seeds: &Value) {
+    /// Report changes to the offsets bound before layout. An explicit return
+    /// to the top overrides a positive seed; a clamp to zero releases the path.
+    pub fn clamp(&mut self, frame: &Frame<'_>, seeds: &Value) -> bool {
         if self.offsets.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         let mut kept = HashMap::with_capacity(self.offsets.len());
         for (node, laid) in frame.screen.nodes.iter().zip(frame.layout.nodes.iter()) {
             #[cfg(test)]
@@ -213,11 +225,14 @@ impl Pointer {
             {
                 let offset = laid.scroll / frame.screen.scale;
                 if offset > 0.0 || (requested == 0.0 && seeds[node.path].as_f64().is_some_and(|y| y > 0.0)) {
+                    changed |= offset != requested;
                     kept.insert(node.path.to_owned(), offset);
                 }
             }
         }
+        changed |= kept.len() != self.offsets.len();
         self.offsets = kept;
+        changed
     }
 
     pub fn wheel(
