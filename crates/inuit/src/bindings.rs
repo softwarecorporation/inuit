@@ -163,7 +163,14 @@ impl Bindings {
                     text.push(if bound { [offset, n.text.len()] } else { [0, 0] });
                 }
             }
-            names.push([store(n.key)?, store(n.path)?, store(n.event)?, store(if bound { "" } else { n.text })?, span]
+            // Preserve the reader's own suffix, never another row's equal key.
+            let path = store(n.path)?;
+            let key = if n.key.as_bytes().as_ptr_range().end == n.path.as_bytes().as_ptr_range().end {
+                path.end - n.key.len()..path.end
+            } else {
+                store(n.key)?
+            };
+            names.push([key, path, store(n.event)?, store(if bound { "" } else { n.text })?, span]
                 .map(|r| r.start as u32..r.end as u32));
         }
         // A string edit cannot change an unbound key. Only screens that
@@ -180,10 +187,8 @@ impl Bindings {
         // each allocation. Decoded length never exceeds encoded length.
         let tables = escaped.map_or(0, |(_, len)| 4 * len) + classes.len() * size_of::<Json>() + rows.len() * size_of::<Row>()
             + templates.len() * size_of::<u32>() + items.len() * size_of::<(&str, usize)>();
-        let required = budget - room.checked_sub(tables)?;
-        // Leave layout at least as much room on a subsequent edit as it
-        // has now, even if a long literal needs part of the grouping space.
-        if required > scratch.used() { scratch.alloc(required - scratch.used(), 1).ok()?; }
+        // Admission limits the next read. Never take room from this frame's layout.
+        room.checked_sub(tables)?;
         let context = if let Some(scroll) = scroll {
             [&context[..scroll.state.start], &context[scroll.state.end..]].concat()
         } else { context.to_vec() };

@@ -779,16 +779,30 @@ impl<'a> Lower<'a, '_> {
             _ => return Err(unknown_kind(at, kind)),
         };
 
-        let key = match (id_of(node).or(named), turn, scope) {
-            (Some(id), _, _) => id,
+        let id = id_of(node);
+        let key = match (id.or(named), turn, scope) {
+            (Some(id), _, _) => Some(id),
+            (None, None, _) => None,
             // A conditional may still yield one child. Its item address is
             // the display key only for the same list and bracket notation.
             (None, Some(Turn { list, alone: true, .. }), Some(item))
-                if item.path.ends_with(']') && item.path.rsplit_once('[').is_some_and(|(base, _)| base == list) => item.path,
-            _ => unnamed_through(scratch, index, turn)?,
+                if item.path.ends_with(']') && item.path.rsplit_once('[').is_some_and(|(base, _)| base == list) => Some(item.path),
+            _ => Some(unnamed_through(scratch, index, turn)?),
+        };
+        let parent_path = self.nodes.as_slice().get(parent as usize).map_or("", |parent| parent.path);
+        let (separator, suffix) = match key {
+            Some(name) => ("/", name),
+            None => ("/#", decimal_through(scratch, index as usize)?),
+        };
+        let path = concat_through(scratch, &[parent_path, separator, suffix])?;
+        // Authored ids (including decoded ones) and positional keys belong
+        // to this path. Keep a loop's own item address when it supplies the key.
+        let key = match (id, key) {
+            (None, Some(item)) => item,
+            _ => &path[parent_path.len() + 1..],
         };
         let outer = self.inherited;
-        let Some((semantics, spoken)) = self.push_node(node, scope, parent, at, kind, role, key, scratch)? else {
+        let Some((semantics, spoken)) = self.push_node(node, scope, parent, at, kind, role, key, path, scratch)? else {
             return Ok(());
         };
         if matches!(kind, Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem) {
@@ -837,10 +851,9 @@ impl<'a> Lower<'a, '_> {
         kind: Kind,
         role: Role,
         key: &'a str,
+        path: &'a str,
         scratch: &mut Scratch<'a>,
     ) -> Result<Option<(Semantics<'a>, &'a str)>, ReadError> {
-        let parent_path = self.nodes.as_slice().get(parent as usize).map_or("", |parent| parent.path);
-        let path = concat_through(scratch, &[parent_path, "/", key])?;
         // The compiler writes complete presentations in increasing width order.
         // Bindings, identity, events and children always come from the original.
         let visual = node.field("adaptive").and_then(|list| list.arr().iter().rev().find(|v| {
@@ -3404,6 +3417,17 @@ mod tests {
         assert_eq!((left.bind, right.bind), ("tags[0]", "tags[0]"));
         assert_eq!((nested.key, nested.bind), ("grid[0][0]", "grid[0].0"));
         assert_eq!((named.key, named.bind), ("editor", "tags[0]"));
+    }
+
+    #[test]
+    fn twenty_unnamed_children_fit_in_sixteen_kib() {
+        let spacers = r#",{"kind":"spacer","size":1}"#.repeat(19);
+        let ir = format!(r#"{{"version":7,"root":[{{"kind":"text","bind":"title","style":{{"fontSize":12}}}}{spacers}]}}"#);
+        let mut room = [0; 16 * 1024];
+        let screen = read_view_ir(ir.as_bytes(), Some(br#"{"title":"AV"}"#), 1., &mut Scratch::new(&mut room)).unwrap();
+        assert_eq!(screen.nodes[1].text, "AV");
+        let last = screen.node(20).unwrap();
+        assert_eq!((last.key, last.path), ("#19", "screen/#19"));
     }
 
     #[test]

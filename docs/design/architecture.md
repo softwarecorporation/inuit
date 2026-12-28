@@ -789,11 +789,14 @@ Unchanged rows still own their laid-out glyphs. An identical redraw reuses
 the last binding offsets without looking for an edit. When loop scopes
 show a second iteration, the host indexes shared template class lists
 during capture and rebuilds each list once on a direct edit. Keys, paths
-and events remain separate for every row. A rebind skips grouping, so its
-scratch budget includes the four temporary index arrays. If restoring
-literal text and tables needs part of that space, the first frame leaves
-that part aside before layout. A rebind that would exceed the full read's
-peak falls back to the full reader. This bound does not include host heap.
+and events remain separate for every row. An authored id, whether written
+literally or with JSON escapes, borrows the end of its own path before and
+after a rebind. Loop item addresses stay separate. A rebind skips grouping,
+so its scratch budget includes the four temporary index arrays. Capture
+never reserves space at the expense of the current layout. If a cached
+frame runs out of room, the host discards the partial cache and tries the
+same context once with the full reader before delivering input. If that
+also fails, the caller gets the error. This bound does not include host heap.
 
 During one full read the host keeps four recent loop styles on the stack.
 Only the same View IR field slice and node kind can share a result. A size
@@ -942,8 +945,9 @@ gives each a fresh key. Rewrapping the same links keeps their keys.
 Adjacent styled runs of one anchor still count as one link.
 
 Every node of a screen has a key and a path of its own. A node with an `id`
-has it for its key. An unnamed child is `#` and its place among the children
-it is read with, as `#1` is. The only child of a `forEach` body takes the name
+has it for its key. An unnamed child takes its position among its siblings
+as its key. The reader writes `screen/#1` once and borrows `#1` from the end
+of that path. The only child of a `forEach` body takes the name
 of the item of its turn, as `rows[1]` is. Even through a conditional, a lone
 unnamed child can borrow that turn's model address instead of writing the
 same key twice in scratch. The address must use brackets for the position

@@ -2679,12 +2679,18 @@ mod live {
             'frame: loop {
                 if let Some(program) = &mut self.handlers { program.begin()?; }
                 let context = self.frame_context(!refocus)?;
-                let frame = match self.host.make_frame(&self.ir, &context, width, height, scale, false, self.retained.as_mut()) {
-                    Ok(frame) => frame,
-                    Err(error) => {
-                        // A failed frame can have updated only part of the memo.
-                        self.retained = Some(Retained::default());
-                        return Err(error.to_string());
+                let mut retry = self.retained.as_ref().is_some_and(|r| r.bindings.is_some());
+                let frame = loop {
+                    match self.host.make_frame(&self.ir, &context, width, height, scale, false, self.retained.as_mut()) {
+                        Ok(frame) => break frame,
+                        Err(error) => {
+                            // Restoring a binding can leave less layout room than
+                            // a full read. Drop the partial memo before retrying
+                            // the same context, before any input is delivered.
+                            self.retained = Some(Retained { updating: true, ..Retained::default() });
+                            if !retry || !matches!(error, FrameError::Full(_)) { return Err(error.to_string()); }
+                            retry = false;
+                        }
                     }
                 };
                 // Each pass must match the published tree. A scroll rebind after
@@ -3619,6 +3625,31 @@ mod live {
                     assert!(view.handle().set_data(b"[").is_err());
                 }
                 compare(&mut live, &mut full, &[], (390., 844., 2.));
+            }
+        }
+
+        #[test]
+        fn binding_a_long_key_does_not_take_room_from_layout() {
+            let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+            for (count, len, room) in [(8, 1795, 59456), (1, 3574, 13504)] {
+                let key = format!("é/{}//尾", "x".repeat(len));
+                let button = json!({"kind":"button", "onClick":"open/a", "style":{"height":32,"width":160,"id":key},
+                    "children":[{"kind":"text","bind":"item.id","content":""}]});
+                let ir = json!({"version":7,"root":[{"kind":"forEach","bind":"rows","itemName":"item","itemBody":[button]}]});
+                let mut rows: Vec<_> = (0..count).map(|i| json!({"id":format!("k{i}"),"name":format!("v{i}")})).collect();
+                let make = |room| {
+                    let host = Host::with_room(font.to_vec(), 0, room).unwrap();
+                    ScreenFrames::from_ir(host, serde_json::to_vec(&ir).unwrap(), &serde_json::to_vec(&json!({"rows":rows})).unwrap()).unwrap()
+                };
+                let (mut live, mut full) = (make(room), make(HOST_ROOM));
+                let size = (240., 480., 1.);
+                compare(&mut live, &mut full, &[], size);
+                for id in ["xy", "猫/a", "zz", "k0"] {
+                    rows[0]["id"] = id.into();
+                    let data = serde_json::to_vec(&json!({"rows":rows})).unwrap();
+                    for view in [&live, &full] { assert!(view.handle().set_data(&data).unwrap()); }
+                    compare(&mut live, &mut full, &[], size);
+                }
             }
         }
 
