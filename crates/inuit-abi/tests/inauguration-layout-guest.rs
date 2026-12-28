@@ -85,6 +85,7 @@ fn cases() -> Vec<u8> {
             layout::Ask::Balance(room, used, gap, count) => (31, vec![
                 room.to_bits().into(), used.to_bits().into(), gap.to_bits().into(), *count as u64,
             ], expected),
+            layout::Ask::Scroll(values) => (32, values.map(|v| u64::from(v.to_bits())).to_vec(), expected),
             layout::Ask::ChildRoom(room, used, gap, count, margins, wrap, shrink, fills) => (30, vec![
                 room.to_bits().into(), used.to_bits().into(), gap.to_bits().into(), *count as u64,
                 margins.to_bits().into(), (*wrap).into(), (*shrink).into(), (*fills).into(),

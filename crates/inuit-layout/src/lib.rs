@@ -2372,6 +2372,18 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         }
     }
 
+    fn place_scroll(&mut self, index: u32, content: f32, room: f32, request: f32) -> f32 {
+        let (offset, limit) = inuit_inaug::scroll_bounds_of(content, room, request).unwrap_or_else(|| {
+            let limit = (content - room).max(0.);
+            (clamp(request, 0., limit), limit)
+        });
+        if let Some(entry) = self.nodes.get_mut(index as usize) {
+            entry.scroll = offset;
+            entry.scroll_max = limit;
+        }
+        offset
+    }
+
     /// Lays out a stack and everything inside it.
     // Share temporaries with place instead of retaining two frames per level.
     #[cfg_attr(target_os = "none", inline(always))]
@@ -2733,14 +2745,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             entry.replay = Replay::Stack;
         }
         let (mut cursor, gap) = justify_line(node.justify, main, used, main_gap, count, center_overflow);
-        if scrollable && !self.measuring {
-            let scroll_max = (content_main - main).max(0.0);
-            let scroll = clamp(node.scroll, 0.0, scroll_max);
-            if let Some(entry) = self.nodes.get_mut(index as usize) {
-                entry.scroll = scroll;
-                entry.scroll_max = scroll_max;
-            }
-            cursor -= scroll;
+        if scrollable {
+            cursor -= self.place_scroll(index, content_main, main, node.scroll);
         }
         for (position, child) in plan.iter().enumerate() {
             let Some(child_node) = self.node(child.index) else { continue };

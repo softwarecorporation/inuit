@@ -88,6 +88,10 @@ fn main_check() {
                 layout::Ask::Balance(room, used, gap, count) => {
                     vec![inuit_inaug::stack_balance_of(*room, *used, *gap, *count).unwrap().to_bits().into()]
                 }
+                layout::Ask::Scroll([content, room, request]) => {
+                    let (offset, limit) = inuit_inaug::scroll_bounds_of(*content, *room, *request).unwrap();
+                    vec![offset.to_bits().into(), limit.to_bits().into()]
+                }
                 layout::Ask::ChildRoom(room, used, gap, count, margins, wrap, shrink, fills) => {
                     let room = inuit_inaug::child_room_of(*room, *used, *gap, *count, *margins, *wrap, *shrink, *fills).unwrap();
                     vec![room.to_bits().into()]

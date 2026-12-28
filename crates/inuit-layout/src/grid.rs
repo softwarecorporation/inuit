@@ -882,12 +882,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         };
         let (scroll_x, scroll_y) = if matches!(node.kind, Kind::Scroll | Kind::List) {
             let room = (size.0 - pad.horizontal(), size.1 - pad.vertical());
-            let max = (along_through((w, h), node.axis) - along_through(room, node.axis).max(0.)).max(0.);
-            let scroll = clamp(node.scroll, 0., max);
-            if let Some(entry) = self.nodes.get_mut(index as usize) {
-                entry.scroll = scroll;
-                entry.scroll_max = max;
-            }
+            let scroll = self.place_scroll(index, along_through((w, h), node.axis), along_through(room, node.axis).max(0.), node.scroll);
             if node.axis == Axis::Row { (scroll, 0.) } else { (0., scroll) }
         } else {
             (0., 0.)

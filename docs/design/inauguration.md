@@ -279,6 +279,11 @@ Child measurement clamps it to zero, while overflow centering keeps its sign.
 gap. All other gaps use `stack-balance`, including negative zero because
 subtracting negative zero from negative zero gives positive zero.
 
+Stacks and grids use the same scroll bounds. After padding and size limits,
+`scroll-limit` measures how far the content extends past the viewport.
+`scroll-offset` clamps the requested position to that distance. Placement
+records both values and moves the children by the applied offset.
+
 The build script also sets the configuration `inauguration_bytes` when a linked
 library calls `load8` or `store8`. The crate then lends it the two functions,
 for the first reason under [What Inauguration could not
@@ -1926,6 +1931,7 @@ checkpoints. Short runs and zero strides keep the direct loop in Rust.
 | `inuit-layout-limit-of` | a constraint | The limit, and not below zero; or nothing when the size is left to the content. |
 | `inuit-layout-gaps` | how many children | How many gaps lie between them. |
 | `inuit-layout-balance` | room, measured length, gap and child count | Signed space for growth or shrinkage after gaps. A lone child that fits and cannot grow needs no distribution. |
+| `inuit-layout-scroll` | content length, inner viewport length and requested offset | Applied offset and maximum travel, in device pixels. |
 | `inuit-layout-child-room` | room, used length, gap, child count, margins, wrap, shrink and fill | First measurement of an unfixed child. Wrapping reserves margins on a fresh line. Shrinking siblings that do not fill see the whole row. Other children get the remaining room after gaps. |
 | [`inuit-layout-wrap`](../../inaug/layout/stack.in) | up to 16 outer sizes in writable triples, count, first child index, room, gap and five state words | Returns the number of lines closed. Each output triple replaces a consumed input with the exclusive end index, height and width without gaps. The state carries the open line's width with gaps, height and width without gaps, then the widest closed line and sum of closed heights. |
 | `inuit-layout-justify` | room, occupied length before gaps, minimum gap, child count and justification | First child offset and gap for a stack or one wrapped line. Space-between keeps the minimum gap on overflow and leaves a lone child at the start. Mode 4 halves the signed free space. A centred, non-scrolling row without explicit wrapping opts in with `style.classes: ["inuit-center-overflow"]`. It measures auto text at its natural width. Ordinary centring still starts at the leading edge on overflow. |
@@ -1979,8 +1985,8 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-The 628,272 cases include six NaN bounds, 84,144 stack gaps, 825 single-line caret positions,
-1,152 multiline shifts, 240 text origins, 1,082 signed balances, 5,400 justification cases,
+The 628,320 cases include six NaN bounds, 84,144 stack gaps, 825 single-line caret positions,
+1,152 multiline shifts, 240 text origins, 1,082 signed balances, 48 scroll bounds, 5,400 justification cases,
 1,152 cross-axis constraints with independent fixed sizes and limits and
 480 offsets for rows and columns with unequal margins and overflowing children.
 The harness guards both ends of the offset and gap pair. The origin reference mirrors

@@ -60,6 +60,8 @@ pub enum Ask {
     /// Main-axis room, used length, minimum gap, child count and justify mode.
     Justify(f32, f32, f32, usize, u8),
     Balance(f32, f32, f32, usize),
+    /// Content length, inner viewport length and requested scroll offset.
+    Scroll([f32; 3]),
     ChildRoom(f32, f32, f32, usize, f32, bool, bool, bool),
     /// Child size, stretch alignment, fixed room, limit and cross-axis margins.
     Cross(u8, u32, bool, Option<f32>, Option<f32>, f32),
@@ -165,6 +167,10 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             vec![bits(x), bits(y)]
         }
         Ask::Balance(room, used, gap, count) => vec![bits(room - used - gap * inuit_layout::gaps(*count))],
+        Ask::Scroll([content, room, request]) => {
+            let limit = (content - room).max(0.);
+            vec![bits(inuit_core::math::clamp(*request, 0., limit)), bits(limit)]
+        }
         Ask::ChildRoom(room, used, gap, count, margins, wrap, shrink, fills) => {
             let width = match (wrap, shrink, fills) {
                 (true, _, _) => (room - margins).max(0.),
@@ -412,6 +418,12 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
     for gap in [0., -0.] {
         visit(&Ask::Balance(-0., 0., gap, 1));
         given += 1;
+    }
+    for (content, room) in [(0., 0.), (8., 12.), (12., 12.), (12.5, 8.25), (f32::MAX, 0.), (f32::INFINITY, f32::INFINITY)] {
+        for request in [-2., -0., 0., 0.125, 4.25, 4.2500005, f32::INFINITY, f32::NAN] {
+            visit(&Ask::Scroll([content, room, request]));
+            given += 1;
+        }
     }
     // Every combination reaches both host and guest, including overflowing
     // content, overflowing gap products, fractional lengths and rounded counts.

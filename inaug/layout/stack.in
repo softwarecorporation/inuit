@@ -10,6 +10,18 @@ fn stack-balance(room: f32, used: f32, gap: f32, count: Int) -> f32 {
   return room - used - gap * stack-gaps(count);
 }
 
+// A resize can shorten the travel while the old offset is still requested.
+fn scroll-limit(content: f32, room: f32) -> f32 {
+  if content > room { return content - room; }
+  return 0.0;
+}
+
+fn scroll-offset(request: f32, limit: f32) -> f32 {
+  if request < 0.0 { return 0.0; }
+  if request > limit { return limit; }
+  return request;
+}
+
 // Wrapping measures against a fresh line. Before shrink, ordinary siblings
 // see the same width so the last one does not pay the entire shortage.
 fn child-room(room: f32, used: f32, gap: f32, count: Int, margins: f32, wrap: Bool, shrink: Bool, fills: Bool) -> f32 {

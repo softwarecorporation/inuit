@@ -135,6 +135,8 @@ unsafe extern "C" {
     fn wrap(items: *mut usize, count: usize, start: usize, room: usize, gap: usize, state: *mut usize) -> usize;
     #[link_name = "inuit-layout-balance"]
     safe fn balance(room: usize, used: usize, gap: usize, count: usize) -> usize;
+    #[link_name = "inuit-layout-scroll"]
+    fn scroll_bounds(content: usize, room: usize, request: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-child-room"]
     safe fn child_room(room: usize, used: usize, gap: usize, count: usize, margins: usize, wrap: usize, shrink: usize, fills: usize) -> usize;
     #[link_name = "inuit-layout-justify"]
@@ -511,6 +513,22 @@ pub fn stack_balance_of(room: f32, used: f32, gap: f32, count: usize) -> Option<
 
 #[cfg(not(inauguration_layout))]
 pub fn stack_balance_of(_: f32, _: f32, _: f32, _: usize) -> Option<f32> {
+    None
+}
+
+/// Applied offset and maximum travel inside the padded viewport, in device pixels.
+#[cfg(inauguration_layout)]
+pub fn scroll_bounds_of(content: f32, room: f32, request: f32) -> Option<(f32, f32)> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    let mut out = [0; 2];
+    // SAFETY: the native function writes the offset and limit into two words.
+    unsafe { scroll_bounds(bits(content), bits(room), bits(request), out.as_mut_ptr()) };
+    Some((f32::from_bits(out[0] as u32), f32::from_bits(out[1] as u32)))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn scroll_bounds_of(_: f32, _: f32, _: f32) -> Option<(f32, f32)> {
     None
 }
 
