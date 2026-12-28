@@ -255,8 +255,12 @@ impl Readers {
     }
 
     pub fn id(&self, index: usize, part: usize) -> Option<u64> {
+        self.action(index, part).map(|(id, _)| id)
+    }
+
+    pub fn action(&self, index: usize, part: usize) -> Option<(u64, &str)> {
         let start = *self.first.get(index)?;
-        self.last.get(start.checked_add(part)?).map(|entry| entry.id)
+        self.last.get(start.checked_add(part)?).map(|entry| (entry.id, entry.identity.event.as_ref()))
     }
 
     pub fn can_save(&self, index: usize, part: usize) -> bool {

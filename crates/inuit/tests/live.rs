@@ -582,6 +582,32 @@ fn repeated_button_paths_keep_only_the_selected_row() {
 }
 
 #[test]
+fn a_stationary_press_uses_the_row_at_button_down() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let source = "div\n  for row in {rows}\n    button h-10 w-full @click=\"open:{row.id}\"";
+    let first = br#"{"rows":[{"id":7}]}"#;
+    let second = br#"{"rows":[{"id":9}]}"#;
+    let mut app = screen(source, first).on_event(move |line| {
+        log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()["event"].clone());
+    });
+    let handle = app.handle();
+    let mut draw = |input: &[Input]| {
+        app.frame(160., 80., 1., input, &mut |_| {}).unwrap();
+        app.accessibility()[0].pressed
+    };
+    draw(&[]);
+    for (before, after) in [(None, None), (Some(second), None), (None, Some(first))] {
+        assert!(!draw(&[Input::Hover(Some((12., 20.)))]));
+        if let Some(data) = before { handle.set_data(data).unwrap(); }
+        assert!(draw(&[Input::PressDown(12., 20.)]));
+        if let Some(data) = after { handle.set_data(data).unwrap(); }
+        assert!(!draw(&[Input::PressUp(12., 20.)]));
+    }
+    assert_eq!(events.take(), ["open:7", "open:9"]);
+}
+
+#[test]
 fn a_reordered_editor_keeps_its_mark_until_its_own_parent_locks() {
     let ir = br#"{"version":7,"root":[{"kind":"forEach","bind":"rows","itemName":"r","itemBody":[
         {"kind":"stack","axis":"column","style":{"id":"p"},"disabled":"r.lock","children":[

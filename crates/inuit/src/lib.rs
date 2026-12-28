@@ -2293,6 +2293,7 @@ mod live {
         retained: Option<Retained>,
         redraw: Vec<DrawRecord>,
         pointer: pointer::Pointer,
+        hovered_row: Option<(usize, u64)>,
         handle: ScreenHandle,
         event: Box<dyn FnMut(&str)>,
         handlers: Option<Box<Handlers>>,
@@ -2387,6 +2388,7 @@ mod live {
                 resync_editor: false,
                 native_keyboard: false,
                 pointer: pointer::Pointer::default(),
+                hovered_row: None,
             })
         }
 
@@ -2417,6 +2419,7 @@ mod live {
             self.redraw.clear();
             self.fields = Fields::new();
             self.pointer = pointer::Pointer::default();
+            self.hovered_row = None;
             self.controls.clear();
             self.row_ids.clear();
             self.readers = reader::Readers::default();
@@ -2635,6 +2638,14 @@ mod live {
             draw: &mut dyn FnMut(&Frame<'_>),
             published: &mut reader::Published,
         ) -> Result<(), String> {
+            // The next stationary down would read the same unpressed tree
+            // before retrying with pressPath. Only reuse the published hit.
+            let previous = self.hovered_row.take();
+            let unchanged = matches!(input, [Input::Hover(Some(_))] | [Input::PressDown(..)])
+                && !self.needs_frame() && !self.autofocus && !self.resync_editor && !self.readers.changed
+                && self.handlers.is_none() && self.layout.is_none() && self.fields.anchor().is_none()
+                && self.pointer.unbound() && self.context.get("inuit").is_none() && !self.handle.0.borrow().capture.get()
+                && self.retained.as_ref().is_some_and(|r| r.presented && r.bindings.is_none() && r.viewport == (width, height, scale));
             self.redraw.clear();
             let mut refresh_focus = self.retained.as_ref().is_none_or(|r| !r.presented || r.viewport.0 != width);
             let mut updates = self.handle.0.borrow_mut();
@@ -2679,6 +2690,15 @@ mod live {
             let capture = self.handle.0.borrow().capture.clone();
             let mut events = focus.iter().chain(input).enumerate().peekable();
             let mut hovered = false;
+            if unchanged && let [Input::PressDown(x, y)] = input
+                && let Some((index, id)) = previous
+                && let Some((current, event)) = self.readers.action(index, 0) && current == id
+                && let Some(slot) = self.row_ids.iter().position(|&row| row == Some(id))
+                && self.pointer.press_hovered(*x, *y, scale, &self.controls[slot].path, event, id)
+            {
+                events.next();
+                hovered = true;
+            }
             'frame: loop {
                 if let Some(program) = &mut self.handlers { program.begin()?; }
                 let context = self.frame_context(!refocus)?;
@@ -3027,6 +3047,9 @@ mod live {
                 if self.layout.is_none() && frame.images.is_empty() && settled
                     && !frame.screen.nodes.iter().any(|n| matches!(n.kind, Kind::Image | Kind::Input) || (hovered && n.pressed)) {
                     self.redraw.extend_from_slice(frame.records);
+                    if unchanged && !clamped && matches!(input, [Input::Hover(Some(_))]) {
+                        self.hovered_row = self.pointer.hovered_row(&frame, ids, scale);
+                    }
                 }
                 if frame.rebound.is_empty() {
                     trim_tree_buffer(&mut self.controls);
@@ -3086,6 +3109,7 @@ mod live {
         ) -> Result<(), String> {
             if input.is_empty() && !self.needs_frame() && !self.autofocus && self.layout.is_none()
                 && !self.redraw.is_empty() && self.retained.as_ref().is_some_and(|r| !r.updating && r.viewport == (width, height, scale)) {
+                self.hovered_row = None;
                 if let Some(program) = &mut self.handlers { program.begin()?; }
                 let pages: Vec<_> = self.host.atlas.pages().iter().map(|p| MaskPage {
                     width: p.width, height: p.height, pixels: &p.data,

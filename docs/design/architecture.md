@@ -57,6 +57,11 @@ checks the pointer against the final layout before saving the frame. A change
 in the cursor, a hover rule or a scroll offset clamped by that layout still
 requires another pass on the next call.
 
+When a pointer pauses over a plain row button, the next press at that same
+pixel can use the published row identity and draw the held state directly.
+An intervening input, model edit or viewport change discards the hit. The
+release still checks the row under the pointer against the one pressed.
+
 An edit still binds the document and visits its nodes. Unchanged branches
 lend their glyphs and cells until the frame ends.
 The host keeps one layout input per node and updates it in place. Pending

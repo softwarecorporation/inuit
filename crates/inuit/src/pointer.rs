@@ -152,6 +152,33 @@ impl Pointer {
         self.down = target(frame, ids, Some((x, y))).map(|(path, event, id)| (path.to_owned(), event.to_owned(), id));
     }
 
+    pub fn unbound(&self) -> bool {
+        self.down.is_none() && self.hover.is_none() && self.pressed.is_none() && self.offsets.is_empty()
+    }
+
+    /// A plain button needs only its published identity until the next input.
+    pub fn hovered_row(&self, frame: &Frame<'_>, ids: &Readers, scale: f32) -> Option<(usize, u64)> {
+        if !self.pointing_hand { return None; }
+        let (x, y) = self.position?;
+        let (x, y) = (x * scale, y * scale);
+        let hit = frame.hit(x, y)?;
+        if frame.link_at(hit, x, y).is_some() { return None; }
+        let index = frame.screen.pressable(hit)? as usize;
+        let node = &frame.screen.nodes[index];
+        if node.kind != Kind::Button || !node.inline.is_empty() || utilities(node, "active:").is_some()
+            || frame.screen.nodes[..index].iter().any(|other| other.path == node.path) { return None; }
+        Some((index, ids.id(index, 0)?))
+    }
+
+    pub fn press_hovered(&mut self, x: f32, y: f32, scale: f32, path: &str, event: &str, id: u64) -> bool {
+        // A fractional scale can move a point across an edge on the round trip.
+        if self.position != Some((x / scale, y / scale)) || (x / scale * scale, y / scale * scale) != (x, y) {
+            return false;
+        }
+        self.down = Some((path.into(), event.into(), Some(id)));
+        true
+    }
+
     pub fn up(&mut self, frame: &Frame<'_>, ids: &Readers, x: f32, y: f32, scale: f32) -> bool {
         // A finger that scrolled lifts over no row. A mouse that releases
         // hovers where it is.
