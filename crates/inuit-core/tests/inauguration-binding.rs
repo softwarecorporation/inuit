@@ -19,6 +19,23 @@ mod binding_steps;
 use binding_steps::UNWRITTEN;
 
 #[test]
+fn plain_string_candidates_include_the_closing_quote() {
+    let Some(binding) = inuit_inaug::binding() else { return };
+    let data = r#"{"é":"à"}"#.as_bytes();
+    // The two edits can share the first byte of a multibyte scalar.
+    assert!(!binding.candidate(data, 3));
+    assert!(binding.candidate(data, 8));
+    assert!(binding.candidate(br#"{"label":"A",":k":0}"#, 11));
+    assert!(!binding.candidate(br#"{"x":1,"key" :0}"#, 8));
+    assert!(!binding.candidate(br#"{"x":"a\nb"}"#, 6));
+    let long = format!(r#"{{"x":"{}"}}"#, "z".repeat(256));
+    assert!(binding.candidate(long.as_bytes(), 6));
+    for at in [data.len(), data.len() + 1, usize::MAX] {
+        assert!(!binding.candidate(data, at));
+    }
+}
+
+#[test]
 fn malformed_replacements_leave_all_bindings_intact() {
     let Some(binding) = inuit_inaug::binding() else { return };
     let old = br#"["cat","dog"]"#;

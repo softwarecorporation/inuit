@@ -63,9 +63,13 @@ unsafe extern "C" fn inuit_utf8_trim_end(text: *const u8, len: usize) -> usize {
     unsafe { valid_text(text, len) }.trim_end().len()
 }
 
+// The common prefix of two UTF-8 strings can end inside a scalar.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn inuit_utf8_find(text: *const u8, len: usize, ascii: usize) -> usize {
-    unsafe { valid_text(text, len) }.bytes().position(|byte| byte == ascii as u8).unwrap_or(len)
+unsafe extern "C" fn inuit_bytes_find(text: *const u8, len: usize, ascii: usize) -> usize {
+    if len == 0 { return 0; }
+    // SAFETY: the caller lends a readable byte span, not necessarily a str.
+    let bytes = unsafe { core::slice::from_raw_parts(text, len) };
+    bytes.iter().position(|&byte| byte == ascii as u8).unwrap_or(len)
 }
 
 #[unsafe(no_mangle)]

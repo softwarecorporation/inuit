@@ -86,7 +86,7 @@ fn binding-step(text: Int, len: Int, name-len: Int, position: Int) -> Int {
 // Rust core supplies Unicode boundaries as byte offsets in the lent span.
 extern c fn inuit_utf8_trim_start(text: Int, len: Int) -> Int;
 extern c fn inuit_utf8_trim_end(text: Int, len: Int) -> Int;
-extern c fn inuit_utf8_find(text: Int, len: Int, ascii: Int) -> Int;
+extern c fn inuit_bytes_find(text: Int, len: Int, ascii: Int) -> Int;
 
 // True when the `len` bytes at `text` are a plain path: names joined by dots,
 // where a name may be followed by a position in brackets, and a step may be a
@@ -95,7 +95,7 @@ fn inuit-binding-is-path(text: Int, len: Int) -> Int {
   let at = inuit_utf8_trim_start(text, len);
   let end = at + inuit_utf8_trim_end(text + at, len - at);
   while at < end {
-    let size = inuit_utf8_find(text + at, end - at, 46);
+    let size = inuit_bytes_find(text + at, end - at, 46);
     if binding-step(text + at, size, 0, 0) == 0 { return 0; }
     at = at + size;
     if at == end { return 1; }
@@ -118,10 +118,10 @@ fn inuit-binding-parse-step(text: Int, len: Int, name-len: Int, position: Int) -
 // The first opening brace and the next closing brace delimit an action value.
 // Return len for no opening brace. A missing close leaves the end at len.
 fn inuit-binding-hole(text: Int, len: Int, end: Int) -> Int {
-  let start = inuit_utf8_find(text, len, 123);
+  let start = inuit_bytes_find(text, len, 123);
   if start == len { return len; }
   let body = start + 1;
-  end[0] = body + inuit_utf8_find(text + body, len - body, 125);
+  end[0] = body + inuit_bytes_find(text + body, len - body, 125);
   return start;
 }
 
@@ -144,6 +144,31 @@ fn inuit-binding-prefix(old: Int, before: Int, data: Int, after: Int) -> Int {
     diff = diff + 1;
   }
   return diff;
+}
+
+// The first difference can be inside a scalar or on the closing quote.
+// A plain value cannot contain an escape or end at a key's colon. If the
+// bounded lookahead cannot decide, leave the search to the JSON reader.
+fn inuit-binding-candidate(data: Int, len: Int, diff: Int) -> Int {
+  if diff < 0 || diff >= len { return 0; }
+  if diff <= 64 && inuit_bytes_find(data, diff, 58) == diff { return 0; }
+  let end = len;
+  if len - diff > 64 { end = diff + 64; }
+  let at = diff;
+  let closed = false;
+  while at < end {
+    let byte = load8(data + at);
+    if closed {
+      // Only whitespace can separate a key's closing quote from its colon.
+      if byte == 58 { return 0; }
+      if byte > 32 { break; }
+    } else {
+      if byte == 92 { return 0; }
+      closed = byte == 34;
+    }
+    at = at + 1;
+  }
+  return 1;
 }
 
 // The system C library on a host, compiler-builtins in the guest.

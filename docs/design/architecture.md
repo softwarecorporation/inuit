@@ -690,7 +690,11 @@ Like the tree buffers, it trims capacity at 16 KiB or more when less than a
 quarter is in use. Replacing a still-pending object takes a fresh buffer.
 
 With Inauguration and retained bindings, two edits at the same byte can
-identify a plain string in an object of up to 256 KiB. On later edits the
+identify a plain string in an object of up to 256 KiB. Before parsing the
+object again to locate that string, Inauguration checks a prefix of up to
+64 bytes and looks ahead at most 64 bytes from the edit. It skips the
+search if the edit precedes the first colon or the scan identifies a key
+or an escape. An inconclusive scan still runs the search. On later edits the
 host checks the unchanged prefix and suffix and validates the replacement
 before updating that string by JSON pointer. Escapes, changes outside the
 string and a second update before the frame require a full parse.

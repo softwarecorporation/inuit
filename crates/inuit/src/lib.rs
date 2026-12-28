@@ -2652,7 +2652,10 @@ mod live {
                         true
                     }
                     Data::Object(value, learn) => {
-                        if let Some(diff) = learn && self.retained.as_ref().is_some_and(|r| r.bindings.is_some()) {
+                        if let Some(diff) = learn
+                            && self.retained.as_ref().is_some_and(|r| r.bindings.is_some())
+                            && inuit_inaug::binding().is_some_and(|b| b.candidate(&updates.bytes, diff))
+                        {
                             updates.slot = bindings::StringSlot::locate(&updates.bytes, diff, &mut self.host.arena);
                         }
                         refresh_focus |= self.context["inuit"]["appearance"] != value["inuit"]["appearance"];

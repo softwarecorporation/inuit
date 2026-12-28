@@ -681,6 +681,7 @@ without the library and explicit Rust comparisons use the Rust parser.
 | `inuit-binding-values` | UTF-8 `text`, `len`, number of remaining pairs | Byte count through the last required value selector, before the next dot. Each selector must be decimal one, including `01`. Returns the maximum word for a generated index, a missing selector or any other step. |
 | `inuit-binding-hole` | UTF-8 `text`, `len`, writable `end` | Byte offset of the first `{`, or `len` without writing if absent. Writes the next `}` offset, or `len` for an unclosed expression. |
 | `inuit-binding-prefix` | Two byte spans | Number of equal leading bytes, up to the shorter length. |
+| `inuit-binding-candidate` | Valid JSON object bytes, length, first differing byte | 0 if out of range or a bounded scan rules out a plain string value. 1 means the host must check. The offset can fall inside a scalar or on the closing quote. |
 | `inuit-binding-replacement` | Old suffix starting at the closing quote, new bytes starting at the string body | Length of the unescaped body if the suffix matches, or 0 for a full read. |
 | `inuit-binding-rebind` | Old and new documents, host offset pairs and count | 1 after updating all uses of a changed string, or 0 without writes. |
 | `inuit-binding-has-key` | Compact JSON, offset pairs and count | 1 if a displayed string is an `id` or `key` value, otherwise 0. |

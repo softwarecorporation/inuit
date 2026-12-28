@@ -653,6 +653,13 @@ static int binding_cases(Span object, Span cases, uint32_t count) {
         changed[i + 1] = 0;
     }
     printf("%u binding prefix comparisons matched.\n", (unsigned)(3 * sizeof old));
+    typedef Word Candidate(Bytes, size_t, size_t);
+    Candidate *candidate = (Candidate *)load(object, "inuit-binding-candidate");
+    const uint8_t sample[] = "{\"\xc3\xa9\":\"\xc3\xa0\",\"k\" \t:0}";
+    size_t len = sizeof sample - 1;
+    if (candidate(sample, len, 3) || !candidate(sample, len, 8) || !candidate(sample, len, 9)
+        || candidate(sample, len, 12) || candidate(sample, len, len) || candidate(sample, len, SIZE_MAX))
+        fail("wrong object edit candidate");
     // A leading literal, two uses of the same id and a later label.
     typedef int64_t Edit(Bytes, size_t, Bytes, size_t, Word *, size_t);
     typedef Word HasKey(Bytes, size_t, const Word *, size_t);
