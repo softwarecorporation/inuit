@@ -11,7 +11,10 @@ The companion measurements below used a previous fixture, not the current exampl
 The reader groups siblings in place in the caller's scratch space. It assigns
 child ranges before moving nodes, then reuses the traversal stack to track
 their destinations. This saves a second array of nodes. Paths, loop rows and
-point sizes use the original index map. Labels resolve against the final order.
+point sizes use the original index map. Once the reader has remapped them,
+it returns all four temporary index arrays to the arena. Label links and
+layout can reuse those 16 bytes per node. A short arena must still fit the
+arrays during [grouping](../../crates/inuit-core/src/lower.rs).
 
 `Host::frame` can replay one owned screen when the IR and context bytes,
 viewport and scale match. Changing the fonts, fallbacks or picture folder
@@ -779,9 +782,11 @@ Unchanged rows still own their laid-out glyphs. An identical redraw reuses
 the last binding offsets without looking for an edit. When loop scopes
 show a second iteration, the host indexes shared template class lists
 during capture and rebuilds each list once on a direct edit. Keys, paths
-and events remain separate for every row. The full reader's scratch use
-limits the scratch required to rebind, not the host's heap. If the saved
-data would need more scratch, the next edit uses the full reader.
+and events remain separate for every row. A rebind skips grouping, so its
+scratch budget includes the four temporary index arrays. If restoring
+literal text and tables needs part of that space, the first frame leaves
+that part aside before layout. A rebind that would exceed the full read's
+peak falls back to the full reader. This bound does not include host heap.
 
 During one full read the host keeps four recent loop styles on the stack.
 Only the same View IR field slice and node kind can share a result. A size

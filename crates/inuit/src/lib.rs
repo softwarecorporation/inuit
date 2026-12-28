@@ -1614,7 +1614,7 @@ impl<'f> BorrowedHost<'f> {
             }
             if let Some(cache) = cache.as_deref_mut() {
                 cache.bindings = if direct || scroll.is_some() {
-                    bindings::Bindings::capture(&screen, rows, context, scratch.used(), scroll.as_ref(), escaped)
+                    bindings::Bindings::capture(&screen, rows, context, scratch, scroll.as_ref(), escaped)
                 } else { None };
             }
             (screen, Some(rows), None)
@@ -3404,6 +3404,24 @@ mod live {
                 for view in [&live, &full] { assert!(view.handle().set_data(&bytes).unwrap()); }
                 let (_, hit) = compare_edit(&mut live, &mut full, &[], size);
                 assert_eq!(hit, direct && inuit_inaug::binding().is_some(), "{a:?} {b:?}");
+            }
+        }
+
+        #[test]
+        fn direct_edits_can_reuse_the_readers_grouping_space() {
+            let ir = json!({"version":7,"root":[{"kind":"text","content":"x".repeat(1280)},
+                {"kind":"text","bind":"value"}]});
+            let make = || {
+                let host = Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
+                ScreenFrames::from_ir(host, serde_json::to_vec(&ir).unwrap(), br#"{"value":"cat"}"#).unwrap()
+            };
+            let (mut live, mut full) = (make(), make());
+            let size = (320., 240., 1.);
+            compare(&mut live, &mut full, &[], size);
+            for value in ["cats", "cat"] {
+                let data = serde_json::to_vec(&json!({"value":value})).unwrap();
+                for view in [&live, &full] { assert!(view.handle().set_data(&data).unwrap()); }
+                assert_eq!(compare_edit(&mut live, &mut full, &[], size).1, inuit_inaug::binding().is_some());
             }
         }
 

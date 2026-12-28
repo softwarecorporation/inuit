@@ -102,16 +102,20 @@ pub(super) struct Bindings {
 }
 
 impl Bindings {
-    pub(super) fn capture(screen: &Screen<'_>, scopes: &[Row<'_>], context: &[u8], budget: usize, scroll: Option<&Scroll>, observed: Escaped<'_>) -> Option<Self> {
+    pub(super) fn capture(screen: &Screen<'_>, scopes: &[Row<'_>], context: &[u8], scratch: &mut Scratch<'_>, scroll: Option<&Scroll>, observed: Escaped<'_>) -> Option<Self> {
         let binding = inuit_inaug::binding()?;
         if !screen.warnings.is_empty() || context.len() > 256 * 1024 { return None; }
-        // Both string bytes and class counts are bounded by the scratch budget.
-        u32::try_from(budget).ok()?;
         // Never infer provenance from equal labels or shortcut row identity.
         let escaped_source = observed.source.filter(|&(_, at, len)| !binding.has_key(context, &[[at, len]]));
         let mut escaped = None;
         let is_bound = |text: &str| !text.is_empty() && context.as_ptr_range().contains(&text.as_ptr());
         if scroll.is_none() && !observed.seen && !screen.nodes.iter().any(|node| is_bound(node.text)) { return None; }
+        // A rebind skips group_children, so it can also use the four u32
+        // arrays per tree that the full reader just returned to the arena.
+        let mut grouping = scratch.temporary();
+        grouping.reserve::<[u32; 4]>(screen.nodes.len()).ok()?;
+        let budget = grouping.used();
+        u32::try_from(budget).ok()?;
         let mut strings = String::new();
         let mut room = budget.checked_sub(std::mem::size_of_val(screen.nodes) + 5 * align_of::<Node>())?;
         let mut store = |s: &str| {
@@ -174,8 +178,12 @@ impl Bindings {
         }
         // The JSON reader grows a four-byte buffer by doubling, retaining
         // each allocation. Decoded length never exceeds encoded length.
-        if escaped.map_or(0, |(_, len)| 4 * len) + classes.len() * size_of::<Json>() + rows.len() * size_of::<Row>()
-            + templates.len() * size_of::<u32>() + items.len() * size_of::<(&str, usize)>() > room { return None; }
+        let tables = escaped.map_or(0, |(_, len)| 4 * len) + classes.len() * size_of::<Json>() + rows.len() * size_of::<Row>()
+            + templates.len() * size_of::<u32>() + items.len() * size_of::<(&str, usize)>();
+        let required = budget - room.checked_sub(tables)?;
+        // Leave layout at least as much room on a subsequent edit as it
+        // has now, even if a long literal needs part of the grouping space.
+        if required > scratch.used() { scratch.alloc(required - scratch.used(), 1).ok()?; }
         let context = if let Some(scroll) = scroll {
             [&context[..scroll.state.start], &context[scroll.state.end..]].concat()
         } else { context.to_vec() };

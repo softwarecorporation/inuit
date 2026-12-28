@@ -229,22 +229,21 @@ fn read<'a>(
     for (index, node) in root.iter().enumerate() {
         lower.node(*node, None, ROOT, 1, index as u32, None, None, root, scratch)?;
     }
-    // A node lowered inside another is appended after it, so the root's own
-    // children are found by their parent rather than counted.
-    let (len, map) = group_children(lower.nodes.as_mut_slice(), scratch)?;
-    let nodes = &lower.nodes.into_slice()[..len];
-    if let (Some(out), Some(mut sizes)) = (points, lower.points) {
+    // Only the indices need the old order. Give the grouping space back
+    // before allocating the label links that stay with the screen.
+    let (len, map) = group_children(lower.nodes.as_mut_slice(), &mut scratch.temporary())?;
+    if let Some(sizes) = &mut lower.points {
         for (index, _) in sizes.as_mut_slice() { *index = map[*index as usize]; }
         sizes.as_mut_slice().sort_unstable_by_key(|p| p.0);
-        *out = sizes.into_slice();
     }
-    if let Some(rows) = rows {
-        for row in lower.rows.as_mut_slice() { row.index = map[row.index] as usize; }
-        *rows = lower.rows.into_slice();
-    }
+    for row in lower.rows.as_mut_slice() { row.index = map[row.index] as usize; }
     let paths = lower.paths.as_mut_slice();
     for (index, _) in paths.iter_mut() { *index = map[*index as usize]; }
     paths.sort_unstable_by_key(|p| p.0);
+    link_labels(&mut lower.nodes.as_mut_slice()[..len], scratch)?;
+    if let (Some(out), Some(sizes)) = (points, lower.points) { *out = sizes.into_slice(); }
+    if let Some(rows) = rows { *rows = lower.rows.into_slice(); }
+    let nodes = &lower.nodes.into_slice()[..len];
     let screen = Screen { nodes, images: lower.pictures.into_slice(), paths: lower.paths.into_slice(), warnings: lower.warnings.into_slice(), scale };
     let has_mesh = lower.mesh_classes && validate_meshes(nodes)?;
     Ok((screen, lower.direct && !has_mesh))
@@ -295,7 +294,7 @@ fn validate_meshes(nodes: &[Node<'_>]) -> Result<bool, ReadError> {
 /// of a node are separated by the families of earlier children. The layout
 /// engine wants the children of a node in one run. Assign their final indices
 /// before moving any node so the traversal can still use the original indices.
-fn group_children<'a>(source: &mut [Node<'a>], scratch: &mut Scratch<'a>) -> Result<(usize, &'a [u32]), ReadError> {
+fn group_children<'a>(source: &mut [Node<'_>], scratch: &mut Scratch<'a>) -> Result<(usize, &'a [u32]), ReadError> {
     if source.is_empty() { return Err(ReadError::NoRoot); }
     // Prepending children in reverse keeps siblings in document order without
     // storing a tail for every parent.
@@ -348,7 +347,6 @@ fn group_children<'a>(source: &mut [Node<'a>], scratch: &mut Scratch<'a>) -> Res
             destinations.swap(i, to);
         }
     }
-    link_labels(&mut source[..position as usize], scratch)?;
     Ok((position as usize, map))
 }
 
