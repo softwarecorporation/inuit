@@ -135,6 +135,8 @@ unsafe extern "C" {
     fn wrap(items: *mut usize, count: usize, start: usize, room: usize, gap: usize, state: *mut usize) -> usize;
     #[link_name = "inuit-layout-balance"]
     safe fn balance(room: usize, used: usize, gap: usize, count: usize) -> usize;
+    #[link_name = "inuit-layout-box"]
+    fn box_size(w: usize, h: usize, min_w: usize, min_h: usize, max_w: usize, max_h: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-scroll"]
     fn scroll_bounds(content: usize, room: usize, request: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-overflows"]
@@ -515,6 +517,22 @@ pub fn stack_balance_of(room: f32, used: f32, gap: f32, count: usize) -> Option<
 
 #[cfg(not(inauguration_layout))]
 pub fn stack_balance_of(_: f32, _: f32, _: f32, _: usize) -> Option<f32> {
+    None
+}
+
+/// Final width and height after applying the style limits on each axis.
+#[cfg(inauguration_layout)]
+pub fn box_size_of(w: f32, h: f32, min_w: f32, min_h: f32, max_w: f32, max_h: f32) -> Option<(f32, f32)> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    let mut out = [0; 2];
+    // SAFETY: the native function writes only the two dimensions.
+    unsafe { box_size(bits(w), bits(h), bits(min_w), bits(min_h), bits(max_w), bits(max_h), out.as_mut_ptr()) };
+    Some((f32::from_bits(out[0] as u32), f32::from_bits(out[1] as u32)))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn box_size_of(_: f32, _: f32, _: f32, _: f32, _: f32, _: f32) -> Option<(f32, f32)> {
     None
 }
 

@@ -62,6 +62,7 @@ pub enum Ask {
     Balance(f32, f32, f32, usize),
     /// Content length, inner viewport length and requested scroll offset.
     Scroll([f32; 3]),
+    BoxSize([f32; 6]),
     Overflows(f32, f32),
     ChildRoom(f32, f32, f32, usize, f32, bool, bool, bool),
     /// Child size, stretch alignment, fixed room, limit and cross-axis margins.
@@ -168,6 +169,10 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             vec![bits(x), bits(y)]
         }
         Ask::Balance(room, used, gap, count) => vec![bits(room - used - gap * inuit_layout::gaps(*count))],
+        Ask::BoxSize([w, h, min_w, min_h, max_w, max_h]) => vec![
+            bits(inuit_core::math::clamp(*w, *min_w, *max_w).max(0.).abs()),
+            bits(inuit_core::math::clamp(*h, *min_h, *max_h).max(0.).abs()),
+        ],
         Ask::Overflows(content, room) => vec![u64::from(*content > *room + 0.5)],
         Ask::Scroll([content, room, request]) => {
             let limit = (content - room).max(0.);
@@ -412,6 +417,17 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         for margins in [-1.25, 0., 5.75, 90.] {
             for flags in 0..8 {
                 visit(&Ask::ChildRoom(room, used, gap, count, margins, flags & 1 != 0, flags & 2 != 0, flags & 4 != 0));
+                given += 1;
+            }
+        }
+    }
+    for [min_w, min_h, max_w, max_h] in [
+        [2.25, 5.5, 31.75, 19.], [12., 23., 7., 9.], [-8., -5., -1., 15.],
+        [f32::NAN, 3., 17., f32::NAN], [0., -1., f32::INFINITY, f32::MAX],
+    ] {
+        for w in [f32::NEG_INFINITY, -0., 2.25, 8.5, 31.75, f32::INFINITY, f32::NAN] {
+            for h in [-7., 0., 5.5, 13.25, 19., 27., f32::NAN] {
+                visit(&Ask::BoxSize([w, h, min_w, min_h, max_w, max_h]));
                 given += 1;
             }
         }

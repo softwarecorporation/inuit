@@ -1422,9 +1422,14 @@ fn inset(style: &Style) -> Edges {
 }
 
 fn final_box(style: &Style, x: f32, y: f32, w: f32, h: f32) -> Rect {
-    let w = clamp(w, style.min_width, style.max_width);
-    let h = clamp(h, style.min_height, style.max_height);
-    Rect::new(x, y, w.max(0.0), h.max(0.0))
+    let (w, h) = inuit_inaug::box_size_of(w, h, style.min_width, style.min_height, style.max_width, style.max_height)
+        .unwrap_or_else(|| {
+            let w = clamp(w, style.min_width, style.max_width);
+            let h = clamp(h, style.min_height, style.max_height);
+            // f32::max may keep either sign on a zero tie.
+            (if w > 0.0 { w } else { 0.0 }, if h > 0.0 { h } else { 0.0 })
+        });
+    Rect::new(x, y, w, h)
 }
 
 /// The size of a node along one axis, from the size the caller fixed for it,
