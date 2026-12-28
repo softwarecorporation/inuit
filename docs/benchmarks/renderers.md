@@ -227,8 +227,9 @@ frames 21–140 and alternating edits 161–280. Use wall time to commit minus
 drawable wait for submission. Read peak memory from `/usr/bin/time -l`.
 
 The instrumented reference programs are external. They used `WORKLOAD` set
-to the generated file, `GPUI_SCALE=2` and `CAPTURE` unset. Rune used
-`2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac`. The GPUI 0.2.2 crate archive
+to the generated file, `GPUI_SCALE=2` and `CAPTURE` unset for timings.
+Use Rune `034ff887aaed5ae1d26aac1a92f3ff9e0818a6c1` for December 28 and
+`2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac` for December 24. The GPUI 0.2.2 crate archive
 has SHA-256 `979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707`.
 The revisions alone do not reproduce the instrumentation.
 
