@@ -2541,12 +2541,40 @@ mod live {
         }
 
         fn frame_context(&mut self, bind_field: bool) -> Result<Vec<u8>, String> {
+            let idle = bind_field && self.fields.anchor().is_none() && self.pointer.unbound() && self.context.get("inuit").is_none();
             let mut bind = |context: &mut Value| {
                 if bind_field { self.fields.bind(context); }
                 self.pointer.bind(context);
                 self.fields.bind_focus(context);
                 if let Some(cache) = &mut self.retained {
                     cache.scroll = None;
+                    let mut updates = self.handle.0.borrow_mut();
+                    let Updates { bytes, slot, data, .. } = &mut *updates;
+                    if let Some(slot) = slot {
+                        // The range belongs to the last presented, idle frame only.
+                        // A callback can already have queued the next document.
+                        let range = slot.frame.take();
+                        if idle && data.is_none() && cache.presented
+                            && let Some(previous) = cache.bindings.as_ref().filter(|b| !b.text.is_empty())
+                        {
+                            let old = &previous.context;
+                            if let Some(range) = range {
+                                let text = &bytes[slot.range.clone()];
+                                slot.frame = Some(range.start..range.start + text.len());
+                                return Ok([&old[..range.start], text, &old[range.end..]].concat());
+                            }
+                            // Serialization can reorder keys. Prove the pointer in
+                            // both documents rather than searching for equal text.
+                            let frame = serde_json::to_vec(context).map_err(|e| e.to_string())?;
+                            if frame.len() <= 256 * 1024 && let Some(reader) = inuit_inaug::binding()
+                                && let Some(found) = bindings::StringSlot::locate(&frame, reader.prefix(old, &frame), &mut self.host.arena)
+                                && found.pointer == slot.pointer
+                            {
+                                slot.frame = Some(found.range);
+                            }
+                            return Ok(frame);
+                        }
+                    }
                     // Host style overrides can themselves bind sizes to scroll.
                     if let Some(root) = context.as_object()
                         && let Some(state) = root.get("inuit").and_then(Value::as_object)
@@ -3439,6 +3467,26 @@ mod live {
                 for view in [&live, &full] { assert!(view.handle().set_data(&bytes).unwrap()); }
                 let (_, hit) = compare_edit(&mut live, &mut full, &[], size);
                 assert_eq!(hit, direct && inuit_inaug::binding().is_some(), "{a:?} {b:?}");
+            }
+        }
+
+        #[test]
+        fn repeated_row_edits_match_a_full_read_across_press_and_release() {
+            let template = "for item in {items}\n  button @click=\"open\"\n    \"{item.label}\"\n";
+            // The two labels start equal, and the caller puts the extra key
+            // before the list. The compact frame has a different byte order.
+            let data = |label: &str| format!(r#"{{ "z": "cat", "items": [{{"label":"cat"}}, {{"label":{}}}] }}"#,
+                serde_json::to_string(label).unwrap());
+            let make = || screen(template, data("cat").as_bytes());
+            let (mut live, mut full) = (make(), make());
+            let size = (180., 120., 1.);
+            compare(&mut live, &mut full, &[], size);
+            for (label, event) in [
+                ("cats", None), ("cat", None), ("猫", None), ("longer", Some(Input::PressDown(2., 2.))),
+                ("dog", Some(Input::PressUp(2., 2.))), ("cat", None), ("line\nbreak", None),
+            ] {
+                for view in [&live, &full] { assert!(view.handle().set_data(data(label).as_bytes()).unwrap()); }
+                compare(&mut live, &mut full, event.as_slice(), size);
             }
         }
 

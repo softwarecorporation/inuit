@@ -709,6 +709,12 @@ host checks the unchanged prefix and suffix and validates the replacement
 before updating that string by JSON pointer. Escapes, changes outside the
 string and a second update before the frame require a full parse.
 
+The caller and the compact frame can order their keys differently. The host
+locates the edited string in each and keeps a second byte range only if the
+JSON pointers agree. The next plain edit can copy the rest of the presented
+frame's JSON without serializing every row. Focus, pointer state, caller
+overrides under `inuit` or a pending update rule out this shortcut.
+
 ### What a live screen keeps
 
 `ScreenFrames` owns one previous frame's layout inputs, glyph positions and

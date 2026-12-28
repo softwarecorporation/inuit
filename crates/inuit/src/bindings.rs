@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, ops::Range};
 pub(super) struct StringSlot {
     pub range: Range<usize>,
     pub pointer: String,
+    pub frame: Option<Range<usize>>,
 }
 
 impl StringSlot {
@@ -18,7 +19,7 @@ impl StringSlot {
                 Json::Str(s) if data.as_ptr_range().contains(&s.as_ptr()) => {
                     let start = s.as_ptr() as usize - data.as_ptr() as usize;
                     let range = start..start + s.len();
-                    (start <= diff && diff <= range.end).then(|| StringSlot { range, pointer: String::new() })
+                    (start <= diff && diff <= range.end).then(|| StringSlot { range, pointer: String::new(), frame: None })
                 }
                 Json::Arr(items) => items.iter().enumerate().find_map(|(i, &item)| {
                     let mut slot = find(item, data, diff)?;
@@ -87,7 +88,7 @@ impl<'a> Escaped<'a> {
 }
 
 pub(super) struct Bindings {
-    context: Vec<u8>,
+    pub(super) context: Vec<u8>,
     // Only direct edits need offsets. Scroll bindings have no offset table.
     pub(super) text: Vec<[usize; 2]>,
     // First use and encoded length. [offset, 0] follows earlier plain
