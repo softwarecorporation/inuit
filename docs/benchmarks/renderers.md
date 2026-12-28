@@ -1,9 +1,46 @@
 # Inuit, Rune and GPUI on a 320-row screen
 
-On December 28, 2026, Inuit submitted a one-byte edit to the 320-row list in
-**203 µs**, down from **256 µs** for the December 26 revision rerun alongside
-it. Peak resident memory fell from **32.4 to 29.6 MiB**. The Rune and GPUI
-results below use an older fixture. Neither ran in this comparison.
+## December 28: all three renderers edited the same row
+
+Median edit submission took **864 µs for Inuit, 1,439 µs for Rune and 6,445 µs
+for GPUI**. Inuit and Rune overlapped in wall time but not in process CPU.
+The shared M5 Pro was busy (one-minute load 311–327). Do not compare these
+times with the lightly loaded revision comparison below.
+
+Two sets of six release runs rotated the starting renderer each round. The
+edit medians in the first set were 847, 1,364 and 6,383 µs respectively;
+the repeat gave 864, 1,524 and 6,445 µs. Each cell below gives the median
+and full range of the 12 run statistics, including stalls.
+
+| Measure | Inuit `a808eedc` | Rune `034ff887` | GPUI 0.2.2 |
+|---|---:|---:|---:|
+| Unchanged submission, µs | 172 [141–254] | 922 [843–1,485] | 6,175 [6,001–7,099] |
+| Edited submission, µs | 864 [654–1,414] | 1,439 [1,145–2,359] | 6,445 [6,052–6,915] |
+| Edited submission p95, µs | 3,196 [1,560–25,366] | 4,553 [2,090–37,108] | 8,811 [7,339–10,806] |
+| Edited process CPU, µs | 724 [617–836] | 1,241 [1,074–1,406] | 6,553 [6,320–6,857] |
+| Edited GPU, µs | 265 [183–268] | 430 [185–433] | 317 [223–318] |
+| Peak RSS, MiB | 31.1 [30.1–31.3] | 45.3 [44.8–45.9] | 63.4 [62.6–63.9] |
+| Peak footprint, MiB | 101.6 [100.6–101.8] | 103.4 [102.8–104.0] | 124.3 [123.4–125.2] |
+
+All three used Rust 1.100.1, Geist and the [same Atlas input](#repeat-the-320-row-trace).
+Inuit accepted replacement JSON, Rune toggled view state and GPUI updated
+the parsed label. The external harnesses timed Metal commits. GPUI used a
+window with drawable wait subtracted; the others rendered offscreen. These
+measurements exclude presentation. All 10,116 frames passed the sequence,
+780 × 1,688 size, positive GPU time and one-extra-record edit checks.
+
+Separate captures showed `Ridge map!` in all three. Only the punctuation
+area changed (102, 121 and 101 RGB pixels respectively). Inuit and Rune
+restored their original pixels exactly. GPUI captured only the edit and undo.
+The unedited Rune and GPUI images differed from Inuit at 80,667 and 93,950
+pixels respectively, so the matching workload does not imply pixel parity.
+
+Inuit spent a median 109 µs from encoding to commit on edited frames.
+A separate 1 ms sampling profile of a 10,000-edit loop with drawing disabled
+found 144 leaf samples in `restore_node`, 111 in JSON string escaping and
+96 in node initialization during `Bindings::rebind`. Rebuilding unchanged
+rows and serializing the document are candidates for a controlled experiment.
+These samples do not measure the savings from skipping either operation.
 
 ## December 28: the 320-row edit took less CPU time
 
