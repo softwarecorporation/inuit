@@ -1,5 +1,55 @@
 # Inuit, Rune and GPUI on a 320-row screen
 
+## December 28: less CPU work before Metal submission
+
+Inuit used **9.8% less process CPU per edit** in the median of 16 paired
+rounds. CPU time fell in 15 pairs. Submission time fell in 13 pairs, with
+a median reduction of 11.6%. We could not distinguish a change in time
+through GPU completion from variation between runs.
+
+Each round ran two Inuit revisions, Rune and GPUI once each, rotating and
+reversing their order. All four used release builds, Rust 1.100.1, Geist,
+offscreen Metal and the [same 320 rows](#repeat-the-320-row-trace). Both
+Inuit builds required Inauguration 0.9.323. The shared M5 Pro's one-minute
+load average ranged from 16 to 90. Each cell gives the median and range of
+16 run statistics, including stalls. The paired percentages above compare
+the builds within each round, so they differ from ratios of table medians.
+
+| Measure | Inuit `64df92fb` | Inuit `b61d9a1f` | Rune `076336d7` | GPUI 0.3.0 |
+|---|---:|---:|---:|---:|
+| Unchanged submission, µs | 143 [62–216] | 145 [91–194] | 762 [438–1,041] | 3,705 [2,061–5,293] |
+| Edited submission, µs | 642 [269–1,348] | 576 [363–735] | 958 [561–1,373] | 3,987 [2,108–5,912] |
+| Edited submission p95, µs | 1,368 [390–16,526] | 1,212 [604–14,358] | 2,024 [845–16,372] | 6,022 [2,850–81,504] |
+| Edited process CPU, µs | 569 [247–792] | 514 [343–598] | 846 [537–1,176] | 3,317 [2,016–4,387] |
+| Edited GPU, µs | 264 [60–266] | 264 [59–267] | 430 [99–432] | 123 [32–124] |
+| Edit through completion, µs | 1,319 [701–3,783] | 1,265 [846–2,115] | 1,821 [1,254–3,526] | 5,025 [2,688–7,902] |
+| Peak RSS, MiB | 30.9 [29.9–31.6] | 31.0 [29.9–31.6] | 45.6 [44.6–46.1] | 42.3 [41.6–43.3] |
+| Peak footprint, MiB | 101.3 [100.3–102.0] | 101.5 [100.2–103.1] | 103.4 [102.8–103.9] | 109.1 [108.5–110.0] |
+
+Inuit received replacement JSON. Rune toggled view state and GPUI updated
+one parsed label. Submission ends at commit. Completion includes the wait
+for submitted commands, excluding presentation and readback. GPUI used
+its headless Metal renderer, unlike the earlier windowed comparison below.
+These times describe this edit and each program's update path.
+
+All 17,984 frames passed the order, dimensions, positive GPU time and
+one-extra-record checks. Separate captures of frames 140, 279 and 280
+matched exactly between Inuit revisions. The edit changed 102 RGB pixels
+in Inuit, 121 in Rune and 98 in GPUI, all at the punctuation. Each renderer
+restored its original pixels on undo. The unedited Rune and GPUI images
+differed from Inuit at 57,086 and 107,617 pixels respectively.
+
+A separate 1 ms sample of 10,000 alternating edits without drawing found
+909 leaf samples in `restore_node`, 328 in node initialization during
+`Bindings::rebind` and 324 in JSON string escaping. Inuit now reuses the
+serialized frame for consecutive edits to one plain string, checks UTF-8
+once per document and combines layout restore lookups. Node initialization
+led the follow-up profile on `d6fe83c3`. JSON escaping fell below the
+five-sample reporting threshold. In the Metal runs, median time per edit
+before encoding fell from 564 to 488 µs. Encoding took 72 µs on both builds.
+The comparison includes the native box and inset changes, so it cannot
+separate their cost from the savings on these paths.
+
 ## December 28: all three renderers edited the same row
 
 Median edit submission took **864 µs for Inuit, 1,439 µs for Rune and 6,445 µs
@@ -226,12 +276,19 @@ lowering. Compute the median and nearest-rank p95 separately for unchanged
 frames 21–140 and alternating edits 161–280. Use wall time to commit minus
 drawable wait for submission. Read peak memory from `/usr/bin/time -l`.
 
-The instrumented reference programs are external. They used `WORKLOAD` set
-to the generated file, `GPUI_SCALE=2` and `CAPTURE` unset for timings.
-Use Rune `034ff887aaed5ae1d26aac1a92f3ff9e0818a6c1` for December 28 and
-`2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac` for December 24. The GPUI 0.2.2 crate archive
-has SHA-256 `979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707`.
-The revisions alone do not reproduce the instrumentation.
+The instrumented reference programs are external. Set `WORKLOAD` to the
+generated file and unset `CAPTURE` for timings. The offscreen comparison
+uses Rune `076336d798f29f4258988f2a9bd72dbf4d6f8373` and GPUI 0.3.0
+(crate SHA-256 `92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c`).
+GPUI's headless window sets the scale to 2× directly. Rune records each
+Metal commit and waits for all command buffers. For each frame, add the
+wait to submission before taking the median time through completion.
+
+The earlier windowed GPUI 0.2.2 runs used `GPUI_SCALE=2` and crate SHA-256
+`979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707`.
+Those runs used Rune `034ff887aaed5ae1d26aac1a92f3ff9e0818a6c1` on December 28
+and `2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac` on December 24. The revisions
+alone do not reproduce the instrumentation.
 
 ### Checking the input correction on Linux
 
