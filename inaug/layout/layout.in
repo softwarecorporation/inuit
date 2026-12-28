@@ -166,6 +166,11 @@ fn inuit-layout-balance(room: Int, used: Int, gap: Int, count: Int) -> Int {
   return stack-balance(f32_from_bits(room), f32_from_bits(used), f32_from_bits(gap), count).to_bits();
 }
 
+fn inuit-layout-overflows(content: Int, room: Int) -> Int {
+  if f32_from_bits(content) > f32_from_bits(room) + 0.5 { return 1; }
+  return 0;
+}
+
 fn inuit-layout-scroll(content: Int, room: Int, request: Int, out: Int) -> Int {
   let limit = scroll-limit(f32_from_bits(content), f32_from_bits(room));
   out[0] = scroll-offset(f32_from_bits(request), limit).to_bits();

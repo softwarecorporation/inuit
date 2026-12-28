@@ -62,6 +62,7 @@ pub enum Ask {
     Balance(f32, f32, f32, usize),
     /// Content length, inner viewport length and requested scroll offset.
     Scroll([f32; 3]),
+    Overflows(f32, f32),
     ChildRoom(f32, f32, f32, usize, f32, bool, bool, bool),
     /// Child size, stretch alignment, fixed room, limit and cross-axis margins.
     Cross(u8, u32, bool, Option<f32>, Option<f32>, f32),
@@ -167,6 +168,7 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             vec![bits(x), bits(y)]
         }
         Ask::Balance(room, used, gap, count) => vec![bits(room - used - gap * inuit_layout::gaps(*count))],
+        Ask::Overflows(content, room) => vec![u64::from(*content > *room + 0.5)],
         Ask::Scroll([content, room, request]) => {
             let limit = (content - room).max(0.);
             vec![bits(inuit_core::math::clamp(*request, 0., limit)), bits(limit)]
@@ -412,6 +414,13 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
                 visit(&Ask::ChildRoom(room, used, gap, count, margins, flags & 1 != 0, flags & 2 != 0, flags & 4 != 0));
                 given += 1;
             }
+        }
+    }
+    for room in [0.0f32, 8.25, 8388608., f32::MAX] {
+        let edge = room + 0.5;
+        for content in [edge.next_down(), edge, edge.next_up(), f32::NAN] {
+            visit(&Ask::Overflows(content, room));
+            given += 1;
         }
     }
     // A negative zero balance stays negative only with a positive zero gap.

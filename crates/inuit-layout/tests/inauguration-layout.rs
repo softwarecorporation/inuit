@@ -88,6 +88,7 @@ fn main_check() {
                 layout::Ask::Balance(room, used, gap, count) => {
                     vec![inuit_inaug::stack_balance_of(*room, *used, *gap, *count).unwrap().to_bits().into()]
                 }
+                layout::Ask::Overflows(content, room) => vec![u64::from(inuit_inaug::overflows_of(*content, *room).unwrap())],
                 layout::Ask::Scroll([content, room, request]) => {
                     let (offset, limit) = inuit_inaug::scroll_bounds_of(*content, *room, *request).unwrap();
                     vec![offset.to_bits().into(), limit.to_bits().into()]

@@ -137,6 +137,8 @@ unsafe extern "C" {
     safe fn balance(room: usize, used: usize, gap: usize, count: usize) -> usize;
     #[link_name = "inuit-layout-scroll"]
     fn scroll_bounds(content: usize, room: usize, request: usize, out: *mut usize) -> usize;
+    #[link_name = "inuit-layout-overflows"]
+    safe fn overflows(content: usize, room: usize) -> usize;
     #[link_name = "inuit-layout-child-room"]
     safe fn child_room(room: usize, used: usize, gap: usize, count: usize, margins: usize, wrap: usize, shrink: usize, fills: usize) -> usize;
     #[link_name = "inuit-layout-justify"]
@@ -513,6 +515,18 @@ pub fn stack_balance_of(room: f32, used: f32, gap: f32, count: usize) -> Option<
 
 #[cfg(not(inauguration_layout))]
 pub fn stack_balance_of(_: f32, _: f32, _: f32, _: usize) -> Option<f32> {
+    None
+}
+
+/// Whether the measured extent exceeds the half-pixel warning tolerance.
+#[cfg(inauguration_layout)]
+pub fn overflows_of(content: f32, room: f32) -> Option<bool> {
+    layout()?;
+    Some(overflows(content.to_bits() as usize, room.to_bits() as usize) != 0)
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn overflows_of(_: f32, _: f32) -> Option<bool> {
     None
 }
 

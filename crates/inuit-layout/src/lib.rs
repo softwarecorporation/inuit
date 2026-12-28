@@ -2001,10 +2001,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let h = sized_through(style.height, height, limit_height, laid.height + padding.vertical());
         let inner_w = w - padding.horizontal();
         let inner_h = clamp(h, style.min_height, style.max_height) - padding.vertical();
-        if laid.width > inner_w + 0.5 && node.kind != Kind::Input {
+        if overflows(laid.width, inner_w) && node.kind != Kind::Input {
             self.warn(index, WarningKind::TextWiderThanBox, scratch)?;
         }
-        if !node.multiline && laid.height > inner_h + 0.5 {
+        if !node.multiline && overflows(laid.height, inner_h) {
             self.warn(index, WarningKind::TextTallerThanBox, scratch)?;
         }
         // The caret of an input keeps the text in view: a text wider than the
@@ -2287,7 +2287,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             return Ok((rect.w, rect.h));
         }
         let children_clip = if style.clip { clipped_through(clip, rect) } else { clip };
-        if !style.clip && inner_cross.is_some_and(|room| content > room + 0.5) {
+        if !style.clip && inner_cross.is_some_and(|room| overflows(content, room)) {
             self.warn(index, WarningKind::Overflows, scratch)?;
         }
         // Justify against the width the row took, not the limit it wrapped at.
@@ -2734,8 +2734,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let children_clip =
             if style.clip { clipped_through(clip, rect) } else { clip };
         if !style.clip
-            && (inner_main.is_some_and(|room| content_main > room + 0.5)
-                || inner_cross.is_some_and(|room| cross_content > room + 0.5))
+            && (inner_main.is_some_and(|room| overflows(content_main, room))
+                || inner_cross.is_some_and(|room| overflows(cross_content, room)))
         {
             self.warn(index, WarningKind::Overflows, scratch)?;
         }
@@ -2953,6 +2953,10 @@ fn limit_through(value: Constraint) -> Option<f32> {
         .limit_of_bits(kind, bits)
         .map(length)
         .or_else(|| limit_of(value))
+}
+
+fn overflows(content: f32, room: f32) -> bool {
+    inuit_inaug::overflows_of(content, room).unwrap_or_else(|| content > room + 0.5)
 }
 
 fn align_offset(align: Align, size: (f32, f32), axis: Axis, room: f32, near: f32, far: f32) -> f32 {
