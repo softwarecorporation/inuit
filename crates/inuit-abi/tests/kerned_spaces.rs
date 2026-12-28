@@ -17,6 +17,7 @@ fn kerned_spaces_keep_the_next_paragraph_aligned_across_wraps() {
         ("fff\nגד\nff A", [17., 18., 19.]),
         // One float below the fit boundary the space wraps alone before LF.
         ("ff \nגד", [10.826f32.next_down(), 10.826, 10.826f32.next_up()]),
+        ("fff\nff \nגד\nff A", [10.826f32.next_down(), 10.826, 10.826f32.next_up()]),
     ] {
         let data = serde_json::json!({"s":text}).to_string();
         for width in widths {

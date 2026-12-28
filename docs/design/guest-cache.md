@@ -162,8 +162,10 @@ scratch. A kerned space can replay when each Latin word occupies one
 glyph. The space consumes no ink slot and keeps only pairs on its row.
 If the space wraps alone before a newline, the measured row ends still
 identify its row without a glyph baseline. The ligature on the previous
-row recovers its unkerned advance. This extra case still requires one
-glyph per Latin word, even in a separate paragraph.
+row recovers its unkerned advance. A separate three-letter paragraph can
+share this replay if the font's full substitution lookup selects the
+measured two-letter pair ahead of any competing triple and the remaining
+letter matches the next glyph. The space consumes no part of that pair.
 On this path a missing Hebrew letter still occupies one slot. With a
 missing Hebrew glyph, a separate three-letter paragraph can also use a
 verified two-letter ligature followed by one ordinary letter, even without

@@ -426,7 +426,11 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 if ch != ' ' && (id == 0 || ink.next().map(|g| g.glyph) != Some(id)) { return Ok(&[]); }
                 if let Some((left, space, pair)) = previous {
                     if space || ch == ' ' { kerned_space |= face.kerning(left, id) != 0.; }
-                    else if pair && part.len() == 3 && ch.is_ascii_alphabetic() {
+                    else if pair && ch.is_ascii_alphabetic() && let &[first, second, _] = part.as_bytes() {
+                        // A prior pair can hide a competing triple such as fft.
+                        // Check this paragraph with an empty cache.
+                        if space_row && inuit_text::latin_ligatures(face)(first as char, second as char, Some(ch))
+                            != Some((left, 2)) { return Ok(&[]); }
                         pair_tail = true;
                     } else { other_neighbors = true; }
                 }
@@ -438,7 +442,9 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
         // In a three-letter paragraph a verified pair leaves just one letter:
         // no second substitution can compete for the remaining slot.
         let supported = if space_row {
-            kerned_space && !other_neighbors && !pair_tail
+            // The pair and its tail fill their paragraph, so the wrapped
+            // space belongs to another paragraph with its own measured ends.
+            kerned_space && !other_neighbors
         } else if laid.glyphs.iter().any(|g| g.glyph == 0) {
             !other_neighbors && (kerned_space || pair_tail)
         } else {
