@@ -326,6 +326,7 @@ fn spread_limits(text: &str, cells: &mut ScratchVec<'_, Cell>, count: usize) -> 
 
 pub(super) struct MixedRows {
     rtl: bool,
+    punctuation: bool,
     latin_joiners: bool,
     hebrew_joiners: bool,
     compositions: usize,
@@ -333,10 +334,12 @@ pub(super) struct MixedRows {
 
 impl MixedRows {
     pub(super) fn new(text: &str, rtl: bool, spacing: f32) -> Option<Self> {
-        let mut rows = Self { rtl, latin_joiners: false, hebrew_joiners: false, compositions: 0 };
+        let mut rows = Self { rtl, punctuation: false, latin_joiners: false, hebrew_joiners: false, compositions: 0 };
         for part in text.split_inclusive('\n') {
             if Levels::simple_rows(part) {
                 rows.latin_joiners |= part.ends_with("\u{200d}\n");
+            } else if part.bytes().all(|b| matches!(b, b' '..=b'~' | b'\n')) {
+                rows.punctuation = true;
             } else {
                 let base = part.strip_suffix("\u{200d}\n")?.trim_end_matches('\u{200d}');
                 // A single Latin pair can occupy one measured slot. Check the
@@ -380,6 +383,9 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let slots = text.chars().count() - runs.compositions;
     let separate = || !runs.rtl && node.style.letter_spacing == 0. && text.contains('\n')
         && text.split('\n').all(|p| p.is_ascii() || p.chars().all(|c| matches!(c, 'א'..='ת')));
+    // Printable punctuation has level zero in an ASCII-only paragraph.
+    // Require one measured slot per character before replaying these rows.
+    if runs.punctuation && (count != slots || text.contains('\t') || !separate()) { return Ok(&[]); }
     // A retained row already has visual ink. Read shared glyphs by logical
     // index only in Latin paragraphs, where the two orders agree.
     let ligatures = runs.compositions == 0 && count < slots && if fold_first && runs.hebrew_joiners {
@@ -465,7 +471,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
     let space = face.advance(face.glyph(' ')) * style.font_size;
     // A baseline cannot tell which of two adjacent blanks wrapped, even
     // when both lines have ink. Read the measured ends before reordering.
-    let measured = ligatures || missing_row || (laid.lines as usize > text.split('\n').count()
+    let measured = ligatures || runs.punctuation || missing_row || (laid.lines as usize > text.split('\n').count()
         && text.as_bytes().windows(2).any(|pair| matches!(pair, [b' ' | b'\t', b' ' | b'\t'])));
     let mut cells = if measured {
         inuit_text::plain_cell_buffer(face, text, style, line, room, scratch)?
@@ -531,7 +537,7 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
                 && chars.peek().is_some_and(|(_, next)| next.is_ascii_alphabetic())
                 && cells.as_slice().get(source).is_some_and(|c| text.get(c.start..c.end)
                     .is_some_and(|part| c.glyph_end == glyph_end + index + part.chars().count()));
-            let latin = (plain || space_row) && !right;
+            let latin = (plain || space_row || runs.punctuation) && !right;
             let advance = if shared { 0. } else if ch == '\t' { 4. * space } else if ch == ' ' && !latin { space } else {
                 let id = if ch != ' ' && ligatures && cursor > first && cells.as_slice().get(cursor - 1).is_some_and(|c| c.glyph_end > index) {
                     let Some(glyph) = glyphs.get(index) else { return Ok(&[]) };

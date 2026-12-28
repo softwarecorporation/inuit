@@ -351,6 +351,23 @@ fn a_soft_wrap_can_split_adjacent_blanks_between_two_ink_rows() {
 }
 
 #[test]
+fn ascii_punctuation_preserves_the_next_hebrew_paragraphs_visual_stops() {
+    let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
+    let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,
+        "style":{"textAlign":"center","height":120,"fontSize":20,"lineHeight":24,"padding":0}}]}"#;
+    let data = r#"{"s":"ab! \n\n\nכח"}"#;
+    for (width, top) in [(38., 96.), (96., 72.)] {
+        let mut bytes = [0; 8192];
+        let scratch = &mut Scratch::new(&mut bytes);
+        let screen = read_view_ir(ir, Some(data.as_bytes()), 1., scratch).unwrap();
+        let field = layout(&screen, width, 120., &mut SingleFace(&face), scratch).unwrap().nodes[1];
+        let text = screen.nodes[1].text;
+        assert_eq!(field.cells().last().unwrap().top, top);
+        assert_eq!(inuit_layout::field_hit(text, field.cells(), 24., -field.text_origin.0, top), text.len());
+    }
+}
+
+#[test]
 fn a_tab_only_row_keeps_rtl_stops_without_a_glyph() {
     let face = Face::new(include_bytes!("../../../examples/fonts/GeistMono[wght].ttf"), 0, 400).unwrap();
     let ir = br#"{"version":7,"root":[{"kind":"input","bind":"s","multiline":true,

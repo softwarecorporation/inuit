@@ -169,6 +169,10 @@ letter matches the next glyph. The space consumes no part of that pair.
 Without ligatures the measured ends also handle ordinary ASCII words
 and spaces in separate paragraphs from Hebrew, with zero tracking and
 no tabs. A space on its own row has no kerning with the previous word.
+Printable ASCII punctuation such as `!` stays at level zero in its own
+ASCII paragraph. It does not change the visual order of a later Hebrew
+paragraph, even across blank lines. This replay requires one measured
+slot per character and does not extend the alphabet for mixed labels.
 On this path a missing Hebrew letter still occupies one slot. With a
 missing Hebrew glyph, a separate three-letter paragraph can also use a
 verified two-letter ligature followed by one ordinary letter, even without
