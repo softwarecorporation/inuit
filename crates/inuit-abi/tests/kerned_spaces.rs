@@ -15,6 +15,8 @@ fn kerned_spaces_keep_the_next_paragraph_aligned_across_wraps() {
         ("ff A\nגד", [17., 18., 19.]),
         ("fff\nגד", [17., 18., 19.]),
         ("fff\nגד\nff A", [17., 18., 19.]),
+        // The Hebrew letters both use the missing glyph, on one or two rows.
+        ("ffi\nגד", [12.746f32.next_down(), 12.746, 12.746f32.next_up()]),
         // The space can also wrap after a single, unjoined letter.
         ("A \nגד", [8., 9., 10.]),
         // One float below the fit boundary the space wraps alone before LF.

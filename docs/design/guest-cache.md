@@ -173,6 +173,9 @@ On this path a missing Hebrew letter still occupies one slot. With a
 missing Hebrew glyph, a separate three-letter paragraph can also use a
 verified two-letter ligature followed by one ordinary letter, even without
 a kerned space. Other Latin words must still occupy one glyph each.
+When every Hebrew letter maps to the missing glyph, the guest also
+replays separate paragraphs with one verified Latin cluster apiece and
+no spaces or tabs. It uses the missing glyph's advance for each letter.
 Missing Latin glyphs and different substitutions keep the logical stops.
 Kerning uses the next measured Latin glyph or space, and the
 interior stops divide the cluster advance before adding the row pen.

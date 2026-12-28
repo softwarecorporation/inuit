@@ -447,7 +447,11 @@ pub(super) fn mixed_rows<'a>(face: &Face<'_>, node: &Node<'_>, laid: &mut TextLa
             // space belongs to another paragraph with its own measured ends.
             kerned_space && !other_neighbors
         } else if laid.glyphs.iter().any(|g| g.glyph == 0) {
-            !other_neighbors && (kerned_space || pair_tail)
+            // With no separators or neighbours, each nonempty Latin
+            // paragraph is one verified cluster. All Hebrew slots use
+            // the same missing-glyph advance, including on restore.
+            !other_neighbors && (kerned_space || pair_tail || (!text.contains([' ', '\t'])
+                && text.chars().filter(|c| !c.is_ascii()).all(|c| face.glyph(c) == 0)))
         } else {
             !kerned_space || !(other_neighbors || pair_tail)
         };
