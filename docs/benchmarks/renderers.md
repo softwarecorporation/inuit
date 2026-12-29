@@ -18,8 +18,14 @@ reversing their order. All four used release builds, Rust 1.100.1, Geist,
 offscreen Metal and the [same 320 rows](#repeat-the-320-row-trace). Both
 Inuit builds required Inauguration 0.9.323. The shared M5 Pro's one-minute
 load average ranged from 12 to 37. Each cell gives the median and range of
-16 run statistics, including stalls. The paired percentages above compare
-the builds within each round, so they differ from ratios of table medians.
+16 run statistics, including stalls.
+
+The [64 runs in execution order](metal-2026-12-28.csv) include the load
+before each run. To reproduce the CPU reduction, pair the two Inuit rows
+in each round and compute `100 × (1 − new cpu_us / old cpu_us)`. Take the
+median of those 16 percentages. Dividing the table medians gives a different
+answer. The same calculation uses `edit_us` for submission, `completion_us`
+for completion and `instructions_millions` for the whole trace.
 
 | Measure | Inuit `64df92fb` | Inuit `698c352d` | Rune `076336d7` | GPUI 0.3.0 |
 |---|---:|---:|---:|---:|
@@ -280,8 +286,12 @@ cmp "$out/rows-140.png" "$out/rows-280.png"
 Record both input hashes for each comparison.
 Frame 0 includes host and Metal setup, excluding process launch and template
 lowering. Compute the median and nearest-rank p95 separately for unchanged
-frames 21–140 and alternating edits 161–280. Use wall time to commit minus
-drawable wait for submission. Read peak memory from `/usr/bin/time -l`.
+frames 21–140 and alternating edits 161–280. The latter include 60 edits and
+60 undos. The p95 is the 114th of 120 sorted times. Submission is wall time
+to commit minus drawable wait, which is zero offscreen. For each edit,
+subtract encoding time from submission to get `prepare_us` before taking
+the median. For the whole process, divide the instructions retired from
+`/usr/bin/time -l` by 1,000,000 and its peak memory values by 1,048,576 for MiB.
 
 The instrumented reference programs are external. Set `WORKLOAD` to the
 generated file and unset `CAPTURE` for timings. The offscreen comparison
