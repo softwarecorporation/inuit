@@ -811,9 +811,17 @@ show a second iteration, the host indexes shared template class lists
 during capture and rebuilds each list once on a direct edit. Keys, paths
 and events remain separate for every row. An authored id, whether written
 literally or with JSON escapes, borrows the end of its own path before and
-after a rebind. Loop item addresses stay separate. A rebind skips grouping,
-so its scratch budget includes the four temporary index arrays. Capture
-never reserves space at the expense of the current layout. If a cached
+after a rebind. Loop item addresses stay separate.
+
+The host stores layout and paint inputs in the same node layout the next
+frame uses. It clears all borrowed fields before saving. A rebind copies
+the nodes into scratch in one pass, then fills in text, classes, keys, paths,
+events and scroll offsets from the current frame. This uses more space per
+saved node on the host heap, but no extra nodes in scratch.
+
+A rebind skips grouping, so its scratch budget includes the four temporary
+index arrays. Capture never reserves space at the expense of the current
+layout. If a cached
 frame runs out of room, the host discards the partial cache and tries the
 same context once with the full reader before delivering input. If that
 also fails, the caller gets the error. This bound does not include host heap.

@@ -26,7 +26,7 @@ pub use pointer::PressScript;
 
 use inuit_core::math::Rect;
 use inuit_core::scratch::{Full, Scratch};
-use inuit_core::tree::{Align, Axis, Caret, Family, FontAxes, Justify, Kind, Role, Screen, Style};
+use inuit_core::tree::{Family, FontAxes, Kind, Role, Screen, Style};
 use inuit_core::ReadError;
 use inuit_layout::{Layout, LayoutNode, Memo};
 use inuit_core::tree::{Image as ScreenImage, inline_picture};
@@ -1126,28 +1126,9 @@ struct SavedRun {
     records: Option<Vec<DrawRecord>>,
 }
 
-// Layout and paint compare these values. Saved owns the text and inline runs;
-// bindings and replay restore their own strings and classes.
-#[derive(Clone, Copy, PartialEq)]
-struct SavedInput {
-    kind: Kind,
-    role: Role,
-    axis: Axis,
-    spacing: f32,
-    align: Align,
-    justify: Justify,
-    style: Style,
-    disabled: bool,
-    focus_ring: bool,
-    scroll: f32,
-    muted: bool,
-    multiline: bool,
-    placeholder_color: Option<inuit_core::color::Color>,
-    caret: Option<Caret>,
-    parent: u32,
-    first_child: u32,
-    child_count: u32,
-}
+// Keep the frame's node layout so a rebind can copy all styles at once.
+// Saved owns the text and inline runs; no frame references survive here.
+type SavedInput = inuit_core::Node<'static>;
 
 fn inputs(node: inuit_core::Node<'_>) -> SavedInput {
     let inuit_core::Node { kind, role, axis, spacing, align, justify, style, disabled, focus_ring,
@@ -1155,18 +1136,9 @@ fn inputs(node: inuit_core::Node<'_>) -> SavedInput {
         semantics: _, classes: _, inline: _, text: _, name: _, focused: _, pressed: _,
         src: _, bind: _, event: _, key: _, path: _ } = node;
     SavedInput { kind, role, axis, spacing, align, justify, style, disabled, focus_ring,
-        scroll, muted, multiline, placeholder_color, caret, parent, first_child, child_count }
-}
-
-impl SavedInput {
-    fn node(self) -> inuit_core::Node<'static> {
-        let Self { kind, role, axis, spacing, align, justify, style, disabled, focus_ring,
-            scroll, muted, multiline, placeholder_color, caret, parent, first_child, child_count } = self;
-        inuit_core::Node { kind, role, axis, spacing, align, justify, style, disabled, focus_ring,
-            scroll, muted, multiline, placeholder_color, caret, parent, first_child, child_count,
-            semantics: None, classes: &[], inline: &[], text: "", name: "", focused: false, pressed: false,
-            src: "", bind: "", event: "", key: "", path: "" }
-    }
+        scroll, muted, multiline, placeholder_color, caret, parent, first_child, child_count,
+        semantics: None, classes: &[], inline: &[], text: "", name: "", focused: false, pressed: false,
+        src: "", bind: "", event: "", key: "", path: "" }
 }
 
 fn paint_runs(node: inuit_core::Node<'_>) -> impl Iterator<Item = inuit_core::tree::Inline<'static>> {

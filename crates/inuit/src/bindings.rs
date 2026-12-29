@@ -245,18 +245,21 @@ impl Bindings {
         } else { "" };
         let strings = scratch.put_str(&self.strings)?;
         let classes = scratch.init_with(self.classes.len(), |i| Json::Str(&strings[self.classes[i].clone()]))?;
-        let nodes = scratch.init_with(saved.len(), |i| {
+        let nodes: &mut [Node<'a>] = scratch.put_slice_mut(inputs)?;
+        for (i, node) in nodes.iter_mut().enumerate() {
             let [key, path, event, literal, span] = self.names[i].clone().map(|r| r.start as usize..r.end as usize);
             let [at, len] = self.text.get(i).copied().unwrap_or_default();
             let text = if at == 0 { &strings[literal] } else if len == 0 { decoded } else { &source[at..at + len] };
-            let path = &strings[path];
-            let mut node = Node { text, name: text, key: &strings[key],
-                path, event: &strings[event], classes: &classes[span], ..inputs[i].node() };
+            node.text = text;
+            node.name = text;
+            node.key = &strings[key];
+            node.path = &strings[path];
+            node.event = &strings[event];
+            node.classes = &classes[span];
             if let Some(scroll) = scroll && matches!(node.kind, Kind::Scroll | Kind::List) {
-                node.scroll = scroll.offsets.get(path).copied().unwrap_or_default() * scale;
+                node.scroll = scroll.offsets.get(node.path).copied().unwrap_or_default() * scale;
             }
-            node
-        })?;
+        }
         let screen = Screen { nodes, scale, warnings: &[], images: &[], paths: &[] };
         if !restore_rows {
             return Ok(Some((screen, None, first)));
