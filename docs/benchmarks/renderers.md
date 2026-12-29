@@ -2,10 +2,17 @@
 
 ## December 28: less CPU work before Metal submission
 
-Inuit used **13.9% less process CPU per edit** in the median of 16 paired
-rounds. CPU time fell in 15 pairs and submission time fell in 14, with a
-median submission reduction of 24.4%. Across the whole trace, Inuit retired
-4.4% fewer instructions in the median pair and fewer in every round.
+Inuit used **13.9% less process CPU per update** through Metal commit in
+this 320-row trace of alternating edits and undos. CPU time fell in 15 of
+16 paired rounds. Submission time fell in 14, with a median reduction of
+24.4%. Across the whole trace, Inuit retired 4.4% fewer instructions in the
+median pair and fewer in every round.
+
+The size of the gain varied with run order. The median CPU reduction was
+9.4% in the eight rounds that ran the old Inuit build first and 26.8% in
+the eight that ran it second. Omitting any one round left the median CPU
+reduction between 10.6% and 17.2% and the submission reduction between
+23.7% and 25.2%.
 
 Time through GPU completion fell in 13 pairs, with a median reduction of
 26.6%. The GPU itself took about the same time. The wait after submission
