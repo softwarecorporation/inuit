@@ -25,6 +25,7 @@ pub struct Viewport {
         unsafe extern "C" fn(*const f32, *const f32, isize, isize, *mut isize) -> usize,
     project_faces: unsafe extern "C" fn(*const f32, *const f32, *const f32, usize, *mut f32),
     clip_row: unsafe extern "C" fn(*const usize, *const usize, usize, *mut usize) -> usize,
+    clip_radii: unsafe extern "C" fn(usize, *const f32, usize, *mut f32) -> usize,
     picture_columns: unsafe extern "C" fn(*const f32, usize, usize, *mut f32),
     rounded: unsafe extern "C" fn(*const usize, *const usize, usize, usize) -> usize,
     offscreen: unsafe extern "C" fn(*const usize, *const usize, *const usize) -> usize,
@@ -53,6 +54,8 @@ pub fn viewport() -> Option<&'static Viewport> {
         fn project_faces(rect: *const f32, lens: *const f32, vertices: *const f32, count: usize, edges: *mut f32);
         #[link_name = "inuit-scene-clip-row"]
         fn clip_row(rect: *const usize, radii: *const usize, py: usize, span: *mut usize) -> usize;
+        #[link_name = "inuit-scene-clip-radii"]
+        fn clip_radii(clip: usize, corners: *const f32, fallback: usize, out: *mut f32) -> usize;
         #[link_name = "inuit-scene-picture-columns"]
         fn picture_columns(axis: *const f32, first: usize, count: usize, out: *mut f32);
         #[link_name = "inuit-scene-rounded"]
@@ -82,6 +85,7 @@ pub fn viewport() -> Option<&'static Viewport> {
         scroll_interior,
         project_faces,
         clip_row,
+        clip_radii,
         picture_columns,
         rounded,
         offscreen,
@@ -236,6 +240,26 @@ impl Viewport {
             1 => Some(true),
             _ => None,
         }
+    }
+
+    /// Resolve a node's rounded clip radii when clipping is enabled and any corner is positive.
+    pub fn clip_radii(
+        &self,
+        clip: bool,
+        corners: Option<[f32; 4]>,
+        corner_radius: f32,
+    ) -> Option<[f32; 4]> {
+        let mut out = [0.0; 4];
+        // SAFETY: corners is null or lends four floats, and out lends four writable floats.
+        let hit = unsafe {
+            (self.clip_radii)(
+                usize::from(clip),
+                corners.as_ref().map_or(core::ptr::null(), |c| c.as_ptr()),
+                bits(corner_radius),
+                out.as_mut_ptr(),
+            )
+        };
+        (hit == 1).then_some(out)
     }
 
     pub fn rounded(&self, rect: [f32; 4], radii: [f32; 4], px: f32, py: f32) -> bool {

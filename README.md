@@ -52,6 +52,9 @@ the same row and prints:
 In a live list, replacing a keyed row while the pointer is down cancels
 the press, even if the new row has the same event at the same position.
 
+On the host and in the freestanding guest, Inauguration computes the
+[space inside each stack](inaug/layout/layout.in) and chooses which
+[rounded corners](inaug/scene/viewport.in) clip its children.
 Inauguration [decodes embedded Base64 pictures](inaug/image/base64.in) into
 caller-owned storage. On supported Mac and GNU/Linux builds, [Inauguration](inaug/image/snapshot.in)
 validates incoming PNG chunks and encodes the same pixel rows that the

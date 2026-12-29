@@ -94,6 +94,20 @@ fn main_check() {
                     let (width, height) = inuit_inaug::box_size_of(*w, *h, *min_w, *min_h, *max_w, *max_h).unwrap();
                     vec![width.to_bits().into(), height.to_bits().into()]
                 }
+                layout::Ask::StackBounds(fixed, limit, min, max, inset) => {
+                    match inuit_inaug::stack_bounds_of(*fixed, *limit, *min, *max, *inset).unwrap() {
+                        (None, None, None, None) => vec![0],
+                        (None, Some(outer), Some(inner), None) => {
+                            vec![1, outer.to_bits().into(), inner.to_bits().into()]
+                        }
+                        (Some(outer), Some(limit_out), Some(inner), Some(stack_out)) => {
+                            assert_eq!(limit_out.to_bits(), outer.to_bits(), "{ask:?}");
+                            assert_eq!(stack_out.to_bits(), inner.to_bits(), "{ask:?}");
+                            vec![2, outer.to_bits().into(), inner.to_bits().into()]
+                        }
+                        other => panic!("unexpected stack bounds {other:?} for {ask:?}"),
+                    }
+                }
                 layout::Ask::Overflows(content, room) => vec![u64::from(inuit_inaug::overflows_of(*content, *room).unwrap())],
                 layout::Ask::Scroll([content, room, request]) => {
                     let (offset, limit) = inuit_inaug::scroll_bounds_of(*content, *room, *request).unwrap();

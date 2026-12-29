@@ -161,6 +161,43 @@ fn mesh-project(camera: MeshCamera, vertices: Int, edges: Int) -> void {
   store32(edges + 12, (inuit-math-ceil(bottom) + 1.0).to_bits());
 }
 
+// Match Rust's `r > 0.0` directly on IEEE-754 binary32 bits so negative zero,
+// negative lengths, and NaNs are rejected without soft-float conversions.
+fn clip-radius-positive(bits: Int) -> Int {
+  let word = bits & 0xffffffff;
+  if word > 0 && word <= 0x7f800000 { return 1; }
+  return 0;
+}
+
+// Resolve a node's rounded clip radii when clipping is enabled and at least
+// one corner has a positive radius. A null corners pointer falls back to the
+// uniform corner radius. A zero result leaves the four output floats untouched.
+fn inuit-scene-clip-radii(clip: Int, corners: Int, fallback: Int, out: Int) -> Int {
+  if clip == 0 { return 0; }
+  if corners == 0 {
+    if clip-radius-positive(fallback) == 0 { return 0; }
+    store32(out, fallback);
+    store32(out + 4, fallback);
+    store32(out + 8, fallback);
+    store32(out + 12, fallback);
+    return 1;
+  }
+  let tl = load32(corners);
+  let tr = load32(corners + 4);
+  let br = load32(corners + 8);
+  let bl = load32(corners + 12);
+  let any = clip-radius-positive(tl);
+  if any == 0 { any = clip-radius-positive(tr); }
+  if any == 0 { any = clip-radius-positive(br); }
+  if any == 0 { any = clip-radius-positive(bl); }
+  if any == 0 { return 0; }
+  store32(out, tl);
+  store32(out + 4, tr);
+  store32(out + 8, br);
+  store32(out + 12, bl);
+  return 1;
+}
+
 fn inuit-scene-rounded(rect: Int, radii: Int, px: Int, py: Int) -> Int {
   let left-bits = rect[0];
   let top-bits = rect[1];

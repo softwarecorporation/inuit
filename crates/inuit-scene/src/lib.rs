@@ -327,8 +327,10 @@ pub fn inside_clips(table: &[DrawRecord], mut index: u32, x: f32, y: f32) -> boo
 
 pub fn clip_radii(node: &Node<'_>) -> Option<[f32; 4]> {
     let style = &node.style;
-    let radii = style.corners.unwrap_or([style.corner_radius; 4]);
-    (style.clip && radii.iter().any(|r| *r > 0.)).then_some(radii)
+    match inuit_inaug::viewport() {
+        Some(inaug) => inaug.clip_radii(style.clip, style.corners, style.corner_radius),
+        None => viewport::clip_radii(style.clip, style.corners, style.corner_radius),
+    }
 }
 
 fn clips_children(node: &Node<'_>) -> bool {

@@ -1,6 +1,11 @@
 //! Rust reference for `inaug/scene/viewport.in`, also used without the library.
 use inuit_core::math::Rect;
 
+pub fn clip_radii(clip: bool, corners: Option<[f32; 4]>, corner_radius: f32) -> Option<[f32; 4]> {
+    let radii = corners.unwrap_or([corner_radius; 4]);
+    (clip && radii.iter().any(|r| *r > 0.)).then_some(radii)
+}
+
 pub fn rounded([x, y, w, h]: [f32; 4], radii: [f32; 4], px: f32, py: f32) -> bool {
     if !Rect::new(x, y, w, h).contains(px, py) {
         return false;

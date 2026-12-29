@@ -64,6 +64,8 @@ pub enum Ask {
     Scroll([f32; 3]),
     Inset([f32; 4], [f32; 4]),
     BoxSize([f32; 6]),
+    /// Optional fixed size, optional limit, minimum, maximum and axis inset.
+    StackBounds(Option<f32>, Option<f32>, f32, f32, f32),
     Overflows(f32, f32),
     ChildRoom(f32, f32, f32, usize, f32, bool, bool, bool),
     /// Child size, stretch alignment, fixed room, limit and cross-axis margins.
@@ -175,6 +177,24 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             bits(inuit_core::math::clamp(*w, *min_w, *max_w).max(0.).abs()),
             bits(inuit_core::math::clamp(*h, *min_h, *max_h).max(0.).abs()),
         ],
+        Ask::StackBounds(fixed, limit, min, max, inset) => {
+            let non_negative = |value: f32| if value > 0.0 { value } else { 0.0 };
+            if let Some(value) = *fixed {
+                let outer = inuit_core::math::clamp(value, *min, *max);
+                vec![2, bits(outer), bits(non_negative(outer - *inset))]
+            } else if let Some(value) = *limit {
+                let outer = if value == 0.0 && *max == 0.0 {
+                    f32::from_bits(value.to_bits() | max.to_bits())
+                } else if value.is_nan() && max.is_nan() {
+                    f32::from_bits(value.to_bits() | 0x0040_0000)
+                } else {
+                    value.min(*max)
+                };
+                vec![1, bits(outer), bits(non_negative(outer - *inset))]
+            } else {
+                vec![0]
+            }
+        }
         Ask::Overflows(content, room) => vec![u64::from(*content > *room + 0.5)],
         Ask::Scroll([content, room, request]) => {
             let limit = (content - room).max(0.);
@@ -439,6 +459,55 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
                 given += 1;
             }
         }
+    }
+    let neg_qnan = f32::from_bits(0xffc0_0012);
+    let pos_qnan = f32::from_bits(0x7fc0_0000);
+    let stack_pairs = [
+        (5.5f32, 41.25f32),
+        (32., 14.5),
+        (-12., -3.5),
+        (-0., 0.),
+        (0., f32::INFINITY),
+        (f32::NEG_INFINITY, f32::MAX),
+        (f32::NAN, 19.),
+        (6., f32::NAN),
+        (neg_qnan, pos_qnan),
+    ];
+    let stack_values = [
+        f32::NEG_INFINITY, -6., -0., 0., 5.5, 20.25, 48., f32::MAX, f32::INFINITY, neg_qnan,
+    ];
+    for (min, max) in stack_pairs {
+        for inset in [-4.5f32, -0., 0., 6.25, 32., f32::INFINITY, f32::NAN] {
+            visit(&Ask::StackBounds(None, None, min, max, inset));
+            given += 1;
+        }
+        for value in stack_values {
+            for inset in [-4.5f32, 0., 6.25, f32::INFINITY, f32::NAN] {
+                visit(&Ask::StackBounds(None, Some(value), min, max, inset));
+                visit(&Ask::StackBounds(Some(value), None, min, max, inset));
+                given += 2;
+            }
+        }
+    }
+    // Fixed takes precedence over limit, and explicit signed-zero / NaN / inf-inf controls.
+    for (min, max) in [(5.5f32, 41.25f32), (32., 14.5), (f32::NAN, pos_qnan)] {
+        for fixed in [-6., -0., 5.5, 20.25, 48., f32::INFINITY, neg_qnan] {
+            for inset in [0., 12.5, f32::NEG_INFINITY, f32::INFINITY] {
+                visit(&Ask::StackBounds(Some(fixed), Some(9.25), min, max, inset));
+                given += 1;
+            }
+        }
+    }
+    for case in [
+        Ask::StackBounds(None, Some(0.), 0., -0., 0.),
+        Ask::StackBounds(None, Some(-0.), 0., 0., -0.),
+        Ask::StackBounds(None, Some(0.), 0., -0., -5.),
+        Ask::StackBounds(None, Some(f32::from_bits(0x7f81_2345)), 0., neg_qnan, 4.),
+        Ask::StackBounds(Some(f32::NEG_INFINITY), None, f32::NEG_INFINITY, 10., f32::NEG_INFINITY),
+        Ask::StackBounds(Some(f32::MAX), None, 0., f32::INFINITY, -f32::MAX),
+    ] {
+        visit(&case);
+        given += 1;
     }
     for room in [0.0f32, 8.25, 8388608., f32::MAX] {
         let edge = room + 0.5;

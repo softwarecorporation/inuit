@@ -52,6 +52,10 @@ fn inuit-layout-sized(kind: Int, bits: Int, fixed: Int, fixed-bits: Int, limit: 
   if kind == 2 {
     return limit-bits;
   }
+  return min-bound(content, limit-bits);
+}
+
+fn min-bound(content: Int, limit-bits: Int) -> Int {
   let size = f32_from_bits(content);
   let bound = f32_from_bits(limit-bits);
   if size == 0.0 && bound == 0.0 { return content | limit-bits; }
@@ -178,11 +182,15 @@ fn inuit-layout-inset(padding: Int, borders: Int) -> Int {
   return 1;
 }
 
-// Match math::clamp even for crossed limits, then floor negative or NaN sizes.
+// The minimum takes priority for crossed limits, as in math::clamp.
+fn clamp-bound(value: f32, low: f32, high: f32) -> f32 {
+  if value < low { return low; }
+  if value > high { return high; }
+  return value;
+}
+
 fn box-length(value: f32, low: f32, high: f32) -> f32 {
-  let size = value;
-  if value < low { size = low; }
-  else if value > high { size = high; }
+  let size = clamp-bound(value, low, high);
   if size > 0.0 { return size; }
   return 0.0;
 }
@@ -191,6 +199,24 @@ fn inuit-layout-box(w: Int, h: Int, min-w: Int, min-h: Int, max-w: Int, max-h: I
   out[0] = box-length(f32_from_bits(w), f32_from_bits(min-w), f32_from_bits(max-w)).to_bits();
   out[1] = box-length(f32_from_bits(h), f32_from_bits(min-h), f32_from_bits(max-h)).to_bits();
   return 1;
+}
+
+// Clamp one stack axis to style bounds and derive its non-negative inner room.
+// Returns 0 when neither fixed nor limit is present (leaving out untouched),
+// 1 when only limit is present, and 2 when fixed is present.
+fn inuit-layout-stack-bounds(fixed: Int, fixed-bits: Int, limit: Int, limit-bits: Int, min-bits: Int, max-bits: Int, inset-bits: Int, out: Int) -> Int {
+  let outer = 0;
+  if fixed == 1 {
+    outer = clamp-bound(f32_from_bits(fixed-bits), f32_from_bits(min-bits), f32_from_bits(max-bits)).to_bits();
+  } else if limit == 1 {
+    outer = min-bound(limit-bits, max-bits);
+  } else {
+    return 0;
+  }
+  let room = f32_from_bits(outer) - f32_from_bits(inset-bits);
+  out[0] = outer;
+  if room > 0.0 { out[1] = room.to_bits(); } else { out[1] = 0; }
+  return 1 + fixed;
 }
 
 fn inuit-layout-overflows(content: Int, room: Int) -> Int {

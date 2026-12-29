@@ -1300,6 +1300,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*overflows)(Word, Word) = load(object, "inuit-layout-overflows");
     Word (*box_size)(Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-box");
     Word (*inset)(Word *, const Word *) = load(object, "inuit-layout-inset");
+    Word (*stack_bounds)(Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-stack-bounds");
     Word (*font_axis)(Word, Word) = load(object, "inuit-layout-font-axis");
     Word (*hebrew_class)(Word) = load(object, "inuit-layout-hebrew-class");
     Word (*number_run)(const uint8_t *, Word, Word) = load(object, "inuit-layout-number-run");
@@ -1331,7 +1332,8 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 35 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 36 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 36 && words != 7) fail("expected seven stack bounds arguments");
         if (helper == 35 && words != 8) fail("expected four padding and four border lengths");
         if (helper == 34 && words != 6) fail("expected two dimensions and four limits");
         if (helper == 33 && words != 2) fail("expected content and room");
@@ -1530,6 +1532,12 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             inset(work + 1, in + 4);
             if (work[0] != MARK || work[5] != MARK) fail("inset wrote outside the four lent words");
             memcpy(got, work + 1, 4 * sizeof(Word));
+            break;
+        case 36:
+            if (results != 3) fail("expected stack bounds status, outer and inner");
+            got[0] = stack_bounds(in[0], in[1], in[2], in[3], in[4], in[5], in[6], out + 1);
+            if (out[0] != MARK || out[3] != MARK) fail("stack bounds wrote outside the two lent words");
+            memcpy(got + 1, out + 1, 2 * sizeof(Word));
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.
@@ -2213,6 +2221,32 @@ static int rounded_cases(Span object, Span cases, uint32_t count) {
     return differed ? 1 : 0;
 }
 
+enum { CLIP_RADII = 55 };
+static int clip_radii_cases(Span object, Span cases, uint32_t count) {
+    Word (*resolve)(Word, const uint32_t *, Word, uint32_t *) = load(object, "inuit-scene-clip-radii");
+    uint32_t differed = 0;
+    const uint32_t untouched[4] = {0xa5a5a5a5u, 0xa5a5a5a5u, 0xa5a5a5a5u, 0xa5a5a5a5u};
+    for (uint32_t i = 0; i < count; ++i) {
+        Word clip, has_corners, fallback, expected_hit;
+        uint32_t corners[4], expected_out[4];
+        memcpy(&clip, take(&cases, sizeof clip), sizeof clip);
+        memcpy(&has_corners, take(&cases, sizeof has_corners), sizeof has_corners);
+        memcpy(corners, take(&cases, sizeof corners), sizeof corners);
+        memcpy(&fallback, take(&cases, sizeof fallback), sizeof fallback);
+        memcpy(&expected_hit, take(&cases, sizeof expected_hit), sizeof expected_hit);
+        memcpy(expected_out, take(&cases, sizeof expected_out), sizeof expected_out);
+        uint32_t out[6] = {UINT32_MAX, 0xa5a5a5a5u, 0xa5a5a5a5u, 0xa5a5a5a5u, 0xa5a5a5a5u, UINT32_MAX};
+        Word hit = resolve(clip, has_corners ? corners : NULL, fallback, out + 1);
+        if (out[0] != UINT32_MAX || out[5] != UINT32_MAX) fail("clip radii overrun");
+        const uint32_t *want = expected_hit ? expected_out : untouched;
+        if ((hit != expected_hit || memcmp(out + 1, want, sizeof expected_out)) && ++differed <= 4)
+            fprintf(stderr, "clip radii case %u differed\n", i + 1);
+    }
+    if (cases.size) fail("trailing case data");
+    printf("%u cases of kind %u ran in the code of the guest and %u differed.\n", count, CLIP_RADII, differed);
+    return differed ? 1 : 0;
+}
+
 enum { CLIP_ROW = 31, SCROLL_INTERIOR = 36 };
 static int clip_cases(Span object, Span cases, uint32_t count, uint32_t kind) {
     void *entry = load(object, functions[kind]);
@@ -2635,6 +2669,7 @@ int main(int argc, char **argv) {
     memcpy(&kind, take(&cases, 4), 4);
     memcpy(&count, take(&cases, 4), 4);
     if (kind == 54) return wrap_cases(read_file(argv[1]), cases, count);
+    if (kind == CLIP_RADII) return clip_radii_cases(read_file(argv[1]), cases, count);
     if (kind >= sizeof functions / sizeof *functions) fail("unknown kind");
     if ((kind >= SCROLL_DELTA && kind <= SCROLL_BAND) || kind == SCROLL_CLIP) return scroll_cases(read_file(argv[1]), cases, count, kind);
     if (kind == JSON) return json_cases(read_file(argv[1]), cases, count);
