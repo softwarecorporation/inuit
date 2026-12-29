@@ -872,7 +872,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             self.grid_tables = tables;
             return Ok(size);
         }
-        if !node.style.clip && (w + pad.horizontal() > size.0 + 0.5 || h + pad.vertical() > size.1 + 0.5) {
+        if !node.style.clip && (overflows(w + pad.horizontal(), size.0) || overflows(h + pad.vertical(), size.1)) {
             self.warn(index, WarningKind::Overflows, scratch)?;
         }
         let clip = if node.style.clip {

@@ -88,6 +88,13 @@ fn main_check() {
                 layout::Ask::Balance(room, used, gap, count) => {
                     vec![inuit_inaug::stack_balance_of(*room, *used, *gap, *count).unwrap().to_bits().into()]
                 }
+                layout::Ask::Inset(padding, borders) => inuit_inaug::inset_of(*padding, *borders).unwrap()
+                    .map(|v| u64::from(v.to_bits())).to_vec(),
+                layout::Ask::BoxSize([w, h, min_w, min_h, max_w, max_h]) => {
+                    let (width, height) = inuit_inaug::box_size_of(*w, *h, *min_w, *min_h, *max_w, *max_h).unwrap();
+                    vec![width.to_bits().into(), height.to_bits().into()]
+                }
+                layout::Ask::Overflows(content, room) => vec![u64::from(inuit_inaug::overflows_of(*content, *room).unwrap())],
                 layout::Ask::Scroll([content, room, request]) => {
                     let (offset, limit) = inuit_inaug::scroll_bounds_of(*content, *room, *request).unwrap();
                     vec![offset.to_bits().into(), limit.to_bits().into()]

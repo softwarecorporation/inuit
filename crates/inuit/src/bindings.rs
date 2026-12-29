@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, ops::Range};
 pub(super) struct StringSlot {
     pub range: Range<usize>,
     pub pointer: String,
+    pub frame: Option<Range<usize>>,
 }
 
 impl StringSlot {
@@ -18,7 +19,7 @@ impl StringSlot {
                 Json::Str(s) if data.as_ptr_range().contains(&s.as_ptr()) => {
                     let start = s.as_ptr() as usize - data.as_ptr() as usize;
                     let range = start..start + s.len();
-                    (start <= diff && diff <= range.end).then(|| StringSlot { range, pointer: String::new() })
+                    (start <= diff && diff <= range.end).then(|| StringSlot { range, pointer: String::new(), frame: None })
                 }
                 Json::Arr(items) => items.iter().enumerate().find_map(|(i, &item)| {
                     let mut slot = find(item, data, diff)?;
@@ -87,7 +88,7 @@ impl<'a> Escaped<'a> {
 }
 
 pub(super) struct Bindings {
-    context: Vec<u8>,
+    pub(super) context: Vec<u8>,
     // Only direct edits need offsets. Scroll bindings have no offset table.
     pub(super) text: Vec<[usize; 2]>,
     // First use and encoded length. [offset, 0] follows earlier plain
@@ -199,6 +200,13 @@ impl Bindings {
         -> Result<Option<(Screen<'a>, Option<&'a [Row<'a>]>, Option<usize>)>, Full>
     {
         if self.text.is_empty() != scroll.is_some() { return Ok(None); }
+        // Validate the document once, not every label in every row. Scroll
+        // bindings use only literals, so they need no source text at all.
+        let source = if scroll.is_some() { "" } else {
+            if context.len() > 256 * 1024 { return Ok(None); }
+            let Ok(source) = std::str::from_utf8(context) else { return Ok(None) };
+            source
+        };
         let mut replacement = None;
         // Scroll changes can move several subtrees. Restore every row scope
         // and let ordinary layout comparison invalidate each ancestor chain.
@@ -210,7 +218,6 @@ impl Bindings {
         } else if self.context != context {
             // The native matcher looks for one changed string. An identical
             // redraw already has the right offsets, including after an edit.
-            if context.len() > 256 * 1024 { return Ok(None); }
             let changed = if let Some(edit) = inuit_inaug::binding().and_then(|b| b.edit(&self.context, context, &mut self.text)) {
                 edit
             } else if let Some((index, len)) = self.escaped {
@@ -241,9 +248,7 @@ impl Bindings {
         let nodes = scratch.init_with(saved.len(), |i| {
             let [key, path, event, literal, span] = self.names[i].clone().map(|r| r.start as usize..r.end as usize);
             let [at, len] = self.text.get(i).copied().unwrap_or_default();
-            let text = if at == 0 { &strings[literal] } else if len == 0 { decoded } else {
-                std::str::from_utf8(&context[at..at + len]).expect("a complete JSON string")
-            };
+            let text = if at == 0 { &strings[literal] } else if len == 0 { decoded } else { &source[at..at + len] };
             let path = &strings[path];
             let mut node = Node { text, name: text, key: &strings[key],
                 path, event: &strings[event], classes: &classes[span], ..inputs[i].node() };

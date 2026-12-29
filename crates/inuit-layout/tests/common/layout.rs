@@ -62,6 +62,9 @@ pub enum Ask {
     Balance(f32, f32, f32, usize),
     /// Content length, inner viewport length and requested scroll offset.
     Scroll([f32; 3]),
+    Inset([f32; 4], [f32; 4]),
+    BoxSize([f32; 6]),
+    Overflows(f32, f32),
     ChildRoom(f32, f32, f32, usize, f32, bool, bool, bool),
     /// Child size, stretch alignment, fixed room, limit and cross-axis margins.
     Cross(u8, u32, bool, Option<f32>, Option<f32>, f32),
@@ -167,6 +170,12 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             vec![bits(x), bits(y)]
         }
         Ask::Balance(room, used, gap, count) => vec![bits(room - used - gap * inuit_layout::gaps(*count))],
+        Ask::Inset([t, r, b, l], [bt, br, bb, bl]) => vec![bits(t + bt), bits(r + br), bits(b + bb), bits(l + bl)],
+        Ask::BoxSize([w, h, min_w, min_h, max_w, max_h]) => vec![
+            bits(inuit_core::math::clamp(*w, *min_w, *max_w).max(0.).abs()),
+            bits(inuit_core::math::clamp(*h, *min_h, *max_h).max(0.).abs()),
+        ],
+        Ask::Overflows(content, room) => vec![u64::from(*content > *room + 0.5)],
         Ask::Scroll([content, room, request]) => {
             let limit = (content - room).max(0.);
             vec![bits(inuit_core::math::clamp(*request, 0., limit)), bits(limit)]
@@ -412,6 +421,30 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
                 visit(&Ask::ChildRoom(room, used, gap, count, margins, flags & 1 != 0, flags & 2 != 0, flags & 4 != 0));
                 given += 1;
             }
+        }
+    }
+    for padding in [[0.; 4], [1.25, 7., 3.5, 11.75], [-0., -2.5, 16_777_216., f32::MAX]] {
+        for borders in [[0.; 4], [0.75; 4], [8., 0.125, 4.75, 2.], [-0., 2.5, 1., f32::MAX]] {
+            visit(&Ask::Inset(padding, borders));
+            given += 1;
+        }
+    }
+    for [min_w, min_h, max_w, max_h] in [
+        [2.25, 5.5, 31.75, 19.], [12., 23., 7., 9.], [-8., -5., -1., 15.],
+        [f32::NAN, 3., 17., f32::NAN], [0., -1., f32::INFINITY, f32::MAX],
+    ] {
+        for w in [f32::NEG_INFINITY, -0., 2.25, 8.5, 31.75, f32::INFINITY, f32::NAN] {
+            for h in [-7., 0., 5.5, 13.25, 19., 27., f32::NAN] {
+                visit(&Ask::BoxSize([w, h, min_w, min_h, max_w, max_h]));
+                given += 1;
+            }
+        }
+    }
+    for room in [0.0f32, 8.25, 8388608., f32::MAX] {
+        let edge = room + 0.5;
+        for content in [edge.next_down(), edge, edge.next_up(), f32::NAN] {
+            visit(&Ask::Overflows(content, room));
+            given += 1;
         }
     }
     // A negative zero balance stays negative only with a positive zero gap.

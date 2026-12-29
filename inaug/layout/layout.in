@@ -166,6 +166,38 @@ fn inuit-layout-balance(room: Int, used: Int, gap: Int, count: Int) -> Int {
   return stack-balance(f32_from_bits(room), f32_from_bits(used), f32_from_bits(gap), count).to_bits();
 }
 
+// Borders lie inside the box. Replace each padding in top, right, bottom, left order.
+fn inuit-layout-inset(padding: Int, borders: Int) -> Int {
+  let i = 0;
+  while i < 4 {
+    let pad = padding[i];
+    let border = borders[i];
+    padding[i] = (f32_from_bits(pad) + f32_from_bits(border)).to_bits();
+    i = i + 1;
+  }
+  return 1;
+}
+
+// Match math::clamp even for crossed limits, then floor negative or NaN sizes.
+fn box-length(value: f32, low: f32, high: f32) -> f32 {
+  let size = value;
+  if value < low { size = low; }
+  else if value > high { size = high; }
+  if size > 0.0 { return size; }
+  return 0.0;
+}
+
+fn inuit-layout-box(w: Int, h: Int, min-w: Int, min-h: Int, max-w: Int, max-h: Int, out: Int) -> Int {
+  out[0] = box-length(f32_from_bits(w), f32_from_bits(min-w), f32_from_bits(max-w)).to_bits();
+  out[1] = box-length(f32_from_bits(h), f32_from_bits(min-h), f32_from_bits(max-h)).to_bits();
+  return 1;
+}
+
+fn inuit-layout-overflows(content: Int, room: Int) -> Int {
+  if f32_from_bits(content) > f32_from_bits(room) + 0.5 { return 1; }
+  return 0;
+}
+
 fn inuit-layout-scroll(content: Int, room: Int, request: Int, out: Int) -> Int {
   let limit = scroll-limit(f32_from_bits(content), f32_from_bits(room));
   out[0] = scroll-offset(f32_from_bits(request), limit).to_bits();

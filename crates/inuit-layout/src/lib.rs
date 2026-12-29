@@ -1416,15 +1416,23 @@ pub fn fixed(size: Size) -> Option<f32> {
 /// The room between the edge of a box and its content: the padding of the box
 /// and its border, which lies inside the box and takes room from it.
 fn inset(style: &Style) -> Edges {
-    let [top, right, bottom, left] = style.borders();
-    let padding = style.padding;
-    Edges { top: padding.top + top, right: padding.right + right, bottom: padding.bottom + bottom, left: padding.left + left }
+    let Edges { top, right, bottom, left } = style.padding;
+    let padding = [top, right, bottom, left];
+    let borders = style.borders();
+    let [top, right, bottom, left] = inuit_inaug::inset_of(padding, borders)
+        .unwrap_or_else(|| core::array::from_fn(|i| padding[i] + borders[i]));
+    Edges { top, right, bottom, left }
 }
 
 fn final_box(style: &Style, x: f32, y: f32, w: f32, h: f32) -> Rect {
-    let w = clamp(w, style.min_width, style.max_width);
-    let h = clamp(h, style.min_height, style.max_height);
-    Rect::new(x, y, w.max(0.0), h.max(0.0))
+    let (w, h) = inuit_inaug::box_size_of(w, h, style.min_width, style.min_height, style.max_width, style.max_height)
+        .unwrap_or_else(|| {
+            let w = clamp(w, style.min_width, style.max_width);
+            let h = clamp(h, style.min_height, style.max_height);
+            // f32::max may keep either sign on a zero tie.
+            (if w > 0.0 { w } else { 0.0 }, if h > 0.0 { h } else { 0.0 })
+        });
+    Rect::new(x, y, w, h)
 }
 
 /// The size of a node along one axis, from the size the caller fixed for it,
@@ -1682,20 +1690,21 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         Ok(size)
     }
 
-    fn restore_node(&mut self, index: u32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
+    #[inline]
+    fn restore_node(&mut self, index: u32, reused: bool, scratch: &mut Scratch<'a>) -> Result<(), Full> {
         let at = index as usize;
-        let Some(old) = self.previous.get(at) else { return Ok(()) };
-        if let Some(node) = self.nodes.get_mut(at) {
-            *node = match self.borrowed.get(at) {
-                Some(saved) => *saved,
-                None => LayoutNode {
-                    text: old.text.map(|t| t.copy_into(scratch)).transpose()?,
-                    plain_cells: scratch.put_slice(old.plain_cells)?,
-                    ..*old
-                },
+        let Some(node) = self.nodes.get_mut(at) else { return Ok(()) };
+        if let Some(saved) = self.borrowed.get(at) {
+            *node = *saved;
+        } else if let Some(old) = self.previous.get(at) {
+            *node = LayoutNode {
+                text: old.text.map(|t| t.copy_into(scratch)).transpose()?,
+                plain_cells: scratch.put_slice(old.plain_cells)?,
+                ..*old
             };
         }
-        if let Some(entry) = self.memo.get(at) {
+        if let Some(entry) = self.memo.get_mut(at) {
+            entry.reused = reused;
             for kind in entry.warnings.into_iter().flatten() {
                 self.warnings.push(scratch, Warning { node: index, kind })?;
             }
@@ -1706,10 +1715,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     // Children are grouped by parent, not contiguous by subtree. Visit them
     // in placement order so warnings retain their order as well.
     fn restore(&mut self, index: u32, scratch: &mut Scratch<'a>) -> Result<(), Full> {
-        self.restore_node(index, scratch)?;
-        if let Some(entry) = self.memo.get_mut(index as usize) {
-            entry.reused = true;
-        }
+        self.restore_node(index, true, scratch)?;
         if let Some(node) = self.screen.node(index) {
             for child in node.children() {
                 self.restore(child, scratch)?;
@@ -1749,7 +1755,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 // the real inherited clip, not an assumed empty rectangle.
                 let replay = entry.replay;
                 if !matches!(replay, Replay::None) && clip.is_some_and(|area| area.intersect(rect).is_none()) {
-                    self.restore_node(index, scratch)?;
+                    self.restore_node(index, false, scratch)?;
                     let clip = if node.style.clip { clipped_through(clip, rect) } else { clip };
                     let pad = inset(&node.style);
                     if let Some(out) = self.nodes.get_mut(index as usize) {
@@ -2001,10 +2007,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let h = sized_through(style.height, height, limit_height, laid.height + padding.vertical());
         let inner_w = w - padding.horizontal();
         let inner_h = clamp(h, style.min_height, style.max_height) - padding.vertical();
-        if laid.width > inner_w + 0.5 && node.kind != Kind::Input {
+        if overflows(laid.width, inner_w) && node.kind != Kind::Input {
             self.warn(index, WarningKind::TextWiderThanBox, scratch)?;
         }
-        if !node.multiline && laid.height > inner_h + 0.5 {
+        if !node.multiline && overflows(laid.height, inner_h) {
             self.warn(index, WarningKind::TextTallerThanBox, scratch)?;
         }
         // The caret of an input keeps the text in view: a text wider than the
@@ -2287,7 +2293,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             return Ok((rect.w, rect.h));
         }
         let children_clip = if style.clip { clipped_through(clip, rect) } else { clip };
-        if !style.clip && inner_cross.is_some_and(|room| content > room + 0.5) {
+        if !style.clip && inner_cross.is_some_and(|room| overflows(content, room)) {
             self.warn(index, WarningKind::Overflows, scratch)?;
         }
         // Justify against the width the row took, not the limit it wrapped at.
@@ -2734,8 +2740,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let children_clip =
             if style.clip { clipped_through(clip, rect) } else { clip };
         if !style.clip
-            && (inner_main.is_some_and(|room| content_main > room + 0.5)
-                || inner_cross.is_some_and(|room| cross_content > room + 0.5))
+            && (inner_main.is_some_and(|room| overflows(content_main, room))
+                || inner_cross.is_some_and(|room| overflows(cross_content, room)))
         {
             self.warn(index, WarningKind::Overflows, scratch)?;
         }
@@ -2953,6 +2959,10 @@ fn limit_through(value: Constraint) -> Option<f32> {
         .limit_of_bits(kind, bits)
         .map(length)
         .or_else(|| limit_of(value))
+}
+
+fn overflows(content: f32, room: f32) -> bool {
+    inuit_inaug::overflows_of(content, room).unwrap_or_else(|| content > room + 0.5)
 }
 
 fn align_offset(align: Align, size: (f32, f32), axis: Axis, room: f32, near: f32, far: f32) -> f32 {

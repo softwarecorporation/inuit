@@ -1297,6 +1297,9 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*child_room)(Word, Word, Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-child-room");
     Word (*balance)(Word, Word, Word, Word) = load(object, "inuit-layout-balance");
     Word (*scroll_bounds)(Word, Word, Word, Word *) = load(object, "inuit-layout-scroll");
+    Word (*overflows)(Word, Word) = load(object, "inuit-layout-overflows");
+    Word (*box_size)(Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-box");
+    Word (*inset)(Word *, const Word *) = load(object, "inuit-layout-inset");
     Word (*font_axis)(Word, Word) = load(object, "inuit-layout-font-axis");
     Word (*hebrew_class)(Word) = load(object, "inuit-layout-hebrew-class");
     Word (*number_run)(const uint8_t *, Word, Word) = load(object, "inuit-layout-number-run");
@@ -1328,7 +1331,10 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 32 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 35 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 35 && words != 8) fail("expected four padding and four border lengths");
+        if (helper == 34 && words != 6) fail("expected two dimensions and four limits");
+        if (helper == 33 && words != 2) fail("expected content and room");
         if (helper == 32 && words != 3) fail("expected three scroll arguments");
         if (helper == 31 && words != 4) fail("expected four stack balance arguments");
         if (helper == 30 && words != 8) fail("expected eight child room arguments");
@@ -1507,6 +1513,23 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             scroll_bounds(in[0], in[1], in[2], out + 1);
             if (out[0] != MARK || out[3] != MARK) fail("scroll wrote outside the two lent words");
             memcpy(got, out + 1, 2 * sizeof(Word));
+            break;
+        case 33:
+            if (results != 1) fail("expected one overflow flag");
+            got[0] = overflows(in[0], in[1]);
+            break;
+        case 34:
+            if (results != 2) fail("expected width and height");
+            box_size(in[0], in[1], in[2], in[3], in[4], in[5], out + 1);
+            if (out[0] != MARK || out[3] != MARK) fail("box wrote outside the two lent words");
+            memcpy(got, out + 1, 2 * sizeof(Word));
+            break;
+        case 35:
+            if (results != 4) fail("expected four insets");
+            memcpy(work + 1, in, 4 * sizeof(Word));
+            inset(work + 1, in + 4);
+            if (work[0] != MARK || work[5] != MARK) fail("inset wrote outside the four lent words");
+            memcpy(got, work + 1, 4 * sizeof(Word));
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.
