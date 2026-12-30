@@ -31,7 +31,7 @@ inuit/template-components/jsx/unknown.crepus | template: SwitchRow.crepus: unkno
 inuit/template-content/embed.crepus | Inuit does not lower a `embed card.html needs a webview host surface` yet
 inuit/template-content/html-indent.crepus | native: render error: View IR does not support raw HTML; Inuit: Inuit does not lower a `raw HTML` yet
 inuit/template-content/html-jsx.crepus | native: render error: View IR does not support raw HTML; Inuit: Inuit does not lower a `raw HTML` yet
-inuit/template-content/indent.crepus | screen/#0/#1: kind "stack" vs "text"
+inuit/template-content/indent.crepus | match
 inuit/template-content/island.crepus | Inuit does not lower a `embed card.html needs a webview host surface` yet
 inuit/template-content/jsx.crepus | match
 inuit/template-expressions/indent.crepus | Inuit does not lower a `let` yet

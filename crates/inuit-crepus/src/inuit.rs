@@ -289,7 +289,11 @@ impl Lower {
             return self.nodes(&element.children);
         }
         web::validate(element, false)?;
-        let tag = if original == "stack" || web::container(original) { "div" } else { original };
+        // Crepus folds a single Text child into its parent, but leaves a raw
+        // expression inside the container. Links keep their own inline runs.
+        let raw = original != "a" && TEXT_TAGS.contains(&original)
+            && matches!(element.children.as_slice(), [Node::RawText(_)]);
+        let tag = if raw || original == "stack" || web::container(original) { "div" } else { original };
         // Native evaluates classes against an empty context. Keep size paths
         // out of that pass until the reader knows which row it is drawing.
         let mut sizes = Vec::new();

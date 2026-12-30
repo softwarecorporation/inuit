@@ -24,6 +24,10 @@ fn raw_literals_are_text_and_never_markup() {
         let native: Value = serde_json::from_str(&lower(source, &json!({})).unwrap()).unwrap();
         let actual: Value = serde_json::from_str(&lower_for_inuit(source).unwrap()).unwrap();
         assert_eq!(texts(&actual["root"][0]), texts(&native["root"][0]));
+        let span = &actual["root"][0]["children"][1];
+        let expected = &native["root"][0]["children"][1];
+        assert_eq!(span["kind"], expected["kind"]);
+        assert_eq!(span["axis"], expected["axis"]);
         assert_eq!(texts(&actual["root"][0]), ["plain <b>", "a < b"]);
     }
 }
