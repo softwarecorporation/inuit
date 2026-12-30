@@ -1298,6 +1298,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*balance)(Word, Word, Word, Word) = load(object, "inuit-layout-balance");
     Word (*scroll_bounds)(Word, Word, Word, Word *) = load(object, "inuit-layout-scroll");
     Word (*overflows)(Word, Word) = load(object, "inuit-layout-overflows");
+    Word (*inner_room)(Word, Word) = load(object, "inuit-layout-inner-room");
     Word (*box_size)(Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-box");
     Word (*inset)(Word *, const Word *) = load(object, "inuit-layout-inset");
     Word (*stack_bounds)(Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-stack-bounds");
@@ -1333,7 +1334,8 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 37 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 38 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 38 && words != 2) fail("expected outer length and inset");
         if (helper == 37 && words != 4) fail("expected four wrapping width arguments");
         if (helper == 36 && words != 7) fail("expected seven stack bounds arguments");
         if (helper == 35 && words != 8) fail("expected four padding and four border lengths");
@@ -1544,6 +1546,10 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         case 37:
             if (results != 1) fail("expected one optional wrapping width");
             got[0] = wrap_room(in[0], in[1], in[2], in[3]);
+            break;
+        case 38:
+            if (results != 1) fail("expected one inner length");
+            got[0] = inner_room(in[0], in[1]);
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.

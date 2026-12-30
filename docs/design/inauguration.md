@@ -1193,10 +1193,15 @@ rectangle comes out in four words of eight bytes.
 | `inuit-math-intersect` | two rectangles | 1 and the part they share in four words, or 0 and nothing written. |
 | `inuit-math-inflated` | a rectangle and two amounts | The rectangle grown by the amounts on every side, in four words. |
 
-**How it is checked.** The Rust's own arithmetic on numbers of 32 bits is the
-measure: each function is called with the same numbers and every bit of each
-result must be the same. The host test matched 15,719,574 calls through C
-on macOS and Linux. The 192 device projections include negative offsets,
+`floor`, `ceil` and `round` leave magnitudes of 2²³ and above alone. Every
+finite `f32` in that range is already whole and some exceed the `i32` range.
+`round` compares the fraction directly with 0.5. Adding 0.5 first would
+turn the value just below a half (`0x3effffff`) into one.
+
+**How it is checked.** The Mac host matched 15,719,616 calls through C.
+For 42 rounding cases, both implementations must match explicit answers
+around half a pixel and at large magnitudes, with both signs. The remaining
+calls compare the result bits with Rust. The 192 device projections include negative offsets,
 half-pixel ties and their adjacent `f32` values. The other cases cover:
 
 - twenty-eight numbers at the edges: zero of both signs, one, a half, a tenth,
@@ -1262,8 +1267,8 @@ It uses the harness under
 [The entry of the guest moved too](#the-entry-of-the-guest-moved-too), which
 reads a case of this piece in its kind 14. One case in a hundred of those drawn
 from the seed is read. The harness calls twelve `-bits` functions and omits
-generated NaNs as above. All 223,646 cases matched under Rosetta on the Mac
-and QEMU on Linux. This tests the device projection arithmetic. The guest
+generated NaNs as above. All 223,688 cases matched under QEMU on the Mac.
+This tests the device projection arithmetic. The guest
 does not enable the GPUI host's placement policy. Set `INUIT_GUEST_REQUIRED=1`
 to make unavailable guest checks fail instead of skipping them.
 
@@ -1976,6 +1981,7 @@ checkpoints. Short runs and zero strides keep the direct loop in Rust.
 | `inuit-layout-stack-bounds` | optional fixed size and limit, minimum, maximum and inset for one axis | 0 for unconstrained, 1 for limited or 2 for fixed. The last two write the outer bound and inner room. |
 | `inuit-layout-wrap-room` | optional outer limit, minimum width, maximum width and horizontal inset | Nonnegative line width. `2^32` means no limit on input or no wrap width on output. |
 | `inuit-layout-overflows` | content and available length | Whether content exceeds room plus half a device pixel. |
+| `inuit-layout-inner-room` | resolved outer length and total inset | Space for stack contents or wrapped-line justification after subtracting the inset. Nonpositive and NaN results give positive zero. |
 | `inuit-layout-child-room` | room, used length, gap, child count, margins, wrap, shrink and fill | First measurement of an unfixed child. Wrapping reserves margins on a fresh line. Shrinking siblings that do not fill see the whole row. Other children get the remaining room after gaps. |
 | [`inuit-layout-wrap`](../../inaug/layout/stack.in) | up to 16 outer sizes in writable triples, count, first child index, room, gap and five state words | Returns the number of lines closed. Each output triple replaces a consumed input with the exclusive end index, height and width without gaps. The state carries the open line's width with gaps, height and width without gaps, then the widest closed line and sum of closed heights. |
 | `inuit-layout-justify` | room, occupied length before gaps, minimum gap, child count and justification | First child offset and gap for a stack or one wrapped line. Space-between keeps the minimum gap on overflow and leaves a lone child at the start. Mode 4 halves the signed free space. A centred, non-scrolling row without explicit wrapping opts in with `style.classes: ["inuit-center-overflow"]`. It measures auto text at its natural width. Ordinary centring still starts at the leading edge on overflow. |
@@ -2016,7 +2022,7 @@ negative zero on both paths. Rust's `f32::min` alone can choose either sign.
 The shared cases exercise both signs as limits and compare the result bits.
 The tests still exclude ambiguous signed-zero ties at clip edges. Without
 the library the host test prints one line and passes. With the library
-required, the host compares 6,666,456 layout helper calls with Rust.
+required, the host compares 6,666,519 layout helper calls with Rust.
 
 The comparison found two faults in the first writing of the port: the count of
 gaps came back as a whole number and not as the bits of a number, and the
@@ -2030,7 +2036,7 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-The 629,713 cases include 60 wrapping widths with both signs of zero, infinities and NaNs,
+The 629,776 cases include 63 inner lengths and 60 wrapping widths with both signs of zero, infinities and NaNs,
 1,053 stack bounds and 14 sets of insets covering unequal edges, rounding,
 signed zero and overflow, 245 box sizes with unequal, crossed, negative or
 nonfinite limits, 21 overflow checks, six NaN bounds, 84,144 stack gaps, 825 single-line caret positions,
