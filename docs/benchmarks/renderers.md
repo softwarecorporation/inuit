@@ -65,9 +65,9 @@ inputs, binaries, harness and 24 run orders. One-minute load ranged from
 
 The median order stayed the same for all four measures. Inuit finished
 edits before Impeller in **11 of 24 rounds**, up from zero. Their median
-completion times differed by 4 µs, down from 76 µs. The first run's
+completion times differed by 4.3 µs, down from 76.6 µs. The first run's
 consistent Impeller lead did not repeat. Inuit's median GPU interval also
-fell from 263 to 57 µs. These runs do not isolate the effect of load.
+fell from 262.8 to 56.5 µs. These runs do not isolate the effect of load.
 
 | Measure, µs | Inuit `4c44f87a` | CALayer | egui 0.29.1 | Impeller `83675ed2` |
 |---|---:|---:|---:|---:|
