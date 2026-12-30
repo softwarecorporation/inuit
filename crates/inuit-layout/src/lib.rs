@@ -2713,7 +2713,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             }
             sizes[position] = size;
             used += along_through(size, axis) + if row { margins.horizontal() } else { margins.vertical() };
-            cross_content = cross_content.max(across_through(size, axis) + if row { margins.vertical() } else { margins.horizontal() });
+            let across_margins = if row { margins.vertical() } else { margins.horizontal() };
+            cross_content = inuit_inaug::cross_extent_of(size, row, across_margins, cross_content).unwrap_or_else(|| {
+                let outer = across(size, axis) + across_margins;
+                if outer > cross_content { outer } else { cross_content }
+            });
         }
         // A row that has no room continues on a second line: one that is told
         // to wrap, and one where a word would otherwise have to be broken.
@@ -2915,16 +2919,6 @@ fn along_through(size: (f32, f32), axis: Axis) -> f32 {
         return along(size, axis);
     };
     length(inaug.along_of(word(size.0), word(size.1), axis_number(axis)))
-}
-
-/// The second of two sizes in a row and the first in a column, through
-/// Inauguration when the build has linked `inaug/layout/layout.in` and through the
-/// Rust otherwise.
-fn across_through(size: (f32, f32), axis: Axis) -> f32 {
-    let Some(inaug) = inuit_inaug::layout() else {
-        return across(size, axis);
-    };
-    length(inaug.across_of(word(size.0), word(size.1), axis_number(axis)))
 }
 
 /// The constraint on the width from those on the main axis and on the other,

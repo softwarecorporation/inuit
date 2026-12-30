@@ -107,6 +107,14 @@ fn inuit-layout-across(first: Int, second: Int, axis: Int) -> Int {
   return first;
 }
 
+// The running maximum starts at positive zero. Keep it on ties and NaN.
+fn inuit-layout-cross-extent(width: Int, height: Int, axis: Int, margins: Int, current: Int) -> Int {
+  let child = f32_from_bits(inuit-layout-across(width, height, axis));
+  let outer = child + f32_from_bits(margins);
+  if outer > f32_from_bits(current) { return outer.to_bits(); }
+  return current;
+}
+
 // Stretch has already set the size. Like start, it keeps the near margin.
 // When the child overflows, centre and end may place it before the stack.
 fn inuit-layout-align(width: Int, height: Int, axis: Int, room: Int, near: Int, far: Int, mode: Int) -> Int {

@@ -91,6 +91,9 @@ fn main_check() {
                 layout::Ask::Extent(used, gap, count) => {
                     vec![inuit_inaug::stack_extent_of(*used, *gap, *count).unwrap().to_bits().into()]
                 }
+                layout::Ask::CrossExtent(size, row, margins, current) => {
+                    vec![inuit_inaug::cross_extent_of(*size, *row, *margins, *current).unwrap().to_bits().into()]
+                }
                 layout::Ask::Inset(padding, borders) => inuit_inaug::inset_of(*padding, *borders).unwrap()
                     .map(|v| u64::from(v.to_bits())).to_vec(),
                 layout::Ask::BoxSize([w, h, min_w, min_h, max_w, max_h]) => {
