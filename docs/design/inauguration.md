@@ -1822,6 +1822,19 @@ cargo test -p inuit-core --test inauguration-soft -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-soft-guest -j 2 -- --nocapture
 ```
 
+**With the self-hosted compiler.** On Apple silicon, pass the stage 3 executable
+from Inauguration's `scripts/check-native-bootstrap.sh --out` to
+[`check-bootstrap-soft.sh`](../../scripts/check-bootstrap-soft.sh):
+
+```sh
+sh scripts/check-bootstrap-soft.sh /path/to/compiler
+```
+
+The script adds a module name to the unchanged `soft.in`, assembles the
+compiler's output and links that archive alone into `inuit-inaug`. It runs
+the same host comparison and fails if the binding is absent or the comparison
+skips any calls. The guest check above uses the separate x86_64 backend.
+
 ### The small helpers of the layout moved
 
 Nine functions of [`inuit-layout`](../../crates/inuit-layout/src/lib.rs) work
