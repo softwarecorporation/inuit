@@ -63,6 +63,7 @@ pub enum Ask {
     Extent(f32, f32, usize),
     CrossExtent((f32, f32), bool, f32, f32),
     MainExtent((f32, f32), bool, f32, f32),
+    Advance((f32, f32), bool, f32, f32, f32, f32),
     /// Content length, inner viewport length and requested scroll offset.
     Scroll([f32; 3]),
     Inset([f32; 4], [f32; 4]),
@@ -181,6 +182,12 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
         Ask::Extent(used, gap, count) => {
             let total = used + gap * inuit_layout::gaps(*count);
             vec![if total.is_nan() { 0x7fc0_0000 } else { bits(total) }]
+        }
+        Ask::Advance((w, h), row, before, after, gap, cursor) => {
+            let child = if *row { w } else { h };
+            let step = child + before + after + gap;
+            let next = cursor + step;
+            vec![if next.is_nan() { 0x7fc0_0000 } else { bits(next) }]
         }
         Ask::MainExtent((w, h), row, margins, used) => {
             let child = if *row { w } else { h };
@@ -586,8 +593,19 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
                 visit(&Ask::MainExtent(size, row, margins, current));
                 given += 2;
             }
+            for (before, after, gap, cursor) in [
+                (-0., -0., -0., -0.), (1.25, -3., 0.5, -7.), (neg_qnan, 1., 0., 2.),
+                (1., f32::NEG_INFINITY, f32::INFINITY, 0.), (0., 0., 1., f32::INFINITY),
+            ] {
+                visit(&Ask::Advance(size, row, before, after, gap, cursor));
+                given += 1;
+            }
         }
     }
+    // Placement rounds each margin separately and adds the cursor last.
+    visit(&Ask::Advance((16_777_216., 2.), true, 1., 1., 0., -16_777_216.));
+    visit(&Ask::Advance((2., 1.), false, 0., 0., 1., 16_777_216.));
+    given += 2;
     // Adding each unit separately to 2^24 would lose both.
     visit(&Ask::MainExtent((1., 2.), true, 1., 16_777_216.));
     visit(&Ask::MainExtent((1., -0.), false, -0., -0.));

@@ -2804,7 +2804,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 children_clip,
                 scratch,
             )?;
-            cursor += along_through(size, axis) + before + after + gap;
+            cursor = inuit_inaug::advance_of(size, row, before, after, gap, cursor)
+                .unwrap_or_else(|| extent_value(cursor + (along(size, axis) + before + after + gap)));
         }
         Ok((rect.w, rect.h))
     }

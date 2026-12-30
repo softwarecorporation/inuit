@@ -91,6 +91,10 @@ fn main_check() {
                 layout::Ask::Extent(used, gap, count) => {
                     vec![inuit_inaug::stack_extent_of(*used, *gap, *count).unwrap().to_bits().into()]
                 }
+                layout::Ask::Advance(size, row, before, after, gap, cursor) => {
+                    let next = inuit_inaug::advance_of(*size, *row, *before, *after, *gap, *cursor).unwrap();
+                    vec![next.to_bits().into()]
+                }
                 layout::Ask::MainExtent(size, row, margins, used) => {
                     vec![inuit_inaug::main_extent_of(*size, *row, *margins, *used).unwrap().to_bits().into()]
                 }

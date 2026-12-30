@@ -189,6 +189,13 @@ fn inuit-layout-main-extent(width: Int, height: Int, axis: Int, margins: Int, us
   return extent-bits(f32_from_bits(used) + outer);
 }
 
+// Placement adds each margin separately, then the gap, before moving the cursor.
+fn inuit-layout-advance(width: Int, height: Int, axis: Int, before: Int, after: Int, gap: Int, cursor: Int) -> Int {
+  let child = f32_from_bits(inuit-layout-along(width, height, axis));
+  let step = child + f32_from_bits(before) + f32_from_bits(after) + f32_from_bits(gap);
+  return extent-bits(f32_from_bits(cursor) + step);
+}
+
 fn inuit-layout-balance(room: Int, used: Int, gap: Int, count: Int) -> Int {
   // Test the bits: subtracting a negative zero can change the sign of the balance.
   if gap == 0 { return (f32_from_bits(room) - f32_from_bits(used)).to_bits(); }
