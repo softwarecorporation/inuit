@@ -290,6 +290,52 @@ The edit changed 102 pixels and undoing it restored the original PNG exactly.
 The December 26 run below had a higher load, so its 640 µs is a poor baseline
 for attributing the change to code.
 
+## December 31: Inuit finished edits sooner, SpriteKit submitted unchanged frames sooner
+
+Inuit used less CPU, submitted sooner and finished sooner on edits in all
+24 rounds against each adapter. SpriteKit submitted unchanged frames in
+41 µs versus Inuit's 51 µs and led in every round on that measure.
+
+The [96 runs in execution order](compositors-2026-12-31.csv) cover all 24
+orders on an M5 Pro with 15 logical CPUs running macOS 27.0. One-minute
+load ranged from 3.86 to 4.58. Each cell gives the median [minimum–maximum]
+of the 24 run medians in microseconds.
+
+| Measure, µs | Inuit `4c44f87a` | SpriteKit 53.0.2 | Core Image 1667 | Pixman 0.46.4 |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 172 [170–180] | 200 [196–213.5] | 1,915 [1,868.5–1,990] | 435 [428–444.5] |
+| Edit through completion | 383 [381–394] | 409 [404–440] | 2,832 [2,712–2,914] | 435 [428–445] |
+| Edited submission | 172 [170–180] | 200 [196–214] | 1,803 [1,757–1,873] | 435 [428–445] |
+| Unchanged submission | 51 [49–52] | 41 [39–42] | 541 [512–583] | 402 [397–417] |
+
+The paired savings below are the median of `100 × (1 − Inuit / reference)`
+across rounds. Parentheses count rounds in which Inuit took less time.
+
+| Reference | Edit CPU | Completion | Submission |
+|---|---:|---:|---:|
+| SpriteKit | +13.89% (24/24) | +6.06% (24/24) | +14.13% (24/24) |
+| Core Image | +91.01% (24/24) | +86.43% (24/24) | +90.45% (24/24) |
+| Pixman | +60.57% (24/24) | +11.74% (24/24) | +60.56% (24/24) |
+
+All four ran the [320-row trace](#repeat-the-320-row-trace) offscreen.
+Inuit received replacement JSON. The three adapters kept separate bitmap
+tiles for visible labels, tags and backgrounds. They drew Geist with Core
+Text, rebuilt only the edited label's tile and composited the whole viewport
+each frame. These times include each adapter's update path.
+
+SpriteKit and Core Image are macOS system frameworks. SpriteKit retained
+sprites in an `SKRenderer` scene. Core Image assembled an image graph each
+frame. Both submitted to Metal. Submission ends at command buffer commit,
+completion includes the wait, and GPU time comes from the buffer timestamps.
+Pixman (MIT) used CPU source-over compositing. Both wall timers stop when
+the bitmap is ready and `gpu_us` is blank.
+
+All 26,976 frames passed timing, size and count checks. Separate captures
+at frames 140, 279 and 280 showed that adding `!` to `Ridge map` changed
+102 pixels in each renderer, two pixels farther right in the adapters.
+Undo restored every RGBA byte. Before editing, 83,631 RGB pixels differed
+from Inuit for SpriteKit and Pixman and 83,633 for Core Image out of 1,316,640.
+
 ## December 28: software rendering improved on two screens
 
 Eight more alternating pairs ran the [stage benchmark](../../crates/inuit/examples/bench.rs).
