@@ -601,13 +601,17 @@ impl Lower {
     /// for a stack with the same classes, which is what they mean there.
     fn button(&mut self, element: &Element, classes: &str, known: &Value) -> Result<Vec<Value>, LowerError> {
         let mut children = self.nodes(&element.children)?;
+        let mut literal_label = None;
         if children.is_empty() {
             let mut label = text_node(&[], known);
             // A mesh's label names the object without adding a visible face.
             if !classes.split_whitespace().any(|class| class.starts_with("triangle-["))
                 && let Some(raw) = raw_attribute(element, "label")
             {
-                if let Some(path) = expression(raw) {
+                if let Some(text) = literal_text(raw) {
+                    label["content"] = json!(text.trim());
+                    literal_label = Some(text);
+                } else if let Some(path) = expression(raw) {
                     label["bind"] = json!(path);
                 } else {
                     label["content"] = json!(display_attribute(raw).trim());
@@ -624,7 +628,16 @@ impl Lower {
             children.push(label);
         }
         let mut value = json!({ "kind": "button", "style": known["style"].clone(), "children": children });
-        self.control_state(element, &mut value);
+        if let Some(text) = literal_label {
+            // A braced label field is a lookup. Use the visible child's name instead.
+            let text = text.trim();
+            if !text.is_empty() && !(text.starts_with('{') && text.ends_with('}')) {
+                value["label"] = json!(text);
+            }
+            self.disabled_state(element, &mut value);
+        } else {
+            self.control_state(element, &mut value);
+        }
         let hints = self.ask("div", classes);
         for name in ["justifyContent", "alignItems"] {
             if let Some(hint) = hints.get(name).filter(|hint| !hint.is_null()) {

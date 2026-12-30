@@ -24,6 +24,27 @@ fn assert_texts(ir: &str, data: &[u8], expected: &[&str]) {
 }
 
 #[test]
+fn childless_button_literals_match_native_and_only_paths_stay_live() {
+    let source = "button label=\"{name}\"\nbutton label={true}\nbutton label={42}\nbutton label={name}\n";
+    let live = lower_for_inuit(source).unwrap();
+    let mut host = inuit::Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
+    for name in ["Alice", "Bob"] {
+        let data = serde_json::json!({"name":name});
+        let native: serde_json::Value = serde_json::from_str(&lower(source, &data).unwrap()).unwrap();
+        let labels: Vec<_> = native["root"].as_array().unwrap().iter()
+            .map(|button| button["label"].as_str().unwrap()).collect();
+        assert_eq!(labels, ["{name}", "true", "42", name]);
+        let data = data.to_string();
+        assert_texts(&live, data.as_bytes(), &labels);
+        let frame = host.frame(live.as_bytes(), data.as_bytes(), 240., 240., 1.).unwrap();
+        let tree = inuit::tree_json(&frame);
+        let names: Vec<_> = tree["accessibility"].as_array().unwrap().iter()
+            .filter(|node| node["role"] == "button").map(|node| node["name"].as_str().unwrap()).collect();
+        assert_eq!(names, labels);
+    }
+}
+
+#[test]
 fn match_keeps_one_column_and_the_first_arm() {
     let indent = r#"match {state}
   "a&&b" =>
