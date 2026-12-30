@@ -57,6 +57,31 @@ Inuit, CALayer and egui, and 96 in Impeller, all beside `Ridge map`. Undo
 restored every RGBA byte. Before editing, 74,176 RGB pixels differed from
 Inuit for CALayer, 61,227 for egui and 76,074 for Impeller out of 1,316,640.
 
+### The rankings held at lower load, but Impeller and Inuit finished close together
+
+The [second measurement](toolkits-repeat-2026-12-31.csv) used the same
+inputs, binaries, harness and 24 run orders. One-minute load ranged from
+4.50 to 4.92. All 26,976 frame records passed the same checks.
+
+The median order stayed the same for all four measures. Inuit finished
+edits before Impeller in **11 of 24 rounds**, up from zero. Their median
+completion times differed by 4 µs, down from 76 µs. The first run's
+consistent Impeller lead did not repeat. Inuit's median GPU interval also
+fell from 263 to 57 µs. These runs do not isolate the effect of load.
+
+| Measure, µs | Inuit `4c44f87a` | CALayer | egui 0.29.1 | Impeller `83675ed2` |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 173 [170–182] | 1,393 [1,379–1,509] | 60.5 [58–77] | 176 [173.5–186] |
+| Edit through completion | 384 [359–611] | 1,395 [1,382–1,511] | 254 [249–411] | 380 [355–538] |
+| Edited submission | 173 [170–182] | 1,395 [1,382–1,511] | 56 [54–71] | 176 [173–186] |
+| Unchanged submission | 50 [48–52] | 1,393 [1,370–1,477] | 61 [58–81] | 168 [166–176] |
+
+| Reference | Edit CPU | Completion | Submission |
+|---|---:|---:|---:|
+| CALayer | +87.66% (24/24) | +72.60% (24/24) | +87.66% (24/24) |
+| egui | −185.36% (0/24) | −51.26% (0/24) | −207.70% (0/24) |
+| Impeller | +2.07% (20/24) | −0.91% (11/24) | +2.05% (22/24) |
+
 ## December 31: wgpu submitted edits sooner, Inuit submitted unchanged frames sooner
 
 The wgpu adapter used less CPU and submitted edits sooner than Inuit in all
