@@ -150,6 +150,8 @@ unsafe extern "C" {
         inset_bits: usize,
         out: *mut usize,
     ) -> usize;
+    #[link_name = "inuit-layout-wrap-room"]
+    safe fn wrap_room(limit: usize, minimum: usize, maximum: usize, inset: usize) -> usize;
     #[link_name = "inuit-layout-scroll"]
     fn scroll_bounds(content: usize, room: usize, request: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-overflows"]
@@ -609,6 +611,20 @@ pub fn stack_bounds_of(
     _: f32,
     _: f32,
 ) -> Option<(Option<f32>, Option<f32>, Option<f32>, Option<f32>)> {
+    None
+}
+
+/// Inner width of an unfixed wrapping row. `Some(None)` leaves it unconstrained.
+#[cfg(inauguration_layout)]
+pub fn wrap_room_of(limit: Option<f32>, min: f32, max: f32, inset: f32) -> Option<Option<f32>> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    let room = wrap_room(limit.map_or(1 << 32, bits), bits(min), bits(max), bits(inset));
+    Some(u32::try_from(room).ok().map(f32::from_bits))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn wrap_room_of(_: Option<f32>, _: f32, _: f32, _: f32) -> Option<Option<f32>> {
     None
 }
 

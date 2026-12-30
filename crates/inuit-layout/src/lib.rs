@@ -2468,8 +2468,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // A minimum can widen the offered line. In a horizontal scroller the
         // row's own maximum may be the only limit at which to wrap.
         let inner_w = if row && style.wrap && !scrollable && width.is_none() {
-            limit_width.or_else(|| style.max_width.is_finite().then_some(style.max_width))
-                .map(|w| (w.max(style.min_width) - padding.horizontal()).max(0.))
+            let inset = padding.horizontal();
+            inuit_inaug::wrap_room_of(limit_width, style.min_width, style.max_width, inset).unwrap_or_else(|| {
+                limit_width.or_else(|| style.max_width.is_finite().then_some(style.max_width))
+                    .map(|w| (w.max(style.min_width) - inset).max(0.).abs())
+            })
         } else { inner_w };
         let (inner_main, inner_cross) = if row { (inner_w, inner_h) } else { (inner_h, inner_w) };
         let (stack_main, stack_cross) = if row { (stack_w, stack_h) } else { (stack_h, stack_w) };

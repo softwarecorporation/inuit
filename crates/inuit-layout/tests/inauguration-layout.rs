@@ -108,6 +108,10 @@ fn main_check() {
                         other => panic!("unexpected stack bounds {other:?} for {ask:?}"),
                     }
                 }
+                layout::Ask::WrapRoom(limit, min, max, inset) => {
+                    let room = inuit_inaug::wrap_room_of(*limit, *min, *max, *inset).unwrap();
+                    vec![room.map_or(1 << 32, |w| u64::from(w.to_bits()))]
+                }
                 layout::Ask::Overflows(content, room) => vec![u64::from(inuit_inaug::overflows_of(*content, *room).unwrap())],
                 layout::Ask::Scroll([content, room, request]) => {
                     let (offset, limit) = inuit_inaug::scroll_bounds_of(*content, *room, *request).unwrap();
