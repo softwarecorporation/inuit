@@ -91,6 +91,33 @@ restored the original pixels. The unedited Rune and GPUI images differed from
 Inuit at 57,086 and 107,617 pixels respectively. Compare the cost of these
 update paths, not identical rasterization or screen presentation.
 
+## December 31: sharing sibling size calculations cut edit CPU by 2.25%
+
+The same cross-axis size calculation accounted for 173 leaf samples in a
+1 ms profile of 40,000 alternating edits without drawing. A stack now
+reuses the last offer for siblings with the same requested size, stretch
+and margins. Each child still applies its own minimum and maximum.
+
+| Measure, µs | Before, median [range] | After, median [range] | Median paired change | Faster pairs |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 169 [163–199.50] | 165 [159–190.50] | −3.75 µs (−2.25%) | 21 |
+| Edited submission | 169 [162.88–199.73] | 164.74 [159.52–190.92] | −3.69 µs (−2.22%) | 21 |
+| Edit through completion | 449.29 [375.31–638.73] | 398.26 [369.75–616.71] | −4.32 µs (−1.15%) | 17 |
+| Unchanged submission | 51.41 [47.25–52.04] | 49.88 [46.75–53.23] | −0.29 µs (−0.59%) | 13 |
+
+The [48 runs in order](metal-2026-12-31-cross.csv) compare `17891060` with
+only the change to sibling sizing. Each pair reverses the preceding order.
+Take the median of the 24 differences (after minus before) and separately
+of the percentages relative to before. GPU waits varied widely, so the
+difference between the two completion medians overstates the paired gain.
+Unchanged submission showed no consistent change.
+
+Both release builds ran the [320-row trace](#repeat-the-320-row-trace) on
+offscreen Metal with Rust 1.100.1 and Inauguration 0.9.323 on an M5 Pro.
+One-minute load was 7.28–7.53. All 13,488 timed frames passed the trace
+checks. Separate captures of frames 140, 279 and 280 matched exactly across
+builds. The edit changed 102 pixels and the undo restored them.
+
 ## December 28: less CPU work before Metal submission
 
 Inuit used **13.9% less process CPU per update** through Metal commit in

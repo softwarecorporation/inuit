@@ -753,6 +753,11 @@ clip. When these match, the engine copies the subtree's layout and warnings
 in placement order. When a row moves, its text can still use the same glyphs
 at the same line width. Moving the caret keeps the field's measurements.
 
+Within one stack or wrapped line, the available cross-axis room stays
+fixed. The next child can reuse the last size offer when its requested
+size, stretch and margins match. Each child applies its own minimum and
+maximum after this lookup. No offer survives a line or stack change.
+
 A layout that has no memo between frames, as `Host::frame` has, keeps two
 things for the length of one pass. Each node keeps the last four sizes
 measured for it under different pairs of constraints. Wrapping text keeps
