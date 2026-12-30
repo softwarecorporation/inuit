@@ -141,6 +141,8 @@ unsafe extern "C" {
     safe fn cross_extent(width: usize, height: usize, axis: usize, margins: usize, current: usize) -> usize;
     #[link_name = "inuit-layout-main-extent"]
     safe fn main_extent(width: usize, height: usize, axis: usize, margins: usize, used: usize) -> usize;
+    #[link_name = "inuit-layout-advance"]
+    safe fn advance(width: usize, height: usize, axis: usize, before: usize, after: usize, gap: usize, cursor: usize) -> usize;
     #[link_name = "inuit-layout-inset"]
     fn inset(padding: *mut usize, borders: *const usize) -> usize;
     #[link_name = "inuit-layout-box"]
@@ -491,6 +493,20 @@ pub fn cross_of(kind: usize, bits: usize, stretch: bool, fixed: Option<f32>, lim
 
 #[cfg(not(inauguration_layout))]
 pub fn cross_of(_: usize, _: usize, _: bool, _: Option<f32>, _: Option<f32>, _: f32) -> Option<(usize, usize)> {
+    None
+}
+
+/// Main-axis cursor after placing one child and its following gap.
+#[cfg(inauguration_layout)]
+pub fn advance_of(size: (f32, f32), row: bool, before: f32, after: f32, gap: f32, cursor: f32) -> Option<f32> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    let next = advance(bits(size.0), bits(size.1), row.into(), bits(before), bits(after), bits(gap), bits(cursor));
+    Some(f32::from_bits(next as u32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn advance_of(_: (f32, f32), _: bool, _: f32, _: f32, _: f32, _: f32) -> Option<f32> {
     None
 }
 
