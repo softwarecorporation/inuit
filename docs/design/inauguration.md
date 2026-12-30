@@ -272,6 +272,12 @@ room and alignment, and `style.in` for class names. The latter imports
 linked into the same program still cannot both import one file. The language
 benchmark imports `stack.in` with the engine's native libraries disabled.
 
+`inuit-layout-stack-bounds` resolves each axis before the stack lays out
+its children. A fixed size takes precedence over a limit and uses both style
+bounds. A limit alone uses only the maximum. Subtracting the inset gives
+the inner room, floored at zero. Only a fixed axis makes that room a fixed
+size for its children. An unconstrained axis leaves both output words alone.
+
 `stack-balance` subtracts the measured children and their gaps from the
 available length. A negative result tells the stack how much to shrink.
 Child measurement clamps it to zero, while overflow centering keeps its sign.
@@ -1816,6 +1822,19 @@ cargo test -p inuit-core --test inauguration-soft -j 2 -- --nocapture
 cargo test -p inuit-abi --test inauguration-soft-guest -j 2 -- --nocapture
 ```
 
+**With the self-hosted compiler.** On Apple silicon, pass the stage 3 executable
+from Inauguration's `scripts/check-native-bootstrap.sh --out` to
+[`check-bootstrap-soft.sh`](../../scripts/check-bootstrap-soft.sh):
+
+```sh
+sh scripts/check-bootstrap-soft.sh /path/to/compiler
+```
+
+The script adds a module name to the unchanged `soft.in`, assembles the
+compiler's output and links that archive alone into `inuit-inaug`. It runs
+the same host comparison and fails if the binding is absent or the comparison
+skips any calls. The guest check above uses the separate x86_64 backend.
+
 ### The small helpers of the layout moved
 
 Nine functions of [`inuit-layout`](../../crates/inuit-layout/src/lib.rs) work
@@ -1948,6 +1967,7 @@ checkpoints. Short runs and zero strides keep the direct loop in Rust.
 | `inuit-layout-scroll` | content length, inner viewport length and requested offset | Applied offset and maximum travel, in device pixels. |
 | `inuit-layout-inset` | four writable padding words and four border widths, top, right, bottom, left | Replaces the padding words with the content insets in the same order. |
 | `inuit-layout-box` | width and height, minimum pair and maximum pair | Final width and height in two borrowed words. |
+| `inuit-layout-stack-bounds` | optional fixed size and limit, minimum, maximum and inset for one axis | 0 for unconstrained, 1 for limited or 2 for fixed. The last two write the outer bound and inner room. |
 | `inuit-layout-overflows` | content and available length | Whether content exceeds room plus half a device pixel. |
 | `inuit-layout-child-room` | room, used length, gap, child count, margins, wrap, shrink and fill | First measurement of an unfixed child. Wrapping reserves margins on a fresh line. Shrinking siblings that do not fill see the whole row. Other children get the remaining room after gaps. |
 | [`inuit-layout-wrap`](../../inaug/layout/stack.in) | up to 16 outer sizes in writable triples, count, first child index, room, gap and five state words | Returns the number of lines closed. Each output triple replaces a consumed input with the exclusive end index, height and width without gaps. The state carries the open line's width with gaps, height and width without gaps, then the widest closed line and sum of closed heights. |
@@ -1988,7 +2008,8 @@ When content and its limit are zeros of opposite signs, `sized` keeps the
 negative zero on both paths. Rust's `f32::min` alone can choose either sign.
 The shared cases exercise both signs as limits and compare the result bits.
 The tests still exclude ambiguous signed-zero ties at clip edges. Without
-the library the host test prints one line and passes.
+the library the host test prints one line and passes. With the library
+required, the Mac host compared 6,666,389 layout helper calls with Rust.
 
 The comparison found two faults in the first writing of the port: the count of
 gaps came back as a whole number and not as the bits of a number, and the
@@ -2002,7 +2023,7 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-The 628,593 cases include 12 sets of insets covering unequal edges, rounding,
+The 629,646 cases include 1,053 stack bounds and 12 sets of insets covering unequal edges, rounding,
 signed zero and overflow, 245 box sizes with unequal, crossed, negative or
 nonfinite limits, 16 overflow checks, six NaN bounds, 84,144 stack gaps, 825 single-line caret positions,
 1,152 multiline shifts, 240 text origins, 1,082 signed balances, 48 scroll bounds, 5,400 justification cases,
@@ -2665,6 +2686,15 @@ and builds without the binding keep the point sampler and skip the buffer.
 
 ### Rounded clips use points for hits and spans for paint
 
+`inuit-scene-clip-radii` resolves a node's active rounded clip radii before
+hit testing, record reservation or clip-table emission. When clipping is
+disabled it returns zero without reading corners or writing output. Otherwise
+it uses explicit asymmetric corners when provided, falls back to the uniform
+`corner_radius` when null, and writes the four binary32 values only if at least
+one corner is strictly positive. All 312 combinations matched Rust on the
+Mac and in QEMU, including signed zeros, subnormals, infinities and NaNs.
+The guest also checks that a zero result leaves the output untouched.
+
 `inuit-scene-rounded` tests a pointer against the selected corner. The box
 excludes its right and bottom edges, but a point on the circular arc counts.
 Equal radii skip the quadrant search. A square corner needs only the box
@@ -2683,7 +2713,7 @@ The binding falls back to point sampling when the exclusive end exceeds
 the 24-bit significand. All 8,388,608 Mac results matched half that integer
 bit for bit, including the last centre at 8,388,607.5.
 
-Guest cases 30 and 31 compare points and spans with Rust. The
+Guest cases 30, 31 and 55 compare points, spans and clip-radius resolution with Rust. The
 [paint test](../../crates/inuit-soft/tests/paint.rs) compares the resulting
 pixels with point sampling through nested clips without extra paint storage.
 

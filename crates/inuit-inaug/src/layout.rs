@@ -139,6 +139,17 @@ unsafe extern "C" {
     fn inset(padding: *mut usize, borders: *const usize) -> usize;
     #[link_name = "inuit-layout-box"]
     fn box_size(w: usize, h: usize, min_w: usize, min_h: usize, max_w: usize, max_h: usize, out: *mut usize) -> usize;
+    #[link_name = "inuit-layout-stack-bounds"]
+    fn stack_bounds(
+        fixed: usize,
+        fixed_bits: usize,
+        limit: usize,
+        limit_bits: usize,
+        min_bits: usize,
+        max_bits: usize,
+        inset_bits: usize,
+        out: *mut usize,
+    ) -> usize;
     #[link_name = "inuit-layout-scroll"]
     fn scroll_bounds(content: usize, room: usize, request: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-overflows"]
@@ -551,6 +562,53 @@ pub fn box_size_of(w: f32, h: f32, min_w: f32, min_h: f32, max_w: f32, max_h: f3
 
 #[cfg(not(inauguration_layout))]
 pub fn box_size_of(_: f32, _: f32, _: f32, _: f32, _: f32, _: f32) -> Option<(f32, f32)> {
+    None
+}
+
+/// Clamped outer bound and non-negative inner room for one stack axis:
+/// `(fixed, limit, inner, stack)`.
+#[cfg(inauguration_layout)]
+pub fn stack_bounds_of(
+    fixed: Option<f32>,
+    limit: Option<f32>,
+    min: f32,
+    max: f32,
+    inset: f32,
+) -> Option<(Option<f32>, Option<f32>, Option<f32>, Option<f32>)> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    let mut out = [0; 2];
+    // SAFETY: the native function writes at most the two words of `out`.
+    let code = unsafe {
+        stack_bounds(
+            usize::from(fixed.is_some()),
+            fixed.map_or(0, bits),
+            usize::from(limit.is_some()),
+            limit.map_or(0, bits),
+            bits(min),
+            bits(max),
+            bits(inset),
+            out.as_mut_ptr(),
+        )
+    };
+    let outer = f32::from_bits(out[0] as u32);
+    let inner = f32::from_bits(out[1] as u32);
+    match code {
+        0 => Some((None, None, None, None)),
+        1 => Some((None, Some(outer), Some(inner), None)),
+        2 => Some((Some(outer), Some(outer), Some(inner), Some(inner))),
+        _ => None,
+    }
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn stack_bounds_of(
+    _: Option<f32>,
+    _: Option<f32>,
+    _: f32,
+    _: f32,
+    _: f32,
+) -> Option<(Option<f32>, Option<f32>, Option<f32>, Option<f32>)> {
     None
 }
 

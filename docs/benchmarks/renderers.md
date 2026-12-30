@@ -1,5 +1,55 @@
 # Inuit, Rune and GPUI on a 320-row screen
 
+## December 30: copying saved nodes cut edit CPU by 4.5%
+
+Edited frames used less process CPU through Metal commit in **all 24 pairs**.
+The median saving was 4.48%, ranging from 1.12% to 9.47%. Most of the time
+saved came before encoding, where the median fell from 170 to 162 µs.
+Unchanged frames took **2 µs longer** to submit, with a slowdown in 23 pairs.
+Peak RSS rose by 0.1 MiB. The GPU showed no consistent change.
+
+A separate 1 ms profile of 10,000 alternating edits without drawing found
+391 leaf samples initializing nodes in `Bindings::rebind`. Inuit now copies
+the saved nodes into frame scratch in one operation, then restores strings,
+classes and scroll offsets. Neither the saved nodes nor the new frame keep
+references into the old frame. The initialization loop disappeared from the
+second profile. Both profiles produced 3,595,359 draw records.
+
+The [96 runs in execution order](metal-2026-12-30.csv) cover all 24 orders
+of four release builds on one M5 Pro. The one-minute load ranged from 6.65
+to 7.82. Every four rounds put each build in each position once and each
+ordered pair of builds next to each other once within a round. CPU savings
+were 4.64% when the new Inuit ran first in its pair and 4.47% when it ran
+second. Each cell is the median [minimum–maximum] of 24 run statistics.
+
+| Measure | Inuit `8d3b9092` | Inuit `4c44f87a` | Rune `9f5126a8` | GPUI 0.3.0 |
+|---|---:|---:|---:|---:|
+| Unchanged submission, µs | 48 [47–54] | 50 [49–52] | 216 [213–227] | 1,278 [1,267–1,307] |
+| Edited submission, µs | 179 [178–189] | 171 [169–179] | 260 [255–278] | 1,347 [1,336–1,479] |
+| Edited submission p95, µs | 199 [188–432] | 189 [182–210] | 289 [279–349] | 1,454 [1,410–2,115] |
+| Edited process CPU, µs | 179 [178–190] | 172 [169–179] | 260 [256–278] | 1,344 [1,332–1,454] |
+| Edited GPU, µs | 56 [56–263] | 57 [56–263] | 48 [48–224] | 120 [120–121] |
+| Edit through completion, µs | 390 [385–630] | 381 [378–600] | 474 [460–673] | 1,640 [1,618–1,790] |
+| Trace instructions, millions | 966 [965–975] | 940 [939–946] | 1,795 [1,794–1,843] | 8,173 [8,163–8,185] |
+| Peak RSS, MiB | 30.4 [30.2–30.5] | 30.5 [30.4–30.6] | 46.0 [45.9–46.5] | 41.4 [41.2–41.6] |
+| Peak footprint, MiB | 100.8 [100.6–100.8] | 100.8 [100.7–101.0] | 103.8 [103.6–104.3] | 108.1 [107.9–108.4] |
+
+For each round calculate `100 × (1 − new cpu_us / old cpu_us)` and take
+the median across rounds. The same calculation for `completion_us` gave a
+1.93% reduction, with 22 wins. Completion includes the GPU wait. It excludes
+presentation and readback. All 26,976 frames passed the order, dimensions,
+positive GPU time and extra-record checks, including the runs with long waits.
+
+All four builds used Rust 1.100.1, Geist, offscreen Metal and the
+[same 320 rows](#repeat-the-320-row-trace). Both Inuit builds linked all 35
+Inauguration files with compiler 0.9.323. Inuit replaced the JSON, Rune
+toggled view state and GPUI updated the parsed label. Separate captures of
+frames 140, 279 and 280 matched exactly between Inuit builds. Only the `!`
+changed: 102 RGB pixels in Inuit, 121 in Rune and 98 in GPUI. Each undo
+restored the original pixels. The unedited Rune and GPUI images differed from
+Inuit at 57,086 and 107,617 pixels respectively. Compare the cost of these
+update paths, not identical rasterization or screen presentation.
+
 ## December 28: less CPU work before Metal submission
 
 Inuit used **13.9% less process CPU per update** through Metal commit in
@@ -272,7 +322,7 @@ separately because reading back pixels redraws the scene.
 Both input flags work on any platform. The edited file inserts one `!` after
 `Ridge map` in the second row (id 1) and preserves every other byte. The
 previous edit also sorted the top-level JSON keys. Compare both files when
-checking reference programs. The December 26 and 28 SHA-256 hashes are:
+checking reference programs. The December 26, 28 and 30 SHA-256 hashes are:
 
 - Original: `5213cb7f8d26eef80999b6d8fd65c9356007ee0fc53623db345795f967cb7997`
 - Edited: `7ee25d4b97d61cd02cdf12a3fd4bb3b40bcda5873048c2123e731b3fd8e5e9d3`
@@ -302,7 +352,8 @@ the median. For the whole process, divide the instructions retired from
 
 The instrumented reference programs are external. Set `WORKLOAD` to the
 generated file and unset `CAPTURE` for timings. The offscreen comparison
-uses Rune `076336d798f29f4258988f2a9bd72dbf4d6f8373` and GPUI 0.3.0
+used Rune `9f5126a8ce8e92dda7b061b36487900e30b3219a` on December 30 and
+`076336d798f29f4258988f2a9bd72dbf4d6f8373` on December 28. Both used GPUI 0.3.0
 (crate SHA-256 `92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c`).
 GPUI's headless window sets the scale to 2× directly. Rune records each
 Metal commit and waits for all command buffers. For each frame, add the

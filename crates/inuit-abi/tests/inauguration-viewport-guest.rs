@@ -25,6 +25,7 @@ fn guest_viewport_matches_rust() {
             bytes
         })
         .chain(std::iter::once_with(rounded_samples))
+        .chain(std::iter::once_with(clip_radii_cases))
         .chain(std::iter::once_with(rounded_rows))
         .chain(std::iter::once_with(scroll_interiors))
         .chain(std::iter::once_with(projected_faces)),
@@ -153,6 +154,35 @@ fn rounded_samples() -> Vec<u8> {
             bytes.extend(u64::from(n.to_bits()).to_le_bytes());
         }
         bytes.extend(u64::from(sample.expected()).to_le_bytes());
+        count += 1;
+    }
+    bytes[12..16].copy_from_slice(&count.to_le_bytes());
+    bytes
+}
+
+fn clip_radii_cases() -> Vec<u8> {
+    let mut bytes = b"INUITCG1".to_vec();
+    bytes.extend(55u32.to_le_bytes());
+    bytes.extend(0u32.to_le_bytes());
+    let mut count = 0u32;
+    for case in viewport::clip_radii_cases() {
+        let expected = case.expected();
+        if let Some(native) = inuit_inaug::viewport() {
+            let got = native
+                .clip_radii(case.clip, case.corners, case.corner_radius)
+                .map(|radii| radii.map(f32::to_bits));
+            assert_eq!(got, expected, "{case:?}");
+        }
+        bytes.extend(u64::from(case.clip).to_le_bytes());
+        bytes.extend(u64::from(case.corners.is_some()).to_le_bytes());
+        for word in case.corners.unwrap_or([0.; 4]).map(f32::to_bits) {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes.extend(u64::from(case.corner_radius.to_bits()).to_le_bytes());
+        bytes.extend(u64::from(expected.is_some()).to_le_bytes());
+        for word in expected.unwrap_or([0; 4]) {
+            bytes.extend(word.to_le_bytes());
+        }
         count += 1;
     }
     bytes[12..16].copy_from_slice(&count.to_le_bytes());

@@ -3,6 +3,67 @@
 mod rust;
 use inuit_core::math::Rect;
 
+#[derive(Clone, Copy, Debug)]
+pub struct ClipRadiiCase {
+    pub clip: bool,
+    pub corners: Option<[f32; 4]>,
+    pub corner_radius: f32,
+}
+
+impl ClipRadiiCase {
+    pub fn expected(&self) -> Option<[u32; 4]> {
+        rust::clip_radii(self.clip, self.corners, self.corner_radius)
+            .map(|radii| radii.map(f32::to_bits))
+    }
+}
+
+pub fn clip_radii_cases() -> impl Iterator<Item = ClipRadiiCase> {
+    let subnormal = f32::from_bits(1);
+    let qnan = f32::from_bits(0x7fc0_1234);
+    let neg_nan = f32::from_bits(0xffc0_0001);
+    let corner_sets = [
+        // Asymmetric radii: single active corner in each slot and distinct tuples.
+        Some([4., 0., 0., 0.]),
+        Some([0., 4., 0., 0.]),
+        Some([0., 0., 4., 0.]),
+        Some([0., 0., 0., 4.]),
+        Some([1., 2.5, 3.75, 4.25]),
+        Some([0., 12., 0.25, 8.]),
+        Some([5., -0.0, -1., qnan]),
+        Some([-1., subnormal, -0.0, f32::NEG_INFINITY]),
+        Some([qnan, -2., f32::INFINITY, -0.0]),
+        // Explicit non-positive corners must not fall back to corner_radius.
+        Some([0.; 4]),
+        Some([-0.0, -1., qnan, f32::NEG_INFINITY]),
+        Some([neg_nan, 0., -0.0, -subnormal]),
+        // Fallback to uniform corner_radius.
+        None,
+    ];
+    let fallbacks = [
+        0.,
+        -0.0,
+        -2.5,
+        subnormal,
+        f32::MIN_POSITIVE,
+        0.25,
+        6.,
+        f32::MAX,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        qnan,
+        neg_nan,
+    ];
+    [false, true].into_iter().flat_map(move |clip| {
+        corner_sets.into_iter().flat_map(move |corners| {
+            fallbacks.into_iter().map(move |corner_radius| ClipRadiiCase {
+                clip,
+                corners,
+                corner_radius,
+            })
+        })
+    })
+}
+
 pub struct Sample {
     pub rect: [f32; 4],
     pub radii: [f32; 4],

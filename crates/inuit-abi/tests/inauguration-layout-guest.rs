@@ -89,6 +89,19 @@ fn cases() -> Vec<u8> {
             layout::Ask::Overflows(content, room) => (33, vec![content.to_bits().into(), room.to_bits().into()], expected),
             layout::Ask::BoxSize(values) => (34, values.map(|v| u64::from(v.to_bits())).to_vec(), expected),
             layout::Ask::Inset(padding, borders) => (35, padding.iter().chain(borders).map(|v| u64::from(v.to_bits())).collect(), expected),
+            layout::Ask::StackBounds(fixed, limit, min, max, inset) => (
+                36,
+                vec![
+                    u64::from(fixed.is_some()),
+                    u64::from(fixed.map_or(0, f32::to_bits)),
+                    u64::from(limit.is_some()),
+                    u64::from(limit.map_or(0, f32::to_bits)),
+                    u64::from(min.to_bits()),
+                    u64::from(max.to_bits()),
+                    u64::from(inset.to_bits()),
+                ],
+                if expected == [0] { vec![0, MARK, MARK] } else { expected },
+            ),
             layout::Ask::ChildRoom(room, used, gap, count, margins, wrap, shrink, fills) => (30, vec![
                 room.to_bits().into(), used.to_bits().into(), gap.to_bits().into(), *count as u64,
                 margins.to_bits().into(), (*wrap).into(), (*shrink).into(), (*fills).into(),

@@ -1435,6 +1435,34 @@ fn final_box(style: &Style, x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::new(x, y, w, h)
 }
 
+/// Clamped outer bound and non-negative inner room for one stack axis:
+/// `(fixed, limit, inner, stack)`.
+fn stack_bounds(
+    fixed: Option<f32>,
+    limit: Option<f32>,
+    min: f32,
+    max: f32,
+    inset: f32,
+) -> (Option<f32>, Option<f32>, Option<f32>, Option<f32>) {
+    inuit_inaug::stack_bounds_of(fixed, limit, min, max, inset).unwrap_or_else(|| {
+        let fixed = fixed.map(|value| clamp(value, min, max));
+        let limit = fixed.or_else(|| limit.map(|value| min_bound(value, max)));
+        let inner = limit.map(|value| (value - inset).max(0.).abs());
+        (fixed, limit, inner, fixed.and(inner))
+    })
+}
+
+// Match min-bound in layout.in where f32::min can choose either operand.
+fn min_bound(value: f32, bound: f32) -> f32 {
+    if value == 0.0 && bound == 0.0 {
+        f32::from_bits(value.to_bits() | bound.to_bits())
+    } else if value.is_nan() && bound.is_nan() {
+        f32::from_bits(value.to_bits() | 0x0040_0000)
+    } else {
+        value.min(bound)
+    }
+}
+
 /// The size of a node along one axis, from the size the caller fixed for it,
 /// the most the caller lets it take there, the size of its content and the
 /// size it names for itself.
@@ -1447,14 +1475,7 @@ pub fn sized(own: Size, fixed: Option<f32>, limit: Option<f32>, content: f32) ->
     match own {
         Size::Fit => content,
         Size::Fill => fixed.or(limit).unwrap_or(content),
-        Size::Auto | Size::Points(_) => fixed.unwrap_or_else(|| match limit {
-            // Rust's min can choose either zero. Match the negative tie in inuit-layout-sized.
-            Some(room) if content == 0.0 && room == 0.0 => {
-                f32::from_bits(content.to_bits() | room.to_bits())
-            }
-            Some(room) => content.min(room),
-            None => content,
-        }),
+        Size::Auto | Size::Points(_) => fixed.unwrap_or_else(|| limit.map_or(content, |room| min_bound(content, room))),
     }
 }
 
@@ -2415,17 +2436,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let scrollable = matches!(node.kind, Kind::Scroll | Kind::List);
         let center_overflow = row && !scrollable && !style.wrap && node.justify == Justify::Center
             && node.classes.iter().any(|c| c.str() == Some(CENTER_OVERFLOW));
-        let width = width.map(|w| clamp(w, style.min_width, style.max_width));
-        let height = height.map(|h| clamp(h, style.min_height, style.max_height));
-        let limit_width = width.or(limit_width.map(|w| w.min(style.max_width)));
-        let limit_height = height.or(limit_height.map(|h| h.min(style.max_height)));
-        let inner_w = limit_width.map(|value| (value - padding.horizontal()).max(0.0));
-        let inner_h = limit_height.map(|value| (value - padding.vertical()).max(0.0));
-        // The size the caller fixed for the stack along each axis, inside its
-        // padding. Either is `None` when the caller only limited the stack or
-        // left it to its content.
-        let stack_w = width.map(|value| (value - padding.horizontal()).max(0.0));
-        let stack_h = height.map(|value| (value - padding.vertical()).max(0.0));
+        // Clamped outer bounds and inner room along each axis. `stack_w` and
+        // `stack_h` are `None` when the caller only limited the stack or left
+        // it to its content.
+        let (width, limit_width, inner_w, stack_w) =
+            stack_bounds(width, limit_width, style.min_width, style.max_width, padding.horizontal());
+        let (height, _, inner_h, stack_h) =
+            stack_bounds(height, limit_height, style.min_height, style.max_height, padding.vertical());
         if style.overlay {
             let rect = final_box(style, x, y, width.or(fixed_through(style.width)).unwrap_or(0.),
                 height.or(fixed_through(style.height)).unwrap_or(0.));

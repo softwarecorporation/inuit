@@ -119,3 +119,31 @@ fn rounded_clips_match_rust() {
     assert!(!inside_clips(&clips, 3, 5., 5.));
     assert!(!inside_clips(&[child], 1, 5., 5.));
 }
+
+#[test]
+fn clip_radii_matches_rust() {
+    use inuit_core::read_view_ir;
+    use inuit_core::scratch::Scratch;
+    let mut bytes = vec![0; 4096];
+    let mut scratch = Scratch::new(&mut bytes);
+    let screen = read_view_ir(br#"{"version":7,"root":[]}"#, None, 1., &mut scratch).unwrap();
+    let mut node = screen.nodes[0];
+    let native = inuit_inaug::viewport();
+    let mut count = 0;
+    for case in viewport::clip_radii_cases() {
+        let expected = case.expected();
+        node.style.clip = case.clip;
+        node.style.corners = case.corners;
+        node.style.corner_radius = case.corner_radius;
+        let got = inuit_scene::clip_radii(&node).map(|r| r.map(f32::to_bits));
+        assert_eq!(got, expected, "scene case {count}: {case:?}");
+        if let Some(native) = native {
+            let direct = native
+                .clip_radii(case.clip, case.corners, case.corner_radius)
+                .map(|r| r.map(f32::to_bits));
+            assert_eq!(direct, expected, "native case {count}: {case:?}");
+        }
+        count += 1;
+    }
+    println!("{count} clip_radii cases matched Rust");
+}
