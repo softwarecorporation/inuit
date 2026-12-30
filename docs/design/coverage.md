@@ -608,7 +608,9 @@ Live [F31](#F31) comparisons accept double-quoted strings on either side of
 escapes `\"`, `\\`, `\n` and `\t` shared by Crepus and JSON. Single quotes,
 raw control characters, other escapes and string ordering remain outside the
 live subset. A quoted operand compares against strings and Boolean text;
-missing or null becomes empty. Two bare paths keep typed equality. Live
+missing or null becomes empty. Two bare paths keep typed equality. In numeric
+ordering, a missing path or null sorts before every number, including negative
+numbers, and two such operands compare equal. Live
 [comparisons](../../crates/inuit/tests/condition_methods.rs) and
 [button labels and actions](../../crates/inuit/tests/live.rs) preserve signed
 and unsigned 64-bit integers written without a fraction or exponent. Other

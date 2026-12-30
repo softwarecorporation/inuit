@@ -3556,14 +3556,14 @@ mod tests {
     #[test]
     fn refused_calls_keep_the_node_and_whole_condition() {
         for condition in ["!line.unknown()", "line.is_empty(1)", "off && missing.bad()", "count.is_empty()",
-                          "count <= missing", "count < 1 < 2", "count >=", "off && count <> 2",
+                          "count <= rows", "count < 1 < 2", "count >=", "off && count <> 2",
                           "count == 1.2.3", "count < -1e", "count > 1e400", "off && count == 1.",
                           r#"9007199254740993 == "9007199254740992""#, r#""x" != -9007199254740992"#,
                           r#"1e-7 == "0.0000001""#, r#"count == "0""#,
                           r#"off && count == "abc"#, r#"count == "x" junk"#, r#"count > "1""#,
                           r#"count == "\u0030""#, r#"count != "x" == "y""#, r#"count == "x" &&"#] {
             let ir = format!(r#"{{"version":7,"root":[{{"kind":"text"}},{{"kind":"if","condition":{condition:?}}}]}}"#);
-            let result = read_view_ir(ir.as_bytes(), Some(br#"{"count":0}"#), 1.0, &mut Scratch::new(arena(65536)));
+            let result = read_view_ir(ir.as_bytes(), Some(br#"{"count":0,"rows":[]}"#), 1.0, &mut Scratch::new(arena(65536)));
             assert_eq!(result, Err(unsupported_expression(2, condition)));
         }
     }

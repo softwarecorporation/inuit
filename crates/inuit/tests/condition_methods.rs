@@ -158,6 +158,25 @@ fn quoted_operators_select_the_same_live_and_snapshot_branch() {
 }
 
 #[test]
+fn missing_numbers_select_the_same_live_and_snapshot_branch() {
+    for (condition, context, label) in [
+        ("self.count > 0", "{}", "no"),
+        ("score <= 80", "{}", "yes"),
+        ("score >= 90", r#"{"score":null}"#, "no"),
+        ("score < -1", "{}", "yes"),
+        ("-1.5 > score", "{}", "yes"),
+        ("count <= missing", r#"{"count":0}"#, "no"),
+        ("score <= missing", "{}", "yes"),
+        ("score >= 90", r#"{"score":90}"#, "yes"),
+    ] {
+        let source = format!("if {{{condition}}}\n  span \"yes\"\nelse\n  span \"no\"\n");
+        let snapshot = lower_snapshot(&source, &serde_json::from_str(context).unwrap()).unwrap();
+        assert_texts(&snapshot, b"{}", &[label]);
+        assert_texts(&lower_for_inuit(&source).unwrap(), context.as_bytes(), &[label]);
+    }
+}
+
+#[test]
 fn adjacent_integers_stay_distinct_in_live_conditions() {
     for (left, right) in [
         ("9007199254740992", "9007199254740993"),
