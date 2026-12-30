@@ -81,9 +81,20 @@ reserve it for keyboard input while the app or view has key handlers.
 `cargo test --locked -p inuit --test crepus_corpus` compares the `.crepus`
 examples with native View IR. To include the upstream fixtures, point
 `CREPUS_ROOT` at a clean Crepuscularity v0.16.5 checkout and append
-`-- --include-ignored`. Both sides use an empty context. The [expected
+`-- --include-ignored`. Both sides use an empty context. The test uses the
+Crepus evaluator to select visible branches and verify that loops have no
+rows before comparing the native tree with the Inuit frame. The [expected
 results](crates/inuit/tests/crepus_corpus.txt) distinguish matching trees
 from the first different node or a refusal before a tree exists.
+
+Three [component examples](examples/includes/components/) intentionally differ
+from native View IR. Keep these differences visible in the comparison:
+
+| Template | Inuit | Native View IR |
+|---|---|---|
+| `plot-sign.crepus` | [Horizontal stacks](docs/screens.md#styling-controls-and-groups) place children in a row. | Defaults to a column. |
+| `tags.crepus` | [A sibling component](docs/screens.md#bind-a-template-to-data) supplies the label. | Leaves the box empty. |
+| `portrait.crepus` | [A quoted image path in braces](docs/screens.md#overlapping-controls) reads the current data. | Keeps the third path as literal text. |
 
 ## Documentation
 

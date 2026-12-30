@@ -2,15 +2,15 @@ inuit/includes/circle-a.crepus | native: render error: maximum include depth (64
 inuit/includes/circle-b.crepus | native: render error: maximum include depth (64) exceeded; possible circular include involving 'circle-a.crepus'; Inuit: include cycle
 inuit/includes/circle-self.crepus | native: render error: maximum include depth (64) exceeded; possible circular include involving 'circle-self.crepus'; Inuit: include cycle
 inuit/includes/components/action.crepus | native: render error: unsupported View IR control state `disabled` on `<button>`; Inuit: frame
-inuit/includes/components/details.crepus | screen/#1: kind "forEach" vs "text"
-inuit/includes/components/flag.crepus | screen/#0/#0: missing if
+inuit/includes/components/details.crepus | match
+inuit/includes/components/flag.crepus | match
 inuit/includes/components/flags-literal.crepus | template: include gives the condition of an if a literal: `on`
-inuit/includes/components/flags.crepus | screen/#0/#0/#0: missing if
+inuit/includes/components/flags.crepus | match
 inuit/includes/components/items.crepus | native: render error: unsupported View IR control state `disabled` on `<button>`; Inuit: frame
 inuit/includes/components/outer.crepus | native: include path error: include path outside base dir: ../inner/pane.crepus; Inuit: frame
 inuit/includes/components/plot-sign.crepus | screen/#0: axis "column" vs "row"
 inuit/includes/components/portrait.crepus | screen/#2: src "{photo}" vs ""
-inuit/includes/components/rows.crepus | screen/#0/#0: missing forEach
+inuit/includes/components/rows.crepus | match
 inuit/includes/components/tags.crepus | screen/#0/#0/#0: extra child
 inuit/includes/components/tray-label.crepus | match
 inuit/includes/inner/badge.crepus | match
@@ -53,13 +53,13 @@ crepus/examples/advanced/lvgl-stm32/ui.crepus | node 5 has a kind Inuit does not
 crepus/examples/advanced/mobile-app/views/main.crepus | node 3 has a kind Inuit does not draw: `tabs`
 crepus/examples/advanced/moon-site/templates/page.crepus | node 10 has a kind Inuit does not draw: `ul`
 crepus/examples/advanced/render/email.crepus | match
-crepus/examples/advanced/render/report.crepus | screen/#0/#2/#0: kind "if" vs "stack"
+crepus/examples/advanced/render/report.crepus | match
 crepus/examples/advanced/ssr-demo/templates/about.crepus | match
 crepus/examples/advanced/ssr-demo/templates/echo.crepus | native: render error: unsupported View IR button type "submit"; only ordinary buttons are supported; Inuit: Inuit does not lower a `form attribute method` yet
 crepus/examples/advanced/ssr-demo/templates/index.crepus | match
 crepus/examples/advanced/ssr-demo/templates/manifest.crepus | node 4 has a kind Inuit does not draw: `pre`
 crepus/examples/advanced/ssr-demo/templates/time.crepus | match
-crepus/examples/advanced/todo-web/todo.crepus | screen/#0/#2: kind "forEach" vs "text"
+crepus/examples/advanced/todo-web/todo.crepus | match
 crepus/examples/advanced/weather-web/weather.crepus | match
 crepus/examples/embedded-dashboard/ui.crepus | node 1 has a kind Inuit does not draw: `motion`
 crepus/examples/native-shells/views/all-components.crepus | node 7 has a kind Inuit does not draw: `picker`
@@ -72,7 +72,7 @@ crepus/examples/showcase/full-range.crepus | native: parse error: unexpected tex
 crepus/examples/showcase/jsx-demo.crepus | node 4 has no readable `a length`
 crepus/examples/showcase/layout.crepus | node 4 has no readable `a length`
 crepus/examples/showcase/multi-target-demo.crepus | node 5 binds with an expression Inuit does not read: `score >= 90`
-crepus/examples/showcase/product-dashboard.crepus | screen/#0/#0/#1/#0: kind "if" vs "stack"
+crepus/examples/showcase/product-dashboard.crepus | match
 crepus/examples/showcase/typography.crepus | node 4 has no readable `a length`
 crepus/examples/showcase/ui-demo.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: template: include ui.crepus#Card
 crepus/examples/showcase/ui.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `let` yet
@@ -96,5 +96,5 @@ crepus/plugins/fixtures/relative-include/part.crepus | match
 crepus/plugins/ruby/fixtures/interactive.crepus | match
 crepus/plugins/zpui/examples/counter.crepus | match
 crepus/plugins/zpui/examples/form.crepus | Inuit does not lower a `a attribute target` yet
-crepus/scripts/fixtures/native-action-queue/KotlinLexicalScope.crepus | screen/#0/#0: missing forEach
-crepus/scripts/fixtures/native-action-queue/SwiftLexicalScopes.crepus | screen/#0/#0: missing forEach
+crepus/scripts/fixtures/native-action-queue/KotlinLexicalScope.crepus | match
+crepus/scripts/fixtures/native-action-queue/SwiftLexicalScopes.crepus | match

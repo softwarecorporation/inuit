@@ -1,5 +1,9 @@
 //! Set CREPUS_ROOT to a clean Crepuscularity v0.16.5 source tree to include
 //! its fixtures. Both renderers receive the same empty context.
+use crepuscularity_core::{
+    context::{TemplateContext, TemplateValue},
+    eval::{eval_condition, eval_expr},
+};
 use inuit::{Host, kind_name};
 use inuit_core::{Kind, Screen, tree::Axis};
 use inuit_crepus::lower_for_inuit_at;
@@ -10,10 +14,44 @@ use std::{
     process::Command,
 };
 
+// Native IR keeps both branches and the loop body. Compare only the siblings
+// Crepus selects, independently of Inuit's live condition and loop readers.
+fn visible<'a>(nodes: &'a [Value], out: &mut Vec<&'a Value>) -> Result<(), String> {
+    let empty = TemplateContext::new();
+    for node in nodes {
+        match node["kind"].as_str().unwrap() {
+            "if" => {
+                let condition = node["condition"].as_str().unwrap();
+                let yes = eval_condition(condition, &empty).map_err(|e| e.to_string())?;
+                let branch = if yes {
+                    &node["thenChildren"]
+                } else {
+                    &node["elseChildren"]
+                };
+                if !branch.is_null() {
+                    visible(branch.as_array().unwrap(), out)?;
+                }
+            }
+            "forEach" => {
+                let bind = node["bind"].as_str().unwrap();
+                match eval_expr(bind, &empty).map_err(|e| e.to_string())? {
+                    TemplateValue::Null => (),
+                    TemplateValue::List(rows) if rows.is_empty() => (),
+                    _ => return Err(format!("expected an empty collection for {bind}")),
+                }
+            }
+            _ => out.push(node),
+        }
+    }
+    Ok(())
+}
+
 fn compare(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<(), String> {
     let parent = screen.node(parent).unwrap();
     let mut children = parent.children();
-    for (i, element) in expected.iter().enumerate() {
+    let mut siblings = Vec::new();
+    visible(expected, &mut siblings)?;
+    for (i, element) in siblings.into_iter().enumerate() {
         let kind = element["kind"].as_str().unwrap();
         let Some(index) = children.next() else {
             return Err(format!("{}/#{i}: missing {kind}", parent.path));
