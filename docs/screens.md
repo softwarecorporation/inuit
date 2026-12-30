@@ -41,6 +41,8 @@ Crepus literals even when the model has fields with those names.
 For display-only text and containers with static classes,
 `inuit_crepus::lower_snapshot(source, &data)`
 evaluates [scoped declarations and branches](../examples/template-expressions).
+Snapshots keep the direction of a `stack` and the container around a raw
+text expression, even after the expression becomes a literal.
 Call it again when the data changes. It rejects controls, handlers, bindings,
 and includes.
 

@@ -19,6 +19,31 @@ fn texts(ir: &str) -> Vec<String> {
 }
 
 #[test]
+fn declaration_stacks_keep_the_native_expression_shape() {
+    let data = json!({"name":"Ada"});
+    for source in [
+        "$: let title = name.upper\nstack flex-row\n  span\n    {title}\n",
+        r#"<let name="title" value={name.upper}/><stack class="flex-row"><span>{title}</span></stack>"#,
+    ] {
+        let native: Value = serde_json::from_str(&lower(source, &data).unwrap()).unwrap();
+        let frame: Value = serde_json::from_str(&lower_snapshot(source, &data).unwrap()).unwrap();
+        let (mut want, mut got) = (&native["root"][0], &frame["root"][0]);
+        assert_eq!(want["axis"], "row");
+        while want["kind"] == "stack" {
+            assert_eq!(got["kind"], "stack");
+            assert_eq!(got["axis"], want["axis"]);
+            assert_eq!(got["children"].as_array().unwrap().len(), 1);
+            want = &want["children"][0];
+            got = &got["children"][0];
+        }
+        assert_eq!(want["kind"], "text");
+        assert_eq!(got["kind"], "text");
+        assert_eq!(want["content"], "ADA");
+        assert_eq!(got["content"], want["content"]);
+    }
+}
+
+#[test]
 fn declaration_frames_refuse_included_controls_and_included_declarations() {
     let dir = std::env::temp_dir().join(format!("inuit-includes-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();

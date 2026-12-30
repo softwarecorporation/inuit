@@ -217,6 +217,7 @@ pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<No
                         || matches!(
                             element.tag.as_str(),
                             "div"
+                                | "stack"
                                 | "view"
                                 | "group"
                                 | "section"
@@ -235,6 +236,15 @@ pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<No
                     )));
                 }
                 let mut resolved = element.clone();
+                // Resolve turns raw expressions into literals. Keep the native
+                // container before that distinction disappears.
+                if element.tag == "stack"
+                    || (element.tag != "a"
+                        && inuit::TEXT_TAGS.contains(&element.tag.as_str())
+                        && matches!(element.children.as_slice(), [Node::RawText(_)]))
+                {
+                    resolved.tag = "div".into();
+                }
                 resolved.children = resolve(&element.children, &scope)?;
                 out.push(Node::Element(resolved));
             }
