@@ -109,6 +109,7 @@ fn main_check() {
                     }
                 }
                 layout::Ask::Overflows(content, room) => vec![u64::from(inuit_inaug::overflows_of(*content, *room).unwrap())],
+                layout::Ask::InnerRoom(outer, inset) => vec![u64::from(inuit_inaug::inner_room_of(*outer, *inset).unwrap().to_bits())],
                 layout::Ask::Scroll([content, room, request]) => {
                     let (offset, limit) = inuit_inaug::scroll_bounds_of(*content, *room, *request).unwrap();
                     vec![offset.to_bits().into(), limit.to_bits().into()]

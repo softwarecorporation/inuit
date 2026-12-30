@@ -2318,7 +2318,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             self.warn(index, WarningKind::Overflows, scratch)?;
         }
         // Justify against the width the row took, not the limit it wrapped at.
-        let room = (rect.w - padding.horizontal()).max(0.);
+        let inset = padding.horizontal();
+        let room = inuit_inaug::inner_room_of(rect.w, inset).unwrap_or_else(|| (rect.w - inset).max(0.).abs());
         let mut top = 0.0f32;
         let mut first = 0;
         let last = (plan.len() as u32, tallest, widths);

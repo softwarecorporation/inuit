@@ -213,10 +213,15 @@ fn inuit-layout-stack-bounds(fixed: Int, fixed-bits: Int, limit: Int, limit-bits
   } else {
     return 0;
   }
-  let room = f32_from_bits(outer) - f32_from_bits(inset-bits);
   out[0] = outer;
-  if room > 0.0 { out[1] = room.to_bits(); } else { out[1] = 0; }
+  out[1] = inuit-layout-inner-room(outer, inset-bits);
   return 1 + fixed;
+}
+
+fn inuit-layout-inner-room(outer: Int, inset: Int) -> Int {
+  let room = f32_from_bits(outer) - f32_from_bits(inset);
+  if room > 0.0 { return room.to_bits(); }
+  return 0;
 }
 
 fn inuit-layout-overflows(content: Int, room: Int) -> Int {

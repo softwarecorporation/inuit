@@ -154,6 +154,8 @@ unsafe extern "C" {
     fn scroll_bounds(content: usize, room: usize, request: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-overflows"]
     safe fn overflows(content: usize, room: usize) -> usize;
+    #[link_name = "inuit-layout-inner-room"]
+    safe fn inner_room(outer: usize, inset: usize) -> usize;
     #[link_name = "inuit-layout-child-room"]
     safe fn child_room(room: usize, used: usize, gap: usize, count: usize, margins: usize, wrap: usize, shrink: usize, fills: usize) -> usize;
     #[link_name = "inuit-layout-justify"]
@@ -609,6 +611,18 @@ pub fn stack_bounds_of(
     _: f32,
     _: f32,
 ) -> Option<(Option<f32>, Option<f32>, Option<f32>, Option<f32>)> {
+    None
+}
+
+/// Space inside the padding and border of a resolved box.
+#[cfg(inauguration_layout)]
+pub fn inner_room_of(outer: f32, inset: f32) -> Option<f32> {
+    layout()?;
+    Some(f32::from_bits(inner_room(outer.to_bits() as usize, inset.to_bits() as usize) as u32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn inner_room_of(_: f32, _: f32) -> Option<f32> {
     None
 }
 

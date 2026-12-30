@@ -67,6 +67,7 @@ pub enum Ask {
     /// Optional fixed size, optional limit, minimum, maximum and axis inset.
     StackBounds(Option<f32>, Option<f32>, f32, f32, f32),
     Overflows(f32, f32),
+    InnerRoom(f32, f32),
     ChildRoom(f32, f32, f32, usize, f32, bool, bool, bool),
     /// Child size, stretch alignment, fixed room, limit and cross-axis margins.
     Cross(u8, u32, bool, Option<f32>, Option<f32>, f32),
@@ -196,6 +197,7 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             }
         }
         Ask::Overflows(content, room) => vec![u64::from(*content > *room + 0.5)],
+        Ask::InnerRoom(outer, inset) => vec![bits((outer - inset).max(0.).abs())],
         Ask::Scroll([content, room, request]) => {
             let limit = (content - room).max(0.);
             vec![bits(inuit_core::math::clamp(*request, 0., limit)), bits(limit)]
@@ -461,6 +463,13 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         }
     }
     let neg_qnan = f32::from_bits(0xffc0_0012);
+    for outer in [-0., 0., 8.25, f32::MAX, f32::INFINITY, f32::NEG_INFINITY, neg_qnan] {
+        for inset in [-0., 0., 8.25f32.next_down(), 8.25, 8.25f32.next_up(), -f32::MAX,
+                      f32::INFINITY, f32::NEG_INFINITY, f32::from_bits(0x7f81_2345)] {
+            visit(&Ask::InnerRoom(outer, inset));
+            given += 1;
+        }
+    }
     let pos_qnan = f32::from_bits(0x7fc0_0000);
     let stack_pairs = [
         (5.5f32, 41.25f32),
