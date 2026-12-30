@@ -136,3 +136,46 @@ including the slow outliers.
 | Unchanged through completion | 268.46 [258–504] | 269.15 [261–508] | +5.91 | 36/48 |
 | Edit submission | 169.58 [165–180] | 169.80 [165–178] | +0.14 | 27/48 |
 | Unchanged submission | 49.67 [47–52] | 49.42 [46–52] | +0.02 | 24/48 |
+
+## Core Graphics matched neither path at most disputed pixels
+
+Both painters differed from macOS Core Graphics in every frame at both
+scales. At 1×, Core Graphics matched software at the bar pixel above
+(red 83), but returned RGB (116, 114, 177) at the scene pixel, different
+from both. The comparison gives no reason to replace one blend rule with
+the other.
+
+The template audit checks native View IR, but Inuit software paints its
+PNGs. For an independent pixel reference in **every row** below, a local
+probe replayed the same draw records into an 8-bit sRGB Core Graphics
+bitmap. It used the same geometry, clips, colors, glyph masks and images,
+with an inset fill and an even-odd border ring. Core Graphics uses its own
+edge coverage and shadow blur. Whole-frame counts include those differences;
+they do not isolate rounding or measure violations of Inuit's tolerance.
+
+The probe ran on `08c83361` with `INUIT_INAUGURATION=off`, Geist Regular
+and system fallbacks, at 390 × 844 and 780 × 1688 pixels. Each pair counts
+pixels where **software / Metal** differed from Core Graphics in any RGB
+channel. The triples count only pixels where the two Inuit paths disagreed:
+Core Graphics matched **software only / Metal only / neither**. Counts are
+per frame, including repeated borders across contexts.
+
+| Example and context | 1× different | 1× matches | 2× different | 2× matches |
+|---|---:|---:|---:|---:|
+| bar · empty | 680 / 688 | 8 / 0 / 36 | 1455 / 1463 | 8 / 0 / 40 |
+| bar · actions | 1798 / 1806 | 8 / 0 / 36 | 4406 / 4414 | 8 / 0 / 40 |
+| bar · running | 907 / 915 | 8 / 0 / 36 | 2107 / 2115 | 8 / 0 / 40 |
+| bar · approval | 3348 / 3356 | 8 / 0 / 36 | 7505 / 7513 | 8 / 0 / 40 |
+| bar · answer | 3323 / 3331 | 8 / 0 / 36 | 5829 / 5837 | 8 / 0 / 40 |
+| bar · results | 3865 / 3873 | 8 / 0 / 36 | 8078 / 8086 | 8 / 0 / 40 |
+| effects/Gradient.inui | 39445 / 39447 | 2 / 0 / 38 | 150910 / 150913 | 5 / 2 / 89 |
+| effects/clipped.v7.json | 7247 / 7247 | 0 / 0 / 11 | 27381 / 27381 | 0 / 0 / 29 |
+| scene.v7.json · context | 260 / 260 | 0 / 0 / 15 | 576 / 576 | 0 / 0 / 30 |
+| scene.inui · context | 260 / 260 | 0 / 0 / 15 | 576 / 576 | 0 / 0 / 30 |
+| settings/general · default | 1678 / 1678 | 0 / 0 / 20 | 3296 / 3296 | 0 / 0 / 52 |
+| settings/general · position-top | 1652 / 1652 | 0 / 0 / 26 | 3103 / 3103 | 0 / 0 / 46 |
+| settings/general · position-bottom | 1589 / 1589 | 0 / 0 / 4 | 3020 / 3020 | 0 / 0 / 8 |
+| settings/general · compact-mode-on | 1678 / 1678 | 0 / 0 / 20 | 3296 / 3296 | 0 / 0 / 52 |
+| settings/general · launch-at-login-on | 1678 / 1678 | 0 / 0 / 20 | 3296 / 3296 | 0 / 0 / 52 |
+| settings/general · recent-apps-off | 1678 / 1678 | 0 / 0 / 20 | 3296 / 3296 | 0 / 0 / 52 |
+| Total | 71086 / 71136 | 50 / 0 / 405 | 228130 / 228181 | 53 / 2 / 680 |
