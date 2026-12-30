@@ -41,57 +41,6 @@ the 16:15 UTC run locally for comparison because it overlapped another
 benchmark. With the same binaries under that load, edit CPU fell 3.95%,
 completion time fell 2.04% and unchanged submission time rose 4.34%.
 
-## December 31: Skia came closest to Inuit on edit completion
-
-Inuit submitted edits 30.14% sooner than the Skia adapter, but its lead
-fell to **4.64% through completion**. Skia spent less time executing on
-the GPU in 23 rounds. ThorVG submitted edits sooner than CPU-only raqote
-in every round, yet finished them later in every round.
-
-The [96 runs in execution order](paths-2026-12-31.csv) cover all 24 orders
-of four release builds on one M5 Pro. One-minute load ranged from 4.36 to
-5.36 on 15 logical CPUs. Each entry is the median [minimum–maximum] of
-24 run medians in microseconds.
-
-| Measure, µs | Inuit `4c44f87a` | Skia via skia-safe 0.159.0 | ThorVG 1.1.4 | raqote 0.8.5 |
-|---|---:|---:|---:|---:|
-| Edited process CPU | 171 [164–177] | 245 [237–286] | 403.5 [391–706.5] | 1,593.5 [1,572–1,634.5] |
-| Edit through completion | 606 [377–619] | 632 [456–665] | 1,866 [1,857–2,152] | 1,594 [1,572–1,635] |
-| Edited submission | 171 [164–176] | 244 [237–288] | 349 [341–619] | 1,594 [1,572–1,635] |
-| Unchanged submission | 49 [48–52] | 245 [237–255] | 347 [329–414] | 1,594 [1,582–1,689] |
-
-For each metric, take the median of `100 × (1 − Inuit / reference)` across
-matched rounds. Positive values mean Inuit took less time. Parentheses
-count the rounds in which Inuit took less time.
-
-| Reference | Edit CPU (`cpu_us`) | Completion (`completion_us`) | Submission (`edit_us`) |
-|---|---:|---:|---:|
-| Skia | 30.33% (24/24) | 4.64% (23/24) | 30.14% (24/24) |
-| ThorVG | 57.38% (24/24) | 67.47% (24/24) | 50.80% (24/24) |
-| raqote | 89.27% (24/24) | 61.95% (24/24) | 89.26% (24/24) |
-
-Inuit received replacement JSON in the [320-row trace](#repeat-the-320-row-trace).
-The external adapters changed the parsed label, laid out fixed-height rows
-with Geist advances and no kerning, and redrew visible paths from cached
-outlines. These timings include those different update paths. Process CPU
-includes the return from drawing and submission, before the explicit wait.
-No timing includes presentation or pixel readback.
-
-Skia (BSD, via MIT-licensed skia-safe) used Ganesh on Metal. Submission ends
-at the last Metal commit, completion waits for all buffers, and `gpu_us`
-sums their GPU intervals. ThorVG (MIT) used WebGPU over Metal through
-wgpu-native 29.0.1.1 (MIT or Apache-2.0). Submission ends at the last
-queue submit and completion includes a blocking device poll. Its timestamp
-queries returned zeros in preflight, so the timed build omitted them and
-left `gpu_us` blank. For raqote (BSD-3-Clause), CPU rasterization ends
-both wall timers and there is no GPU interval.
-
-All 26,976 frame records passed dimension, timing and draw-count checks.
-Separate captures at frames 140, 279 and 280 showed that `!` changed 102
-pixels in Inuit and 96 in each adapter in the same second-row region. Undo
-restored every RGBA byte. Before editing, 75,805 RGB pixels differed from
-Inuit for Skia, 75,918 for ThorVG and 75,480 for raqote out of 1,316,640.
-
 ## December 30: copying saved nodes cut edit CPU by 4.5%
 
 Edited frames used less process CPU through Metal commit in **all 24 pairs**.
@@ -253,6 +202,57 @@ found 144 leaf samples in `restore_node`, 111 in JSON string escaping and
 96 in node initialization during `Bindings::rebind`. Rebuilding unchanged
 rows and serializing the document are candidates for a controlled experiment.
 These samples do not measure the savings from skipping either operation.
+
+## December 31: Skia came closest to Inuit on edit completion
+
+Inuit submitted edits 30.14% sooner than the Skia adapter, but its lead
+fell to **4.64% through completion**. Skia spent less time executing on
+the GPU in 23 rounds. ThorVG submitted edits sooner than CPU-only raqote
+in every round, yet finished them later in every round.
+
+The [96 runs in execution order](paths-2026-12-31.csv) cover all 24 orders
+of four release builds on one M5 Pro. One-minute load ranged from 4.36 to
+5.36 on 15 logical CPUs. Each entry is the median [minimum–maximum] of
+24 run medians in microseconds.
+
+| Measure, µs | Inuit `4c44f87a` | Skia via skia-safe 0.159.0 | ThorVG 1.1.4 | raqote 0.8.5 |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 171 [164–177] | 245 [237–286] | 403.5 [391–706.5] | 1,593.5 [1,572–1,634.5] |
+| Edit through completion | 606 [377–619] | 632 [456–665] | 1,866 [1,857–2,152] | 1,594 [1,572–1,635] |
+| Edited submission | 171 [164–176] | 244 [237–288] | 349 [341–619] | 1,594 [1,572–1,635] |
+| Unchanged submission | 49 [48–52] | 245 [237–255] | 347 [329–414] | 1,594 [1,582–1,689] |
+
+For each metric, take the median of `100 × (1 − Inuit / reference)` across
+matched rounds. Positive values mean Inuit took less time. Parentheses
+count the rounds in which Inuit took less time.
+
+| Reference | Edit CPU (`cpu_us`) | Completion (`completion_us`) | Submission (`edit_us`) |
+|---|---:|---:|---:|
+| Skia | 30.33% (24/24) | 4.64% (23/24) | 30.14% (24/24) |
+| ThorVG | 57.38% (24/24) | 67.47% (24/24) | 50.80% (24/24) |
+| raqote | 89.27% (24/24) | 61.95% (24/24) | 89.26% (24/24) |
+
+Inuit received replacement JSON in the [320-row trace](#repeat-the-320-row-trace).
+The external adapters changed the parsed label, laid out fixed-height rows
+with Geist advances and no kerning, and redrew visible paths from cached
+outlines. These timings include those different update paths. Process CPU
+includes the return from drawing and submission, before the explicit wait.
+No timing includes presentation or pixel readback.
+
+Skia (BSD, via MIT-licensed skia-safe) used Ganesh on Metal. Submission ends
+at the last Metal commit, completion waits for all buffers, and `gpu_us`
+sums their GPU intervals. ThorVG (MIT) used WebGPU over Metal through
+wgpu-native 29.0.1.1 (MIT or Apache-2.0). Submission ends at the last
+queue submit and completion includes a blocking device poll. Its timestamp
+queries returned zeros in preflight, so the timed build omitted them and
+left `gpu_us` blank. For raqote (BSD-3-Clause), CPU rasterization ends
+both wall timers and there is no GPU interval.
+
+All 26,976 frame records passed dimension, timing and draw-count checks.
+Separate captures at frames 140, 279 and 280 showed that `!` changed 102
+pixels in Inuit and 96 in each adapter in the same second-row region. Undo
+restored every RGBA byte. Before editing, 75,805 RGB pixels differed from
+Inuit for Skia, 75,918 for ThorVG and 75,480 for raqote out of 1,316,640.
 
 ## December 28: the 320-row edit took less CPU time
 
