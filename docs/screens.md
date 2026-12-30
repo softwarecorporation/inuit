@@ -45,9 +45,11 @@ Call it again when the data changes. It rejects controls, handlers, bindings,
 and includes.
 
 The CLI and `inuit_crepus::lower_for_frame_at(path, &data)` use live lowering
-unless a `let` or `default` declaration requires a display snapshot. The file
-supplies a base directory for includes with literal props. Lower again when
-the data changes. Use `lower_for_inuit_at` to require a live template.
+unless a `let` or `default` declaration anywhere in the file requires a
+display snapshot. Snapshots reject includes because included controls could
+change while computed text stays frozen. Live files can include other live
+files, but included files cannot declare locals. Lower again when the data
+changes. Use `lower_for_inuit_at` to require a live template.
 
 ## Match a live value
 

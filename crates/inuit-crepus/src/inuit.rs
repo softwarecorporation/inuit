@@ -94,13 +94,24 @@ fn lower_file(path: &Path, data: Option<&Value>) -> Result<String, LowerError> {
     }
     let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let nodes = crepuscularity_core::parser::parse_template(&source).map_err(|error| LowerError::Template(error.to_string()))?;
-    match (data, lower_nodes(&nodes, Some((dir.clone(), file.clone())))) {
-        (Some(data), Err(LowerError::Unsupported(kind))) if kind == "let" => {
-            let scope = crate::template_context(data)?;
-            lower_nodes(&crate::snapshot::resolve(&nodes, &scope)?, Some((dir, file)))
-        }
-        (_, result) => result,
+    if let Some(data) = data && has_declaration(&nodes) {
+        let scope = crate::template_context(data)?;
+        return lower_nodes(&crate::snapshot::resolve(&nodes, &scope)?, None);
     }
+    lower_nodes(&nodes, Some((dir, file)))
+}
+
+fn has_declaration(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::LetDecl(_) => true,
+        Node::Element(element) => has_declaration(&element.children),
+        Node::For(block) => has_declaration(&block.body),
+        Node::If(block) => has_declaration(&block.then_children)
+            || block.else_children.as_deref().is_some_and(has_declaration),
+        Node::Match(block) => block.arms.iter().any(|arm| has_declaration(&arm.body)),
+        Node::Include(include) => has_declaration(&include.slot),
+        Node::Text(_) | Node::RawText(_) | Node::RawHtml(_) | Node::Embed(_) => false,
+    })
 }
 
 pub(crate) fn lower_nodes(nodes: &[Node], file: Option<(PathBuf, PathBuf)>) -> Result<String, LowerError> {
@@ -538,6 +549,9 @@ impl Lower {
         }
         let nodes = crepuscularity_core::parser::parse_template(&source)
             .map_err(|error| LowerError::Template(format!("{path}: {error}")))?;
+        if has_declaration(&nodes) {
+            return Err(LowerError::Unsupported("declaration in an included file".into()));
+        }
         // Resolve nested files and forwarded slots before leaving the caller's scope.
         let children = self.nodes(children)?;
         let slot = (!children.is_empty()).then_some(Slot { children, used: false });
@@ -929,7 +943,7 @@ fn raw_attribute<'a>(element: &'a Element, name: &str) -> Option<&'a str> {
 
 // Crepus removes braces from expressions but keeps quotes around strings.
 // In a string only a single, whole braced value denotes a binding.
-pub(super) fn expression(value: &str) -> Option<&str> {
+fn expression(value: &str) -> Option<&str> {
     let value = value.trim();
     let quoted = value.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
         .or_else(|| value.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')));

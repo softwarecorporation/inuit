@@ -238,17 +238,9 @@ pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<No
                 resolved.children = resolve(&element.children, &scope)?;
                 out.push(Node::Element(resolved));
             }
-            Node::Include(include) => {
-                // The file lowerer binds literal props. Never forward a path
-                // that might refer to a local that ends with this scope.
-                if include.props.iter().any(|(_, value)| inuit::expression(value).is_some()) {
-                    return Err(LowerError::Unsupported(
-                        "dynamic include props in a display snapshot".into(),
-                    ));
-                }
-                let mut include = include.clone();
-                include.slot = resolve(&include.slot, &scope)?;
-                out.push(Node::Include(include));
+            Node::Include(_) => {
+                // Live lowering could otherwise add controls after snapshot validation.
+                return Err(LowerError::Unsupported("include in a display snapshot".into()));
             }
             Node::RawHtml(_) | Node::Embed(_) => out.push(node.clone()),
         }
