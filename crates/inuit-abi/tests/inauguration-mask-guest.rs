@@ -33,9 +33,7 @@ mod guest;
 /// the bytes handed out, the four words lent to the call and the bytes of the
 /// arena afterwards.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(11u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(11, 0);
     let count = hidden::for_each(|case| {
         assert!(
             case.room <= hidden::MOST_ROOM && case.arena.len() == case.room,

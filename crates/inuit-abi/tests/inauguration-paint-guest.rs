@@ -26,9 +26,7 @@ const EVERY: usize = 10;
 
 /// The cases of kind 21 for the harness, with what the Rust gives for each.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(21u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(21, 0);
     let mut count = 0u32;
     paint::for_each(EVERY, |ask| {
         if !paint::same_on_every_machine(ask) {

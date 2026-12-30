@@ -211,6 +211,14 @@ fn harness(dir: &Path, guest: &Path, lld: &Path) -> Result<Runtime, &'static str
     }
 }
 
+/// Start a case file for harness.c. Streaming writers fill in the count at 12..16 later.
+pub fn header(kind: u32, count: u32) -> Vec<u8> {
+    let mut bytes = b"INUITCG1".to_vec();
+    bytes.extend(kind.to_le_bytes());
+    bytes.extend(count.to_le_bytes());
+    bytes
+}
+
 pub fn compare(port: &str, files: impl Iterator<Item = Vec<u8>>) {
     let skip = |reason: &str| {
         assert!(env::var("INUIT_GUEST_REQUIRED").as_deref() != Ok("1"),

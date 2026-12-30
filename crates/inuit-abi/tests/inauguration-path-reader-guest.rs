@@ -12,9 +12,7 @@ fn command_words_limits_and_device_scale() {
     if option_env!("INUIT_INAUGURATION") == Some("required") {
         assert!(linked);
     }
-    let mut file = b"INUITCG1".to_vec();
-    file.extend(28u32.to_le_bytes());
-    file.extend(0u32.to_le_bytes());
+    let mut file = guest::header(28, 0);
     let mut cases = 0u32;
     let mut check = |text: &[u8], room: usize, expected: Result<&[C], _>| {
         let status = match expected {
@@ -151,9 +149,7 @@ fn command_words_limits_and_device_scale() {
 }
 
 fn scale_cases() -> Vec<u8> {
-    let mut file = b"INUITCG1".to_vec();
-    file.extend(29u32.to_le_bytes());
-    file.extend(0u32.to_le_bytes());
+    let mut file = guest::header(29, 0);
     let mut cases = 0u32;
     let mut check = |cmd: C, scale: f32| {
         choose(Way::Rust);
