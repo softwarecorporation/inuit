@@ -1,5 +1,46 @@
 # Inuit, Rune and GPUI on a 320-row screen
 
+## December 31: the edit saving and unchanged-frame cost repeated
+
+Copying saved nodes reduced edit CPU by **4.65%** in the repeat run.
+Inuit `4c44f87a` used less CPU than `8d3b9092` in 23 of 24 rounds and tied
+in one. Preparation fell from 169 to 162 µs, while encoding stayed at 9 µs.
+Edits finished sooner in 19 rounds. Unchanged frames took **1.88 µs longer**
+to submit in the median pair.
+
+| New Inuit minus old Inuit | Median paired change, µs | Median paired change, % [range] | Faster / tied / slower |
+|---|---:|---:|---:|
+| Edited process CPU | −8.25 | −4.65 [−10.70 to 0.00] | 23 / 1 / 0 |
+| Edit through completion | −7.92 | −1.77 [−4.46 to +9.80] | 19 / 0 / 5 |
+| Unchanged submission | +1.88 | +3.90 [−1.10 to +9.25] | 4 / 0 / 20 |
+
+The [96 runs in execution order](metal-2026-12-31.csv) cover all 24 orders
+on the same M5 Pro. One-minute load ranged from 4.72 to 5.19. For each
+round, subtract the old value from the new one and divide by the old value
+for the relative change. Take the median of each series separately. The
+table below shows each build's median [minimum–maximum] across 24 runs.
+
+| Measure | Inuit `8d3b9092` | Inuit `4c44f87a` | [Rune `1e8b886a`](https://github.com/anomalyco/rune/commit/1e8b886a0770d29dbcf9d014a9925afad739d33f) | GPUI 0.3.0 |
+|---|---:|---:|---:|---:|
+| Edited process CPU, µs | 178 [176–194] | 172 [167–180] | 258 [252–278] | 1,348 [1,326–1,408] |
+| Edit through completion, µs | 390 [384–626] | 384 [376–608] | 470 [463–662] | 1,641 [1,619–1,717] |
+| Unchanged submission, µs | 49 [46–51] | 50 [49–52] | 215 [212–228] | 1,276 [1,254–1,320] |
+
+All four builds used Rust 1.100.1 (LLVM 23.1.8). We rebuilt Rune and reused
+the December 30 GPUI and Inuit binaries. Both Inuit builds used Inauguration
+0.9.323. All 26,976 frames passed the [320-row trace](#repeat-the-320-row-trace)
+checks. Both Inuit builds matched pixel for pixel on frames 140, 279 and 280.
+The edit changed 102 pixels in Inuit, 121 in Rune and 98 in GPUI. Each undo
+restored the original image. These offscreen paths update different inputs
+and rasterize differently. Completion includes the GPU wait and excludes
+presentation and readback.
+
+These results cover the 16:28 UTC run on December 30 (December 31 locally).
+The [earlier matched run](metal-2026-12-30.csv) remains below. We also kept
+the 16:15 UTC run locally for comparison because it overlapped another
+benchmark. With the same binaries under that load, edit CPU fell 3.95%,
+completion time fell 2.04% and unchanged submission time rose 4.34%.
+
 ## December 30: copying saved nodes cut edit CPU by 4.5%
 
 Edited frames used less process CPU through Metal commit in **all 24 pairs**.
