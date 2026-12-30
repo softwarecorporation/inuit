@@ -289,7 +289,7 @@ impl Lower {
             return self.nodes(&element.children);
         }
         web::validate(element, false)?;
-        let tag = if web::container(original) { "div" } else { original };
+        let tag = if original == "stack" || web::container(original) { "div" } else { original };
         // Native evaluates classes against an empty context. Keep size paths
         // out of that pass until the reader knows which row it is drawing.
         let mut sizes = Vec::new();
@@ -603,6 +603,16 @@ impl Lower {
         let mut children = self.nodes(&element.children)?;
         if children.is_empty() {
             let mut label = text_node(&[], known);
+            // A mesh's label names the object without adding a visible face.
+            if !classes.split_whitespace().any(|class| class.starts_with("triangle-["))
+                && let Some(raw) = raw_attribute(element, "label")
+            {
+                if let Some(path) = expression(raw) {
+                    label["bind"] = json!(path);
+                } else {
+                    label["content"] = json!(display_attribute(raw).trim());
+                }
+            }
             if element.classes.iter().any(|c| adaptive_class(c).is_some()) {
                 // Keep the label's intrinsic spacing and non-inherited text settings.
                 // Copying the button's paint or hover classes would mask state changes.
@@ -764,7 +774,7 @@ impl Lower {
 
 fn native_element(tag: &str) -> bool {
     TEXT_TAGS.contains(&tag) || web::container(tag) || matches!(tag,
-        "input" | "textfield" | "textinput" | "textarea" | "div" | "view" | "group" |
+        "input" | "textfield" | "textinput" | "textarea" | "div" | "view" | "group" | "stack" |
         "hstack" | "vstack" | "zstack" | "section" | "list" | "scroll" | "button" |
         "img" | "image" | "hr" | "br" | "spacer" | "divider")
 }
@@ -1252,6 +1262,16 @@ mod tests {
 
     fn tree() -> Value {
         serde_json::from_str(&lower_for_inuit(COMPANION).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn stack_uses_the_native_direction_and_a_childless_button_shows_its_label() {
+        let source = "stack flex-row\n  button label=\"Open\"\n  button label={action}\n";
+        let ir: Value = serde_json::from_str(&lower_for_inuit(source).unwrap()).unwrap();
+        let stack = &ir["root"][0];
+        assert_eq!(stack["axis"], "row");
+        assert_eq!(stack["children"][0]["children"][0]["content"], "Open");
+        assert_eq!(stack["children"][1]["children"][0]["bind"], "action");
     }
 
     #[test]
