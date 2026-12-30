@@ -41,33 +41,6 @@ the 16:15 UTC run locally for comparison because it overlapped another
 benchmark. With the same binaries under that load, edit CPU fell 3.95%,
 completion time fell 2.04% and unchanged submission time rose 4.34%.
 
-## December 31: skipping unused height limits cut edit CPU by 8.13%
-
-With [sibling offers](https://github.com/softwarecorporation/inuit/pull/18)
-already shared, a 1 ms profile of 40,000 edits without drawing still showed
-204 samples under one `child_room_of` call site. On each of 139 warm edits,
-324 of 342 calls computed remaining height for children measured at content
-height. Only fill heights and scrolling boxes use that limit in a column.
-
-| Measure | Median paired change | Faster pairs out of 48 |
-|---|---:|---:|
-| Edit process CPU | −13.00 µs (−8.13%) | 46 |
-| Edit submission | −12.63 µs (−7.93%) | 46 |
-| Edit through completion | −13.25 µs (−3.57%) | 44 |
-| Unchanged submission | +0.17 µs (+0.35%) | 20 |
-
-Unchanged submission was inconclusive. The 17th and 32nd sorted paired
-differences give a distribution-free median interval of −0.17 to +0.37 µs
-assuming independent pairs. The two 24-pair blocks gave +0.04 and +0.24 µs.
-
-The [96 runs](metal-2026-12-31-room.csv) alternate order within each block.
-Both builds used `17891060` with the layout change from `0000429b`; only
-the second skipped unused height limits. The [320-row trace](#repeat-the-320-row-trace)
-ran on offscreen Metal on an M5 Pro with Inauguration 0.9.323. One-minute
-load was 3.27–4.13. All 26,976 frames passed the trace checks. Separate
-captures of frames 140, 279 and 280 matched exactly, including a build
-without sibling reuse. The edit changed 102 pixels and undo restored them.
-
 ## December 30: copying saved nodes cut edit CPU by 4.5%
 
 Edited frames used less process CPU through Metal commit in **all 24 pairs**.
@@ -117,6 +90,33 @@ changed: 102 RGB pixels in Inuit, 121 in Rune and 98 in GPUI. Each undo
 restored the original pixels. The unedited Rune and GPUI images differed from
 Inuit at 57,086 and 107,617 pixels respectively. Compare the cost of these
 update paths, not identical rasterization or screen presentation.
+
+## December 31: skipping unused height limits cut edit CPU by 8.13%
+
+With [sibling offers](https://github.com/softwarecorporation/inuit/pull/18)
+already shared, a 1 ms profile of 40,000 edits without drawing still showed
+204 samples under one `child_room_of` call site. On each of 139 warm edits,
+324 of 342 calls computed remaining height for children measured at content
+height. Only fill heights and scrolling boxes use that limit in a column.
+
+| Measure | Median paired change | Faster pairs out of 48 |
+|---|---:|---:|
+| Edit process CPU | −13.00 µs (−8.13%) | 46 |
+| Edit submission | −12.63 µs (−7.93%) | 46 |
+| Edit through completion | −13.25 µs (−3.57%) | 44 |
+| Unchanged submission | +0.17 µs (+0.35%) | 20 |
+
+Unchanged submission was inconclusive. The 17th and 32nd sorted paired
+differences give a distribution-free median interval of −0.17 to +0.37 µs
+assuming independent pairs. The two 24-pair blocks gave +0.04 and +0.24 µs.
+
+The [96 runs](metal-2026-12-31-room.csv) alternate order within each block.
+Both builds used `17891060` with the layout change from `0000429b`; only
+the second skipped unused height limits. The [320-row trace](#repeat-the-320-row-trace)
+ran on offscreen Metal on an M5 Pro with Inauguration 0.9.323. One-minute
+load was 3.27–4.13. All 26,976 frames passed the trace checks. Separate
+captures of frames 140, 279 and 280 matched exactly, including a build
+without sibling reuse. The edit changed 102 pixels and undo restored them.
 
 ## December 28: less CPU work before Metal submission
 
