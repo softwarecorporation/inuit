@@ -164,6 +164,14 @@ fn inuit-layout-gaps(count: Int) -> Int {
   return stack-gaps(count).to_bits();
 }
 
+fn inuit-layout-extent(used: Int, gap: Int, count: Int) -> Int {
+  let total = f32_from_bits(used) + f32_from_bits(gap) * stack-gaps(count);
+  let bits = total.to_bits();
+  // Invalid sums and products can produce different NaN signs across targets.
+  if (bits & 0x7fffffff) > 0x7f800000 { return 0x7fc00000; }
+  return bits;
+}
+
 fn inuit-layout-balance(room: Int, used: Int, gap: Int, count: Int) -> Int {
   // Test the bits: subtracting a negative zero can change the sign of the balance.
   if gap == 0 { return (f32_from_bits(room) - f32_from_bits(used)).to_bits(); }

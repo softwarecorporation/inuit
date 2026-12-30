@@ -1974,6 +1974,7 @@ checkpoints. Short runs and zero strides keep the direct loop in Rust.
 | `inuit-layout-width-of`, `inuit-layout-height-of` | an axis and two constraints | The constraint on the width, and on the height. |
 | `inuit-layout-limit-of` | a constraint | The limit, and not below zero; or nothing when the size is left to the content. |
 | `inuit-layout-gaps` | how many children | How many gaps lie between them. |
+| `inuit-layout-extent` | measured length, gap and count of children or wrapped lines | Total length after adding the gaps. The count converts to `f32` before subtracting one. NaN results use `0x7fc00000` on both targets. |
 | `inuit-layout-balance` | room, measured length, gap and child count | Signed space for growth or shrinkage after gaps. A lone child that fits and cannot grow needs no distribution. |
 | `inuit-layout-scroll` | content length, inner viewport length and requested offset | Applied offset and maximum travel, in device pixels. |
 | `inuit-layout-inset` | four writable padding words and four border widths, top, right, bottom, left | Replaces the padding words with the content insets in the same order. |
@@ -2022,7 +2023,7 @@ negative zero on both paths. Rust's `f32::min` alone can choose either sign.
 The shared cases exercise both signs as limits and compare the result bits.
 The tests still exclude ambiguous signed-zero ties at clip edges. Without
 the library the host test prints one line and passes. With the library
-required, the host compares 6,666,519 layout helper calls with Rust.
+required, the host compares 6,666,603 layout helper calls with Rust.
 
 The comparison found two faults in the first writing of the port: the count of
 gaps came back as a whole number and not as the bits of a number, and the
@@ -2036,7 +2037,7 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-The 629,776 cases include 63 inner lengths and 60 wrapping widths with both signs of zero, infinities and NaNs,
+The 629,860 cases include 84 stack extents, 63 inner lengths and 60 wrapping widths with both signs of zero, infinities and NaNs,
 1,053 stack bounds and 14 sets of insets covering unequal edges, rounding,
 signed zero and overflow, 245 box sizes with unequal, crossed, negative or
 nonfinite limits, 21 overflow checks, six NaN bounds, 84,144 stack gaps, 825 single-line caret positions,

@@ -135,6 +135,8 @@ unsafe extern "C" {
     fn wrap(items: *mut usize, count: usize, start: usize, room: usize, gap: usize, state: *mut usize) -> usize;
     #[link_name = "inuit-layout-balance"]
     safe fn balance(room: usize, used: usize, gap: usize, count: usize) -> usize;
+    #[link_name = "inuit-layout-extent"]
+    safe fn extent(used: usize, gap: usize, count: usize) -> usize;
     #[link_name = "inuit-layout-inset"]
     fn inset(padding: *mut usize, borders: *const usize) -> usize;
     #[link_name = "inuit-layout-box"]
@@ -521,6 +523,18 @@ pub fn wrap_planner() -> Option<Wrap> {
 
 #[cfg(not(inauguration_layout))]
 pub fn wrap_planner() -> Option<Wrap> {
+    None
+}
+
+/// Measured length including the gaps between children or wrapped lines.
+#[cfg(inauguration_layout)]
+pub fn stack_extent_of(used: f32, gap: f32, count: usize) -> Option<f32> {
+    layout()?;
+    Some(f32::from_bits(extent(used.to_bits() as usize, gap.to_bits() as usize, count) as u32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn stack_extent_of(_: f32, _: f32, _: usize) -> Option<f32> {
     None
 }
 

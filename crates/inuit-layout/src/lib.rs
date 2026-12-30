@@ -2303,7 +2303,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let style = &node.style;
         let padding = inset(style);
         let WrappedLines { lines, breaks, widest, heights, tallest, widths } = self.wrap_lines(sizes, room, gap_x, scratch)?;
-        let content = heights + tallest + gap_y * gaps_through(breaks + 1);
+        let content = stack_extent(heights + tallest, gap_y, breaks + 1);
         let width = fixed.0.unwrap_or_else(|| sized_through(style.width, None, Some(room), widest) + padding.horizontal());
         let height = fixed.1.unwrap_or_else(|| sized_through(style.height, None, inner_cross, content) + padding.vertical());
         let rect = final_box(style, x, y, width, height);
@@ -2726,7 +2726,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             }
             return Ok(size);
         }
-        let content_main = used + main_gap * gaps_through(count);
+        let content_main = stack_extent(used, main_gap, count);
         // A stack takes the size the caller fixed for it, or else the size of
         // its content. Only a stack that asks for all the room fills a size it
         // was merely limited to: a button beside another is as wide as its
@@ -3009,6 +3009,13 @@ fn justify_line(justify: Justify, room: f32, used: f32, gap: f32, count: usize, 
             Justify::Between if count > 1 => (0., ((room - used) / gaps(count)).max(gap)),
             _ => (0., gap),
         }
+    })
+}
+
+fn stack_extent(used: f32, gap: f32, count: usize) -> f32 {
+    inuit_inaug::stack_extent_of(used, gap, count).unwrap_or_else(|| {
+        let total = used + gap * gaps(count);
+        if total.is_nan() { f32::NAN } else { total }
     })
 }
 
