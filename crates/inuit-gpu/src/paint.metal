@@ -299,9 +299,10 @@ inline float4 paint(VertexOut in, const device Clip* clips, constant Mapping& ma
         discard_fragment();
     }
     if (!plain && in.op == 7u) {
-        // The begin quad composites the finished layer. Its RGB is already
-        // premultiplied, so opacity scales all four channels exactly once.
-        return pictures.read(uint2(in.position.xy)) * in.border;
+        // Round premultiplied bytes before blending so the parent uses the
+        // same rounded alpha as software and Vulkan, even at half opacity.
+        float4 layer = round(pictures.read(uint2(in.position.xy)) * 255.0);
+        return floor(layer * in.border + 0.5) / 255.0;
     }
     if (!plain && in.op == 9u) {
         const device Triangle* faces = reinterpret_cast<const device Triangle*>(clips);
