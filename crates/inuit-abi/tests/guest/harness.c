@@ -1302,6 +1302,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*box_size)(Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-box");
     Word (*inset)(Word *, const Word *) = load(object, "inuit-layout-inset");
     Word (*stack_bounds)(Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-stack-bounds");
+    Word (*wrap_room)(Word, Word, Word, Word) = load(object, "inuit-layout-wrap-room");
     Word (*font_axis)(Word, Word) = load(object, "inuit-layout-font-axis");
     Word (*hebrew_class)(Word) = load(object, "inuit-layout-hebrew-class");
     Word (*number_run)(const uint8_t *, Word, Word) = load(object, "inuit-layout-number-run");
@@ -1333,8 +1334,9 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper == 37 || helper > 38 || words > 9) fail("invalid kind 19 helper or word count");
+        if (helper > 38 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
         if (helper == 38 && words != 2) fail("expected outer length and inset");
+        if (helper == 37 && words != 4) fail("expected four wrapping width arguments");
         if (helper == 36 && words != 7) fail("expected seven stack bounds arguments");
         if (helper == 35 && words != 8) fail("expected four padding and four border lengths");
         if (helper == 34 && words != 6) fail("expected two dimensions and four limits");
@@ -1522,10 +1524,6 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             if (results != 1) fail("expected one overflow flag");
             got[0] = overflows(in[0], in[1]);
             break;
-        case 38:
-            if (results != 1) fail("expected one inner length");
-            got[0] = inner_room(in[0], in[1]);
-            break;
         case 34:
             if (results != 2) fail("expected width and height");
             box_size(in[0], in[1], in[2], in[3], in[4], in[5], out + 1);
@@ -1544,6 +1542,14 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             got[0] = stack_bounds(in[0], in[1], in[2], in[3], in[4], in[5], in[6], out + 1);
             if (out[0] != MARK || out[3] != MARK) fail("stack bounds wrote outside the two lent words");
             memcpy(got + 1, out + 1, 2 * sizeof(Word));
+            break;
+        case 37:
+            if (results != 1) fail("expected one optional wrapping width");
+            got[0] = wrap_room(in[0], in[1], in[2], in[3]);
+            break;
+        case 38:
+            if (results != 1) fail("expected one inner length");
+            got[0] = inner_room(in[0], in[1]);
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.

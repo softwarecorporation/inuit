@@ -66,6 +66,8 @@ pub enum Ask {
     BoxSize([f32; 6]),
     /// Optional fixed size, optional limit, minimum, maximum and axis inset.
     StackBounds(Option<f32>, Option<f32>, f32, f32, f32),
+    /// Bound from stack sizing, row minimum and maximum, horizontal inset.
+    WrapRoom(Option<f32>, f32, f32, f32),
     Overflows(f32, f32),
     InnerRoom(f32, f32),
     ChildRoom(f32, f32, f32, usize, f32, bool, bool, bool),
@@ -195,6 +197,10 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             } else {
                 vec![0]
             }
+        }
+        Ask::WrapRoom(limit, min, max, inset) => {
+            let outer = limit.or_else(|| max.is_finite().then_some(*max));
+            vec![outer.map_or(1 << 32, |w| bits((w.max(*min) - *inset).max(0.).abs()))]
         }
         Ask::Overflows(content, room) => vec![u64::from(*content > *room + 0.5)],
         Ask::InnerRoom(outer, inset) => vec![bits((outer - inset).max(0.).abs())],
@@ -451,6 +457,9 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
             given += 1;
         }
     }
+    visit(&Ask::Inset([1., f32::NAN, 3., 4.], [0.25, 0.5, 0.75, 1.]));
+    visit(&Ask::Inset([1., 2., 3., 4.], [0.25, 0.5, f32::NAN, 1.]));
+    given += 2;
     for [min_w, min_h, max_w, max_h] in [
         [2.25, 5.5, 31.75, 19.], [12., 23., 7., 9.], [-8., -5., -1., 15.],
         [f32::NAN, 3., 17., f32::NAN], [0., -1., f32::INFINITY, f32::MAX],
@@ -514,11 +523,26 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         Ask::StackBounds(None, Some(f32::from_bits(0x7f81_2345)), 0., neg_qnan, 4.),
         Ask::StackBounds(Some(f32::NEG_INFINITY), None, f32::NEG_INFINITY, 10., f32::NEG_INFINITY),
         Ask::StackBounds(Some(f32::MAX), None, 0., f32::INFINITY, -f32::MAX),
+        Ask::Overflows(1., f32::NAN),
     ] {
         visit(&case);
         given += 1;
     }
-    for room in [0.0f32, 8.25, 8388608., f32::MAX] {
+    // Distinguish an unbounded line from a line with no space for its contents.
+    for (limit, min, max) in [
+        (None, 3., f32::INFINITY), (None, 3., f32::NEG_INFINITY), (None, 3., neg_qnan),
+        (None, 3., 0.), (None, 3., 12.75), (None, 18., 12.75), (None, 0., f32::MAX),
+        (Some(-0.), -0., 17.), (Some(4.5), 9.25, 18.), (Some(0.), -0., f32::INFINITY),
+        (Some(8.25), neg_qnan, 12.), (Some(neg_qnan), 4.75, pos_qnan),
+        (Some(f32::INFINITY), 3., f32::INFINITY), (Some(f32::NEG_INFINITY), 3., 17.),
+        (Some(4.5), f32::INFINITY, 17.),
+    ] {
+        for inset in [-1.25, 0., 18., f32::NAN] {
+            visit(&Ask::WrapRoom(limit, min, max, inset));
+            given += 1;
+        }
+    }
+    for room in [-0.25f32, 0., 8.25, 8388608., f32::MAX] {
         let edge = room + 0.5;
         for content in [edge.next_down(), edge, edge.next_up(), f32::NAN] {
             visit(&Ask::Overflows(content, room));
