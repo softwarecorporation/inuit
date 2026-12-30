@@ -1,4 +1,64 @@
-# Inuit, Rune and GPUI on a 320-row screen
+# Renderer comparisons on a 320-row screen
+
+## December 31: wgpu submitted edits sooner, Inuit submitted unchanged frames sooner
+
+The wgpu adapter used less CPU and submitted edits sooner than Inuit in all
+24 rounds. Inuit submitted unchanged frames sooner in 23. The two paths
+spent their time differently: preparing an edit took a median 181 µs for
+Inuit and 7 µs for wgpu, while encoding through commit took 12 and 81 µs.
+Inuit finished edits sooner than tiny-skia in every round. **Completion
+against Vello CPU was inconclusive**: Inuit won 13 rounds and lost 11.
+
+The [96 runs in execution order](renderers-2026-12-31.csv) cover all 24
+orders of four renderers in release mode on one M5 Pro. Each cell gives the median
+[minimum–maximum] of 24 run medians in microseconds.
+
+| Measure, µs | Inuit `4c44f87a` | wgpu 22.1.0 | tiny-skia 0.12.0 | Vello CPU 0.0.9 |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 187 [169–348] | 93 [68–253] | 2,349 [2,128–3,008] | 622 [565–875] |
+| Edit through completion | 626 [383–1,302] | 484 [271–1,253] | 2,447 [2,132–3,359] | 662 [564–929] |
+| Edited submission | 195 [169–413] | 88 [65–256] | 2,447 [2,132–3,359] | 662 [564–929] |
+| Unchanged submission | 53 [48–113] | 94 [74–236] | 2,464 [2,112–3,165] | 652 [564–936] |
+
+For each round calculate `100 × (1 − Inuit / reference)` using `cpu_us`,
+`completion_us` or `edit_us`, then take the median of the 24 percentages.
+Positive values mean Inuit took less time. Parentheses count rounds in
+which Inuit took less time.
+
+| Reference | Edit CPU | Completion | Submission |
+|---|---:|---:|---:|
+| wgpu | −95.53% (0/24) | −27.27% (4/24) | −104.81% (0/24) |
+| tiny-skia | +91.67% (24/24) | +72.53% (24/24) | +91.53% (24/24) |
+| Vello CPU | +68.74% (24/24) | +0.23% (13/24) | +68.80% (24/24) |
+
+All four used Rust 1.100.1, Geist and the [same trace](#repeat-the-320-row-trace).
+Inuit reused the Metal binary from the repeat run below and received
+replacement JSON. The three external adapters updated the parsed label,
+laid out fixed-height rows, skipped offscreen rows and redrew the viewport.
+They used Geist advances without kerning and cached glyph outlines or
+meshes. These numbers compare those update paths, including layout and
+drawing. They cannot isolate the cost of the rendering libraries.
+
+wgpu (MIT or Apache-2.0) drew Lyon triangles in one offscreen Metal pass
+with 4× multisampling. As in Rune, the adapter recorded Metal commits and
+waited for all command buffers. Submission ends at the last commit and CPU
+includes the return from submit. For tiny-skia (BSD-3-Clause) and single-threaded
+Vello CPU (MIT or Apache-2.0, 8-bit pipeline), submission and completion both
+end when the CPU finishes rasterizing. Their `gpu_us` cells are empty and
+`encode_us` includes painting. No path includes presentation or image readback.
+
+One-minute load before each run ranged from 4.52 to 9.96. All four paths
+used more edit CPU in the last 12 rounds than in the first 12 by median.
+Inuit's paired completion saving against Vello CPU swung from +1.39% to
+−8.17% between halves. The first wgpu process took 37.44 seconds overall,
+including startup outside the frame timers. We retained every run.
+
+All 26,976 frames passed the order, size
+and extra-record checks, with positive GPU times on both Metal paths.
+Separate captures of frames 140, 279 and 280 changed only the punctuation:
+102 RGB pixels for Inuit, 96 for wgpu, 97 for tiny-skia and 102 for Vello CPU.
+Every undo restored the original PNG byte for byte. Before editing, wgpu,
+tiny-skia and Vello CPU differed from Inuit at 75,907, 73,905 and 74,583 pixels.
 
 ## December 31: the edit saving and unchanged-frame cost repeated
 
