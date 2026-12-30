@@ -19,7 +19,9 @@ arrays during [grouping](../../crates/inuit-core/src/lower.rs).
 
 `Host::frame` can replay one owned screen when the IR and context bytes,
 viewport and scale match. Changing the fonts, fallbacks or picture folder
-invalidates it. The snapshot owns styled runs and keeps each node's class
+invalidates it. Replay copies the saved nodes into scratch in one operation,
+then restores their references. Seven byte offsets delimit each node's six
+adjacent strings. The snapshot owns styled runs and keeps each node's class
 and run ends together. It reuses the tail of its glyph and cell arrays
 when the next label has identical local positions. The two arrays match
 independently. Inline links take the normal path because the saved
