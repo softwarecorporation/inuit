@@ -137,6 +137,8 @@ unsafe extern "C" {
     safe fn balance(room: usize, used: usize, gap: usize, count: usize) -> usize;
     #[link_name = "inuit-layout-extent"]
     safe fn extent(used: usize, gap: usize, count: usize) -> usize;
+    #[link_name = "inuit-layout-cross-extent"]
+    safe fn cross_extent(width: usize, height: usize, axis: usize, margins: usize, current: usize) -> usize;
     #[link_name = "inuit-layout-inset"]
     fn inset(padding: *mut usize, borders: *const usize) -> usize;
     #[link_name = "inuit-layout-box"]
@@ -487,6 +489,20 @@ pub fn cross_of(kind: usize, bits: usize, stretch: bool, fixed: Option<f32>, lim
 
 #[cfg(not(inauguration_layout))]
 pub fn cross_of(_: usize, _: usize, _: bool, _: Option<f32>, _: Option<f32>, _: f32) -> Option<(usize, usize)> {
+    None
+}
+
+/// Largest outer cross size so far, starting at zero before the first child.
+#[cfg(inauguration_layout)]
+pub fn cross_extent_of(size: (f32, f32), row: bool, margins: f32, current: f32) -> Option<f32> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    let extent = cross_extent(bits(size.0), bits(size.1), row.into(), bits(margins), bits(current));
+    Some(f32::from_bits(extent as u32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn cross_extent_of(_: (f32, f32), _: bool, _: f32, _: f32) -> Option<f32> {
     None
 }
 
