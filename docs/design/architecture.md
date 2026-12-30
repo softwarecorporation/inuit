@@ -753,6 +753,11 @@ clip. When these match, the engine copies the subtree's layout and warnings
 in placement order. When a row moves, its text can still use the same glyphs
 at the same line width. Moving the caret keeps the field's measurements.
 
+The live host stores each previous placement separately from its glyphs
+and cells. `layout_cached_by` asks for a node by index when layout needs
+it, so the host can lend those buffers without first assembling a second
+tree. A partial snapshot invalidates the memo before any lookup.
+
 A layout that has no memo between frames, as `Host::frame` has, keeps two
 things for the length of one pass. Each node keeps the last four sizes
 measured for it under different pairs of constraints. Wrapping text keeps

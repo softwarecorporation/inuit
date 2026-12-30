@@ -1107,7 +1107,7 @@ pub fn layout_cached<'a>(
     memo: &mut [Memo],
     previous: &[LayoutNode<'_>],
 ) -> Result<Layout<'a>, Full> {
-    layout_from(screen, width, height, text, scratch, memo, previous, &[])
+    layout_from(screen, width, height, text, scratch, memo, previous.len(), Previous::Copy(previous))
 }
 
 /// Like [`layout_cached`], but lend the previous glyphs and cells to the
@@ -1122,7 +1122,37 @@ pub fn layout_cached_borrowed<'a>(
     memo: &mut [Memo],
     previous: &[LayoutNode<'a>],
 ) -> Result<Layout<'a>, Full> {
-    layout_from(screen, width, height, text, scratch, memo, previous, previous)
+    layout_cached_by(screen, width, height, text, scratch, memo, previous.len(), &|i| previous[i])
+}
+
+/// Like [`layout_cached_borrowed`], for hosts that store layout and runs
+/// separately. Read only the descriptors needed by this pass. `previous`
+/// must supply the last layout at every index below `count`.
+pub fn layout_cached_by<'a>(
+    screen: &Screen<'_>,
+    width: f32,
+    height: f32,
+    text: &mut impl TextMeasurer,
+    scratch: &mut Scratch<'a>,
+    memo: &mut [Memo],
+    count: usize,
+    previous: &dyn Fn(usize) -> LayoutNode<'a>,
+) -> Result<Layout<'a>, Full> {
+    layout_from(screen, width, height, text, scratch, memo, count, Previous::Borrow(previous))
+}
+
+enum Previous<'p, 'a> {
+    Copy(&'p [LayoutNode<'p>]),
+    Borrow(&'p dyn Fn(usize) -> LayoutNode<'a>),
+}
+
+impl<'p, 'a: 'p> Previous<'p, 'a> {
+    fn get(&self, index: usize) -> Option<LayoutNode<'p>> {
+        match self {
+            Self::Copy(nodes) => nodes.get(index).copied(),
+            Self::Borrow(read) => Some(read(index)),
+        }
+    }
 }
 
 fn layout_from<'a>(
@@ -1132,14 +1162,15 @@ fn layout_from<'a>(
     text: &mut impl TextMeasurer,
     scratch: &mut Scratch<'a>,
     memo: &mut [Memo],
-    previous: &[LayoutNode<'_>],
-    borrowed: &[LayoutNode<'a>],
+    previous_count: usize,
+    previous: Previous<'_, 'a>,
 ) -> Result<Layout<'a>, Full> {
     let count = screen.nodes.len();
     // A partial snapshot cannot supply all the children of a cache hit.
-    if previous.len() != count || memo.len() != count {
+    let previous = if previous_count != count || memo.len() != count {
         memo.fill(Memo::default());
-    }
+        Previous::Copy(&[])
+    } else { previous };
     let nodes = scratch.filled(count, LayoutNode {
         rect: Rect::ZERO, clip: None, scroll: 0.0, scroll_max: 0.0,
         text: None, plain_cells: &[], text_origin: (0.0, 0.0), caret: None,
@@ -1156,7 +1187,7 @@ fn layout_from<'a>(
     let mut warnings = ScratchVec::<Warning>::new(scratch)?;
     let mut placer = Placer { screen, nodes: &mut *nodes, cache, texts, flex: &mut [], grid_tables: grid::Tables::default(),
         fixed_row: None,
-        warnings: &mut warnings, text, measuring: false, memo, previous, borrowed };
+        warnings: &mut warnings, text, measuring: false, memo, previous };
     placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
     drop(placer);
     let paint_indices = if tree_order(screen.nodes) {
@@ -1396,8 +1427,7 @@ struct Placer<'p, 'a, T: TextMeasurer> {
     grid_tables: grid::Tables<'a>,
     fixed_row: Option<FixedRow<'a>>,
     memo: &'p mut [Memo],
-    previous: &'p [LayoutNode<'p>],
-    borrowed: &'p [LayoutNode<'a>],
+    previous: Previous<'p, 'a>,
     warnings: &'p mut ScratchVec<'a, Warning>,
     text: &'p mut T,
     /// True while a node is measured for its size. A warning found there may
@@ -1715,13 +1745,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     fn restore_node(&mut self, index: u32, reused: bool, scratch: &mut Scratch<'a>) -> Result<(), Full> {
         let at = index as usize;
         let Some(node) = self.nodes.get_mut(at) else { return Ok(()) };
-        if let Some(saved) = self.borrowed.get(at) {
-            *node = *saved;
+        if let Previous::Borrow(read) = self.previous {
+            *node = read(at);
         } else if let Some(old) = self.previous.get(at) {
             *node = LayoutNode {
                 text: old.text.map(|t| t.copy_into(scratch)).transpose()?,
                 plain_cells: scratch.put_slice(old.plain_cells)?,
-                ..*old
+                ..old
             };
         }
         if let Some(entry) = self.memo.get_mut(at) {
@@ -1901,6 +1931,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             || (node.multiline && node.kind == Kind::Input && node.inline.is_empty() && !node.text.is_ascii()) {
             self.text.plain_face().and_then(|face| missing_accent(face, node, &mut probes.missing_accent))
         } else { None };
+        let mut borrowed = None;
         let old = self.memo.get_mut(index as usize).and_then(|entry| {
             let same = entry.room == Some(room);
             if !self.measuring {
@@ -1908,7 +1939,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             }
             // Mixed rows can recover the missing map from the saved baselines.
             // Other visual runs still need a fresh logical measurement.
-            self.previous.get(index as usize).filter(|prev| same && (!plain_rtl || mixed_rows || !prev.plain_cells.is_empty()))?.text
+            if !same { return None; }
+            let prev = match self.previous {
+                Previous::Borrow(read) => *borrowed.insert(read(index as usize)),
+                Previous::Copy(nodes) => *nodes.get(index as usize)?,
+            };
+            if plain_rtl && !mixed_rows && prev.plain_cells.is_empty() { return None; }
+            Some((prev.text?, prev.plain_cells))
         });
         // A text that was laid out in this pass for this room keeps its glyphs.
         // Each stack around it measures it again, and that lays it out no
@@ -1921,7 +1958,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             .and_then(|n| n.text.map(|text| (text, n.plain_cells)));
         let mut laid = match (placed, old) {
             (Some((text, _)), _) => text,
-            (_, Some(t)) => match self.borrowed.get(index as usize).and_then(|saved| saved.text) {
+            (_, Some((t, _))) => match borrowed.and_then(|saved| saved.text) {
                 Some(saved) => saved,
                 None => t.copy_into(scratch)?,
             },
@@ -1969,12 +2006,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         } else if plain_rtl && (laid.lines == 1 || visual_rows) && laid.cells().is_empty() && let Some(face) = self.text.plain_face() {
             // Previous frames already have visual glyphs. Measurements from
             // the guest's font cache are still in logical order.
-            if let Some(rows) = rows && (old.is_none() || self.previous.get(index as usize).is_none_or(|prev| prev.plain_cells.is_empty())) {
+            if let Some(rows) = rows && old.is_none_or(|(_, cells)| cells.is_empty()) {
                 rtl::mixed_rows(face, node, &mut laid, rows, old.is_some(), room, scratch)?
-            } else if old.is_some() {
-                match self.borrowed.get(index as usize) {
+            } else if let Some((_, cells)) = old {
+                match borrowed {
                     Some(saved) => saved.plain_cells,
-                    None => scratch.put_slice(self.previous[index as usize].plain_cells)?,
+                    None => scratch.put_slice(cells)?,
                 }
             } else if accent_rows {
                 let logical = inuit_text::plain_cells(face, node.text, &style, room, scratch)?;
