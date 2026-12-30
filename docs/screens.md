@@ -44,6 +44,11 @@ evaluates [scoped declarations and branches](../examples/template-expressions).
 Call it again when the data changes. It rejects controls, handlers, bindings,
 and includes.
 
+The CLI and `inuit_crepus::lower_for_frame_at(path, &data)` use live lowering
+unless a `let` or `default` declaration requires a display snapshot. The file
+supplies a base directory for includes with literal props. Lower again when
+the data changes. Use `lower_for_inuit_at` to require a live template.
+
 ## Match a live value
 
 Both forms below read `row.kind` each time the data changes. The first matching

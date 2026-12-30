@@ -132,7 +132,7 @@ fn template_error(error: crepuscularity_core::CrepusError) -> LowerError {
     LowerError::Template(error.to_string())
 }
 
-fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<Node>, LowerError> {
+pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<Node>, LowerError> {
     let mut scope = Cow::Borrowed(parent);
     let mut out = Vec::new();
     for node in nodes {
@@ -238,7 +238,19 @@ fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<Node>, LowerE
                 resolved.children = resolve(&element.children, &scope)?;
                 out.push(Node::Element(resolved));
             }
-            Node::RawHtml(_) | Node::Embed(_) | Node::Include(_) => out.push(node.clone()),
+            Node::Include(include) => {
+                // The file lowerer binds literal props. Never forward a path
+                // that might refer to a local that ends with this scope.
+                if include.props.iter().any(|(_, value)| inuit::expression(value).is_some()) {
+                    return Err(LowerError::Unsupported(
+                        "dynamic include props in a display snapshot".into(),
+                    ));
+                }
+                let mut include = include.clone();
+                include.slot = resolve(&include.slot, &scope)?;
+                out.push(Node::Include(include));
+            }
+            Node::RawHtml(_) | Node::Embed(_) => out.push(node.clone()),
         }
     }
     Ok(out)
