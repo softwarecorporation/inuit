@@ -1238,8 +1238,10 @@ running the host shaper.
 
 ### Overlapping siblings share one origin
 
-`zstack` lowers to a stack with `axis: "overlay"`. The reader requires fixed
-width and height. Placement uses the padded origin plus each child's margins
+Unlike the signed margins of a Crepus row or column, the left and top
+offsets of a child in Inuit's `zstack` must be nonnegative. `zstack` lowers
+to a stack with `axis: "overlay"`. The reader requires fixed width and
+height. Placement uses the padded origin plus each child's margins
 without advancing a cursor. The enclosing scroll moves the origin and its clip
 together. No offscreen surface or new draw record is needed.
 

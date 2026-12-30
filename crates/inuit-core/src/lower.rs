@@ -883,6 +883,12 @@ impl<'a> Lower<'a, '_> {
             (style_for("hover"), style_for("pressed"))
         };
         let (mut style, named) = self.style(base, [hover, focus, active], scope, at, kind, scratch)?;
+        // Inuit's fixed overlay uses the leading margins as offsets from its origin.
+        if (style.margin.left < 0.0 || style.margin.top < 0.0)
+            && self.nodes.as_slice().get(parent as usize).is_some_and(|node| node.style.overlay)
+        {
+            return Err(ReadError::BadField { at, field: "overlay offset" });
+        }
         // Clickable GPUI divs use button input without a native pressed fill.
         if pressed && active.is_none() && !(self.gpui && kind == Kind::Button) {
             style.background = Some(pressed_fill(base, hover));
@@ -2028,6 +2034,9 @@ impl<'a> Lower<'a, '_> {
             let length = |this: &Self, value: Json<'a>| {
                 this.length(Some(value), at).map(|length| length.unwrap_or(0.0))
             };
+            // Margins offset the cursor and may pull the next child back.
+            let margin = || value.num().map(|n| n as f32 * self.scale)
+                .filter(|n| n.is_finite()).ok_or(ReadError::BadField { at, field: "margin" });
             let factor = |this: &Self, value: Json<'a>| this.factor(value, "a number", at);
             let color = |value: Json<'a>| {
                 value
@@ -2051,21 +2060,21 @@ impl<'a> Lower<'a, '_> {
                 b"paddingRight" => style.padding.right = length(self, value)?,
                 b"paddingBottom" => style.padding.bottom = length(self, value)?,
                 b"paddingLeft" => style.padding.left = length(self, value)?,
-                b"margin" => style.margin = Edges::all(length(self, value)?),
+                b"margin" => style.margin = Edges::all(margin()?),
                 b"marginHorizontal" => {
-                    let value = length(self, value)?;
+                    let value = margin()?;
                     style.margin.left = value;
                     style.margin.right = value;
                 }
                 b"marginVertical" => {
-                    let value = length(self, value)?;
+                    let value = margin()?;
                     style.margin.top = value;
                     style.margin.bottom = value;
                 }
-                b"marginTop" => style.margin.top = length(self, value)?,
-                b"marginRight" => style.margin.right = length(self, value)?,
-                b"marginBottom" => style.margin.bottom = length(self, value)?,
-                b"marginLeft" => style.margin.left = length(self, value)?,
+                b"marginTop" => style.margin.top = margin()?,
+                b"marginRight" => style.margin.right = margin()?,
+                b"marginBottom" => style.margin.bottom = margin()?,
+                b"marginLeft" => style.margin.left = margin()?,
                 b"width" => style.width = self.size(value, at)?,
                 b"height" => style.height = self.size(value, at)?,
                 b"widthBind" | b"heightBind" => {

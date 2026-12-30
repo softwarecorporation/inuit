@@ -266,6 +266,10 @@ to compare both trees and PNGs with the paired Crepus templates.
 
 ## Overlapping controls
 
+In a row or column, negative margins such as `-mt-4` move a child back
+toward the preceding content and shift the siblings that follow it.
+Crepus ignores negative padding classes and keeps the last valid padding.
+
 Give `zstack` a fixed width and height. Each child starts at the same padded
 corner. Use nonnegative `ml` and `mt` offsets to position it independently.
 Later children paint on top and take taps where they overlap. Add

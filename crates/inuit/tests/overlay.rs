@@ -17,6 +17,48 @@ fn host() -> Host {
 }
 
 #[test]
+fn crepus_signed_margins_move_the_child_and_the_following_sibling() {
+    let source = "div flex flex-col gap-6 p-4 p-[-2px]\n  div h-8\n  div #middle -mt-4 -mx-2 h-5\n  div #last h-4";
+    let native: Value = serde_json::from_str(&inuit_crepus::lower(source, &serde_json::json!({})).unwrap()).unwrap();
+    let root = &native["root"][0];
+    assert_eq!(root["style"]["padding"], 16.0);
+    assert_eq!(root["children"][1]["style"]["marginTop"], -16.0);
+    assert_eq!(root["children"][1]["style"]["marginHorizontal"], -8.0);
+    let ir = inuit_crepus::lower_for_inuit(source).unwrap();
+    for scale in [1., 2.] {
+        let mut host = host();
+        let frame = host.frame(ir.as_bytes(), b"{}", 300., 240., scale).unwrap();
+        let rect = |key| frame.layout.nodes[frame.screen.find(key).unwrap() as usize].rect;
+        let middle = rect("middle");
+        // 16 padding + 32 height + 24 gap - 16 margin; the next gap stays 24.
+        assert_eq!((middle.x, middle.y), (8. * scale, 56. * scale));
+        assert_eq!(rect("last").y, 100. * scale);
+    }
+}
+
+#[test]
+#[ignore = "requires CREPUS_ROOT pointing to Crepuscularity v0.16.5"]
+fn showcase_subtitle_uses_the_native_gap_and_signed_margin() {
+    let path = std::path::PathBuf::from(std::env::var_os("CREPUS_ROOT").unwrap())
+        .join("examples/showcase/layout.crepus");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let data = serde_json::json!({});
+    let native: Value = serde_json::from_str(&inuit_crepus::lower(&source, &data).unwrap()).unwrap();
+    let root = &native["root"][0];
+    let gap = root["spacing"].as_f64().unwrap();
+    let margin = root["children"][1]["style"]["marginTop"].as_f64().unwrap();
+    assert_eq!((gap, margin), (32., -24.));
+
+    let ir = inuit_crepus::lower_for_frame_at(&path, &data).unwrap();
+    let mut host = host();
+    let frame = host.frame(ir.as_bytes(), b"{}", 980., 1800., 1.).unwrap();
+    let mut children = frame.screen.node(1).unwrap().children();
+    let title = frame.layout.nodes[children.next().unwrap() as usize].rect;
+    let subtitle = frame.layout.nodes[children.next().unwrap() as usize].rect;
+    assert_eq!(subtitle.y - (title.y + title.h), (gap + margin) as f32);
+}
+
+#[test]
 fn rounded_layout_shares_the_painted_edge_with_hits_only_when_requested() {
     let ir = br##"{"version":7,"root":[{"kind":"stack","axis":"row","children":[
         {"kind":"button","onClick":"a","style":{"id":"a","width":20.5,"height":16,"cornerRadius":0,"padding":0,"backgroundColor":"#ff0000"}},
