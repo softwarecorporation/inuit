@@ -60,6 +60,7 @@ pub enum Ask {
     /// Main-axis room, used length, minimum gap, child count and justify mode.
     Justify(f32, f32, f32, usize, u8),
     Balance(f32, f32, f32, usize),
+    Extent(f32, f32, usize),
     /// Content length, inner viewport length and requested scroll offset.
     Scroll([f32; 3]),
     Inset([f32; 4], [f32; 4]),
@@ -175,6 +176,10 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             vec![bits(x), bits(y)]
         }
         Ask::Balance(room, used, gap, count) => vec![bits(room - used - gap * inuit_layout::gaps(*count))],
+        Ask::Extent(used, gap, count) => {
+            let total = used + gap * inuit_layout::gaps(*count);
+            vec![if total.is_nan() { 0x7fc0_0000 } else { bits(total) }]
+        }
         Ask::Inset([t, r, b, l], [bt, br, bb, bl]) => vec![bits(t + bt), bits(r + br), bits(b + bb), bits(l + bl)],
         Ask::BoxSize([w, h, min_w, min_h, max_w, max_h]) => vec![
             bits(inuit_core::math::clamp(*w, *min_w, *max_w).max(0.).abs()),
@@ -546,6 +551,17 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         let edge = room + 0.5;
         for content in [edge.next_down(), edge, edge.next_up(), f32::NAN] {
             visit(&Ask::Overflows(content, room));
+            given += 1;
+        }
+    }
+    for (used, gap) in [
+        (-0., -0.), (-0., 0.), (0., -0.), (7.25, 1.5), (-0.3, 0.1), (f32::MAX, f32::MAX),
+        (f32::INFINITY, 1.), (f32::NEG_INFINITY, f32::INFINITY), (1., f32::NEG_INFINITY),
+        (neg_qnan, 1.), (1., f32::from_bits(0x7f81_2345)), (neg_qnan, pos_qnan),
+    ] {
+        // Conversion to f32 precedes the subtraction of one gap.
+        for count in [0, 1, 2, 4, 16_777_215, 16_777_216, 16_777_217] {
+            visit(&Ask::Extent(used, gap, count));
             given += 1;
         }
     }

@@ -1296,6 +1296,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*gap_script)(Word, Word, Word) = load(object, "inuit-layout-gap-script");
     Word (*child_room)(Word, Word, Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-child-room");
     Word (*balance)(Word, Word, Word, Word) = load(object, "inuit-layout-balance");
+    Word (*extent)(Word, Word, Word) = load(object, "inuit-layout-extent");
     Word (*scroll_bounds)(Word, Word, Word, Word *) = load(object, "inuit-layout-scroll");
     Word (*overflows)(Word, Word) = load(object, "inuit-layout-overflows");
     Word (*inner_room)(Word, Word) = load(object, "inuit-layout-inner-room");
@@ -1334,7 +1335,8 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 38 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 39 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 39 && words != 3) fail("expected measured length, gap and count");
         if (helper == 38 && words != 2) fail("expected outer length and inset");
         if (helper == 37 && words != 4) fail("expected four wrapping width arguments");
         if (helper == 36 && words != 7) fail("expected seven stack bounds arguments");
@@ -1550,6 +1552,10 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         case 38:
             if (results != 1) fail("expected one inner length");
             got[0] = inner_room(in[0], in[1]);
+            break;
+        case 39:
+            if (results != 1) fail("expected one stack extent");
+            got[0] = extent(in[0], in[1], in[2]);
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.
