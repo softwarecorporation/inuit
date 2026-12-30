@@ -91,9 +91,48 @@ It skips the search below 256 square pixels, under a transform or across a
 group boundary. [Pixel comparisons](../../crates/inuit-soft/tests/occlusion.rs)
 cover translucent ink, blur and images. Cut edges still use a square root.
 
-## The two painters agree
+## Why a rounded border can differ by one level
 
-The processor's painter is the twin of the shader of Metal in `inuit-gpu`:
-`distance` and `coverage` are written to agree, function by function. A test
-in `inuit-gpu` compares the two pictures and allows a difference of four levels
-in a channel. The two processors can round a square root differently.
+The [GPU parity tests](../../crates/inuit-gpu/tests/parity.rs) allow four
+levels per RGB channel. This is a test threshold, not a hardware limit.
+Square roots can round differently, but the following two pixels differ even
+with identical coverage. The [software painter](../../crates/inuit-soft/src/lib.rs)
+blends the fill into the destination, rounds to bytes, then blends the border.
+The [Metal shader](../../crates/inuit-gpu/src/paint.metal) combines the fill
+and border before the blend unit sees the destination. It skips the first
+rounding. Both obey the [effect rules](abi.md#effect-table).
+
+At 390 × 844 and 1×, counting from the top left:
+
+- In `bar/bar.inui` with `empty.json`, pixel (7, 1) has fill coverage 19
+  and border coverage 236. Red 22 over white gives 237.639. Software rounds
+  that to 238 before applying border red 70, giving 82.518 → 83. Keeping the
+  fraction gives 82.491 → 82 on Metal.
+- In `scene/scene.inui` with `context.json`, pixel (22, 18) has fill coverage
+  204 and border coverage 51. The fill over the background gives RGB
+  (89.6, 130.4, 212.2). Blending the border over (90, 130, 212) gives
+  (113, 114, 180). Blending over the unrounded fill gives (112, 115, 180).
+
+We kept the single blend. On an M5 Pro, an experimental Metal triangle strip
+drew the fill quad then the border quad in one draw call. The second quad
+ran the distance calculation again across the box. This removed all 455
+one-level differences across [16 example frames](https://github.com/softwarecorporation/inuit/pull/27),
+but increased GPU time on both edits and unchanged frames.
+
+The [320-row trace](../benchmarks/renderers.md#repeat-the-320-row-trace)
+ran in release mode with Inauguration 0.9.323 on `f0245c8a` and the experiment.
+Two exclusive runs alternated order for 24 pairs each, reversing the starting
+order on the repeat. Input hashes matched the trace. Both builds produced
+identical captures for frames 140, 279 and 280, and undo restored frame 140.
+Values are medians [range] of run medians in microseconds. The paired column
+takes the median after subtracting within each pair. All 48 pairs count,
+including the slow outliers.
+
+| Measure | Single blend | Separate blends | Paired change | Separate slower |
+|---|---:|---:|---:|---:|
+| Edit GPU | 56.46 [56–263] | 59.10 [59–277] | +2.67 | 45/48 |
+| Unchanged GPU | 57.56 [56–264] | 59.36 [59–276] | +2.72 | 40/48 |
+| Edit through completion | 382.29 [377–621] | 385.42 [380–638] | +4.43 | 43/48 |
+| Unchanged through completion | 268.46 [258–504] | 269.15 [261–508] | +5.91 | 36/48 |
+| Edit submission | 169.58 [165–180] | 169.80 [165–178] | +0.14 | 27/48 |
+| Unchanged submission | 49.67 [47–52] | 49.42 [46–52] | +0.02 | 24/48 |
