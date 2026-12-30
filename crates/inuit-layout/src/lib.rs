@@ -2303,7 +2303,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let style = &node.style;
         let padding = inset(style);
         let WrappedLines { lines, breaks, widest, heights, tallest, widths } = self.wrap_lines(sizes, room, gap_x, scratch)?;
-        let content = heights + tallest + gap_y * gaps_through(breaks + 1);
+        let content = stack_extent(heights + tallest, gap_y, breaks + 1);
         let width = fixed.0.unwrap_or_else(|| sized_through(style.width, None, Some(room), widest) + padding.horizontal());
         let height = fixed.1.unwrap_or_else(|| sized_through(style.height, None, inner_cross, content) + padding.vertical());
         let rect = final_box(style, x, y, width, height);
@@ -2318,7 +2318,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             self.warn(index, WarningKind::Overflows, scratch)?;
         }
         // Justify against the width the row took, not the limit it wrapped at.
-        let room = (rect.w - padding.horizontal()).max(0.);
+        let inset = padding.horizontal();
+        let room = inuit_inaug::inner_room_of(rect.w, inset).unwrap_or_else(|| (rect.w - inset).max(0.).abs());
         let mut top = 0.0f32;
         let mut first = 0;
         let last = (plan.len() as u32, tallest, widths);
@@ -2468,8 +2469,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // A minimum can widen the offered line. In a horizontal scroller the
         // row's own maximum may be the only limit at which to wrap.
         let inner_w = if row && style.wrap && !scrollable && width.is_none() {
-            limit_width.or_else(|| style.max_width.is_finite().then_some(style.max_width))
-                .map(|w| (w.max(style.min_width) - padding.horizontal()).max(0.))
+            let inset = padding.horizontal();
+            inuit_inaug::wrap_room_of(limit_width, style.min_width, style.max_width, inset).unwrap_or_else(|| {
+                limit_width.or_else(|| style.max_width.is_finite().then_some(style.max_width))
+                    .map(|w| (w.max(style.min_width) - inset).max(0.).abs())
+            })
         } else { inner_w };
         let (inner_main, inner_cross) = if row { (inner_w, inner_h) } else { (inner_h, inner_w) };
         let (stack_main, stack_cross) = if row { (stack_w, stack_h) } else { (stack_h, stack_w) };
@@ -2708,8 +2712,14 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 continue;
             }
             sizes[position] = size;
-            used += along_through(size, axis) + if row { margins.horizontal() } else { margins.vertical() };
-            cross_content = cross_content.max(across_through(size, axis) + if row { margins.vertical() } else { margins.horizontal() });
+            let main_margins = if row { margins.horizontal() } else { margins.vertical() };
+            used = inuit_inaug::main_extent_of(size, row, main_margins, used)
+                .unwrap_or_else(|| extent_value(used + (along(size, axis) + main_margins)));
+            let across_margins = if row { margins.vertical() } else { margins.horizontal() };
+            cross_content = inuit_inaug::cross_extent_of(size, row, across_margins, cross_content).unwrap_or_else(|| {
+                let outer = across(size, axis) + across_margins;
+                if outer > cross_content { outer } else { cross_content }
+            });
         }
         // A row that has no room continues on a second line: one that is told
         // to wrap, and one where a word would otherwise have to be broken.
@@ -2722,7 +2732,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             }
             return Ok(size);
         }
-        let content_main = used + main_gap * gaps_through(count);
+        let content_main = stack_extent(used, main_gap, count);
         // A stack takes the size the caller fixed for it, or else the size of
         // its content. Only a stack that asks for all the room fills a size it
         // was merely limited to: a button beside another is as wide as its
@@ -2794,7 +2804,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 children_clip,
                 scratch,
             )?;
-            cursor += along_through(size, axis) + before + after + gap;
+            cursor = inuit_inaug::advance_of(size, row, before, after, gap, cursor)
+                .unwrap_or_else(|| extent_value(cursor + (along(size, axis) + before + after + gap)));
         }
         Ok((rect.w, rect.h))
     }
@@ -2913,16 +2924,6 @@ fn along_through(size: (f32, f32), axis: Axis) -> f32 {
     length(inaug.along_of(word(size.0), word(size.1), axis_number(axis)))
 }
 
-/// The second of two sizes in a row and the first in a column, through
-/// Inauguration when the build has linked `inaug/layout/layout.in` and through the
-/// Rust otherwise.
-fn across_through(size: (f32, f32), axis: Axis) -> f32 {
-    let Some(inaug) = inuit_inaug::layout() else {
-        return across(size, axis);
-    };
-    length(inaug.across_of(word(size.0), word(size.1), axis_number(axis)))
-}
-
 /// The constraint on the width from those on the main axis and on the other,
 /// through Inauguration when the build has linked `inaug/layout/layout.in` and
 /// through the Rust otherwise.
@@ -3006,6 +3007,14 @@ fn justify_line(justify: Justify, room: f32, used: f32, gap: f32, count: usize, 
             _ => (0., gap),
         }
     })
+}
+
+fn extent_value(total: f32) -> f32 {
+    if total.is_nan() { f32::NAN } else { total }
+}
+
+fn stack_extent(used: f32, gap: f32, count: usize) -> f32 {
+    inuit_inaug::stack_extent_of(used, gap, count).unwrap_or_else(|| extent_value(used + gap * gaps(count)))
 }
 
 /// How many gaps lie between `count` children, through Inauguration when the

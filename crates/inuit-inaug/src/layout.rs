@@ -135,6 +135,14 @@ unsafe extern "C" {
     fn wrap(items: *mut usize, count: usize, start: usize, room: usize, gap: usize, state: *mut usize) -> usize;
     #[link_name = "inuit-layout-balance"]
     safe fn balance(room: usize, used: usize, gap: usize, count: usize) -> usize;
+    #[link_name = "inuit-layout-extent"]
+    safe fn extent(used: usize, gap: usize, count: usize) -> usize;
+    #[link_name = "inuit-layout-cross-extent"]
+    safe fn cross_extent(width: usize, height: usize, axis: usize, margins: usize, current: usize) -> usize;
+    #[link_name = "inuit-layout-main-extent"]
+    safe fn main_extent(width: usize, height: usize, axis: usize, margins: usize, used: usize) -> usize;
+    #[link_name = "inuit-layout-advance"]
+    safe fn advance(width: usize, height: usize, axis: usize, before: usize, after: usize, gap: usize, cursor: usize) -> usize;
     #[link_name = "inuit-layout-inset"]
     fn inset(padding: *mut usize, borders: *const usize) -> usize;
     #[link_name = "inuit-layout-box"]
@@ -150,10 +158,14 @@ unsafe extern "C" {
         inset_bits: usize,
         out: *mut usize,
     ) -> usize;
+    #[link_name = "inuit-layout-wrap-room"]
+    safe fn wrap_room(limit: usize, minimum: usize, maximum: usize, inset: usize) -> usize;
     #[link_name = "inuit-layout-scroll"]
     fn scroll_bounds(content: usize, room: usize, request: usize, out: *mut usize) -> usize;
     #[link_name = "inuit-layout-overflows"]
     safe fn overflows(content: usize, room: usize) -> usize;
+    #[link_name = "inuit-layout-inner-room"]
+    safe fn inner_room(outer: usize, inset: usize) -> usize;
     #[link_name = "inuit-layout-child-room"]
     safe fn child_room(room: usize, used: usize, gap: usize, count: usize, margins: usize, wrap: usize, shrink: usize, fills: usize) -> usize;
     #[link_name = "inuit-layout-justify"]
@@ -484,6 +496,48 @@ pub fn cross_of(_: usize, _: usize, _: bool, _: Option<f32>, _: Option<f32>, _: 
     None
 }
 
+/// Main-axis cursor after placing one child and its following gap.
+#[cfg(inauguration_layout)]
+pub fn advance_of(size: (f32, f32), row: bool, before: f32, after: f32, gap: f32, cursor: f32) -> Option<f32> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    let next = advance(bits(size.0), bits(size.1), row.into(), bits(before), bits(after), bits(gap), bits(cursor));
+    Some(f32::from_bits(next as u32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn advance_of(_: (f32, f32), _: bool, _: f32, _: f32, _: f32, _: f32) -> Option<f32> {
+    None
+}
+
+/// Running main size including child margins but not gaps.
+#[cfg(inauguration_layout)]
+pub fn main_extent_of(size: (f32, f32), row: bool, margins: f32, used: f32) -> Option<f32> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    let extent = main_extent(bits(size.0), bits(size.1), row.into(), bits(margins), bits(used));
+    Some(f32::from_bits(extent as u32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn main_extent_of(_: (f32, f32), _: bool, _: f32, _: f32) -> Option<f32> {
+    None
+}
+
+/// Largest outer cross size so far, starting at zero before the first child.
+#[cfg(inauguration_layout)]
+pub fn cross_extent_of(size: (f32, f32), row: bool, margins: f32, current: f32) -> Option<f32> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    let extent = cross_extent(bits(size.0), bits(size.1), row.into(), bits(margins), bits(current));
+    Some(f32::from_bits(extent as u32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn cross_extent_of(_: (f32, f32), _: bool, _: f32, _: f32) -> Option<f32> {
+    None
+}
+
 /// Stack cross-axis offset for start/stretch (0), centre (1) or end (2).
 #[cfg(inauguration_layout)]
 pub fn align_of(size: (f32, f32), row: bool, room: f32, near: f32, far: f32, mode: u8) -> Option<f32> {
@@ -517,6 +571,18 @@ pub fn wrap_planner() -> Option<Wrap> {
 
 #[cfg(not(inauguration_layout))]
 pub fn wrap_planner() -> Option<Wrap> {
+    None
+}
+
+/// Measured length including the gaps between children or wrapped lines.
+#[cfg(inauguration_layout)]
+pub fn stack_extent_of(used: f32, gap: f32, count: usize) -> Option<f32> {
+    layout()?;
+    Some(f32::from_bits(extent(used.to_bits() as usize, gap.to_bits() as usize, count) as u32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn stack_extent_of(_: f32, _: f32, _: usize) -> Option<f32> {
     None
 }
 
@@ -609,6 +675,32 @@ pub fn stack_bounds_of(
     _: f32,
     _: f32,
 ) -> Option<(Option<f32>, Option<f32>, Option<f32>, Option<f32>)> {
+    None
+}
+
+/// Space inside the padding and border of a resolved box.
+#[cfg(inauguration_layout)]
+pub fn inner_room_of(outer: f32, inset: f32) -> Option<f32> {
+    layout()?;
+    Some(f32::from_bits(inner_room(outer.to_bits() as usize, inset.to_bits() as usize) as u32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn inner_room_of(_: f32, _: f32) -> Option<f32> {
+    None
+}
+
+/// Inner width of an unfixed wrapping row. `Some(None)` leaves it unconstrained.
+#[cfg(inauguration_layout)]
+pub fn wrap_room_of(limit: Option<f32>, min: f32, max: f32, inset: f32) -> Option<Option<f32>> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    let room = wrap_room(limit.map_or(1 << 32, bits), bits(min), bits(max), bits(inset));
+    Some(u32::try_from(room).ok().map(f32::from_bits))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn wrap_room_of(_: Option<f32>, _: f32, _: f32, _: f32) -> Option<Option<f32>> {
     None
 }
 

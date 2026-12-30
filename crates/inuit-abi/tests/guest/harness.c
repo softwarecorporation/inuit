@@ -1296,11 +1296,17 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*gap_script)(Word, Word, Word) = load(object, "inuit-layout-gap-script");
     Word (*child_room)(Word, Word, Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-child-room");
     Word (*balance)(Word, Word, Word, Word) = load(object, "inuit-layout-balance");
+    Word (*extent)(Word, Word, Word) = load(object, "inuit-layout-extent");
+    Word (*cross_extent)(Word, Word, Word, Word, Word) = load(object, "inuit-layout-cross-extent");
+    Word (*main_extent)(Word, Word, Word, Word, Word) = load(object, "inuit-layout-main-extent");
+    Word (*advance)(Word, Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-advance");
     Word (*scroll_bounds)(Word, Word, Word, Word *) = load(object, "inuit-layout-scroll");
     Word (*overflows)(Word, Word) = load(object, "inuit-layout-overflows");
+    Word (*inner_room)(Word, Word) = load(object, "inuit-layout-inner-room");
     Word (*box_size)(Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-box");
     Word (*inset)(Word *, const Word *) = load(object, "inuit-layout-inset");
     Word (*stack_bounds)(Word, Word, Word, Word, Word, Word, Word, Word *) = load(object, "inuit-layout-stack-bounds");
+    Word (*wrap_room)(Word, Word, Word, Word) = load(object, "inuit-layout-wrap-room");
     Word (*font_axis)(Word, Word) = load(object, "inuit-layout-font-axis");
     Word (*hebrew_class)(Word) = load(object, "inuit-layout-hebrew-class");
     Word (*number_run)(const uint8_t *, Word, Word) = load(object, "inuit-layout-number-run");
@@ -1332,7 +1338,13 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 36 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 42 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 42 && words != 7) fail("expected width, height, axis, two margins, gap and cursor");
+        if (helper == 41 && words != 5) fail("expected width, height, axis, margins and used length");
+        if (helper == 40 && words != 5) fail("expected width, height, axis, margins and current cross extent");
+        if (helper == 39 && words != 3) fail("expected measured length, gap and count");
+        if (helper == 38 && words != 2) fail("expected outer length and inset");
+        if (helper == 37 && words != 4) fail("expected four wrapping width arguments");
         if (helper == 36 && words != 7) fail("expected seven stack bounds arguments");
         if (helper == 35 && words != 8) fail("expected four padding and four border lengths");
         if (helper == 34 && words != 6) fail("expected two dimensions and four limits");
@@ -1538,6 +1550,30 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
             got[0] = stack_bounds(in[0], in[1], in[2], in[3], in[4], in[5], in[6], out + 1);
             if (out[0] != MARK || out[3] != MARK) fail("stack bounds wrote outside the two lent words");
             memcpy(got + 1, out + 1, 2 * sizeof(Word));
+            break;
+        case 37:
+            if (results != 1) fail("expected one optional wrapping width");
+            got[0] = wrap_room(in[0], in[1], in[2], in[3]);
+            break;
+        case 38:
+            if (results != 1) fail("expected one inner length");
+            got[0] = inner_room(in[0], in[1]);
+            break;
+        case 39:
+            if (results != 1) fail("expected one stack extent");
+            got[0] = extent(in[0], in[1], in[2]);
+            break;
+        case 40:
+            if (results != 1) fail("expected one cross extent");
+            got[0] = cross_extent(in[0], in[1], in[2], in[3], in[4]);
+            break;
+        case 41:
+            if (results != 1) fail("expected one main extent");
+            got[0] = main_extent(in[0], in[1], in[2], in[3], in[4]);
+            break;
+        case 42:
+            if (results != 1) fail("expected one cursor position");
+            got[0] = advance(in[0], in[1], in[2], in[3], in[4], in[5], in[6]);
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.

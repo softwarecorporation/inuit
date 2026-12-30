@@ -85,8 +85,22 @@ fn cases() -> Vec<u8> {
             layout::Ask::Balance(room, used, gap, count) => (31, vec![
                 room.to_bits().into(), used.to_bits().into(), gap.to_bits().into(), *count as u64,
             ], expected),
+            layout::Ask::Extent(used, gap, count) => (39, vec![
+                used.to_bits().into(), gap.to_bits().into(), *count as u64,
+            ], expected),
+            layout::Ask::Advance((w, h), row, before, after, gap, cursor) => (42, vec![
+                w.to_bits().into(), h.to_bits().into(), (*row).into(), before.to_bits().into(),
+                after.to_bits().into(), gap.to_bits().into(), cursor.to_bits().into(),
+            ], expected),
+            layout::Ask::MainExtent((w, h), row, margins, used) => (41, vec![
+                w.to_bits().into(), h.to_bits().into(), (*row).into(), margins.to_bits().into(), used.to_bits().into(),
+            ], expected),
+            layout::Ask::CrossExtent((w, h), row, margins, current) => (40, vec![
+                w.to_bits().into(), h.to_bits().into(), (*row).into(), margins.to_bits().into(), current.to_bits().into(),
+            ], expected),
             layout::Ask::Scroll(values) => (32, values.map(|v| u64::from(v.to_bits())).to_vec(), expected),
             layout::Ask::Overflows(content, room) => (33, vec![content.to_bits().into(), room.to_bits().into()], expected),
+            layout::Ask::InnerRoom(outer, inset) => (38, vec![outer.to_bits().into(), inset.to_bits().into()], expected),
             layout::Ask::BoxSize(values) => (34, values.map(|v| u64::from(v.to_bits())).to_vec(), expected),
             layout::Ask::Inset(padding, borders) => (35, padding.iter().chain(borders).map(|v| u64::from(v.to_bits())).collect(), expected),
             layout::Ask::StackBounds(fixed, limit, min, max, inset) => (
@@ -102,6 +116,9 @@ fn cases() -> Vec<u8> {
                 ],
                 if expected == [0] { vec![0, MARK, MARK] } else { expected },
             ),
+            layout::Ask::WrapRoom(limit, min, max, inset) => (37, vec![
+                limit.map_or(1 << 32, |w| u64::from(w.to_bits())), min.to_bits().into(), max.to_bits().into(), inset.to_bits().into(),
+            ], expected),
             layout::Ask::ChildRoom(room, used, gap, count, margins, wrap, shrink, fills) => (30, vec![
                 room.to_bits().into(), used.to_bits().into(), gap.to_bits().into(), *count as u64,
                 margins.to_bits().into(), (*wrap).into(), (*shrink).into(), (*fills).into(),

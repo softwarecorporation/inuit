@@ -88,6 +88,19 @@ fn main_check() {
                 layout::Ask::Balance(room, used, gap, count) => {
                     vec![inuit_inaug::stack_balance_of(*room, *used, *gap, *count).unwrap().to_bits().into()]
                 }
+                layout::Ask::Extent(used, gap, count) => {
+                    vec![inuit_inaug::stack_extent_of(*used, *gap, *count).unwrap().to_bits().into()]
+                }
+                layout::Ask::Advance(size, row, before, after, gap, cursor) => {
+                    let next = inuit_inaug::advance_of(*size, *row, *before, *after, *gap, *cursor).unwrap();
+                    vec![next.to_bits().into()]
+                }
+                layout::Ask::MainExtent(size, row, margins, used) => {
+                    vec![inuit_inaug::main_extent_of(*size, *row, *margins, *used).unwrap().to_bits().into()]
+                }
+                layout::Ask::CrossExtent(size, row, margins, current) => {
+                    vec![inuit_inaug::cross_extent_of(*size, *row, *margins, *current).unwrap().to_bits().into()]
+                }
                 layout::Ask::Inset(padding, borders) => inuit_inaug::inset_of(*padding, *borders).unwrap()
                     .map(|v| u64::from(v.to_bits())).to_vec(),
                 layout::Ask::BoxSize([w, h, min_w, min_h, max_w, max_h]) => {
@@ -108,7 +121,12 @@ fn main_check() {
                         other => panic!("unexpected stack bounds {other:?} for {ask:?}"),
                     }
                 }
+                layout::Ask::WrapRoom(limit, min, max, inset) => {
+                    let room = inuit_inaug::wrap_room_of(*limit, *min, *max, *inset).unwrap();
+                    vec![room.map_or(1 << 32, |w| u64::from(w.to_bits()))]
+                }
                 layout::Ask::Overflows(content, room) => vec![u64::from(inuit_inaug::overflows_of(*content, *room).unwrap())],
+                layout::Ask::InnerRoom(outer, inset) => vec![u64::from(inuit_inaug::inner_room_of(*outer, *inset).unwrap().to_bits())],
                 layout::Ask::Scroll([content, room, request]) => {
                     let (offset, limit) = inuit_inaug::scroll_bounds_of(*content, *room, *request).unwrap();
                     vec![offset.to_bits().into(), limit.to_bits().into()]
