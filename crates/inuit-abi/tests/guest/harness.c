@@ -1300,6 +1300,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*cross_extent)(Word, Word, Word, Word, Word) = load(object, "inuit-layout-cross-extent");
     Word (*main_extent)(Word, Word, Word, Word, Word) = load(object, "inuit-layout-main-extent");
     Word (*advance)(Word, Word, Word, Word, Word, Word, Word) = load(object, "inuit-layout-advance");
+    Word (*outer)(Word, Word, Word) = load(object, "inuit-layout-outer");
     Word (*scroll_bounds)(Word, Word, Word, Word *) = load(object, "inuit-layout-scroll");
     Word (*overflows)(Word, Word) = load(object, "inuit-layout-overflows");
     Word (*inner_room)(Word, Word) = load(object, "inuit-layout-inner-room");
@@ -1338,7 +1339,8 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 42 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 43 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 43 && words != 3) fail("expected fit flag, optional fixed length and padded length");
         if (helper == 42 && words != 7) fail("expected width, height, axis, two margins, gap and cursor");
         if (helper == 41 && words != 5) fail("expected width, height, axis, margins and used length");
         if (helper == 40 && words != 5) fail("expected width, height, axis, margins and current cross extent");
@@ -1574,6 +1576,10 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         case 42:
             if (results != 1) fail("expected one cursor position");
             got[0] = advance(in[0], in[1], in[2], in[3], in[4], in[5], in[6]);
+            break;
+        case 43:
+            if (results != 1) fail("expected one outer length");
+            got[0] = outer(in[0], in[1], in[2]);
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.
