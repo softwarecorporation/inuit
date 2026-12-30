@@ -311,6 +311,34 @@ process peaked at 66.3 MiB RSS [65.2–66.4] and 130.6 MiB footprint [130.5–13
 Both ranges overlap those of the rerun, 65.1 MiB [65.0–66.2] and 130.5 MiB
 [130.4–130.6], respectively.
 
+## December 31: tracking only bound strings cut edit CPU by 2.69%
+
+A 1 ms sample during 40,000 alternating edits without drawing found 237
+samples in stack layout and 131 in `Bindings::rebind` itself. Rebinding
+also spent 216 samples in one memory copy and 172 in `inuit-binding-edit`.
+When a label changed length, the matcher visited even nodes without a
+binding. It now updates offsets only for bound strings. The host uses the
+same compact list to find which nodes need layout again.
+
+| Measure | Median paired change | Faster pairs out of 48 |
+|---|---:|---:|
+| Edit process CPU | −3.75 µs (−2.69%) | 38 |
+| Edit submission | −3.79 µs (−2.76%) | 38 |
+| Edit through completion | −3.62 µs (−1.03%) | 39 |
+| Unchanged submission | +0.06 µs (+0.12%) | 23 |
+
+The two 24-pair blocks saved 2.33% and 2.86% of edit CPU. Unchanged
+submission was inconclusive (−0.39 and +0.15 µs). The whole process
+retired fewer instructions in every pair, a median reduction of 1.68%.
+
+The [96 runs](metal-2026-12-31-bindings.csv) alternated order on an M5 Pro
+with offscreen Metal and Inauguration 0.9.323. Both builds used `4b5f0526`
+with the code changes from `128549bb`, `0000429b`, `ed1f96d9` and `80049918`.
+One-minute load ranged from 3.64 to 4.39. All 26,976 frames passed the
+[320-row trace](#repeat-the-320-row-trace) checks. Captures of frames 140,
+279 and 280 matched exactly, including the change alone on `4b5f0526`.
+The edit changed 102 pixels and undo restored all of them.
+
 ## Stationary selection on Linux
 
 This separate [320-button list](../../examples/bench-selection/list.inui)
