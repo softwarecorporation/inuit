@@ -62,6 +62,7 @@ pub enum Ask {
     Balance(f32, f32, f32, usize),
     Extent(f32, f32, usize),
     CrossExtent((f32, f32), bool, f32, f32),
+    MainExtent((f32, f32), bool, f32, f32),
     /// Content length, inner viewport length and requested scroll offset.
     Scroll([f32; 3]),
     Inset([f32; 4], [f32; 4]),
@@ -179,6 +180,11 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
         Ask::Balance(room, used, gap, count) => vec![bits(room - used - gap * inuit_layout::gaps(*count))],
         Ask::Extent(used, gap, count) => {
             let total = used + gap * inuit_layout::gaps(*count);
+            vec![if total.is_nan() { 0x7fc0_0000 } else { bits(total) }]
+        }
+        Ask::MainExtent((w, h), row, margins, used) => {
+            let child = if *row { w } else { h };
+            let total = used + (child + margins);
             vec![if total.is_nan() { 0x7fc0_0000 } else { bits(total) }]
         }
         Ask::CrossExtent((w, h), row, margins, current) => {
@@ -577,10 +583,15 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         ] {
             for (margins, current) in [(-0., 0.), (0., 8.25), (-3., 7.), (f32::INFINITY, 4.), (neg_qnan, 9.)] {
                 visit(&Ask::CrossExtent(size, row, margins, current));
-                given += 1;
+                visit(&Ask::MainExtent(size, row, margins, current));
+                given += 2;
             }
         }
     }
+    // Adding each unit separately to 2^24 would lose both.
+    visit(&Ask::MainExtent((1., 2.), true, 1., 16_777_216.));
+    visit(&Ask::MainExtent((1., -0.), false, -0., -0.));
+    given += 2;
     // A negative zero balance stays negative only with a positive zero gap.
     for gap in [0., -0.] {
         visit(&Ask::Balance(-0., 0., gap, 1));

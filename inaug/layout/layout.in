@@ -172,12 +172,21 @@ fn inuit-layout-gaps(count: Int) -> Int {
   return stack-gaps(count).to_bits();
 }
 
-fn inuit-layout-extent(used: Int, gap: Int, count: Int) -> Int {
-  let total = f32_from_bits(used) + f32_from_bits(gap) * stack-gaps(count);
+fn extent-bits(total: f32) -> Int {
   let bits = total.to_bits();
   // Invalid sums and products can produce different NaN signs across targets.
   if (bits & 0x7fffffff) > 0x7f800000 { return 0x7fc00000; }
   return bits;
+}
+
+fn inuit-layout-extent(used: Int, gap: Int, count: Int) -> Int {
+  return extent-bits(f32_from_bits(used) + f32_from_bits(gap) * stack-gaps(count));
+}
+
+fn inuit-layout-main-extent(width: Int, height: Int, axis: Int, margins: Int, used: Int) -> Int {
+  let child = f32_from_bits(inuit-layout-along(width, height, axis));
+  let outer = child + f32_from_bits(margins);
+  return extent-bits(f32_from_bits(used) + outer);
 }
 
 fn inuit-layout-balance(room: Int, used: Int, gap: Int, count: Int) -> Int {

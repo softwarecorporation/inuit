@@ -1298,6 +1298,7 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
     Word (*balance)(Word, Word, Word, Word) = load(object, "inuit-layout-balance");
     Word (*extent)(Word, Word, Word) = load(object, "inuit-layout-extent");
     Word (*cross_extent)(Word, Word, Word, Word, Word) = load(object, "inuit-layout-cross-extent");
+    Word (*main_extent)(Word, Word, Word, Word, Word) = load(object, "inuit-layout-main-extent");
     Word (*scroll_bounds)(Word, Word, Word, Word *) = load(object, "inuit-layout-scroll");
     Word (*overflows)(Word, Word) = load(object, "inuit-layout-overflows");
     Word (*inner_room)(Word, Word) = load(object, "inuit-layout-inner-room");
@@ -1336,7 +1337,8 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         Word helper, words, results;
         memcpy(&helper, take(&cases, sizeof helper), sizeof helper);
         memcpy(&words, take(&cases, sizeof words), sizeof words);
-        if (helper > 40 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper > 41 || words > 9) fail("a case of kind 19 names a helper or a count of words that is too large");
+        if (helper == 41 && words != 5) fail("expected width, height, axis, margins and used length");
         if (helper == 40 && words != 5) fail("expected width, height, axis, margins and current cross extent");
         if (helper == 39 && words != 3) fail("expected measured length, gap and count");
         if (helper == 38 && words != 2) fail("expected outer length and inset");
@@ -1562,6 +1564,10 @@ static int layout_cases(Span object, Span cases, uint32_t count) {
         case 40:
             if (results != 1) fail("expected one cross extent");
             got[0] = cross_extent(in[0], in[1], in[2], in[3], in[4]);
+            break;
+        case 41:
+            if (results != 1) fail("expected one main extent");
+            got[0] = main_extent(in[0], in[1], in[2], in[3], in[4]);
             break;
         }
         // A code of 0 wrote nothing: the word lent keeps its mark.

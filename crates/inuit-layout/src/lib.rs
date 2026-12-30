@@ -2712,7 +2712,9 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 continue;
             }
             sizes[position] = size;
-            used += along_through(size, axis) + if row { margins.horizontal() } else { margins.vertical() };
+            let main_margins = if row { margins.horizontal() } else { margins.vertical() };
+            used = inuit_inaug::main_extent_of(size, row, main_margins, used)
+                .unwrap_or_else(|| extent_value(used + (along(size, axis) + main_margins)));
             let across_margins = if row { margins.vertical() } else { margins.horizontal() };
             cross_content = inuit_inaug::cross_extent_of(size, row, across_margins, cross_content).unwrap_or_else(|| {
                 let outer = across(size, axis) + across_margins;
@@ -3006,11 +3008,12 @@ fn justify_line(justify: Justify, room: f32, used: f32, gap: f32, count: usize, 
     })
 }
 
+fn extent_value(total: f32) -> f32 {
+    if total.is_nan() { f32::NAN } else { total }
+}
+
 fn stack_extent(used: f32, gap: f32, count: usize) -> f32 {
-    inuit_inaug::stack_extent_of(used, gap, count).unwrap_or_else(|| {
-        let total = used + gap * gaps(count);
-        if total.is_nan() { f32::NAN } else { total }
-    })
+    inuit_inaug::stack_extent_of(used, gap, count).unwrap_or_else(|| extent_value(used + gap * gaps(count)))
 }
 
 /// How many gaps lie between `count` children, through Inauguration when the
