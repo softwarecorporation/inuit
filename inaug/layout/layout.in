@@ -219,6 +219,26 @@ fn inuit-layout-stack-bounds(fixed: Int, fixed-bits: Int, limit: Int, limit-bits
   return 1 + fixed;
 }
 
+// A row in a horizontal scroller may have only its own maximum to wrap at.
+// As for grid space, a word beyond the f32 range means no limit.
+fn inuit-layout-wrap-room(limit: Int, minimum: Int, maximum: Int, inset: Int) -> Int {
+  let width = limit;
+  if width == 0x100000000 {
+    if (maximum & 0x7fffffff) >= 0x7f800000 { return 0x100000000; }
+    width = maximum;
+  }
+  // Ignore a single NaN, but let infinities participate in the comparison.
+  let outer = width;
+  let width-nan = (width & 0x7fffffff) > 0x7f800000;
+  let minimum-nan = (minimum & 0x7fffffff) > 0x7f800000;
+  if !minimum-nan && (width-nan || f32_from_bits(minimum) > f32_from_bits(width)) {
+    outer = minimum;
+  }
+  let room = f32_from_bits(outer) - f32_from_bits(inset);
+  if room > 0.0 { return room.to_bits(); }
+  return 0;
+}
+
 fn inuit-layout-overflows(content: Int, room: Int) -> Int {
   if f32_from_bits(content) > f32_from_bits(room) + 0.5 { return 1; }
   return 0;

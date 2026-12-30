@@ -278,6 +278,12 @@ bounds. A limit alone uses only the maximum. Subtracting the inset gives
 the inner room, floored at zero. Only a fixed axis makes that room a fixed
 size for its children. An unconstrained axis leaves both output words alone.
 
+For a wrapping row without a fixed width, `inuit-layout-wrap-room` takes
+the limit from stack sizing. If the parent gives no limit, a finite maximum
+on the row can still make it wrap. Without either bound the row keeps one
+line. The row applies its minimum before subtracting padding and borders,
+so an empty line with zero room still differs from an unbounded line.
+
 `stack-balance` subtracts the measured children and their gaps from the
 available length. A negative result tells the stack how much to shrink.
 Child measurement clamps it to zero, while overflow centering keeps its sign.
@@ -1968,6 +1974,7 @@ checkpoints. Short runs and zero strides keep the direct loop in Rust.
 | `inuit-layout-inset` | four writable padding words and four border widths, top, right, bottom, left | Replaces the padding words with the content insets in the same order. |
 | `inuit-layout-box` | width and height, minimum pair and maximum pair | Final width and height in two borrowed words. |
 | `inuit-layout-stack-bounds` | optional fixed size and limit, minimum, maximum and inset for one axis | 0 for unconstrained, 1 for limited or 2 for fixed. The last two write the outer bound and inner room. |
+| `inuit-layout-wrap-room` | optional outer limit, minimum width, maximum width and horizontal inset | Nonnegative line width. `2^32` means no limit on input or no wrap width on output. |
 | `inuit-layout-overflows` | content and available length | Whether content exceeds room plus half a device pixel. |
 | `inuit-layout-child-room` | room, used length, gap, child count, margins, wrap, shrink and fill | First measurement of an unfixed child. Wrapping reserves margins on a fresh line. Shrinking siblings that do not fill see the whole row. Other children get the remaining room after gaps. |
 | [`inuit-layout-wrap`](../../inaug/layout/stack.in) | up to 16 outer sizes in writable triples, count, first child index, room, gap and five state words | Returns the number of lines closed. Each output triple replaces a consumed input with the exclusive end index, height and width without gaps. The state carries the open line's width with gaps, height and width without gaps, then the widest closed line and sum of closed heights. |
@@ -2009,7 +2016,7 @@ negative zero on both paths. Rust's `f32::min` alone can choose either sign.
 The shared cases exercise both signs as limits and compare the result bits.
 The tests still exclude ambiguous signed-zero ties at clip edges. Without
 the library the host test prints one line and passes. With the library
-required, the Mac host compared 6,666,389 layout helper calls with Rust.
+required, the host compares 6,666,456 layout helper calls with Rust.
 
 The comparison found two faults in the first writing of the port: the count of
 gaps came back as a whole number and not as the bits of a number, and the
@@ -2023,9 +2030,10 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-The 629,646 cases include 1,053 stack bounds and 12 sets of insets covering unequal edges, rounding,
+The 629,713 cases include 60 wrapping widths with both signs of zero, infinities and NaNs,
+1,053 stack bounds and 14 sets of insets covering unequal edges, rounding,
 signed zero and overflow, 245 box sizes with unequal, crossed, negative or
-nonfinite limits, 16 overflow checks, six NaN bounds, 84,144 stack gaps, 825 single-line caret positions,
+nonfinite limits, 21 overflow checks, six NaN bounds, 84,144 stack gaps, 825 single-line caret positions,
 1,152 multiline shifts, 240 text origins, 1,082 signed balances, 48 scroll bounds, 5,400 justification cases,
 1,152 cross-axis constraints with independent fixed sizes and limits and
 480 offsets for rows and columns with unequal margins and overflowing children.

@@ -102,6 +102,9 @@ fn cases() -> Vec<u8> {
                 ],
                 if expected == [0] { vec![0, MARK, MARK] } else { expected },
             ),
+            layout::Ask::WrapRoom(limit, min, max, inset) => (37, vec![
+                limit.map_or(1 << 32, |w| u64::from(w.to_bits())), min.to_bits().into(), max.to_bits().into(), inset.to_bits().into(),
+            ], expected),
             layout::Ask::ChildRoom(room, used, gap, count, margins, wrap, shrink, fills) => (30, vec![
                 room.to_bits().into(), used.to_bits().into(), gap.to_bits().into(), *count as u64,
                 margins.to_bits().into(), (*wrap).into(), (*shrink).into(), (*fills).into(),
