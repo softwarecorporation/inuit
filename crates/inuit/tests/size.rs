@@ -1,6 +1,29 @@
 use inuit::{FrameError, Host};
 
 #[test]
+fn adaptive_raw_text_keeps_one_body_and_the_selected_axis() {
+    use inuit_core::{Kind, tree::Axis};
+    let mut host = Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
+    let ir = inuit_crepus::lower_for_inuit("span sm:flex-row dark:bg-[#112233]\n  {\"one body\"}\n").unwrap();
+    assert_eq!(ir.matches("one body").count(), 1);
+    for scale in [1., 2.] {
+        for (width, data, axis) in [
+            (639., r#"{"inuit":{"appearance":"dark"}}"#, Axis::Column),
+            (640., "{}", Axis::Row),
+        ] {
+            let frame = host.frame(ir.as_bytes(), data.as_bytes(), width, 40., scale).unwrap();
+            let nodes = frame.screen.nodes;
+            assert_eq!(nodes.len(), 3);
+            assert_eq!((nodes[1].kind, nodes[1].axis), (Kind::Stack, axis));
+            assert_eq!(nodes[2].text, "one body");
+            if width < 640. {
+                assert_eq!(nodes[1].style.background, Some(0x112233ff));
+            }
+        }
+    }
+}
+
+#[test]
 fn adaptive_widths_are_inclusive_and_appearance_overrides_width() {
     let mut host = Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
     let ir = inuit_crepus::lower_for_inuit(concat!(

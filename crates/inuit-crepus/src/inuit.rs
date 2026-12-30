@@ -238,8 +238,13 @@ impl Lower {
     fn adaptive(&mut self, element: &Element, node: &mut Value) -> Result<(), LowerError> {
         let mut rules: Vec<_> = style_classes(element).filter_map(adaptive_class).collect();
         rules.sort_by_key(|&(tier, dark, _)| (dark.is_some(), tier));
+        // A text tag can be a stack because of its raw child. The presentation
+        // has no children from which to recover that distinction.
+        let tag = if node["kind"] == "stack" && TEXT_TAGS.contains(&element.tag.as_str()) {
+            "div"
+        } else { &element.tag };
         let mut variant = Element {
-            tag: element.tag.clone(), id: element.id.clone(), bindings: element.bindings.clone(),
+            tag: tag.into(), id: element.id.clone(), bindings: element.bindings.clone(),
             classes: element.classes.iter().filter(|c| adaptive_class(c).is_none()).cloned().collect(),
             conditional_classes: vec![], event_handlers: vec![], animations: vec![],
             children: if element.tag == "textarea" { element.children.clone() } else { vec![] },
