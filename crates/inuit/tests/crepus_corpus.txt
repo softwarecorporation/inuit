@@ -34,8 +34,8 @@ inuit/template-content/html-jsx.crepus | native: render error: View IR does not 
 inuit/template-content/indent.crepus | screen/#0/#1: kind "stack" vs "text"
 inuit/template-content/island.crepus | Inuit does not lower a `embed card.html needs a webview host surface` yet
 inuit/template-content/jsx.crepus | match
-inuit/template-expressions/indent.crepus | Inuit does not lower a `let` yet
-inuit/template-expressions/jsx.crepus | Inuit does not lower a `let` yet
+inuit/template-expressions/indent.crepus | Inuit does not lower a `let title = row.name.lower` yet
+inuit/template-expressions/jsx.crepus | Inuit does not lower a `let title = row.name.lower` yet
 inuit/template-handlers/indent.crepus | match
 inuit/template-handlers/jsx.crepus | match
 crepus/crates/crepuscularity-cli/templates/native/views/main.crepus | match
