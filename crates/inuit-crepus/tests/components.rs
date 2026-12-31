@@ -124,6 +124,15 @@ div gap-2
   span
     "{caption}""#).unwrap();
     assert_eq!(actual, expected);
+
+    let dir = std::env::temp_dir().join(format!("inuit-crlf-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let library = include_str!("props/library.crepus").lines().collect::<Vec<_>>().join("\r\n");
+    std::fs::write(dir.join("library.crepus"), library).unwrap();
+    std::fs::copy(&file, dir.join("named.inui")).unwrap();
+    let windows = lower_for_inuit_at(&dir.join("named.inui"));
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(windows.unwrap(), expected);
 }
 
 #[test]

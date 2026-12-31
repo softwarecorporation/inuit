@@ -535,7 +535,7 @@ impl Lower {
         };
         let (filename, section) = path.split_once('#').map_or((path, None), |(file, name)| (file, Some(name)));
         let beside = dir.join(filename);
-        let source = std::fs::read_to_string(&beside).map_err(|error| {
+        let mut source = std::fs::read_to_string(&beside).map_err(|error| {
             LowerError::Template(format!("include {path} beside {}: {error}", dir.display()))
         })?;
         let file = std::fs::canonicalize(&beside).unwrap_or_else(|_| beside.clone());
@@ -559,6 +559,10 @@ impl Lower {
         let mut props = read_props(props);
         let supplied = props.len();
         let nodes = if let Some(name) = section {
+            // Crepus splits at "\n+++", leaving a bare CR at the end of the TOML.
+            if source.contains("\r\n") {
+                source = source.replace("\r\n", "\n");
+            }
             let mut library = crepuscularity_core::parser::parse_component_file(&source)
                 .map_err(|error| LowerError::Template(format!("{path}: {error}")))?;
             let component = library.components.remove(name)
