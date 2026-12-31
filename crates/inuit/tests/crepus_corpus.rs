@@ -190,11 +190,19 @@ fn compare(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<(), S
         } else if want.style.padding != got.style.padding {
             "padding"
         } else if want.style.text_align != got.style.text_align {
-            "text alignment"
+            return Err(format!(
+                "{}: text alignment {:?} vs {:?}",
+                got.path, want.style.text_align, got.style.text_align
+            ));
         } else if want.style != got.style {
             "style"
         } else if want.align != got.align || want.justify != got.justify {
-            "alignment"
+            return Err(format!(
+                "{}: (align, justify) {:?} vs {:?}",
+                got.path,
+                (want.align, want.justify),
+                (got.align, got.justify)
+            ));
         } else if want
             .inline
             .iter()

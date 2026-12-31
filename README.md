@@ -90,6 +90,16 @@ pixel parity with another renderer. The [expected
 results](crates/inuit/tests/crepus_corpus.txt) distinguish matching trees
 from the first different node or a refusal before a tree exists.
 
+Inuit lays out a button's authored children as a row starting at the leading
+edge unless the template sets `justify-*`. Native View IR reduces the same
+text to a centered label. The comparison records this difference even when
+the button fits its text exactly. Each row records the node path and the
+native and Inuit alignment values, in that order.
+
+The Ruby `interactive.crepus` fixture uses `label=` instead. Centering the
+generated label box leaves a separate limitation: the text inside it starts
+at the leading edge rather than centering as native label text does.
+
 Three [component examples](examples/includes/components/) intentionally differ
 from native View IR. Keep these differences visible in the comparison:
 
