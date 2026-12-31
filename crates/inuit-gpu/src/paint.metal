@@ -89,7 +89,7 @@ vertex VertexOut inuit_vertex(
         // fragment, not the rasterizer's top-left rule, owns their edges.
         float fringe = 0.5 * length(float4(mapping.toLocal.rowX, mapping.toLocal.rowY));
         point = mapped(mapping.toScreen, record.rect.xy - fringe + edge * (record.rect.zw + 2.0 * fringe));
-    } else if (op == 2u) {
+    } else if (op == 2u || op == 3u) {
         // Round before testing for an empty span, as in software. A reversed
         // quad would otherwise rasterize backwards instead of drawing nothing.
         float2 start = floor(record.rect.xy);
@@ -291,7 +291,7 @@ fragment float4 inuit_box(float4 position [[position]],
 
 template<bool plain>
 inline float4 paint(VertexOut in, const device Clip* clips, constant Mapping& mapping,
-                    texture2d<float> masks, texture2d<float> pictures, sampler nearest) {
+                    texture2d<float> masks, texture2d<float> pictures) {
     float2 pixel = mapping.transformed != 0u ? mapped(mapping.toLocal, in.position.xy) : in.position.xy;
     if (pixel.x < in.clip.x || pixel.y < in.clip.y ||
         pixel.x >= in.clip.x + in.clip.z || pixel.y >= in.clip.y + in.clip.w ||
@@ -333,8 +333,8 @@ inline float4 paint(VertexOut in, const device Clip* clips, constant Mapping& ma
         float3 rgb = edge_colour.rgb * ring + fill_colour.rgb * inner * (1.0 - ring);
         return alpha > 0.0 ? float4(rgb / alpha, alpha) : float4(0.0);
     }
-    // Only unmapped masks use the outward-rounded quad as their exact bounds.
-    bool copy = in.op == 2u && mapping.transformed == 0u;
+    // Unmapped pictures can cover a pixel whose centre misses the rectangle.
+    bool copy = mapping.transformed == 0u;
     if (!copy && (any(pixel < in.rect.xy) || any(pixel >= in.rect.xy + in.rect.zw))) discard_fragment();
     if (in.op == 2u) {
         // Match paint_blit's conversion order and skip samples outside the page.
@@ -343,9 +343,11 @@ inline float4 paint(VertexOut in, const device Clip* clips, constant Mapping& ma
         if (any(texel < 0.0) || any(texel >= float2(masks.get_width(), masks.get_height()))) discard_fragment();
         return covered(rgba(in.color), coverage_byte(masks.read(uint2(texel)).r));
     }
-    float2 size = float2(pictures.get_width(), pictures.get_height());
+    if (any(in.rect.zw <= 0.0) || any(in.detail.zw <= 0.0)) discard_fragment();
     float2 within = (pixel - in.rect.xy) / in.rect.zw * in.detail.zw;
-    float4 colour = pictures.sample(nearest, (floor(in.detail.xy + within) + 0.5) / size);
+    float2 texel = trunc(in.detail.xy + within);
+    if (any(texel < 0.0) || any(texel >= float2(pictures.get_width(), pictures.get_height()))) discard_fragment();
+    float4 colour = pictures.read(uint2(texel));
     float2 edge = rounded(pixel, in.rect, float4(in.border), mapping);
     return covered(colour, coverage_byte(coverage_of(edge.x / edge.y)));
 }
@@ -354,16 +356,14 @@ fragment float4 inuit_fragment(VertexOut in [[stage_in]],
                                const device Clip* clips [[buffer(2)]],
                                constant Mapping& mapping [[buffer(3)]],
                                texture2d<float> masks [[texture(0)]],
-                               texture2d<float> pictures [[texture(1)]],
-                               sampler nearest [[sampler(0)]]) {
-    return paint<false>(in, clips, mapping, masks, pictures, nearest);
+                               texture2d<float> pictures [[texture(1)]]) {
+    return paint<false>(in, clips, mapping, masks, pictures);
 }
 
 constant Mapping identity = {};
 
 fragment float4 inuit_plain(VertexOut in [[stage_in]],
                            texture2d<float> masks [[texture(0)]],
-                           texture2d<float> pictures [[texture(1)]],
-                           sampler nearest [[sampler(0)]]) {
-    return paint<true>(in, nullptr, identity, masks, pictures, nearest);
+                           texture2d<float> pictures [[texture(1)]]) {
+    return paint<true>(in, nullptr, identity, masks, pictures);
 }

@@ -55,7 +55,6 @@ pub struct Renderer {
     layer: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     composite: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     blur: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
-    sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
     replace: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     screen: RefCell<Option<Screen>>,
     /// Room for the records of a frame. Three buffers go around, so that the
@@ -173,13 +172,7 @@ impl Renderer {
         descriptor.setFragmentFunction(Some(&box_filter));
         let blur = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|error| format!("the blur pipeline could not be made: {}", message(&error)))?;
-        let sampler = MTLSamplerDescriptor::new();
-        sampler.setMinFilter(MTLSamplerMinMagFilter::Nearest);
-        sampler.setMagFilter(MTLSamplerMinMagFilter::Nearest);
-        sampler.setSAddressMode(MTLSamplerAddressMode::ClampToEdge);
-        sampler.setTAddressMode(MTLSamplerAddressMode::ClampToEdge);
-        let sampler = device.newSamplerStateWithDescriptor(&sampler).ok_or("Metal made no sampler")?;
-        Ok(Self { device, queue, pipeline, plain, layer, composite, blur, sampler, replace, screen: RefCell::default(), records: RefCell::default(), masks: RefCell::default(), pictures: RefCell::default() })
+        Ok(Self { device, queue, pipeline, plain, layer, composite, blur, replace, screen: RefCell::default(), records: RefCell::default(), masks: RefCell::default(), pictures: RefCell::default() })
     }
 
     /// Draws a screen and gives its picture.
@@ -350,7 +343,6 @@ impl Renderer {
             encoder.setVertexBytes_length_atIndex(NonNull::from(viewport).cast(), 8, 1);
             encoder.setVertexBytes_length_atIndex(NonNull::from(mapping).cast(), size_of::<Mapping>(), 3);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(mapping).cast(), size_of::<Mapping>(), 3);
-            encoder.setFragmentSamplerState_atIndex(Some(&self.sampler), 0);
         }
         encoder.setCullMode(MTLCullMode::None);
     }

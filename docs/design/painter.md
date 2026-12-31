@@ -55,8 +55,12 @@ pictures the rules gave before they came.
    skip samples outside the page. A transformed copy instead tests the local
    centre against the glyph and floors its local offset before adding the
    atlas origin. Truncate that sum toward zero, then skip any index outside
-   the page rather than repeating the edge. A picture takes its nearest
-   pixel, and its corners are rounded like the corners of a rectangle.
+   the page rather than repeating the edge. A picture needs positive source
+   and destination sizes. Round its destination outwards too, unless a
+   transform requires the local centre to lie inside. Map the centre into
+   the source, truncate toward zero and skip pixels outside the page. The
+   original rectangle determines coverage, including fractional edges and
+   rounded corners.
 6. **Only what changed is painted again.** [`repaint`](../crates/inuit-soft/src/lib.rs)
    finds the records that differ from the list of the frame before, clears the
    rectangle that holds them all, and draws every record that meets that
@@ -64,6 +68,40 @@ pictures the rules gave before they came.
    had. When the records of the frame before describe the pixels of the
    target, the result equals a picture painted fresh.
 7. **A record of a kind the painter does not know is skipped.**
+
+## Where renderers can disagree
+
+The [shared screens](../../crates/inuit-gpu/tests/parity.rs) compare the
+three colour bytes. The fourth screen byte is unused by the
+[guest](../../crates/inuit-abi/src/lib.rs). Metal blends that byte with
+source alpha on the root target; software sets it to 255 on a painted
+pixel. Inside a layer both need real premultiplied alpha.
+
+| Operation | Metal and software on the same records |
+| --- | --- |
+| Pictures and masks | Both use integer page reads. For a 15.125-point picture starting at 0.875, dropping the first partial column used to lose 8 pixels at 1× and 16 at 2×. The shared test requires exact RGB, including on a turned crop with missing samples. |
+| Picture sampling at an exact texel boundary | Stretch a 64-by-1 page of alternating red and blue texels to 33 by 8 points. At column 16, Metal and Core Graphics chose blue at both scales; software chose red. The floating-point coordinate can fall on either side of an integer before truncation. |
+| Group opacity | Metal scales a floating-point texture sample. Software rounds each scaled channel to a byte before blending. This can change the result by one channel value even over an opaque background. |
+| Gradients | Metal uses `round(mix(...))`. Software adds half a unit before truncating and tests the radial endpoint before taking a square root. Both linear and radial gradients showed one-unit differences. |
+| Rounded fills, transforms, shadows and clips | Metal uses vector products and lengths where software uses scalar products and square roots. Rounding near a coverage threshold or a clip boundary can change a sample. |
+| Ordinary colour blending | Metal blends into an eight-bit attachment. Software divides the integer sum by 255 after adding 127. Compare after each overlapping draw when isolating a difference. |
+
+The last two rows identify arithmetic to check, not confirmed failures.
+Both paths use an integer box filter and the same ordered face tests for
+meshes. See [the shader](../../crates/inuit-gpu/src/paint.metal),
+[blend states](../../crates/inuit-gpu/src/metal.rs) and
+[software loops](../../crates/inuit-soft/src/lib.rs).
+
+The guest can paint every scene operation. The gaps are in making the
+records and pages. Its `RenderRequest` starts with View IR, so the caller
+must lower source templates first. It accepts context RGBA and paths;
+the [host](../../crates/inuit/src/lib.rs) also reads files and data URLs
+and decodes PNG, JPEG and SVG. The guest's [single face and scratch
+masks](../../crates/inuit-text/src/lib.rs) support variable axes, but lack
+family selection, separate static bold faces, fallback fonts and colour
+bitmap or SVG glyph pages. The host also shapes complex scripts and runs
+full bidirectional layout; see [guest direction limits](abi.md#keys-and-committed-text).
+Supplying finished pages for replay bypasses generation.
 
 ## What it costs
 
