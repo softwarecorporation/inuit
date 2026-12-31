@@ -67,6 +67,8 @@ fn breakpoint_only_scroll_wrappers_are_refused() {
             lower_for_inuit(&source),
             Err(inuit_crepus::LowerError::Unsupported(reason))
                 if reason.contains(tag) && reason.contains("overflow")
+                    && reason.contains("move scrolling to the base element")
+                    && reason.contains(&format!("`{tag} overflow-y-auto`"))
         ));
     }
 }
