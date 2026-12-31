@@ -47,9 +47,11 @@ paragraph, a span around an expression keeps its inline style instead.
 Call it again when the data changes. It rejects controls, handlers, bindings,
 and includes.
 
-The CLI and `inuit_crepus::lower_for_frame_at(path, &data)` use live lowering
-unless a `let` or `default` declaration anywhere in the file requires a
-display snapshot. Snapshots reject includes because included controls could
+For Crepus templates, `inuit render`, `inuit window` and `inuit ir --for-inuit`
+call `inuit_crepus::lower_for_frame_at(path, &data)`. Plain `inuit ir` uses
+Crepuscularity's own lowering. The frame commands use live lowering unless a
+`let` or `default` declaration anywhere in the file requires a display
+snapshot. Snapshots reject includes because included controls could
 change while computed text stays frozen. Live files can include other live
 files, but included files cannot declare locals. Lower again when the data
 changes. Use `lower_for_inuit_at` to require a live template.
@@ -271,10 +273,14 @@ to compare both trees and PNGs with the paired Crepus templates.
 
 ## Overlapping controls
 
-In a row or column, negative margins such as `-mt-4` move a child back
-toward the preceding content and shift the siblings that follow it.
+In a column, `-mt-4` moves the child and its following siblings up. A
+negative bottom margin moves only the following siblings up. In a row,
+the same rules apply to the left and right margins. A top margin in a
+row changes the child's vertical position without shifting siblings along
+the row.
 Where siblings overlap, the later one paints on top and receives taps.
-You can still scroll to the far edge of an earlier, larger child.
+You can scroll to the far edge of an earlier, larger child through a
+wrapper unless the wrapper clips its content or scrolls independently.
 Crepus ignores negative padding classes and keeps the last valid padding.
 
 Give `zstack` a fixed width and height. Each child starts at the same padded
