@@ -1,5 +1,51 @@
 # Renderer comparisons on a 320-row screen
 
+## December 31: borrowing replay nodes saved 24.89 µs per unchanged submission
+
+Borrowing the snapshot's nodes instead of copying and relinking them saved
+time in all 48 pairs. **Edit submission did not change measurably.** The
+edit trace uses `ScreenFrames`, while unchanged frames use `Host::frame`.
+These times end at Metal commit, before the GPU wait or presentation.
+
+Each [pair](metal-borrow-pairs.csv) ran the release builds in separate
+processes, alternating which ran first. Each process ran the [320-row
+trace](#repeat-the-320-row-trace) once. Take the median submission time of
+frames 21–140 and separately of frames 161–280. Subtract copy from borrow
+within each pair and divide by the copy time for the percentage. Each
+column reports its own median; ranges span all paired differences.
+
+| Frames | First | Copy, µs | Borrow, µs | Difference, µs | Change | Difference range, µs | Faster |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Unchanged | Both orders | 43.948 | 18.781 | −24.886 | −56.69% | −37.792 to −12.667 | 48/48 |
+| Unchanged | Copy | 43.709 | 18.719 | −24.928 | −56.98% | −37.792 to −21.126 | 24/24 |
+| Unchanged | Borrow | 44.073 | 19.271 | −24.855 | −56.53% | −32.584 to −12.667 | 24/24 |
+| Edit | Both orders | 189.531 | 190.927 | +1.198 | +0.61% | −49.875 to +44.250 | 22/48 |
+| Edit | Copy | 188.281 | 186.594 | −0.708 | −0.35% | −9.146 to +44.250 | 13/24 |
+| Edit | Borrow | 191.084 | 191.562 | +2.438 | +1.22% | −49.875 to +41.459 | 9/24 |
+
+The earlier [24 baseline runs](metal-borrow-controls.csv) form 12 adjacent
+pairs. The nearest-rank 90th percentile of absolute differences was 2.438 µs
+unchanged and 4.709 µs edited. Even the smallest unchanged saving exceeded
+that threshold. Edit differences changed sign with the order. Across the
+pooled unchanged frames, median time before encoding fell from 32.917 to
+8.250 µs and median time including the GPU wait fell from 311.917 to 287.958 µs.
+
+At 17:35 UTC on December 31, 2026 the 15-core M5 Pro ran macOS 27.0 with
+load averages 6.46, 6.05 and 6.21, 61% free memory and 26.155 GiB free disk.
+The benchmark held both job slots. A background process used about one
+core. macOS reported no thermal or performance warnings. Both builds used
+Inuit `f0abe265`, Rust 1.98.1, standard AppKit bindings and required
+Inauguration 0.9.323 (`d43e8499`). Only the candidate borrowed replay nodes.
+
+All 26,976 timed frames matched the expected dimensions and record counts.
+Separate PNGs matched byte for byte at frames 140, 279 and 280. Across 28
+screens, cold and two repeated draws matched screen trees, layout, 1,455
+records and every software and Metal pixel. Five rejected inputs gave the
+same error in both comparisons each. All 57 host tests and five replay
+tests with Inauguration disabled passed. The freestanding x86-64 build
+passed. QEMU found zero differences in 630,216 layout cases, 126 cases of
+kind 54 and 223,688 math cases. The additional grid checks passed too.
+
 ## December 31: egui and Impeller finished edits sooner than Inuit
 
 Both Metal adapters finished edits sooner than Inuit in **all 24 rounds**.
