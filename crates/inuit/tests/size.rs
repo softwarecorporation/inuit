@@ -1,6 +1,29 @@
 use inuit::{FrameError, Host};
 
 #[test]
+fn raw_text_has_the_same_tree_inline_in_a_file_and_in_a_section() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/crepus");
+    let mut host = Host::new(
+        include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(),
+        0,
+    )
+    .unwrap();
+    for width in [639., 640.] {
+        let mut draw = |file: &str| {
+            let ir = inuit_crepus::lower_for_inuit_at(&dir.join(file)).unwrap();
+            let frame = host.frame(ir.as_bytes(), b"{}", width, 40., 1.).unwrap();
+            (inuit::tree_json(&frame), inuit::software(&frame))
+        };
+        let inline = draw("raw.crepus");
+        for file in ["include.inui", "section.inui"] {
+            let included = draw(file);
+            assert_eq!(included.0, inline.0, "{file} at {width}");
+            assert!(included.1 == inline.1, "{file} at {width}");
+        }
+    }
+}
+
+#[test]
 fn adaptive_raw_text_keeps_one_body_and_the_selected_axis() {
     use inuit_core::{Kind, tree::Axis};
     let mut host = Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();

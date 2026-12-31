@@ -204,6 +204,7 @@ fn controls<'a>(
             Role::Button | Role::Input => true,
             Role::Text => accessibility,
             Role::Image => accessibility && !node.name.trim().is_empty(),
+            Role::List | Role::ListItem => accessibility && node.semantics.is_some(),
             Role::Group => accessibility && node.semantics.is_some_and(|s| !s.html_for.is_empty() || !s.role.is_empty()),
             _ => false,
         }
