@@ -69,6 +69,39 @@ fn generated_labels_center_unless_the_button_sets_alignment() {
 }
 
 #[test]
+fn generated_labels_follow_responsive_text_styles() {
+    use inuit_core::tree::Align;
+    let live = lower_for_inuit(r#"button label={title} w-[80px] text-left line-clamp-1 sm:text-right sm:line-clamp-2 dark:truncate"#).unwrap();
+    let mut host = inuit::Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
+    for (width, appearance, align, lines) in [
+        (639., "light", Align::Start, 1),
+        (640., "light", Align::End, 2),
+        (640., "dark", Align::End, 1),
+        (639., "light", Align::Start, 1),
+    ] {
+        let data = serde_json::json!({"title":"One two three", "inuit":{"appearance":appearance}}).to_string();
+        let frame = host.frame(live.as_bytes(), data.as_bytes(), width, 160., 1.).unwrap();
+        let label = frame.screen.nodes.iter().find(|n| n.kind == Kind::Text).unwrap();
+        assert_eq!(label.text, "One two three");
+        assert_eq!((label.style.text_align, label.style.line_clamp), (align, lines), "{width} {appearance}");
+    }
+}
+
+#[test]
+fn generated_labels_leave_spacing_on_the_button() {
+    use inuit_core::tree::Edges;
+    let live = lower_for_inuit(r#"button label="Open" p-4 m-2 sm:p-2 sm:m-1"#).unwrap();
+    let mut host = inuit::Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
+    for width in [639., 640.] {
+        let frame = host.frame(live.as_bytes(), b"{}", width, 160., 1.).unwrap();
+        let button = frame.screen.nodes.iter().find(|n| n.kind == Kind::Button).unwrap();
+        let label = frame.screen.node(button.children().next().unwrap()).unwrap();
+        assert!(button.style.padding.left > 0. && button.style.margin.top > 0.);
+        assert_eq!((label.style.padding, label.style.margin), (Edges::ZERO, Edges::ZERO));
+    }
+}
+
+#[test]
 fn responsive_mesh_keeps_only_the_generated_name() {
     let source = "vstack sm:mesh-3d w-[256px] h-[192px]\n  button label=\"Port\" sm:triangle-[-3,-2,2,6,-4,4,0,5,4] bg-[#ec5247]";
     let live = lower_for_inuit(source).unwrap();

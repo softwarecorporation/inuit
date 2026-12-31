@@ -249,6 +249,8 @@ impl Lower {
             &[Some(false), Some(true)]
         } else { &[None] };
         let mut choices = Vec::new();
+        let styled_label = node["children"][0]["buttonLabel"] == true && raw_attribute(element, "label").is_some();
+        let mut label_choices = Vec::new();
         for tier in 0..=5 {
             for &dark in modes {
                 let matches = |mode: Option<bool>| mode.is_none() || mode == dark;
@@ -259,6 +261,12 @@ impl Lower {
                 }
                 let Some(mut choice) = self.element(&variant)?.pop() else { continue };
                 accessibility(element, &mut choice);
+                if styled_label {
+                    // The variant's generated child already has just the text presentation.
+                    let mut label = json!({ "tier": tier, "style": choice["children"][0]["style"] });
+                    if let Some(dark) = dark { label["dark"] = json!(dark); }
+                    label_choices.push(label);
+                }
                 if let Some(fields) = choice.as_object_mut() {
                     fields.retain(|k, _| matches!(k.as_str(), "style" | "axis" | "spacing" | "alignItems"
                         | "justifyContent" | "disabledStyle" | "placeholderColor"));
@@ -267,6 +275,9 @@ impl Lower {
                 if let Some(dark) = dark { choice["dark"] = json!(dark); }
                 choices.push(choice);
             }
+        }
+        if styled_label {
+            node["children"][0]["adaptive"] = Value::Array(label_choices);
         }
         node["adaptive"] = Value::Array(choices);
         Ok(())
@@ -621,8 +632,8 @@ impl Lower {
                 // Copying the button's dimensions makes its label fill the box,
                 // leaving no room for alignment. Its paint would also mask hover.
                 if let Some(style) = label.get_mut("style").and_then(Value::as_object_mut) {
-                    style.retain(|key, _| key.starts_with("padding") || key.starts_with("margin")
-                        || matches!(key.as_str(), "textAlign" | "lineClamp" | "textOverflow"));
+                    style.retain(|key, _| matches!(key.as_str(), "textAlign" | "lineClamp" | "textOverflow")
+                        || (authored.is_none() && (key.starts_with("padding") || key.starts_with("margin"))));
                 }
             }
             children.push(label);
