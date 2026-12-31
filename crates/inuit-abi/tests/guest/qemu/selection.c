@@ -26,7 +26,13 @@ int boot(const uint8_t *font, const uint8_t *cases, const uint8_t *end) {
         if (cases == end) return 2;
         req.context_len = cases++ - req.context;
         RenderReport report;
-        if (inuit_render(&req, &report) || report.warnings) return 3;
+        if (inuit_render(&req, &report)) return 3;
+#ifdef REPORT_WARNINGS
+        for (unsigned i = 0; i < sizeof report.warnings; ++i)
+            __asm__ volatile("outb %0, $0xe9" : : "a"((uint8_t)(report.warnings >> (8 * i))));
+#else
+        if (report.warnings) return 4;
+#endif
         for (unsigned i = 0; i < sizeof pixels; ++i)
             __asm__ volatile("outb %0, $0xe9" : : "a"(pixels[i]));
     }

@@ -15,6 +15,7 @@ fn control_cases(cases: &[(&str, &str)]) -> (Vec<u8>, Vec<u8>) {
     for &(template, context) in cases {
         let ir = inuit_crepus::lower_for_inuit(template).unwrap();
         let frame = host.frame(ir.as_bytes(), context.as_bytes(), 96., 120., 1.).unwrap();
+        assert!(frame.warnings().is_empty(), "{template}: {:?}", frame.warnings());
         expected.extend(inuit::software(&frame));
         for document in [ir.as_str(), context] {
             input.extend_from_slice(document.as_bytes());
@@ -86,6 +87,21 @@ fn picker_selection_follows_the_model_and_taps_name_the_option() {
 fn picker_matches_the_host() {
     let (input, pixels) = control_cases(PICKERS);
     assert!(guest(FACE, &input, &["--controls"]) == pixels, "picker pixels differ");
+}
+
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
+fn short_picker_reports_overflow_and_matches_visible_pixels() {
+    let (template, context) = PICKERS[0];
+    let ir = inuit_crepus::lower_for_inuit(template).unwrap();
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let frame = host.frame(ir.as_bytes(), context.as_bytes(), 96., 32., 1.).unwrap();
+    assert!(frame.layout.warnings.iter().any(|w| w.kind == inuit_layout::WarningKind::Overflows));
+    let input = [ir.as_bytes(), b"\0", context.as_bytes(), b"\0"].concat();
+    let output = guest(FACE, &input, &["--short-controls"]);
+    let (count, pixels) = output.split_at(4);
+    assert_eq!(u32::from_le_bytes(count.try_into().unwrap()) as usize, frame.warnings().len());
+    assert!(pixels == inuit::software(&frame), "short picker pixels differ");
 }
 
 const TABS: &str = include_str!("../../../examples/controls/tabs.crepus");
