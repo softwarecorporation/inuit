@@ -1,5 +1,87 @@
 # Renderer comparisons on a 320-row screen
 
+## December 31: egui and Impeller finished edits sooner than Inuit
+
+Both Metal adapters finished edits sooner than Inuit in **all 24 rounds**.
+Inuit submitted edits sooner than Impeller in 19 rounds, but spent longer
+waiting for completion. Against egui, Inuit submitted unchanged frames
+sooner in every round and edited frames later in every round. CALayer
+rendered into a CPU bitmap and took longer on both workloads.
+
+The [96 runs in execution order](toolkits-2026-12-31.csv) cover all 24
+orders on one M5 Pro. One-minute load ranged from 8.07 to 9.38 on 15
+logical CPUs. Each cell gives the median [minimum–maximum] of 24 run
+medians in microseconds.
+
+| Measure, µs | Inuit `4c44f87a` | CALayer | egui 0.29.1 | Impeller `83675ed2` |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 174 [170–205] | 1,351 [1,324.5–1,877.5] | 59 [56–88] | 177 [172–216] |
+| Edit through completion | 618 [603–653] | 1,351 [1,326–1,878] | 383 [376–415] | 542 [381–572] |
+| Edited submission | 174 [170–205] | 1,351 [1,326–1,878] | 55 [52–82] | 177 [172–216] |
+| Unchanged submission | 49 [48–59] | 1,353 [1,310–2,109] | 57 [53–88] | 170 [164–219] |
+
+Take the median of `100 × (1 − Inuit / reference)` across the 24 pairs.
+Negative values mean Inuit took longer. Parentheses count rounds in which
+Inuit took less time.
+
+| Reference | Edit CPU (`cpu_us`) | Completion (`completion_us`) | Submission (`edit_us`) |
+|---|---:|---:|---:|
+| CALayer | +87.19% (24/24) | +54.81% (24/24) | +87.20% (24/24) |
+| egui | −193.78% (0/24) | −60.51% (0/24) | −218.45% (0/24) |
+| Impeller | +1.43% (18/24) | −14.37% (0/24) | +1.52% (19/24) |
+
+All four ran the [320-row trace](#repeat-the-320-row-trace) offscreen.
+Inuit received replacement JSON. The external adapters changed the parsed
+label and used Geist at weights 400, 500 and 600. The retained paths rebuilt
+only that label's outlines before drawing the viewport. The immediate-mode
+path laid out visible rows each frame. These update costs matter: median
+edit preparation took 164 µs in Inuit and 7 µs in egui.
+
+- CALayer (macOS 27.0 system framework, QuartzCore 1223.0.14) retained
+  shape layers for backgrounds and individual Core Text glyphs. Both wall
+  timers stop after `renderInContext:` and bitmap flush. This measures CPU
+  rendering, not the onscreen Core Animation compositor.
+- egui and egui-wgpu 0.29.1 (MIT or Apache-2.0) used the immediate-mode
+  painter and wgpu 22.1.0 on Metal. Submission ends at the last Metal
+  commit. CPU includes the return from submit. Completion waits for the
+  buffers and `gpu_us` sums their GPU intervals.
+- Flutter 3.44.6's standalone Impeller SDK (BSD-3-Clause) drew a display
+  list of retained paths into a Metal texture without Dart or widgets.
+  Submission ends when the draw call returns. Completion includes a
+  same-queue Metal fence with no onscreen presentation. The fence does
+  not time the drawing commands, so `gpu_us` is blank here and for CALayer.
+
+All 26,976 frame records passed dimension, timing and count checks. Separate
+captures at frames 140, 279 and 280 showed that `!` changed 102 pixels in
+Inuit, CALayer and egui, and 96 in Impeller, all beside `Ridge map`. Undo
+restored every RGBA byte. Before editing, 74,176 RGB pixels differed from
+Inuit for CALayer, 61,227 for egui and 76,074 for Impeller out of 1,316,640.
+
+### The rankings held at lower load, but Impeller and Inuit finished close together
+
+The [second measurement](toolkits-repeat-2026-12-31.csv) used the same
+inputs, binaries, harness and 24 run orders. One-minute load ranged from
+4.50 to 4.92. All 26,976 frame records passed the same checks.
+
+The median order stayed the same for all four measures. Inuit finished
+edits before Impeller in **11 of 24 rounds**, up from zero. Their median
+completion times differed by 4.3 µs, down from 76.6 µs. The first run's
+consistent Impeller lead did not repeat. Inuit's median GPU interval also
+fell from 262.8 to 56.5 µs. These runs do not isolate the effect of load.
+
+| Measure, µs | Inuit `4c44f87a` | CALayer | egui 0.29.1 | Impeller `83675ed2` |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 173 [170–182] | 1,393 [1,379–1,509] | 60.5 [58–77] | 176 [173.5–186] |
+| Edit through completion | 384 [359–611] | 1,395 [1,382–1,511] | 254 [249–411] | 380 [355–538] |
+| Edited submission | 173 [170–182] | 1,395 [1,382–1,511] | 56 [54–71] | 176 [173–186] |
+| Unchanged submission | 50 [48–52] | 1,393 [1,370–1,477] | 61 [58–81] | 168 [166–176] |
+
+| Reference | Edit CPU | Completion | Submission |
+|---|---:|---:|---:|
+| CALayer | +87.66% (24/24) | +72.60% (24/24) | +87.66% (24/24) |
+| egui | −185.36% (0/24) | −51.26% (0/24) | −207.70% (0/24) |
+| Impeller | +2.07% (20/24) | −0.91% (11/24) | +2.05% (22/24) |
+
 ## December 31: wgpu submitted edits sooner, Inuit submitted unchanged frames sooner
 
 The wgpu adapter used less CPU and submitted edits sooner than Inuit in all
