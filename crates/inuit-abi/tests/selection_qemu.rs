@@ -5,6 +5,54 @@ use std::{env, fs, io::Write, path::Path, process::{Command, Stdio}};
 #[path = "../../inuit-text/tests/common/subset.rs"]
 mod subset;
 
+const FACE: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+
+// selection.c reads pairs of NUL-terminated View IR and context documents.
+fn control_cases(cases: &[(&str, &str)]) -> (Vec<u8>, Vec<u8>) {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let mut input = Vec::new();
+    let mut expected = Vec::new();
+    for &(template, context) in cases {
+        let ir = inuit_crepus::lower_for_inuit(template).unwrap();
+        let frame = host.frame(ir.as_bytes(), context.as_bytes(), 96., 32., 1.).unwrap();
+        expected.extend(inuit::software(&frame));
+        for document in [ir.as_str(), context] {
+            input.extend_from_slice(document.as_bytes());
+            input.push(0);
+        }
+    }
+    (input, expected)
+}
+
+const PROGRESS: &[(&str, &str)] = &[
+    (include_str!("../../../examples/controls/progress.crepus"), "{}"),
+    ("progress value=0 max=8", "{}"),
+    ("<progress value={3} max={8} />", "{}"),
+    ("progress value=10 max=8", "{}"),
+];
+
+#[test]
+fn progress_fills_only_its_share_of_the_track() {
+    let ir = inuit_crepus::lower_for_inuit(PROGRESS[0].0).unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&ir).unwrap();
+    let bar = &tree["root"][0]["children"][0];
+    assert_eq!(bar["kind"], "progress");
+    assert_eq!(bar["label"], "Transfer");
+    let (_, pixels) = control_cases(PROGRESS);
+    let frames: Vec<_> = pixels.chunks_exact(96 * 32 * 4).collect();
+    let row = |i: usize| &frames[i][3 * 96 * 4..4 * 96 * 4];
+    assert_ne!(row(1), row(3));
+    assert_eq!(&row(2)[..36 * 4], &row(3)[..36 * 4]);
+    assert_eq!(&row(2)[36 * 4..], &row(1)[36 * 4..]);
+}
+
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
+fn progress_matches_the_host() {
+    let (input, pixels) = control_cases(PROGRESS);
+    assert!(guest(FACE, &input, &[]) == pixels, "progress pixels differ");
+}
+
 #[test]
 #[ignore = "requires the freestanding release library and QEMU"]
 fn mesh_pixels_and_taps_follow_the_nearest_face() {

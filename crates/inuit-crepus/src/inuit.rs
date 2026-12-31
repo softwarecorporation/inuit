@@ -347,6 +347,15 @@ impl Lower {
 
         match tag {
             "button" => self.button(element, &classes, &known),
+            "progress" => {
+                let ir = render_nodes_to_ir(&[Node::Element(element.clone())], &TemplateContext::new())
+                    .map_err(|error| LowerError::Template(error.to_string()))?;
+                let Some(control) = ir.root.first() else { return Ok(vec![]); };
+                let mut value = serde_json::to_value(control)
+                    .map_err(|error| LowerError::Template(error.to_string()))?;
+                if let Some(id) = &element.id { value["style"]["id"] = json!(id); }
+                Ok(vec![value])
+            }
             "img" | "image" => {
                 // A picture names its file, or a binding that holds a file name or
                 // the pixels of the picture.

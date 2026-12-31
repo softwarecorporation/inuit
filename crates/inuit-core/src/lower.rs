@@ -761,7 +761,9 @@ impl<'a> Lower<'a, '_> {
             return Ok(());
         }
 
+        let progress = kind == "progress";
         let (kind, role) = match kind.as_bytes() {
+            b"progress" => (Kind::Stack, Role::Group),
             b"stack" => (Kind::Stack, Role::Group),
             // GPUI's invisible leaves still measure as text, but contribute
             // neither a reader row nor a name to an enclosing button.
@@ -806,7 +808,11 @@ impl<'a> Lower<'a, '_> {
             return Ok(());
         };
         if matches!(kind, Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem) {
-            let children = node.field("children").map(Json::arr).unwrap_or(&[]);
+            let children = if progress {
+                progress_children(node, at, self.attribute(node, "label", scope), scratch)?
+            } else {
+                node.field("children").map(Json::arr).unwrap_or(&[])
+            };
             for (index, child) in children.iter().enumerate() {
                 self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
             }
@@ -1013,7 +1019,13 @@ impl<'a> Lower<'a, '_> {
         semantics.explicit_name = !spoken.is_empty() || !self.attribute(node, "label", scope).is_empty();
         match kind {
             Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem => {
-                if kind == Kind::Stack && visual.field("axis").and_then(Json::str) == Some("overlay") {
+                if node.field("kind").and_then(Json::str) == Some("progress") {
+                    out.axis = Axis::Column;
+                    out.align = Align::Stretch;
+                    semantics.role = "progressbar";
+                    semantics.min = "0";
+                    if spoken.is_empty() { spoken = self.attribute(node, "label", scope); }
+                } else if kind == Kind::Stack && visual.field("axis").and_then(Json::str) == Some("overlay") {
                     if !matches!(style.width, Size::Points(_)) || !matches!(style.height, Size::Points(_)) {
                         return Err(ReadError::BadField { at, field: "overlay width and height" });
                     }
@@ -2337,6 +2349,29 @@ pub fn border_width(size: &str) -> Option<f32> {
         }
     };
     Some(points)
+}
+
+// Resolve the fraction before layout, but let the row distribute the actual
+// available width, including when a phone rotates or a parent adds padding.
+fn progress_children<'a>(node: Json<'a>, at: u32, label: &'a str, scratch: &mut Scratch<'a>) -> Result<&'a [Json<'a>], ReadError> {
+    use Json::{Arr, Num, Obj, Str};
+    let max = node.field("max").and_then(Json::num).filter(|m| *m > 0.0)
+        .ok_or(ReadError::BadField { at, field: "max" })?;
+    let value = node.field("value").and_then(Json::num).ok_or(ReadError::BadField { at, field: "value" })?;
+    let share = (value / max).clamp(0.0, 1.0);
+    let field = |key, value| json::Field { key, value };
+    let mut parts = [Json::Null; 2];
+    for (part, (grow, color)) in parts.iter_mut().zip([(share, "#2563eb"), (1.0 - share, "#dbe3ef")]) {
+        let style = Obj(scratch.put_slice(&[field("flexGrow", Num(grow)), field("width", Num(0.0)),
+            field("height", Num(8.0)), field("backgroundColor", Str(color))])?);
+        *part = Obj(scratch.put_slice(&[field("kind", Str("stack")), field("axis", Str("column")), field("style", style)])?);
+    }
+    let parts = Arr(scratch.put_slice(&parts)?);
+    let track = Obj(scratch.put_slice(&[field("kind", Str("stack")), field("axis", Str("row")), field("children", parts)])?);
+    if label.is_empty() { return Ok(scratch.put_slice(&[track])?); }
+    let style = Obj(scratch.put_slice(&[field("fontSize", Num(14.0)), field("lineHeight", Num(22.0))])?);
+    let text = Obj(scratch.put_slice(&[field("kind", Str("text")), field("content", Str(label)), field("style", style)])?);
+    Ok(scratch.put_slice(&[text, track])?)
 }
 
 /// A colour written as `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` or

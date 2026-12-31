@@ -335,6 +335,7 @@ dependencies = [
  "inuit",
  "inuit-anim",
  "inuit-core",
+ "inuit-crepus",
  "inuit-inaug",
  "inuit-layout",
  "inuit-scene",

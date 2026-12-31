@@ -73,6 +73,14 @@ such as `[2 items]` or control characters other than newline and tab, use
 arm. At most 21 literal arms fit. Enclosing elements and arm contents count
 toward the same 48-level View IR limit, so fewer may fit.
 
+## Progress
+
+Use `progress value=62 max=100 label="Transfer"` to show how much work has
+finished. The optional label sits above the bar. The bar uses the available
+width, stays empty below zero and fills at or above `max`. The default value
+is zero and the default maximum is 100. A maximum must be positive.
+See [the Crepus example](../examples/controls/progress.crepus).
+
 ## Pictures
 
 Use `image href="noon.svg"` for a local file or `image href={photo}` for a
