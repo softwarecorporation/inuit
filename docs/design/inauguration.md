@@ -278,6 +278,12 @@ bounds. A limit alone uses only the maximum. Subtracting the inset gives
 the inner room, floored at zero. Only a fixed axis makes that room a fixed
 size for its children. An unconstrained axis leaves both output words alone.
 
+For a wrapping row without a fixed width, `inuit-layout-wrap-room` takes
+the limit from stack sizing. If the parent gives no limit, a finite maximum
+on the row can still make it wrap. Without either bound the row keeps one
+line. The row applies its minimum before subtracting padding and borders,
+so an empty line with zero room still differs from an unbounded line.
+
 `stack-balance` subtracts the measured children and their gaps from the
 available length. A negative result tells the stack how much to shrink.
 Child measurement clamps it to zero, while overflow centering keeps its sign.
@@ -1187,10 +1193,15 @@ rectangle comes out in four words of eight bytes.
 | `inuit-math-intersect` | two rectangles | 1 and the part they share in four words, or 0 and nothing written. |
 | `inuit-math-inflated` | a rectangle and two amounts | The rectangle grown by the amounts on every side, in four words. |
 
-**How it is checked.** The Rust's own arithmetic on numbers of 32 bits is the
-measure: each function is called with the same numbers and every bit of each
-result must be the same. The host test matched 15,719,574 calls through C
-on macOS and Linux. The 192 device projections include negative offsets,
+`floor`, `ceil` and `round` leave magnitudes of 2²³ and above alone. Every
+finite `f32` in that range is already whole and some exceed the `i32` range.
+`round` compares the fraction directly with 0.5. Adding 0.5 first would
+turn the value just below a half (`0x3effffff`) into one.
+
+**How it is checked.** The Mac host matched 15,719,616 calls through C.
+For 42 rounding cases, both implementations must match explicit answers
+around half a pixel and at large magnitudes, with both signs. The remaining
+calls compare the result bits with Rust. The 192 device projections include negative offsets,
 half-pixel ties and their adjacent `f32` values. The other cases cover:
 
 - twenty-eight numbers at the edges: zero of both signs, one, a half, a tenth,
@@ -1256,8 +1267,8 @@ It uses the harness under
 [The entry of the guest moved too](#the-entry-of-the-guest-moved-too), which
 reads a case of this piece in its kind 14. One case in a hundred of those drawn
 from the seed is read. The harness calls twelve `-bits` functions and omits
-generated NaNs as above. All 223,646 cases matched under Rosetta on the Mac
-and QEMU on Linux. This tests the device projection arithmetic. The guest
+generated NaNs as above. All 223,688 cases matched under QEMU on the Mac.
+This tests the device projection arithmetic. The guest
 does not enable the GPUI host's placement policy. Set `INUIT_GUEST_REQUIRED=1`
 to make unavailable guest checks fail instead of skipping them.
 
@@ -1963,12 +1974,19 @@ checkpoints. Short runs and zero strides keep the direct loop in Rust.
 | `inuit-layout-width-of`, `inuit-layout-height-of` | an axis and two constraints | The constraint on the width, and on the height. |
 | `inuit-layout-limit-of` | a constraint | The limit, and not below zero; or nothing when the size is left to the content. |
 | `inuit-layout-gaps` | how many children | How many gaps lie between them. |
+| `inuit-layout-extent` | measured length, gap and count of children or wrapped lines | Total length after adding the gaps. The count converts to `f32` before subtracting one. NaN results use `0x7fc00000` on both targets. |
+| `inuit-layout-cross-extent` | child width and height, axis, cross margins and running maximum | Largest child height in a row or width in a column, including margins. Start at positive zero and keep the previous maximum on ties or a NaN child extent. |
+| `inuit-layout-main-extent` | child width and height, axis, main margins and used length | Add the margins to the child width in a row or height in a column before adding to the running length. Gaps come later. NaN results use `0x7fc00000`. |
+| `inuit-layout-advance` | child width and height, axis, leading and trailing margins, gap and cursor | Add each margin separately to the main size, then the gap. Add that step to the cursor last. NaN results use `0x7fc00000`. |
+| `inuit-layout-outer` | fit flag, fixed length or `2^32` for absent, padded length | Keep the padded length for fit or an absent fixed length. Otherwise keep the fixed length. Copy the selected bits unchanged, including signed zero and NaN payloads. |
 | `inuit-layout-balance` | room, measured length, gap and child count | Signed space for growth or shrinkage after gaps. A lone child that fits and cannot grow needs no distribution. |
 | `inuit-layout-scroll` | content length, inner viewport length and requested offset | Applied offset and maximum travel, in device pixels. |
 | `inuit-layout-inset` | four writable padding words and four border widths, top, right, bottom, left | Replaces the padding words with the content insets in the same order. |
 | `inuit-layout-box` | width and height, minimum pair and maximum pair | Final width and height in two borrowed words. |
 | `inuit-layout-stack-bounds` | optional fixed size and limit, minimum, maximum and inset for one axis | 0 for unconstrained, 1 for limited or 2 for fixed. The last two write the outer bound and inner room. |
+| `inuit-layout-wrap-room` | optional outer limit, minimum width, maximum width and horizontal inset | Nonnegative line width. `2^32` means no limit on input or no wrap width on output. |
 | `inuit-layout-overflows` | content and available length | Whether content exceeds room plus half a device pixel. |
+| `inuit-layout-inner-room` | resolved outer length and total inset | Space for stack contents or wrapped-line justification after subtracting the inset. Nonpositive and NaN results give positive zero. |
 | `inuit-layout-child-room` | room, used length, gap, child count, margins, wrap, shrink and fill | First measurement of an unfixed child. Wrapping reserves margins on a fresh line. Shrinking siblings that do not fill see the whole row. Other children get the remaining room after gaps. |
 | [`inuit-layout-wrap`](../../inaug/layout/stack.in) | up to 16 outer sizes in writable triples, count, first child index, room, gap and five state words | Returns the number of lines closed. Each output triple replaces a consumed input with the exclusive end index, height and width without gaps. The state carries the open line's width with gaps, height and width without gaps, then the widest closed line and sum of closed heights. |
 | `inuit-layout-justify` | room, occupied length before gaps, minimum gap, child count and justification | First child offset and gap for a stack or one wrapped line. Space-between keeps the minimum gap on overflow and leaves a lone child at the start. Mode 4 halves the signed free space. A centred, non-scrolling row without explicit wrapping opts in with `style.classes: ["inuit-center-overflow"]`. It measures auto text at its natural width. Ordinary centring still starts at the leading edge on overflow. |
@@ -2009,7 +2027,7 @@ negative zero on both paths. Rust's `f32::min` alone can choose either sign.
 The shared cases exercise both signs as limits and compare the result bits.
 The tests still exclude ambiguous signed-zero ties at clip edges. Without
 the library the host test prints one line and passes. With the library
-required, the Mac host compared 6,666,389 layout helper calls with Rust.
+required, the host compares 6,666,959 layout helper calls with Rust.
 
 The comparison found two faults in the first writing of the port: the count of
 gaps came back as a whole number and not as the bits of a number, and the
@@ -2023,9 +2041,11 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-The 629,646 cases include 1,053 stack bounds and 12 sets of insets covering unequal edges, rounding,
+The 630,216 cases include 112 outer lengths, 82 cursor advances, 82 main extents, 80 cross extents, 84 stack extents,
+63 inner lengths and 60 wrapping widths with both signs of zero, infinities and NaNs,
+1,053 stack bounds and 14 sets of insets covering unequal edges, rounding,
 signed zero and overflow, 245 box sizes with unequal, crossed, negative or
-nonfinite limits, 16 overflow checks, six NaN bounds, 84,144 stack gaps, 825 single-line caret positions,
+nonfinite limits, 21 overflow checks, six NaN bounds, 84,144 stack gaps, 825 single-line caret positions,
 1,152 multiline shifts, 240 text origins, 1,082 signed balances, 48 scroll bounds, 5,400 justification cases,
 1,152 cross-axis constraints with independent fixed sizes and limits and
 480 offsets for rows and columns with unequal margins and overflowing children.

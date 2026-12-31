@@ -68,13 +68,24 @@ const MAX_INCLUDE_DEPTH: usize = 64;
 /// that file: [`lower_for_inuit_at`]. Lowered from a bare source, an include
 /// is refused by name.
 pub fn lower_for_inuit(source: &str) -> Result<String, LowerError> {
-    lower_from(source, None)
+    let nodes = crepuscularity_core::parser::parse_template(source).map_err(|error| LowerError::Template(error.to_string()))?;
+    lower_nodes(&nodes, None)
 }
 
 /// Lowers the `.inui` file at `path`, finding the files of its includes and
 /// of its components beside it: an include inside an included file is found
 /// beside that file.
 pub fn lower_for_inuit_at(path: &Path) -> Result<String, LowerError> {
+    lower_file(path, None)
+}
+
+/// Lower a file for the supplied frame. Display templates with declarations
+/// need a new snapshot each time their data changes. Other files stay live.
+pub fn lower_for_frame_at(path: &Path, data: &Value) -> Result<String, LowerError> {
+    lower_file(path, Some(data))
+}
+
+fn lower_file(path: &Path, data: Option<&Value>) -> Result<String, LowerError> {
     let source = std::fs::read_to_string(path)
         .map_err(|error| LowerError::Template(format!("{}: {error}", path.display())))?;
     let mut dir = path.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
@@ -82,12 +93,25 @@ pub fn lower_for_inuit_at(path: &Path) -> Result<String, LowerError> {
         dir = PathBuf::from(".");
     }
     let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    lower_from(&source, Some((dir, file)))
+    let nodes = crepuscularity_core::parser::parse_template(&source).map_err(|error| LowerError::Template(error.to_string()))?;
+    if let Some(data) = data && has_declaration(&nodes) {
+        let scope = crate::template_context(data)?;
+        return lower_nodes(&crate::snapshot::resolve(&nodes, &scope)?, None);
+    }
+    lower_nodes(&nodes, Some((dir, file)))
 }
 
-fn lower_from(source: &str, file: Option<(PathBuf, PathBuf)>) -> Result<String, LowerError> {
-    let nodes = crepuscularity_core::parser::parse_template(source).map_err(|error| LowerError::Template(error.to_string()))?;
-    lower_nodes(&nodes, file)
+fn has_declaration(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::LetDecl(_) => true,
+        Node::Element(element) => has_declaration(&element.children),
+        Node::For(block) => has_declaration(&block.body),
+        Node::If(block) => has_declaration(&block.then_children)
+            || block.else_children.as_deref().is_some_and(has_declaration),
+        Node::Match(block) => block.arms.iter().any(|arm| has_declaration(&arm.body)),
+        Node::Include(include) => has_declaration(&include.slot),
+        Node::Text(_) | Node::RawText(_) | Node::RawHtml(_) | Node::Embed(_) => false,
+    })
 }
 
 pub(crate) fn lower_nodes(nodes: &[Node], file: Option<(PathBuf, PathBuf)>) -> Result<String, LowerError> {
@@ -254,7 +278,8 @@ impl Lower {
             &[Some(false), Some(true)]
         } else { &[None] };
         let mut choices = Vec::new();
-        let mut content = Vec::new();
+        let mut child_choices = Vec::new();
+        let styled_label = node["children"][0]["buttonLabel"] == true && raw_attribute(element, "label").is_some();
         let wrapped = matches!(element.tag.as_str(), "motion" | "pre") && node["kind"] == "scroll";
         for tier in 0..=5 {
             for &dark in modes {
@@ -282,14 +307,15 @@ impl Lower {
                     if let Some(dark) = dark { value["dark"] = json!(dark); }
                     value
                 };
-                if wrapped && choice["children"][0]["kind"] == "stack" {
-                    content.push(presentation(choice["children"][0].take()));
+                if styled_label || (wrapped && choice["children"][0]["kind"] == "stack") {
+                    // The variant's generated child already has just the text presentation for a label.
+                    child_choices.push(presentation(choice["children"][0].take()));
                 }
                 choices.push(presentation(choice));
             }
         }
-        if !content.is_empty() {
-            node["children"][0]["adaptive"] = Value::Array(content);
+        if !child_choices.is_empty() {
+            node["children"][0]["adaptive"] = Value::Array(child_choices);
         }
         node["adaptive"] = Value::Array(choices);
         Ok(())
@@ -575,6 +601,9 @@ impl Lower {
         }
         let nodes = crepuscularity_core::parser::parse_template(&source)
             .map_err(|error| LowerError::Template(format!("{path}: {error}")))?;
+        if has_declaration(&nodes) {
+            return Err(LowerError::Unsupported("declaration in an included file".into()));
+        }
         // Resolve nested files and forwarded slots before leaving the caller's scope.
         let children = self.nodes(children)?;
         let slot = (!children.is_empty()).then_some(Slot { children, used: false });
@@ -654,10 +683,10 @@ impl Lower {
         let mut literal_label = None;
         if children.is_empty() {
             let mut label = text_node(&[], known);
-            // A mesh's label names the object without adding a visible face.
-            if !classes.split_whitespace().any(|class| class.starts_with("triangle-["))
-                && let Some(raw) = raw_attribute(element, "label")
-            {
+            // Only the reader knows whether the selected presentation is a mesh.
+            label["buttonLabel"] = json!(true);
+            let authored = raw_attribute(element, "label");
+            if let Some(raw) = authored {
                 if let Some(text) = literal_text(raw) {
                     label["content"] = json!(text.trim());
                     literal_label = Some(text);
@@ -667,12 +696,12 @@ impl Lower {
                     label["content"] = json!(display_attribute(raw).trim());
                 }
             }
-            if element.classes.iter().any(|c| adaptive_class(c).is_some()) {
-                // Keep the label's intrinsic spacing and non-inherited text settings.
-                // Copying the button's paint or hover classes would mask state changes.
+            if authored.is_some() || element.classes.iter().any(|c| adaptive_class(c).is_some()) {
+                // Copying the button's dimensions makes its label fill the box,
+                // leaving no room for alignment. Its paint would also mask hover.
                 if let Some(style) = label.get_mut("style").and_then(Value::as_object_mut) {
-                    style.retain(|key, _| key.starts_with("padding") || key.starts_with("margin")
-                        || matches!(key.as_str(), "textAlign" | "lineClamp" | "textOverflow"));
+                    style.retain(|key, _| matches!(key.as_str(), "textAlign" | "lineClamp" | "textOverflow")
+                        || (authored.is_none() && (key.starts_with("padding") || key.starts_with("margin"))));
                 }
             }
             children.push(label);

@@ -133,6 +133,13 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn compare(self, other: Self) -> Option<Ordering> {
+        // Crepus compares null as empty text, before even a negative number.
+        match (self, other) {
+            (Self::Null, Self::Null) => return Some(Ordering::Equal),
+            (Self::Null, Self::Num(_) | Self::Integer(..)) => return Some(Ordering::Less),
+            (Self::Num(_) | Self::Integer(..), Self::Null) => return Some(Ordering::Greater),
+            _ => {}
+        }
         let number = |v| match v {
             Self::Integer(text, prefix) => Some(ModelNumber::Integer(text, prefix)),
             Self::Num(n) => Some(ModelNumber::Float(n)),
@@ -145,7 +152,6 @@ impl<'a> Model<'a> {
 impl PartialEq for Model<'_> {
     fn eq(&self, other: &Self) -> bool {
         match (*self, *other) {
-            (Self::Null, Self::Null) => true,
             (Self::Bool(a), Self::Bool(b)) => a == b,
             (Self::Str(a), Self::Str(b)) => a == b,
             (Self::Arr(a), Self::Arr(b)) => a == b,

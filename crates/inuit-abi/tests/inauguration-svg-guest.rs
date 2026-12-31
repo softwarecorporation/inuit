@@ -5,9 +5,7 @@ use inuit_inaug::{SvgFit, Way, choose, svg_compose, svg_gradient, svg_spread, sv
 
 #[test]
 fn picture_and_glyph_viewports_match_across_targets() {
-    let mut file = b"INUITCG1".to_vec();
-    file.extend(39u32.to_le_bytes());
-    file.extend(0u32.to_le_bytes());
+    let mut file = guest::header(39, 0);
     let mut count = 0u32;
     for view in [
         [7., -5., 17., 11.],
@@ -43,9 +41,7 @@ fn picture_and_glyph_viewports_match_across_targets() {
         [1., -1.7320508075688772, 0., 1., 0., 0.],
         [0.6, 0.8, -0.8, 0.6, 3.1, -7.2],
     ];
-    let mut pairs = b"INUITCG1".to_vec();
-    pairs.extend(40u32.to_le_bytes());
-    pairs.extend((transforms.len() as u32).pow(2).to_le_bytes());
+    let mut pairs = guest::header(40, (transforms.len() as u32).pow(2));
     for parent in transforms {
         for local in transforms {
             choose(Way::Rust);
@@ -65,9 +61,7 @@ fn picture_and_glyph_viewports_match_across_targets() {
         (true, [1., 2., 0., 0.]),
         (true, [1., 2., f64::MAX, 0.]),
     ];
-    let mut gradients = b"INUITCG1".to_vec();
-    gradients.extend(41u32.to_le_bytes());
-    gradients.extend(((transforms.len() * axes.len()) as u32).to_le_bytes());
+    let mut gradients = guest::header(41, (transforms.len() * axes.len()) as u32);
     for parent in transforms {
         for (radial, axis) in axes {
             choose(Way::Rust);
@@ -83,9 +77,7 @@ fn picture_and_glyph_viewports_match_across_targets() {
             }
         }
     }
-    let mut spreads = b"INUITCG1".to_vec();
-    spreads.extend(42u32.to_le_bytes());
-    spreads.extend(0u32.to_le_bytes());
+    let mut spreads = guest::header(42, 0);
     let mut count = 0u32;
     for edge in [0., 1., 2., 3., 4., 127., (1u64 << 52) as f64, (1u64 << 53) as f64, f64::MAX] {
         for t in [edge.next_down(), edge, edge.next_up(), edge + 0.375] {
@@ -104,9 +96,7 @@ fn picture_and_glyph_viewports_match_across_targets() {
         }
     }
     spreads[12..16].copy_from_slice(&count.to_le_bytes());
-    let mut templates = b"INUITCG1".to_vec();
-    templates.extend(43u32.to_le_bytes());
-    templates.extend(256u32.to_le_bytes());
+    let mut templates = guest::header(43, 256);
     for mask in 0..=255u8 {
         let mut chain = [[0, 0]; 64];
         chain[0] = [0, mask];
@@ -120,9 +110,7 @@ fn picture_and_glyph_viewports_match_across_targets() {
         templates.extend(chain.into_iter().flatten());
         templates.extend(expected);
     }
-    let mut samples = b"INUITCG1".to_vec();
-    samples.extend(44u32.to_le_bytes());
-    samples.extend(0u32.to_le_bytes());
+    let mut samples = guest::header(44, 0);
     let mut count = 0u32;
     let stops = [
         inuit_inaug::SvgStop { offset: 0.125, rgba: [0, 255, 19, 128] },
@@ -152,9 +140,7 @@ fn picture_and_glyph_viewports_match_across_targets() {
         }
     }
     samples[12..16].copy_from_slice(&count.to_le_bytes());
-    let mut rows = b"INUITCG1".to_vec();
-    rows.extend(45u32.to_le_bytes());
-    rows.extend(256u32.to_le_bytes());
+    let mut rows = guest::header(45, 256);
     for a in 0..=255u8 {
         let ink = [a, 255 - a, 41, 255];
         let paper = [217, 18, 129, a];
@@ -186,10 +172,8 @@ fn picture_and_glyph_viewports_match_across_targets() {
         }
         rows.extend(expected);
     }
-    let mut colors = b"INUITCG1".to_vec();
-    colors.extend(47u32.to_le_bytes());
     let choices = ["", "InHeRiT", "unset", "initial", "currentColor", "#123456", "green"];
-    colors.extend((choices.len() as u32).pow(4).to_le_bytes());
+    let mut colors = guest::header(47, (choices.len() as u32).pow(4));
     for mut code in 0..choices.len().pow(4) {
         let values = core::array::from_fn(|_| {
             let value = choices[code % choices.len()];
@@ -204,9 +188,7 @@ fn picture_and_glyph_viewports_match_across_targets() {
         assert_eq!(inuit_inaug::svg_color(values), expected, "{values:?}");
         colors.push(values.iter().position(|&s| s == expected).unwrap_or(4) as u8);
     }
-    let mut columns = b"INUITCG1".to_vec();
-    columns.extend(48u32.to_le_bytes());
-    columns.extend(153u32.to_le_bytes());
+    let mut columns = guest::header(48, 153);
     for (start, end) in (1..=17usize).flat_map(|start| (start..=17).map(move |end| (start, end))) {
         let mut coverage = [8.0f64; 18];
         coverage[1..start].fill(8f64.next_down());
@@ -223,9 +205,7 @@ fn picture_and_glyph_viewports_match_across_targets() {
         columns.extend(coverage.into_iter().flat_map(f64::to_le_bytes));
         columns.extend(expected.into_iter().flat_map(|x| (x as u64).to_le_bytes()));
     }
-    let mut edges = b"INUITCG1".to_vec();
-    edges.extend(49u32.to_le_bytes());
-    edges.extend(16u32.to_le_bytes());
+    let mut edges = guest::header(49, 16);
     let bounds = [
         (-5., 5.), (-0., 0.0625), (0.125, 2.0625), (0.9375, 1.),
         (0.9375f64.next_up(), 3.), (1., 2.0625f64.next_up()), (1., 4.), (2., 3.),
@@ -258,10 +238,8 @@ fn picture_and_glyph_viewports_match_across_targets() {
         edges.extend(last.to_le_bytes());
         edges.extend(expected.to_le_bytes());
     }
-    let mut visibility = b"INUITCG1".to_vec();
-    visibility.extend(50u32.to_le_bytes());
     let values = ["", "hidden", "HIDDEN", "collapse", "visible", "Initial", "inherit", "unset", "invalid", "visible!"];
-    visibility.extend((values.len() as u32 * 2).to_le_bytes());
+    let mut visibility = guest::header(50, values.len() as u32 * 2);
     for parent in [false, true] {
         for value in values {
             choose(Way::Rust);
@@ -273,11 +251,9 @@ fn picture_and_glyph_viewports_match_across_targets() {
             visibility.push(expected as u8);
         }
     }
-    let mut properties = b"INUITCG1".to_vec();
-    properties.extend(51u32.to_le_bytes());
     let declarations = ["", "bad", "fill:", "fill: red", "FILL : blue ! Important", "fill:green!important", "fill:!important", "fill-opacity: .2", "stroke: url(#墨)", "fill\ropacity:0", "FILL-OPACITY:1"];
     let keys = ["fill", "fill-opacity", "stroke"];
-    properties.extend((declarations.len() as u32).pow(2).to_le_bytes());
+    let mut properties = guest::header(51, (declarations.len() as u32).pow(2));
     for first in declarations {
         for last in declarations {
             let style = format!("{first};\t{last} ");
@@ -295,9 +271,7 @@ fn picture_and_glyph_viewports_match_across_targets() {
             }
         }
     }
-    let mut ink = b"INUITCG1".to_vec();
-    ink.extend(52u32.to_le_bytes());
-    ink.extend((4096u32 + 37 * 3).to_le_bytes());
+    let mut ink = guest::header(52, 4096u32 + 37 * 3);
     let mut compare_ink = |rgba: &[u8], width: usize| {
         choose(Way::Rust);
         let expected = inuit_inaug::svg_ink(rgba, width);

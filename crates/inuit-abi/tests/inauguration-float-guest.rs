@@ -34,9 +34,7 @@ const EVERY: usize = 30;
 /// The cases of kind 13 for the harness: every call, with the bits the Rust
 /// gives for it.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(13u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(13, 0);
     let count = floats::for_each(EVERY, |case| {
         let (ask, input) = match case.ask {
             Ask::FromWord(word) => (0, word),
