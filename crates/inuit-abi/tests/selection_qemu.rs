@@ -14,7 +14,8 @@ fn control_cases(cases: &[(&str, &str)]) -> (Vec<u8>, Vec<u8>) {
     let mut expected = Vec::new();
     for &(template, context) in cases {
         let ir = inuit_crepus::lower_for_inuit(template).unwrap();
-        let frame = host.frame(ir.as_bytes(), context.as_bytes(), 96., 32., 1.).unwrap();
+        let frame = host.frame(ir.as_bytes(), context.as_bytes(), 96., 120., 1.).unwrap();
+        assert!(frame.warnings().is_empty(), "{template}: {:?}", frame.warnings());
         expected.extend(inuit::software(&frame));
         for document in [ir.as_str(), context] {
             input.extend_from_slice(document.as_bytes());
@@ -39,7 +40,7 @@ fn progress_fills_only_its_share_of_the_track() {
     assert_eq!(bar["kind"], "progress");
     assert_eq!(bar["label"], "Transfer");
     let (_, pixels) = control_cases(PROGRESS);
-    let frames: Vec<_> = pixels.chunks_exact(96 * 32 * 4).collect();
+    let frames: Vec<_> = pixels.chunks_exact(96 * 120 * 4).collect();
     let row = |i: usize| &frames[i][3 * 96 * 4..4 * 96 * 4];
     assert_ne!(row(1), row(3));
     assert_eq!(&row(2)[..36 * 4], &row(3)[..36 * 4]);
@@ -50,7 +51,7 @@ fn progress_fills_only_its_share_of_the_track() {
 #[ignore = "requires the freestanding release library and QEMU"]
 fn progress_matches_the_host() {
     let (input, pixels) = control_cases(PROGRESS);
-    assert!(guest(FACE, &input, &[]) == pixels, "progress pixels differ");
+    assert!(guest(FACE, &input, &["--controls"]) == pixels, "progress pixels differ");
 }
 
 const PICKER: &str = include_str!("../../../examples/controls/picker.crepus");
@@ -64,7 +65,7 @@ const PICKERS: &[(&str, &str)] = &[
 #[test]
 fn picker_selection_follows_the_model_and_taps_name_the_option() {
     let (_, pixels) = control_cases(PICKERS);
-    let size = 96 * 32 * 4;
+    let size = 96 * 120 * 4;
     assert_ne!(pixels[..size], pixels[size..2 * size]);
     let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
     let ir = inuit_crepus::lower_for_inuit(PICKER).unwrap();
@@ -85,7 +86,22 @@ fn picker_selection_follows_the_model_and_taps_name_the_option() {
 #[ignore = "requires the freestanding release library and QEMU"]
 fn picker_matches_the_host() {
     let (input, pixels) = control_cases(PICKERS);
-    assert!(guest(FACE, &input, &[]) == pixels, "picker pixels differ");
+    assert!(guest(FACE, &input, &["--controls"]) == pixels, "picker pixels differ");
+}
+
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
+fn short_picker_reports_overflow_and_matches_visible_pixels() {
+    let (template, context) = PICKERS[0];
+    let ir = inuit_crepus::lower_for_inuit(template).unwrap();
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let frame = host.frame(ir.as_bytes(), context.as_bytes(), 96., 32., 1.).unwrap();
+    assert!(frame.layout.warnings.iter().any(|w| w.kind == inuit_layout::WarningKind::Overflows));
+    let input = [ir.as_bytes(), b"\0", context.as_bytes(), b"\0"].concat();
+    let output = guest(FACE, &input, &["--short-controls"]);
+    let (count, pixels) = output.split_at(4);
+    assert_eq!(u32::from_le_bytes(count.try_into().unwrap()) as usize, frame.warnings().len());
+    assert!(pixels == inuit::software(&frame), "short picker pixels differ");
 }
 
 #[test]

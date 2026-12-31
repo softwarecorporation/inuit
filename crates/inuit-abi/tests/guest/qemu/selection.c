@@ -6,9 +6,14 @@ extern uint32_t inuit_render(const RenderRequest *, RenderReport *);
 
 __attribute__((section(".entry")))
 int boot(const uint8_t *font, const uint8_t *cases, const uint8_t *end) {
-    uint8_t scratch[1 << 20], pixels[96 * 32 * 4];
+#ifdef CONTROL_FRAMES
+    enum { height = 120 }; // Include the panel below the tab row.
+#else
+    enum { height = 32 };
+#endif
+    uint8_t scratch[1 << 20], pixels[96 * height * 4];
     RenderRequest req = {
-        .width = 96, .height = 32, .scale = 1, .font = font, .font_len = cases - font,
+        .width = 96, .height = height, .scale = 1, .font = font, .font_len = cases - font,
         .scratch = scratch, .scratch_len = sizeof scratch, .pixels = pixels, .stride = 96 * 4,
     };
     while (cases < end) {
@@ -21,7 +26,13 @@ int boot(const uint8_t *font, const uint8_t *cases, const uint8_t *end) {
         if (cases == end) return 2;
         req.context_len = cases++ - req.context;
         RenderReport report;
-        if (inuit_render(&req, &report) || report.warnings) return 3;
+        if (inuit_render(&req, &report)) return 3;
+#ifdef REPORT_WARNINGS
+        for (unsigned i = 0; i < sizeof report.warnings; ++i)
+            __asm__ volatile("outb %0, $0xe9" : : "a"((uint8_t)(report.warnings >> (8 * i))));
+#else
+        if (report.warnings) return 4;
+#endif
         for (unsigned i = 0; i < sizeof pixels; ++i)
             __asm__ volatile("outb %0, $0xe9" : : "a"(pixels[i]));
     }
