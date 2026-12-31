@@ -357,10 +357,12 @@ point across draws until the mapping changes. No second transformed image
 or new mandatory scratch is needed.
 
 Metal uses a [simpler fragment shader](../../crates/inuit-gpu/src/metal.rs#L154)
-for root draws when the validated scene has no effect or clip table. Those
+for root fills and masks when the validated scene has no effect or clip table. Those
 draws have no transform, but still apply rectangular clips, rounded corners
 and borders. A group renders into a layer with the general shader and uses
-the composite pipeline to return to its parent.
+the composite pipeline to return to its parent. Picture runs use a separate
+fragment shader with the same blend factors as their destination. This keeps
+source bounds and texel conversion out of the fill and mask shaders.
 
 The [release measurement](../../crates/inuit-gpu/tests/transform_cost.rs)
 alternates the same 160 × 140 card at 0° and 12°, keeping its scaled child
