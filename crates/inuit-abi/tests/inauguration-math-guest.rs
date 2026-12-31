@@ -38,9 +38,7 @@ const EVERY: usize = 100;
 /// The cases of kind 14 for the harness: every call, with the 32 bits the Rust
 /// gives for it.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(14u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(14, 0);
     // The Rust and the guest's code run here on two kinds of machine, which give
     // different bits to a NaN that an operation makes.
     let count = rects::for_each(EVERY, false, |case| {
