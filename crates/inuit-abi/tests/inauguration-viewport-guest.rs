@@ -8,9 +8,7 @@ fn guest_viewport_matches_rust() {
     guest::compare(
         "viewport",
         std::iter::once_with(|| {
-            let mut bytes = b"INUITCG1".to_vec();
-            bytes.extend(26u32.to_le_bytes());
-            bytes.extend(0u32.to_le_bytes());
+            let mut bytes = guest::header(26, 0);
             let mut count = 0u32;
             for case in viewport::cases() {
                 for n in case.rect.into_iter().chain(case.view).chain(case.effects) {
@@ -33,8 +31,6 @@ fn guest_viewport_matches_rust() {
 }
 
 fn projected_faces() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(53u32.to_le_bytes());
     let rect = [2.25f32, -3.75, 16., 8.];
     let lens = [1.5, 1., 4.];
     let full = [
@@ -56,7 +52,7 @@ fn projected_faces() -> Vec<u8> {
         (lens, [5., 4.0f32.next_up(), 8.], [0.; 4]),
         ([1.5, tiny, 4.], [1., 2., tiny], full),
     ];
-    bytes.extend((cases.len() as u32 * 3).to_le_bytes());
+    let mut bytes = guest::header(53, cases.len() as u32 * 3);
     for (camera, [a, b, c], expected) in cases {
         let mut vertices = [-1., -0.5, a, 3., -3., b, 0.25, 3., c];
         for _ in 0..3 {
@@ -82,9 +78,7 @@ fn projected_faces() -> Vec<u8> {
 }
 
 fn scroll_interiors() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(36u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(36, 0);
     let mut count = 0u32;
     for (rect, radii, motion, interior) in [
         (
@@ -140,9 +134,7 @@ fn scroll_interiors() -> Vec<u8> {
 }
 
 fn rounded_samples() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(30u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(30, 0);
     let mut count = 0u32;
     for sample in viewport::samples() {
         for n in sample
@@ -161,9 +153,7 @@ fn rounded_samples() -> Vec<u8> {
 }
 
 fn clip_radii_cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(55u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(55, 0);
     let mut count = 0u32;
     for case in viewport::clip_radii_cases() {
         let expected = case.expected();
@@ -191,9 +181,7 @@ fn clip_radii_cases() -> Vec<u8> {
 
 fn rounded_rows() -> Vec<u8> {
     use inuit_scene::{DrawRecord, inside_clips};
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(31u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(31, 0);
     let mut count = 0u32;
     for (rect, radii) in [
         ([0.5, 0.5, 100., 60.], [5., 20.25, 0., 44.]),

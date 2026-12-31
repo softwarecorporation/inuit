@@ -10,7 +10,7 @@ pub(super) struct Replay {
     viewport: (f32, f32, f32),
     nodes: Vec<Node<'static>>,
     strings: String,
-    names: Vec<[Range<usize>; 6]>,
+    names: Vec<[usize; 7]>,
     classes: Vec<Range<usize>>,
     inline: Vec<inuit_core::tree::Inline<'static>>,
     ends: Vec<(usize, usize)>,
@@ -59,7 +59,10 @@ impl Replay {
         let mut ends = Vec::with_capacity(count);
         for n in screen.nodes {
             nodes.push(Node { focused: n.focused, pressed: n.pressed, ..inputs(*n) });
-            names.push([n.text, n.name, n.bind, n.event, n.key, n.path].map(&mut store));
+            // The six strings are contiguous. Classes follow the last boundary.
+            let text = store(n.text);
+            names.push([text.start, text.end, store(n.name).end, store(n.bind).end,
+                store(n.event).end, store(n.key).end, store(n.path).end]);
             for c in n.classes { classes.push(store(c.str()?)); }
             inline.extend(paint_runs(*n));
             ends.push((classes.len(), inline.len()));
@@ -82,14 +85,20 @@ impl Replay {
         let scratch = &mut Scratch::new(arena);
         let classes = scratch.init_with(self.classes.len(), |i| Json::Str(&self.strings[self.classes[i].clone()]))?;
         let mut start = (0, 0);
-        let nodes = scratch.init_with(self.nodes.len(), |i| {
-            let [text, name, bind, event, key, path] = self.names[i].each_ref().map(|range| &self.strings[range.clone()]);
+        let nodes = scratch.put_slice_mut(&self.nodes)?;
+        for (i, node) in nodes.iter_mut().enumerate() {
+            let [text, name, bind, event, key, path, stop] = self.names[i];
+            node.text = &self.strings[text..name];
+            node.name = &self.strings[name..bind];
+            node.bind = &self.strings[bind..event];
+            node.event = &self.strings[event..key];
+            node.key = &self.strings[key..path];
+            node.path = &self.strings[path..stop];
             let end = self.ends[i];
-            let classes = &classes[start.0..end.0];
-            let inline = &self.inline[start.1..end.1];
+            node.classes = &classes[start.0..end.0];
+            node.inline = &self.inline[start.1..end.1];
             start = end;
-            Node { text, name, bind, event, key, path, classes, inline, ..self.nodes[i] }
-        })?;
+        }
         let mut runs = self.runs.iter();
         let laid = scratch.init_with(self.layout.len(), |i| {
             let n = self.layout[i];
@@ -134,7 +143,10 @@ mod tests {
         let mut warm = host();
         let (ir, data) = (IR.to_vec(), DATA.to_vec());
         warm.frame(&ir, &data, 200., 80., 2.).unwrap();
-        let records = warm.replay.as_ref().unwrap().records.as_ptr();
+        let saved = warm.replay.as_ref().unwrap();
+        // Six adjacent strings need at most seven offsets per node.
+        assert!(std::mem::size_of_val(saved.names.as_slice()) <= 7 * size_of::<usize>() * saved.nodes.len());
+        let records = saved.records.as_ptr();
         let (copy, context) = (ir.clone(), data.clone());
         drop((ir, data));
         let frame = warm.frame(&copy, &context, 200., 80., 2.).unwrap();

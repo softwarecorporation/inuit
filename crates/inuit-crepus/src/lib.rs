@@ -16,7 +16,7 @@ pub mod inuit;
 mod react;
 mod snapshot;
 
-pub use inuit::{lower_for_inuit, lower_for_inuit_at};
+pub use inuit::{lower_for_frame_at, lower_for_inuit, lower_for_inuit_at};
 pub use react::{ReactScreen, lower_html, lower_react, lower_svelte, lower_tsx};
 pub use snapshot::{OfflineSurface, lower_snapshot, lower_snapshot_with_surfaces};
 use serde_json::Value;

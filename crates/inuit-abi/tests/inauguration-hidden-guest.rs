@@ -45,9 +45,7 @@ fn put_records(bytes: &mut Vec<u8>, records: &[DrawRecord]) {
 
 /// The cases of kind 15 for the harness, with what the Rust gives for each.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(15u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(15, 0);
     let count = hidden::for_each(EVERY, |case| {
         let expected = hidden::answer(case);
         bytes.extend((case.records.len() as u64).to_le_bytes());

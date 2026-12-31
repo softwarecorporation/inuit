@@ -30,9 +30,7 @@ mod guest;
 /// The cases of kind 7 for the harness: one in sixteen of those the Mac test
 /// reads, each with what the Rust gave for it.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(7u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(7, 0);
     let mut written = 0u32;
     let mut seen = 0usize;
     json_string::for_each(|case| {

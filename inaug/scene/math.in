@@ -39,8 +39,8 @@ fn inuit-math-clamp-bits(value: Int, low: Int, high: Int) -> Int {
 // The largest whole number that is not greater than `value`. The core calls no
 // mathematics library for it, since a target with no C library has none.
 fn inuit-math-floor(value: f32) -> f32 {
-  // A number that is not a number, or one too large for an integer of 32 bits,
-  // gives the limit of that integer, which is then not below the value.
+  // Every finite f32 at this magnitude is already whole.
+  if value.abs() >= 8388608.0 { return value; }
   let whole: f32 = value.to_i32();
   if whole > value {
     return whole - 1.0;
@@ -71,10 +71,11 @@ fn inuit-math-ceil-bits(value: Int) -> Int {
 
 // The nearest whole number to `value`. Halfway cases go away from zero.
 fn inuit-math-round(value: f32) -> f32 {
+  // Restore the sign even when a small negative magnitude rounds to zero.
   if value < 0.0 {
-    return math-negate(inuit-math-floor(math-negate(value) + 0.5));
+    return math-negate(math-nearest-pixel(math-negate(value)));
   }
-  return inuit-math-floor(value + 0.5);
+  return math-nearest-pixel(value);
 }
 
 fn inuit-math-round-bits(value: Int) -> Int {
