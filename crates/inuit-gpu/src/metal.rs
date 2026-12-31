@@ -734,6 +734,26 @@ mod tests {
     }
 
     #[test]
+    fn group_opacity_rounds_the_product_before_adding_half() {
+        if MTLCreateSystemDefaultDevice().is_none() {
+            return;
+        }
+        let _device = DEVICE.lock().unwrap();
+        let renderer = Renderer::new().unwrap();
+        let pixel = [0., 0., 1., 1.];
+        let blue = DrawRecord::fill(pixel, pixel, 0x0000_ffff);
+        let red = DrawRecord::fill(pixel, pixel, 0xff00_0013);
+        // At the middle opacity, fusing 19 * opacity + 0.5 loses the red byte.
+        for (bits, value) in [(0x3cd7_9434, 0), (0x3cd7_9435, 1), (0x3cd7_9436, 1)] {
+            let begin = DrawRecord { op: op::BEGIN, border: f32::from_bits(bits), ..DrawRecord::fill(pixel, pixel, 1) };
+            let records = [blue, begin, red, DrawRecord::end()];
+            let source = Source { records: &records, masks: &[], pictures: &[], marks: &[] };
+            let picture = renderer.render(&source, 1, 1).unwrap();
+            assert_eq!(picture.pixels, [255 - value, 0, value, 255], "opacity {bits:#x}");
+        }
+    }
+
+    #[test]
     fn blur_rounds_each_axis_and_counts_offscreen_pixels_as_zero() {
         if MTLCreateSystemDefaultDevice().is_none() {
             return;

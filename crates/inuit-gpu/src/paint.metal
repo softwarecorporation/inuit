@@ -307,6 +307,7 @@ inline float4 paint(VertexOut in, const device Clip* clips, constant Mapping& ma
     if (!plain && in.op == 7u) {
         // Round premultiplied bytes before blending so the parent uses the
         // same rounded alpha as software and Vulkan, even at half opacity.
+        #pragma clang fp contract(off) reassociate(off)
         float4 layer = round(pictures.read(uint2(in.position.xy)) * 255.0);
         return floor(layer * in.border + 0.5) / 255.0;
     }
