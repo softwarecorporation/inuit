@@ -515,7 +515,13 @@ The [word movement test](../crates/inuit/tests/typing.rs) covers both directions
 
 ## Accessibility and control paths
 
-Give a button or input a spoken name with `label="Search files"`. Without a
+Give a button or input a spoken name with `label="Search files"`. A button
+without children centers the label unless you set its alignment. The label
+follows responsive text alignment, line limits and overflow. Padding and
+margins apply once, to the button. A mesh button keeps only the spoken name.
+Inuit trims outer whitespace each time
+it reads a bound label, but preserves it in ordinary text. `label="{name}"` displays the
+braces literally, while `label={name}` reads the current name. Without a
 label, Inuit joins the text inside a button in reading order or uses an
 input's placeholder. The key is the last fallback. The `accessibility` list
 in `--tree` and `--after-tree` reports names, paths, rectangles in points,

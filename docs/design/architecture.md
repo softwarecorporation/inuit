@@ -361,10 +361,12 @@ point across draws until the mapping changes. No second transformed image
 or new mandatory scratch is needed.
 
 Metal uses a [simpler fragment shader](../../crates/inuit-gpu/src/metal.rs#L154)
-for root draws when the validated scene has no effect or clip table. Those
+for root fills and masks when the validated scene has no effect or clip table. Those
 draws have no transform, but still apply rectangular clips, rounded corners
 and borders. A group renders into a layer with the general shader and uses
-the composite pipeline to return to its parent.
+the composite pipeline to return to its parent. Picture runs use a separate
+fragment shader with the same blend factors as their destination. This keeps
+source bounds and texel conversion out of the fill and mask shaders.
 
 The [release measurement](../../crates/inuit-gpu/tests/transform_cost.rs)
 alternates the same 160 × 140 card at 0° and 12°, keeping its scaled child
@@ -401,8 +403,11 @@ content and any supported opacity. With no pairs keep versions 1–3.
 Push transparent premultiplied BGRA on begin. At end approximate a Gaussian
 by three box filters, each horizontal then vertical. In each step average
 each channel over 2r+1 pixels, counting offscreen samples as zero, round to
-nearest, then scale the final channels by opacity and composite once over the
-saved parent within the inherited clips. Distributing alpha to children
+nearest, then scale the final channels by opacity. Round each scaled byte,
+including alpha, halves up [before blending with the parent](abi.md#isolated-groups).
+For example, an opaque red group at half opacity over blue leaves 127 blue
+and 128 red. Metal must pass the rounded alpha to its blend unit. Composite
+once within the inherited clips. Distributing alpha to children
 would darken overlaps. Skip compaction for streams with groups: a solid
 child can leave the entire earlier background visible through its parent.
 Like [WebRender's capture](../research/webrender.md#a-filter-can-need-clean-pixels),
@@ -951,7 +956,9 @@ outline even when the field keeps its caret and `inuit.focusPath`.
 
 ### Accessibility
 
-Inuit's lowering keeps `label` separate from a button's visible children.
+Inuit keeps `label` separate from a button's explicit children. When a button
+has no children, it displays the label as text, as in Crepuscularity. A mesh
+uses the label only as its accessible name.
 The core borrows a label or placeholder from the template or bound data.
 The host walks child ranges in reading order, joining nonempty text with a
 space for a button without a label. A control with no name uses its key.
