@@ -39,7 +39,7 @@ inuit/template-expressions/jsx.crepus | Inuit does not lower a `let` yet
 inuit/template-handlers/indent.crepus | match
 inuit/template-handlers/jsx.crepus | match
 crepus/crates/crepuscularity-cli/templates/native/views/main.crepus | match
-crepus/crates/crepuscularity-gpui-kit/examples/support/counter.crepus | node 6 binds with an expression Inuit does not read: `self.count > 0`
+crepus/crates/crepuscularity-gpui-kit/examples/support/counter.crepus | screen/#0/#4: missing if
 crepus/crates/crepuscularity-native/tests/fixtures/hello.crepus | match
 crepus/crates/crepuscularity-tui/tests/fixtures/reference_fields.crepus | match
 crepus/crates/crepuscularity-tui/tests/fixtures/ui.crepus | Inuit does not lower a `children of input` yet
@@ -69,9 +69,9 @@ crepus/examples/showcase/components/card.crepus | node 6 has a kind Inuit does n
 crepus/examples/showcase/components-demo.crepus | Inuit does not lower a `let` yet
 crepus/examples/showcase/controls.crepus | node 14 has a kind Inuit does not draw: `picker`
 crepus/examples/showcase/full-range.crepus | native: parse error: unexpected text after control-flow expression; Inuit: template: parse error: unexpected text after control-flow expression
-crepus/examples/showcase/jsx-demo.crepus | node 14 binds with an expression Inuit does not read: `score > 80`
+crepus/examples/showcase/jsx-demo.crepus | screen/#0/#2/#1.#0: kind "if" vs "stack"
 crepus/examples/showcase/layout.crepus | match
-crepus/examples/showcase/multi-target-demo.crepus | node 5 binds with an expression Inuit does not read: `score >= 90`
+crepus/examples/showcase/multi-target-demo.crepus | screen/#0/#0/#0: kind "if" vs "stack"
 crepus/examples/showcase/product-dashboard.crepus | screen/#0/#0/#1/#0: kind "if" vs "stack"
 crepus/examples/showcase/typography.crepus | node 10 has no readable `alignItems`
 crepus/examples/showcase/ui-demo.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: template: include ui.crepus#Card
