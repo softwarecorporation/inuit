@@ -44,6 +44,28 @@ fn declaration_stacks_keep_the_native_expression_shape() {
 }
 
 #[test]
+fn nested_raw_text_stays_inline_in_snapshots_and_declaration_files() {
+    let data = json!({"title":"Ada"});
+    let path = std::env::temp_dir().join(format!("inuit-inline-{}.crepus", std::process::id()));
+    std::fs::write(&path, "$: let name = title\np\n  span font-bold\n    {name}\n").unwrap();
+    let file = lower_for_frame_at(&path, &data);
+    std::fs::remove_file(path).unwrap();
+    for result in [
+        lower_snapshot("p\n  span font-bold\n    {title}\n", &data),
+        lower_snapshot(r#"<p><span class="font-bold">{title}</span></p>"#, &data),
+        file,
+    ] {
+        let ir: Value = serde_json::from_str(&result.unwrap()).unwrap();
+        assert_eq!(ir["root"].as_array().unwrap().len(), 1);
+        let paragraph = &ir["root"][0];
+        assert_eq!(paragraph["kind"], "text");
+        assert_eq!(paragraph["parts"], json!([
+            {"kind":"literal","value":"Ada","style":{"fontWeight":700}}
+        ]));
+    }
+}
+
+#[test]
 fn declaration_frames_refuse_included_controls_and_included_declarations() {
     let dir = std::env::temp_dir().join(format!("inuit-includes-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();

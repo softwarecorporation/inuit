@@ -133,6 +133,10 @@ fn template_error(error: crepuscularity_core::CrepusError) -> LowerError {
 }
 
 pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<Node>, LowerError> {
+    resolve_children(nodes, parent, false)
+}
+
+fn resolve_children(nodes: &[Node], parent: &TemplateContext, inline: bool) -> Result<Vec<Node>, LowerError> {
     let mut scope = Cow::Borrowed(parent);
     let mut out = Vec::new();
     for node in nodes {
@@ -158,7 +162,7 @@ pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<No
                 for row in rows {
                     let child =
                         scope.child_with_vars([(block.pattern.clone(), TemplateValue::Scope(row))]);
-                    out.extend(resolve(&block.body, &child)?);
+                    out.extend(resolve_children(&block.body, &child, inline)?);
                 }
             }
             Node::If(block) => {
@@ -167,7 +171,7 @@ pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<No
                 } else {
                     block.else_children.as_deref().unwrap_or_default()
                 };
-                out.extend(resolve(branch, &scope)?);
+                out.extend(resolve_children(branch, &scope, inline)?);
             }
             Node::Match(block) => {
                 let subject = value_to_str(&eval(&block.expr)?);
@@ -237,15 +241,17 @@ pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<No
                 }
                 let mut resolved = element.clone();
                 // Resolve turns raw expressions into literals. Keep the native
-                // container before that distinction disappears.
+                // container before that distinction disappears. A text parent
+                // consumes its spans as inline parts, not separate containers.
                 if element.tag == "stack"
-                    || (element.tag != "a"
+                    || (!inline && element.tag != "a"
                         && inuit::TEXT_TAGS.contains(&element.tag.as_str())
                         && matches!(element.children.as_slice(), [Node::RawText(_)]))
                 {
                     resolved.tag = "div".into();
                 }
-                resolved.children = resolve(&element.children, &scope)?;
+                let text_parent = inuit::TEXT_TAGS.contains(&resolved.tag.as_str());
+                resolved.children = resolve_children(&element.children, &scope, text_parent)?;
                 out.push(Node::Element(resolved));
             }
             Node::Include(_) => {

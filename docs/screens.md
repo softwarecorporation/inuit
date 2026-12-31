@@ -42,7 +42,8 @@ For display-only text and containers with static classes,
 `inuit_crepus::lower_snapshot(source, &data)`
 evaluates [scoped declarations and branches](../examples/template-expressions).
 Snapshots keep the direction of a `stack` and the container around a raw
-text expression, even after the expression becomes a literal.
+text expression, even after the expression becomes a literal. Inside a
+paragraph, a span around an expression keeps its inline style instead.
 Call it again when the data changes. It rejects controls, handlers, bindings,
 and includes.
 
@@ -272,6 +273,8 @@ to compare both trees and PNGs with the paired Crepus templates.
 
 In a row or column, negative margins such as `-mt-4` move a child back
 toward the preceding content and shift the siblings that follow it.
+Where siblings overlap, the later one paints on top and receives taps.
+You can still scroll to the far edge of an earlier, larger child.
 Crepus ignores negative padding classes and keeps the last valid padding.
 
 Give `zstack` a fixed width and height. Each child starts at the same padded

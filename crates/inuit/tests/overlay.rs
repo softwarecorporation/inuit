@@ -17,6 +17,56 @@ fn host() -> Host {
 }
 
 #[test]
+fn signed_margins_paint_and_hit_the_later_sibling_above_a_subtree() {
+    let ir = br##"{"version":7,"root":[{"kind":"stack","axis":"column","spacing":0,"children":[
+        {"kind":"stack","axis":"column","style":{"width":100,"height":100},"children":[
+            {"kind":"button","onClick":"first","style":{"id":"earlier","width":100,"height":100,"padding":0,"cornerRadius":0,"backgroundColor":"#ff0000"}}]},
+        {"kind":"button","onClick":"last","style":{"id":"later","marginTop":-100,"width":100,"height":100,"padding":0,"cornerRadius":0,"backgroundColor":"#00ff00"}}
+    ]}]}"##;
+    let mut host = host();
+    for scale in [1., 2.] {
+        for _ in 0..2 {
+            let frame = host.frame(ir, b"{}", 100., 100., scale).unwrap();
+            let earlier = frame.screen.find("earlier").unwrap();
+            let later = frame.screen.find("later").unwrap();
+            assert_eq!(frame.layout.nodes[earlier as usize].rect, frame.layout.nodes[later as usize].rect);
+            let mid = 50. * scale;
+            let pixel = (mid as usize * (100. * scale) as usize + mid as usize) * 4;
+            assert_eq!(inuit::software(&frame)[pixel..pixel + 3], [0, 255, 0]);
+            assert_eq!(frame.hit(mid, mid), Some(later));
+            assert_eq!(inuit::tap_line(&frame, mid, mid, Value::Null)["event"], "last");
+        }
+    }
+}
+
+#[test]
+fn signed_margins_keep_the_farthest_child_scrollable() {
+    for (axis, before, after) in [("row", "marginLeft", "marginRight"),
+        ("column", "marginTop", "marginBottom")] {
+        for (leading, trailing, gap, limit) in [(-80, 0, 0, 50.), (0, -30, 0, 70.),
+            (-10, 5, 8, 73.), (0, 0, 0, 70.)] {
+            let ir = format!(r#"{{"version":7,"root":[{{"kind":"scroll","axis":"{axis}","spacing":{gap},
+                "style":{{"id":"port","width":50,"height":50}},"children":[
+                {{"kind":"spacer","size":100}},
+                {{"kind":"spacer","size":20,"style":{{"{before}":{leading},"{after}":{trailing}}}}}
+            ]}}]}}"#);
+            let mut host = host();
+            for request in [0_f32, 12.5, 200., 0.] {
+                let context = format!(r#"{{"inuit":{{"scroll":{{"screen/port":{request}}}}}}}"#);
+                let frame = host.frame(ir.as_bytes(), context.as_bytes(), 50., 50., 1.).unwrap();
+                let port = frame.layout.nodes[1];
+                let offset = request.min(limit);
+                assert_eq!((port.scroll, port.scroll_max), (offset, limit), "{ir}");
+                let [first, last] = [2, 3].map(|i| frame.layout.nodes[i].rect);
+                let start = 100. + (gap + leading) as f32 - offset;
+                let positions = if axis == "row" { (first.x, last.x) } else { (first.y, last.y) };
+                assert_eq!(positions, (-offset, start), "{ir}");
+            }
+        }
+    }
+}
+
+#[test]
 fn crepus_signed_margins_move_the_child_and_the_following_sibling() {
     let source = "div flex flex-col gap-6 p-4 p-[-2px]\n  div h-8\n  div #middle -mt-4 -mx-2 h-5\n  div #last h-4";
     let native: Value = serde_json::from_str(&inuit_crepus::lower(source, &serde_json::json!({})).unwrap()).unwrap();

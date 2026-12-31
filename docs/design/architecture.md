@@ -1246,7 +1246,7 @@ without advancing a cursor. The enclosing scroll moves the origin and its clip
 together. No offscreen surface or new draw record is needed.
 
 Storage keeps siblings together, so a flat walk could paint the first button's
-image over the second button. On screens with overlays or isolated groups,
+image over the second button. On screens with overlays, isolated groups or negative margins,
 layout records the tree walk in caller scratch (one `u32` per node). The scene
 walk finishes each sibling's subtree in that order. Hit testing reads the
 indices backwards. These screens skip per-node draw reuse because record runs
