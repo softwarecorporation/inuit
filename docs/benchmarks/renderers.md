@@ -101,6 +101,37 @@ the 16:15 UTC run locally for comparison because it overlapped another
 benchmark. With the same binaries under that load, edit CPU fell 3.95%,
 completion time fell 2.04% and unchanged submission time rose 4.34%.
 
+## December 31: skipping reused nodes cut edit CPU by 7.9%
+
+The host used less CPU in 23 of 24 pairs when saving the next frame.
+Preparation fell from 163.09 to 150.19 µs. Encoding and committing the
+Metal commands took 10.28 and 10.05 µs. Unchanged frames showed no clear
+difference. They use a separate headless replay path.
+
+| Measure, µs | Before, median [range] | After, median [range] | Median paired change | Faster pairs |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 174.00 [161–178] | 160.50 [149–166] | −14.00 µs (−7.90%) | 23 |
+| Edited submission | 173.45 [160.44–178.33] | 160.45 [148.46–166.00] | −13.74 µs (−8.02%) | 23 |
+| Edit through completion | 606.84 [370.35–619.50] | 592.12 [359.65–605.58] | −13.48 µs (−2.22%) | 20 |
+| Unchanged submission | 48.93 [46.29–51.27] | 49.32 [47.38–51.23] | −0.10 µs (−0.21%) | 13 |
+
+The [48 runs in order](metal-2026-12-31-save.csv) alternate which build
+ran first. Compare `17891060` with only the change to `Retained::save`.
+For each pair subtract before from after, then divide by before for the
+percentage. Take the two medians independently. Both release builds used
+Rust 1.100.1, Inauguration 0.9.323 and the [same trace](#repeat-the-320-row-trace)
+on an M5 Pro at one-minute load 3.51–3.55. All 13,488 frames passed the
+trace checks. Metal captures of frames 140, 279 and 280 matched across
+builds. The edit changed 102 pixels and the undo restored them.
+
+In a separate instrumented run, all 120 measured edits took the string
+update and rebind paths. Layout took the most time (107 µs), but the scene
+save also copied each 496-byte node before checking whether layout reused
+it. A 1 ms profile of 40,000 alternating updates without Metal drawing
+found 176 leaf samples in that copy. Those updates emitted 14,380,000
+records. The release binary now branches on reuse before loading either
+the screen node or its layout.
+
 ## December 30: copying saved nodes cut edit CPU by 4.5%
 
 Edited frames used less process CPU through Metal commit in **all 24 pairs**.

@@ -1235,8 +1235,14 @@ impl Retained {
         prior: &mut Vec<SavedInput>, memo: &[Memo], starts: &[usize],
         screen: &Screen<'_>, layout: &Layout<'_>, records: &[DrawRecord],
     ) {
-        for (i, (&node, &laid)) in screen.nodes.iter().zip(layout.nodes).enumerate() {
-            if memo[i].reused() { continue; }
+        let read = |i: usize| {
+            #[cfg(test)]
+            SAVE_READS.set(SAVE_READS.get() + 1);
+            (screen.nodes[i], layout.nodes[i])
+        };
+        for (i, entry) in memo.iter().enumerate() {
+            if entry.reused() { continue; }
+            let (node, laid) = read(i);
             let saved = Saved {
                 index: i as u32,
                 uses_layout_classes: inuit_layout::uses_layout_classes(&node, screen.scale),
@@ -1993,6 +1999,7 @@ struct Measurer<'h, 'f> {
 
 #[cfg(test)]
 thread_local! {
+    static SAVE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static MEASURED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The texts a frame shaped and the texts whose lines it broke, which a
     /// frame that measures a text again for a room it was laid out for adds
@@ -3806,6 +3813,10 @@ span
                 assert!(calls.iter().all(|text| text == label || text == "day_hike"), "{calls:?}");
             }
             assert!(compare(&mut live, &mut full, &[], size).is_empty());
+            // The retained layout can supply the whole tree on another draw.
+            SAVE_READS.set(0);
+            live.show(&[], size.0, size.1, size.2, &mut |_| {}).unwrap();
+            assert_eq!(SAVE_READS.get(), 0);
         }
 
         #[test]

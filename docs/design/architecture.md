@@ -63,7 +63,9 @@ An intervening input, model edit or viewport change discards the hit. The
 release still checks the row under the pointer against the one pressed.
 
 An edit still binds the document and visits its nodes. Unchanged branches
-lend their glyphs and cells until the frame ends.
+lend their glyphs and cells until the frame ends. When saving the frame,
+the host checks the layout memo before reading a node and its placement.
+It skips both reads for a reused placement.
 The host keeps one layout input per node and updates it in place. Pending
 placements replace the old ones after those borrows end. Staging grows up
 to the node count. A cold frame hands its buffer to the retained tree, and a
