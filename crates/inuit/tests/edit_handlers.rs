@@ -8,6 +8,32 @@ use std::{cell::RefCell, rc::Rc};
 const FONT: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
 const DATA: &[u8] = br#"{"draft":"a","id":7}"#;
 
+fn guest_insert(text: &str, inserted: &str) -> (String, EditReport) {
+    let end = text.len() as u32;
+    let mut out = [0; 8];
+    let req = EditRequest {
+        text: text.as_ptr(), text_len: end, caret: end, anchor: end, op: edit::INSERT,
+        inserted: inserted.as_ptr(), inserted_len: inserted.len() as u32, extend: 0, out: out.as_mut_ptr(), out_len: 8,
+    };
+    let mut report = EditReport { code: 0, needed: 0, caret: 0, anchor: 0 };
+    // SAFETY: the spans are live and the output has room for both inputs.
+    assert_eq!(unsafe { inuit_edit(&req, &mut report) }, OK);
+    (std::str::from_utf8(&out[..report.needed as usize]).unwrap().to_owned(), report)
+}
+
+fn guest_pixels(ir: &str, data: &str, height: usize, scratch: &mut [u8]) -> Vec<u8> {
+    let mut guest = vec![0; 160 * height * 4];
+    let request = RenderRequest {
+        view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32, context: data.as_ptr(), context_len: data.len() as u32,
+        font: FONT.as_ptr(), font_len: FONT.len() as u32, font_index: 0,
+        width: 160., height: height as f32, scale: 1., pixels: guest.as_mut_ptr(), stride: 160 * 4,
+        scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32,
+    };
+    // SAFETY: all inputs live through render; scratch and pixels are disjoint.
+    assert_eq!(unsafe { inuit_render(&request, &mut RenderReport::default()) }, OK);
+    guest
+}
+
 fn compare(source: &str, way: Way) -> (serde_json::Value, Vec<u8>, Vec<String>) {
     choose(way);
     let host = || Host::new(FONT.to_vec(), 0).unwrap();
@@ -39,17 +65,8 @@ fn compare(source: &str, way: Way) -> (serde_json::Value, Vec<u8>, Vec<String>) 
     let ir = inuit_crepus::lower_for_inuit(source).unwrap();
     let mut model: serde_json::Value = serde_json::from_slice(DATA).unwrap();
     let text = model["draft"].as_str().unwrap();
-    let end = text.len() as u32;
-    let mut out = [0; 8];
-    let req = EditRequest {
-        text: text.as_ptr(), text_len: end, caret: end, anchor: end, op: edit::INSERT,
-        inserted: "é".as_ptr(), inserted_len: 2, extend: 0, out: out.as_mut_ptr(), out_len: 8,
-    };
-    let mut report = EditReport { code: 0, needed: 0, caret: 0, anchor: 0 };
-    // SAFETY: the spans are live and the output has room for both inputs.
-    assert_eq!(unsafe { inuit_edit(&req, &mut report) }, OK);
+    let (edited, report) = guest_insert(text, "é");
     assert_eq!((report.needed, report.caret, report.anchor), (3, 3, 3));
-    let edited = std::str::from_utf8(&out[..report.needed as usize]).unwrap();
     let input = if way == Way::Rust {
         Input::Text("é".into())
     } else {
@@ -84,15 +101,7 @@ fn compare(source: &str, way: Way) -> (serde_json::Value, Vec<u8>, Vec<String>) 
     view.frame(160., 48., 1., &[], &mut |_| {}).unwrap();
     assert_eq!(calls.take(), ["row:7", "save"]);
 
-    let mut guest = vec![0; 160 * 48 * 4];
-    let request = RenderRequest {
-        view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32, context: data.as_ptr(), context_len: data.len() as u32,
-        font: FONT.as_ptr(), font_len: FONT.len() as u32, font_index: 0,
-        width: 160., height: 48., scale: 1., pixels: guest.as_mut_ptr(), stride: 160 * 4,
-        scratch: scratch.as_mut_ptr(), scratch_len: scratch.len() as u32,
-    };
-    // SAFETY: all inputs live through render; scratch and pixels are disjoint.
-    assert_eq!(unsafe { inuit_render(&request, &mut RenderReport::default()) }, OK);
+    let guest = guest_pixels(&ir, &data, 48, &mut scratch);
     assert!(pixels == guest, "guest pixels differ");
 
     let tickets = Rc::new(RefCell::new(Vec::new()));
@@ -150,10 +159,11 @@ fn deferred_relayout() {
         assert_eq!(calls.take(), ["preview", "save"]);
     };
     let edit = [Input::Text("x".into())];
-    let mut moved = screen(r#"div
+    let moving = r#"div
   if {draft}
     div #hint h-4
-  input #title bind=draft @input="preview" @change="save""#);
+  input #title bind=draft @input="preview" @change="save""#;
+    let mut moved = screen(moving);
     moved.show(&[], 160., 96., 1., &mut |frame| assert_eq!(frame.screen.find("title"), Some(2))).unwrap();
     moved.show(&edit, 160., 96., 1., &mut |frame| {
         assert_eq!(frame.screen.find("title"), Some(3));
@@ -166,11 +176,12 @@ fn deferred_relayout() {
     }).unwrap();
     dispatch(&mut moved);
 
-    let mut twins = screen(r#"div
+    let paired = r#"div
   if {draft}
     div #hint h-4
   input #title bind=draft @input="preview" @change="save"
-  input #title bind=draft @input="preview" @change="preview""#);
+  input #title bind=draft @input="preview" @change="preview""#;
+    let mut twins = screen(paired);
     twins.show(&[], 160., 96., 1., &mut |frame| {
         assert_eq!(frame.screen.nodes[2].path, frame.screen.nodes[3].path);
         assert_eq!(frame.screen.nodes[2].bind, frame.screen.nodes[3].bind);
@@ -185,11 +196,12 @@ fn deferred_relayout() {
     }).unwrap();
     dispatch(&mut twins);
 
-    let mut replaced = screen(r#"div
+    let replacing = r#"div
   if {draft}
     input #title bind=other @input="preview" @change="save"
   else
-    input #title bind=draft @input="preview" @change="save""#);
+    input #title bind=draft @input="preview" @change="save""#;
+    let mut replaced = screen(replacing);
     replaced.show(&[], 160., 96., 1., &mut |frame| assert_eq!(frame.screen.nodes[2].bind, "draft")).unwrap();
     replaced.show(&edit, 160., 96., 1., &mut |frame| {
         assert_eq!(frame.screen.find("title"), Some(2));
@@ -202,26 +214,79 @@ fn deferred_relayout() {
     assert!(replaced.field().is_none());
     assert!(tickets.borrow().is_empty() && calls.borrow().is_empty());
 
-    for together in [false, true] {
-        let mut removed = screen(r#"div
+    let disappearing = r#"div
   if {!draft}
     input #title bind=draft @input="preview" @change="save"
-  input #title bind=draft @input="save" @change="preview""#);
-        removed.show(&[], 160., 96., 1., &mut |frame| {
-            assert_eq!(frame.screen.nodes[2].path, frame.screen.nodes[3].path);
-        }).unwrap();
-        if !together {
-            removed.show(&edit, 160., 96., 1., &mut |_| {}).unwrap();
-            assert!(removed.field().is_none());
+  input #title bind=draft @input="save" @change="preview""#;
+    let keys = |view: &ScreenFrames| view.accessibility().iter().enumerate()
+        .filter(|(_, control)| control.role == inuit_core::tree::Role::Input)
+        .map(|(i, _)| view.reader_key(i).into_owned()).collect::<Vec<_>>();
+    for source in [moving, paired, replacing, disappearing] {
+        let survives = source == moving || source == paired;
+        let mut expected = None;
+        for (way, together) in [(Way::Rust, true), (Way::Rust, false), (Way::Inauguration, true), (Way::Inauguration, false)] {
+            choose(way);
+            let mut view = screen(source);
+            let mut path = String::new();
+            view.show(&[], 160., 96., 1., &mut |frame| {
+                path = frame.screen.nodes[2].path.to_owned();
+                if source == disappearing { assert_eq!(frame.screen.nodes[2].path, frame.screen.nodes[3].path); }
+            }).unwrap();
+            let before = keys(&view);
+            assert_eq!(before.len(), if source == paired || source == disappearing { 2 } else { 1 });
+            if before.len() == 2 { assert_ne!(before[0], before[1]); }
+            let batch = if way == Way::Rust {
+                [Input::Text("x".into()), Input::Text("y".into())]
+            } else {
+                let (first, _) = guest_insert("", "x");
+                let (second, _) = guest_insert(&first, "y");
+                [Input::Replace { range: 0..0, text: first }, Input::Replace { range: 0..1, text: second }]
+            };
+            let mut log = Vec::new();
+            let mut last = None;
+            for inputs in batch.chunks(if together { 2 } else { 1 }) {
+                view.show(inputs, 160., 96., 1., &mut |frame| {
+                    if source == disappearing {
+                        assert_eq!(frame.screen.nodes.len(), 3);
+                        assert_eq!(frame.screen.nodes[2].text, "x");
+                    }
+                    if source == replacing { assert_eq!(frame.screen.nodes[2].text, "second"); }
+                    last = Some((inuit::tree_json(frame), inuit::software(frame)));
+                }).unwrap();
+                assert_eq!(view.field().is_some(), survives);
+                assert!(calls.borrow().is_empty());
+                let queued = tickets.take();
+                assert_eq!(queued.len(), if survives { 2 * inputs.len() } else { 0 });
+                for ticket in queued { view.dispatch(ticket).unwrap(); }
+                log.extend(calls.take());
+            }
+            let after = keys(&view);
+            if survives {
+                assert_eq!(before, after);
+                assert_eq!(view.field().unwrap().text, "xy");
+                assert_eq!(log, ["preview", "save", "preview", "save"]);
+            } else {
+                assert!(!after.contains(&before[0]));
+                if source == disappearing { assert_eq!(after, before[1..]); }
+                assert!(log.is_empty());
+            }
+            let (tree, pixels) = last.unwrap();
+            if let [Input::Replace { text: first, .. }, Input::Replace { text: second, .. }] = &batch {
+                let mut model = serde_json::json!({"draft": if survives { second } else { first }, "other":"second"});
+                if survives {
+                    model["inuit"] = serde_json::json!({"focusPath":path, "focusNode":3,
+                        "fields":{"title":{"caret":2,"anchor":2}}});
+                }
+                let ir = inuit_crepus::lower_for_inuit(source).unwrap();
+                let guest = guest_pixels(&ir, &model.to_string(), 96, &mut vec![0; 1 << 20]);
+                assert!(pixels == guest, "guest pixels differ for {source}");
+            }
+            let actual = (before, after, log, tree, pixels);
+            if let Some(first) = &expected { assert!(&actual == first, "{source} {way:?} together={together}"); }
+            expected = Some(actual);
         }
-        let batch = [Input::Text("x".into()), Input::Text("y".into())];
-        removed.show(if together { &batch[..] } else { &next[..] }, 160., 96., 1., &mut |frame| {
-            assert_eq!(frame.screen.nodes.len(), 3);
-            assert_eq!(frame.screen.nodes[2].text, "x");
-        }).unwrap();
-        assert!(removed.field().is_none());
-        assert!(tickets.borrow().is_empty() && calls.borrow().is_empty());
     }
+    choose(Way::Built);
 
     let mut failed = screen(r#"div
   if {draft}
