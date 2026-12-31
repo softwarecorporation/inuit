@@ -281,6 +281,9 @@ impl Lower {
     fn element(&mut self, element: &Element) -> Result<Vec<Value>, LowerError> {
         let original = element.tag.as_str();
         if original == "slot" {
+            if self.open.len() == 1 && self.is_component(original) {
+                return self.component_tag(original, element);
+            }
             if element.id.is_some() || !element.bindings.is_empty() || !element.classes.is_empty()
                 || !element.conditional_classes.is_empty() || !element.event_handlers.is_empty()
                 || !element.animations.is_empty()
@@ -295,7 +298,7 @@ impl Lower {
                 return self.nodes(&element.children);
             }
         }
-        if matches!(original, "motion" | "pre" | "slot" | "ul" | "li") && self.is_component(original) {
+        if matches!(original, "motion" | "pre" | "ul" | "li") && self.is_component(original) {
             return self.component_tag(original, element);
         }
         if original == "motion" && (!element.animations.is_empty() || !element.bindings.is_empty()
@@ -338,9 +341,10 @@ impl Lower {
             known["style"][field] = json!(path);
         }
 
-        if matches!(original, "ul" | "li") || original == "pre" && known["kind"] == "scroll" {
+        let wrapped = matches!(original, "pre" | "motion") && known["kind"] == "scroll";
+        if wrapped || matches!(original, "ul" | "li") {
             // Native wraps scrolling content in a stack, but lists own their children directly.
-            let parent = if original == "pre" { &mut known["children"][0] } else { &mut known };
+            let parent = if wrapped { &mut known["children"][0] } else { &mut known };
             parent["children"] = Value::Array(self.nodes(&element.children)?);
             if let Some(id) = &element.id {
                 known["style"]["id"] = json!(id);
