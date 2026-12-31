@@ -266,6 +266,8 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         val invalid: Boolean,
         val name: String,
         val value: String?,
+        val min: Float?,
+        val max: Float?,
         val focused: Boolean,
         val disabled: Boolean,
         val left: Float,
@@ -355,6 +357,8 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
                 invalid = entry.getBoolean("invalid"),
                 name = entry.getString("name"),
                 value = if (entry.isNull("value")) null else entry.getString("value"),
+                min = entry.optString("min").toFloatOrNull(),
+                max = entry.optString("max").toFloatOrNull(),
                 focused = entry.getBoolean("focused"),
                 disabled = entry.getBoolean("disabled"),
                 left = left,
@@ -370,6 +374,7 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         "switch" -> "android.widget.Switch"
         "checkbox" -> "android.widget.CheckBox"
         "spinbutton" -> "android.widget.NumberPicker"
+        "progressbar" -> "android.widget.ProgressBar"
         else -> when (control.role) {
             "button" -> "android.widget.Button"
             "input" -> "android.widget.EditText"
@@ -429,6 +434,16 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         } else if (control.role == "button" && control.value != null) {
             if (android.os.Build.VERSION.SDK_INT >= 30) node.stateDescription = control.value
             else node.contentDescription = "${control.name}, ${control.value}"
+        } else if (control.semanticRole == "progressbar") {
+            val min = control.min
+            val max = control.max
+            val current = control.value?.toFloatOrNull()
+            if (min != null && max != null && current != null && min.isFinite() && max.isFinite() &&
+                min < max && current in min..max) {
+                node.rangeInfo = AccessibilityNodeInfo.RangeInfo.obtain(
+                    AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, min, max, current,
+                )
+            }
         }
         node.isAccessibilityFocused = number == focusedChild
         node.addAction(if (number == focusedChild) AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS else AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)

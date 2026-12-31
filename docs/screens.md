@@ -113,7 +113,9 @@ Use `progress value={amount + 5} max={total}` for live numbers. Each frame
 reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
 Screen readers get the value clamped between zero and `max`. A missing path
 uses the default for that field. An indented `"{caption}"` supplies a live
-label. A bar accepts text only as a child. Numeric constants such as `{(25)}`
+label. With `label="{caption}"`, a missing path leaves the label empty.
+A present value must be a string, and the binding must be a path.
+A bar accepts text only as a child. Numeric constants such as `{(25)}`
 are evaluated when the template is read.
 `progress :value=30` and `progress value=30` draw the same bar. Progress,
 pickers and tabs accept `aria-label` and read sizes such as `w-[{width}px]`

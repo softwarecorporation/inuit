@@ -2985,6 +2985,7 @@ mod live {
                     }
                     if !matches!(node.role, Role::Button | Role::Input | Role::Text)
                         && !(node.role == Role::Image && !node.name.is_empty())
+                        && !(matches!(node.role, Role::List | Role::ListItem) && node.semantics.is_some())
                         && !(node.role == Role::Group && node.semantics.is_some_and(|s| !s.html_for.is_empty() || !s.role.is_empty())) {
                         return;
                     }
