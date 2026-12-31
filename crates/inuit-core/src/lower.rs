@@ -803,12 +803,12 @@ impl<'a> Lower<'a, '_> {
             _ => &path[parent_path.len() + 1..],
         };
         let outer = self.inherited;
-        let Some((semantics, spoken)) = self.push_node(node, scope, parent, at, kind, role, key, path, scratch)? else {
+        let Some((mut semantics, spoken)) = self.push_node(node, scope, parent, at, kind, role, key, path, scratch)? else {
             return Ok(());
         };
         if matches!(kind, Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem) {
             let children = match source {
-                "progress" => self.progress(node, at, scope, scratch)?,
+                "progress" => self.progress(node, at, scope, &mut semantics, scratch)?,
                 "picker" | "tabs" => {
                     self.direct = false;
                     let bind = node.field("bind").and_then(Json::str).unwrap_or("");
@@ -826,7 +826,10 @@ impl<'a> Lower<'a, '_> {
                         let icon = if option.field("icon").is_some() {
                             self.choice_text(*option, "icon", scope, at)?
                         } else { "" };
-                        *choice = (self.choice_text(*option, "value", scope, at)?, label, icon);
+                        let value = if option.field("valueFromLabel").and_then(Json::bool) == Some(true) {
+                            option_value(label, scratch)?
+                        } else { self.choice_text(*option, "value", scope, at)? };
+                        *choice = (value, label, icon);
                     }
                     let disabled = self.nodes.as_slice()[at as usize].disabled;
                     if source == "tabs" {
@@ -1035,6 +1038,7 @@ impl<'a> Lower<'a, '_> {
                 "formName" => &mut semantics.form_name,
                 "inputType" => &mut semantics.input_type,
                 "formMin" | "min" => &mut semantics.min,
+                "value" | "max" if node.field("kind").and_then(Json::str) == Some("progress") => continue,
                 "formMax" | "max" => &mut semantics.max,
                 "formStep" | "step" => &mut semantics.step,
                 "formValue" | "value" => &mut semantics.value,
@@ -1546,7 +1550,8 @@ impl<'a> Lower<'a, '_> {
         Ok(value)
     }
 
-    fn progress(&mut self, node: Json<'a>, at: u32, scope: Option<&Scope<'a, '_>>, scratch: &mut Scratch<'a>) -> Result<&'a [Json<'a>], ReadError> {
+    fn progress(&mut self, node: Json<'a>, at: u32, scope: Option<&Scope<'a, '_>>,
+        semantics: &mut Semantics<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Json<'a>], ReadError> {
         let mut number = |field: &'static str, default: f64| {
             let bad = ReadError::BadField { at, field };
             let expr = match node.field(field) {
@@ -1576,6 +1581,8 @@ impl<'a> Lower<'a, '_> {
         if node.field("label").is_some_and(|label| label.str().is_none()) {
             return Err(ReadError::BadField { at, field: "label" });
         }
+        semantics.value = self.value_text(Model::Num(value), scratch)?;
+        semantics.max = self.value_text(Model::Num(max), scratch)?;
         progress_children(value, max, self.nodes.as_slice()[at as usize].name, scratch)
     }
 
@@ -2442,6 +2449,22 @@ pub fn border_width(size: &str) -> Option<f32> {
         }
     };
     Some(points)
+}
+
+// Match Crepus's slug_option_value after substituting the current frame's label.
+fn option_value<'a>(label: &str, scratch: &mut Scratch<'a>) -> Result<&'a str, Full> {
+    let mut bytes = ScratchVec::with_capacity(scratch, label.len())?;
+    let mut separator = false;
+    for c in label.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            if separator { bytes.push(scratch, b'_')?; }
+            bytes.push(scratch, c as u8)?;
+            separator = false;
+        } else {
+            separator = !bytes.is_empty();
+        }
+    }
+    Ok(core::str::from_utf8(bytes.into_slice()).unwrap_or(""))
 }
 
 fn choice_buttons<'a>(options: &[(&'a str, &'a str, &'a str)], selected: Option<&str>, event: &'a str, disabled: bool,

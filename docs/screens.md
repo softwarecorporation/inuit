@@ -83,6 +83,8 @@ width, stays empty below zero and fills at or above `max`. The default value
 is zero and the default maximum is 100. A maximum must be positive.
 Use `progress value={amount + 5} max={total}` for live numbers. Each frame
 reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
+The progress bar reports the same numbers to screen readers. A missing
+path uses the default for that field.
 An indented `"{caption}"` below the bar supplies a live label. Numeric
 constants such as `{(25)}` are evaluated when the template is read.
 See [the Crepus example](../examples/controls/progress.crepus).
@@ -105,6 +107,8 @@ Use `option value={mode_value} label={mode_label}` to read both strings
 from the current frame. A tap reports the resolved value.
 Instead of `label`, indent `"{mode_label}"` under the option. Option values
 must be strings: `value={("a")}` is equivalent to `value="a"`.
+With no explicit value, a live caption of `Fast I/O` gives `fast_i_o`.
+Supply a value when the key should stay the same as the caption changes.
 
 ## Tabs
 

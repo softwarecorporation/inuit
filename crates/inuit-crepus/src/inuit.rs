@@ -380,8 +380,10 @@ impl Lower {
                     Node::Element(item) => Some(item), _ => None,
                 }).enumerate() {
                     control_properties(child, &["value", "label", if tabs { "icon" } else { "selected" }])?;
+                    let implicit = raw_attribute(child, "value").is_none();
                     if let Some(parts) = control_label(child)? {
                         live.push((index, "labelParts", parts));
+                        if implicit && !tabs { live.push((index, "valueFromLabel", Value::Bool(true))); }
                         if !tabs { child.children.clear(); }
                     }
                     if tabs {
@@ -394,6 +396,7 @@ impl Lower {
                     for name in ["value", "label", "icon"] {
                         if let Some(expr) = control_binding(child, name)? {
                             live.push((index, name, Value::String(expr)));
+                            if implicit && name == "label" { live.push((index, "valueFromLabel", Value::Bool(true))); }
                         }
                     }
                 }
@@ -830,6 +833,7 @@ fn native_element(tag: &str) -> bool {
     TEXT_TAGS.contains(&tag) || web::container(tag) || matches!(tag,
         "input" | "textfield" | "textinput" | "textarea" | "div" | "view" | "group" |
         "hstack" | "vstack" | "zstack" | "section" | "list" | "scroll" | "button" |
+        "progress" | "picker" | "tabs" |
         "img" | "image" | "hr" | "br" | "spacer" | "divider")
 }
 
@@ -1212,10 +1216,10 @@ impl Scope<'_> {
 /// of its bindings reads what the include gave it. Text and display attributes
 /// can take literals. Model paths and action holes cannot.
 fn bind_props(props: &[&Prop], nodes: Vec<Node>, scope: &Scope<'_>) -> Result<Vec<Node>, LowerError> {
-    nodes.into_iter().map(|node| bind_node(props, node, scope)).collect()
+    nodes.into_iter().map(|node| bind_node(props, node, scope, "")).collect()
 }
 
-fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, LowerError> {
+fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>, parent: &str) -> Result<Node, LowerError> {
     match node {
         Node::RawText(expr) => Ok(Node::Text(vec![bind_text(props, expr)?])),
         Node::Text(parts) => Ok(Node::Text(
@@ -1228,12 +1232,19 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
                 .collect::<Result<Vec<_>, _>>()?,
         )),
         Node::Element(mut element) => {
+            let tag = element.tag.as_str();
+            // A span's value is meaningful only when it names a picker option.
+            let control_prop = |key: &str| matches!((parent, tag, key.trim_start_matches(':')),
+                (_, "progress", "value" | "max" | "label")
+                | ("picker", "span" | "button" | "option", "value" | "label")
+                | ("tabs", "tab" | "page", "value" | "label" | "icon"));
             // A nested component can consume names such as `value` as ordinary props.
-            let reads = |name: &str| !ignores_metadata(&element.tag, name) || !native_element(&element.tag);
+            let reads = |key: &str| control_prop(key) || !ignores_metadata(tag, key) || !native_element(tag);
+            let forward = |path: &str, key: &str| scope.forward(props, path, (!control_prop(key)).then_some((tag, key)));
             for binding in &mut element.bindings {
                 if !reads(&binding.prop) { continue; }
                 if let Some(path) = expression(&binding.value) {
-                    binding.value = scope.forward(props, path, Some((&element.tag, &binding.prop)))?;
+                    binding.value = forward(path, &binding.prop)?;
                 } else if element.tag == "a" && binding.prop.trim_start_matches(':') == "href" {
                     rewrite_action(props, &mut binding.value)?;
                 }
@@ -1245,7 +1256,7 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
                     *class = format!("{axis}-[{{{path}}}px]");
                 } else if let Some((key, value)) = colon_attribute(class) && reads(key) {
                     if let Some(path) = expression(value) {
-                        let forwarded = scope.forward(props, path, Some((&element.tag, key)))?;
+                        let forwarded = forward(path, key)?;
                         *class = format!(":{key}={forwarded}");
                     } else if element.tag == "a" && key == "href" {
                         rewrite_action(props, class)?;
@@ -1255,7 +1266,8 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
             for handler in &mut element.event_handlers {
                 rewrite_action(props, &mut handler.handler)?;
             }
-            element.children = bind_props(props, element.children, scope)?;
+            element.children = element.children.into_iter().map(|child| bind_node(props, child, scope, tag))
+                .collect::<Result<_, _>>()?;
             Ok(Node::Element(element))
         }
         Node::Match(mut block) => {
@@ -1687,8 +1699,8 @@ mod tests {
         let expand = |source: &str| {
             let nodes = crepuscularity_core::parser::parse_template(source).unwrap();
             let scope = Scope { source, dir: Path::new("."), slot: None };
-            let props = read_props(&[("caption".into(), "\"Snow\"".into())]);
-            let nodes = bind_props(&[&props[0]], nodes, &scope)?;
+            let props = read_props(&[("caption".into(), "\"Snow\"".into()), ("amount".into(), "\"62\"".into())]);
+            let nodes = bind_props(&[&props[0], &props[1]], nodes, &scope)?;
             assert!(props[0].used.get(), "{source}");
             lower_nodes(&nodes, None)
         };
@@ -1698,15 +1710,21 @@ mod tests {
             r#"input placeholder={caption} label={caption}"#,
             r#"<section header={caption}><span>Weather</span></section>"#,
             r#"<button aria-label={caption}>Go</button>"#,
+            "progress value={amount} max={amount} label={caption}",
+            "picker bind=mode\n  option value={amount} label={caption}\n  span value={caption} \"Snow\"",
+            "<picker bind=\"mode\"><button value={caption} label={caption} /></picker>",
+            "tabs bind=view\n  tab value={amount} label={caption} icon={caption}\n  page value={caption} label={caption}",
             r#"<a href={caption}>Read</a>"#,
             "a :href={caption}\n  \"Read\"",
         ] {
-            let inline = lower_for_inuit(&source.replace("{caption}", "\"Snow\"")).unwrap();
+            let inline = lower_for_inuit(&source.replace("{caption}", "\"Snow\"").replace("{amount}", "\"62\"")).unwrap();
             assert_eq!(expand(source).unwrap(), inline, "{source}");
         }
         for source in [
             "input bind={caption}",
             "input :bind={caption}",
+            "picker bind={caption}",
+            "tabs bind=view disabled={caption}",
             "<button disabled={caption}>Go</button>",
             r#"<a href="/read/{caption}">Read</a>"#,
         ] {

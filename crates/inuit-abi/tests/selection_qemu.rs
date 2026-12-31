@@ -61,6 +61,13 @@ fn progress_fills_only_its_share_of_the_track() {
     let ir = inuit_crepus::lower_for_inuit(PROGRESS[4].0).unwrap();
     let error = host.frame(ir.as_bytes(), br#"{"amount":false}"#, 96., 32., 1.).err().unwrap();
     assert!(error.to_string().contains("value"));
+    let ir = lower("progress value={amount + 5} max={total + 10}").unwrap();
+    for (data, expected) in [(r#"{"amount":25,"total":70}"#, ("30", "80")), ("{}", ("0", "100"))] {
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 96., 32., 1.).unwrap();
+        let bar = frame.screen.nodes.iter().filter_map(|node| node.semantics)
+            .find(|semantics| semantics.role == "progressbar").unwrap();
+        assert_eq!((bar.value, bar.max), expected);
+    }
 }
 
 #[test]
@@ -81,6 +88,7 @@ const PICKERS: &[(&str, &str)] = &[
     ("picker bind=mode\n  option value=\"dynamic-mode\" \"Dynamic\"", r#"{"mode":"dynamic-mode"}"#),
     ("picker bind=mode\n  option value={mode_value}\n    \"{mode_label}\"",
         r#"{"mode":"dynamic-mode","mode_value":"dynamic-mode","mode_label":"Dynamic"}"#),
+    ("picker bind=mode\n  option\n    \"{caption}\"", r#"{"mode":"fast_i_o","caption":"Fast I/O"}"#),
 ];
 
 #[test]
@@ -109,6 +117,14 @@ fn picker_selection_follows_the_model_and_taps_name_the_option() {
     let ir = inuit_crepus::lower_for_inuit(PICKERS[4].0).unwrap();
     let frame = host.frame(ir.as_bytes(), PICKERS[4].1.as_bytes(), 320., 64., 1.).unwrap();
     assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["key"], "dynamic-mode");
+    for source in [PICKERS[7].0, "picker bind=mode\n  option label={caption}"] {
+        let ir = lower(source).unwrap();
+        for (caption, expected) in [("Fast I/O", "fast_i_o"), ("  Kit---42! ", "kit_42")] {
+            let context = serde_json::json!({"caption":caption, "mode":expected}).to_string();
+            let frame = host.frame(ir.as_bytes(), context.as_bytes(), 320., 64., 1.).unwrap();
+            assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["key"], expected);
+        }
+    }
     assert!(inuit_crepus::lower_for_inuit("picker bogus=1").unwrap_err().to_string().contains("bogus"));
     let bad = br#"{"version":7,"root":[{"kind":"picker","options":7}]}"#;
     let error = host.frame(bad, b"{}", 320., 64., 1.).err().unwrap();
@@ -162,6 +178,9 @@ fn tabs_draw_only_the_active_panel_and_default_to_the_first() {
     let caption = lower(PAGES[6].0).unwrap();
     let frame = host.frame(caption.as_bytes(), PAGES[6].1.as_bytes(), 320., 144., 1.).unwrap();
     assert!(frame.screen.nodes.iter().any(|node| node.key == "a" && node.name == "Albums"));
+    let implicit = lower("tabs bind=page\n  tab label={caption}").unwrap();
+    let frame = host.frame(implicit.as_bytes(), br#"{"caption":"Photo Albums"}"#, 320., 144., 1.).unwrap();
+    assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["key"], "photo_albums");
     for (index, expected) in ["Photos screen", "Files screen", "Photos screen"].iter().enumerate() {
         let frame = host.frame(ir.as_bytes(), PAGES[index].1.as_bytes(), 320., 144., 1.).unwrap();
         let panels: Vec<_> = frame.screen.nodes.iter().map(|n| n.text).filter(|t| t.ends_with(" screen")).collect();
