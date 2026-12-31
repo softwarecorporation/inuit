@@ -34,6 +34,7 @@ span "{title}"
     for (data, expected) in [
         (json!({"groups":[{"name":" east ","rows":[{"state":"ready"}]}]}), ["EAST", "Guest"]),
         (json!({"title":"Home","groups":[{"name":"west","rows":[{"state":"wait"}]}]}), ["wait", "Home"]),
+        (json!({"title":"Home","groups":[{"name":" west ","rows":[{"state":"ready"}]}]}), ["WEST", "Home"]),
     ] {
         choose(Way::Rust);
         let snapshot = lower_snapshot(&display, &data).unwrap();
