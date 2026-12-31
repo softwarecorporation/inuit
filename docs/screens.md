@@ -37,7 +37,8 @@ with the same name. In the top-level file, `slot` names a sibling `slot.crepus`
 component if one exists. Otherwise the built-in `slot` takes no attributes
 and draws its fallback children in a stack. A scrolling `pre` or static
 `motion` keeps its content stack inside the scroll container, so a row can
-scroll vertically. Inuit refuses animation and event handlers on `motion`.
+scroll vertically. Responsive direction, gap and alignment apply to that
+inner stack. Inuit refuses animation and event handlers on `motion`.
 
 Live templates can compare numeric paths with each other or with signed
 JSON numbers, as in `if {balance >= -0.25 && balance < 1.5e0}`.

@@ -249,29 +249,47 @@ impl Lower {
             conditional_classes: vec![], event_handlers: vec![], animations: vec![],
             children: if element.tag == "textarea" { element.children.clone() } else { vec![] },
         };
-        let base = variant.classes.len();
+        let base = variant.classes.clone();
         let modes: &[Option<bool>] = if rules.iter().any(|r| r.1.is_some()) {
             &[Some(false), Some(true)]
         } else { &[None] };
         let mut choices = Vec::new();
+        let mut content = Vec::new();
+        let wrapped = matches!(element.tag.as_str(), "motion" | "pre") && node["kind"] == "scroll";
         for tier in 0..=5 {
             for &dark in modes {
                 let matches = |mode: Option<bool>| mode.is_none() || mode == dark;
                 if !rules.iter().any(|&(min, mode, _)| min == tier && matches(mode)) { continue; }
-                variant.classes.truncate(base);
+                variant.classes.clone_from(&base);
                 for &(min, mode, class) in &rules {
-                    if min <= tier && matches(mode) { variant.classes.push(class.to_owned()); }
+                    if min > tier || !matches(mode) { continue; }
+                    // Native takes the first gap and prefers flex-col over flex-row.
+                    if wrapped && matches!(class, "flex-row" | "flex-col") {
+                        variant.classes.retain(|c| !matches!(c.as_str(), "flex-row" | "flex-col"));
+                    }
+                    let gap = |c: &str| c.strip_prefix("gap-").is_some_and(|n| n.parse::<u32>().is_ok());
+                    if wrapped && gap(class) { variant.classes.retain(|c| !gap(c)); }
+                    variant.classes.push(class.to_owned());
                 }
                 let Some(mut choice) = self.element(&variant)?.pop() else { continue };
                 accessibility(element, &mut choice);
-                if let Some(fields) = choice.as_object_mut() {
-                    fields.retain(|k, _| matches!(k.as_str(), "style" | "axis" | "spacing" | "alignItems"
-                        | "justifyContent" | "disabledStyle" | "placeholderColor"));
+                let presentation = |mut value: Value| {
+                    if let Some(fields) = value.as_object_mut() {
+                        fields.retain(|k, _| matches!(k.as_str(), "style" | "axis" | "spacing" | "alignItems"
+                            | "justifyContent" | "disabledStyle" | "placeholderColor"));
+                    }
+                    value["tier"] = json!(tier);
+                    if let Some(dark) = dark { value["dark"] = json!(dark); }
+                    value
+                };
+                if wrapped && choice["children"][0]["kind"] == "stack" {
+                    content.push(presentation(choice["children"][0].take()));
                 }
-                choice["tier"] = json!(tier);
-                if let Some(dark) = dark { choice["dark"] = json!(dark); }
-                choices.push(choice);
+                choices.push(presentation(choice));
             }
+        }
+        if !content.is_empty() {
+            node["children"][0]["adaptive"] = Value::Array(content);
         }
         node["adaptive"] = Value::Array(choices);
         Ok(())
