@@ -11,9 +11,7 @@ const EVERY: usize = 10;
 
 /// The cases of kind 17 for the harness, with what the Rust gives for each.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(17u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(17, 0);
     let count = style_names::for_each(EVERY, |case| {
         let expected = style_names::answer(case);
         bytes.extend(u64::from(case.function).to_le_bytes());

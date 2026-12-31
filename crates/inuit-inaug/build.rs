@@ -47,6 +47,7 @@
 
 mod compiler;
 mod sources;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     env,
@@ -55,7 +56,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use serde_json::Value;
 
 fn main() {
     let crate_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
@@ -205,67 +205,49 @@ impl Built {
         };
         println!("cargo::warning={message}");
         println!("{message}");
-        let list = |names: &[String]| {
-            format!(
-                "[{}]",
-                names
-                    .iter()
-                    .map(|name| quoted(name))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        };
-        let mut json = format!(
-            "{{\n  \"way\": {},\n",
-            quoted(if self.rust.is_some() {
+        fs::write(out.join("inauguration.json"), self.report()).unwrap();
+    }
+
+    fn report(&self) -> String {
+        // A JSON Value sorts keys. Serialize the fields and skipped files in build order.
+        #[derive(serde::Serialize)]
+        struct Report<'a> {
+            way: &'static str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            reason: Option<&'a str>,
+            #[serde(flatten)]
+            compiler: Option<Value>,
+            target: &'a str,
+            files: &'a [String],
+            libraries: &'a [String],
+            #[serde(serialize_with = "passed_over")]
+            passed_over: &'a [(String, String)],
+        }
+
+        fn passed_over<S: serde::Serializer>(
+            entries: &[(String, String)],
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            serializer.collect_map(entries.iter().map(|(name, reason)| (name, reason)))
+        }
+
+        let report = Report {
+            way: if self.rust.is_some() {
                 "rust"
             } else {
                 "inauguration"
-            })
-        );
-        if let Some(why) = &self.rust {
-            let _ = write!(json, "  \"reason\": {},\n", quoted(why));
-        }
-        if let Some((path, version)) = &self.compiler {
-            let _ = write!(
-                json,
-                "  \"compiler\": {},\n  \"path\": {},\n",
-                quoted(version),
-                quoted(&path.display().to_string())
-            );
-        }
-        let _ = writeln!(
-            json,
-            "  \"target\": {},\n  \"files\": {},\n  \"libraries\": {},\n  \"passed_over\": {{{}}}\n}}",
-            quoted(&self.target),
-            list(&self.files),
-            list(&self.libraries),
-            self.passed
-                .iter()
-                .map(|(name, reason)| format!("{}: {}", quoted(name), quoted(reason)))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        fs::write(out.join("inauguration.json"), json).unwrap();
+            },
+            reason: self.rust.as_deref(),
+            compiler: self.compiler.as_ref().map(
+                |(path, version)| json!({ "compiler": version, "path": path.to_string_lossy() }),
+            ),
+            target: &self.target,
+            files: &self.files,
+            libraries: &self.libraries,
+            passed_over: &self.passed,
+        };
+        serde_json::to_string_pretty(&report).unwrap() + "\n"
     }
-}
-
-/// A string of JSON.
-fn quoted(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            c if c.is_control() => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 /// What the compiler says of itself, as `in --version` gives it.
@@ -590,6 +572,60 @@ mod tests {
     use super::*;
     use compiler::{candidates_of, watched};
     use std::ffi::OsStr;
+
+    #[test]
+    fn report_keeps_field_order_and_omits_missing_details() {
+        let mut built = Built {
+            target: "test".into(),
+            compiler: None,
+            libraries: vec![],
+            files: vec![],
+            passed: vec![],
+            rust: Some("compiler \"off\"\n".into()),
+        };
+        assert_eq!(
+            built.report(),
+            r#"{
+  "way": "rust",
+  "reason": "compiler \"off\"\n",
+  "target": "test",
+  "files": [],
+  "libraries": [],
+  "passed_over": {}
+}
+"#
+        );
+
+        built.rust = None;
+        built.compiler = Some(("bin/in".into(), "v1".into()));
+        built.files = vec!["paint".into(), "color".into()];
+        built.libraries = vec!["paint".into()];
+        built.passed = vec![
+            ("text".into(), "missing".into()),
+            ("layout".into(), "error".into()),
+        ];
+        assert_eq!(
+            built.report(),
+            r#"{
+  "way": "inauguration",
+  "compiler": "v1",
+  "path": "bin/in",
+  "target": "test",
+  "files": [
+    "paint",
+    "color"
+  ],
+  "libraries": [
+    "paint"
+  ],
+  "passed_over": {
+    "text": "missing",
+    "layout": "error"
+  }
+}
+"#
+        );
+    }
 
     /// A small ELF object of 64 bits that defines `globals` and `locals`, each
     /// in the section `.text`, and leaves `outside` to another object.

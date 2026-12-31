@@ -4,9 +4,7 @@ mod guest;
 #[test]
 fn embedded_picture_groups_and_separators() {
     let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut file = b"INUITCG1".to_vec();
-    file.extend(46u32.to_le_bytes());
-    file.extend(1024u32.to_le_bytes());
+    let mut file = guest::header(46, 1024);
     for byte in 0..=255u8 {
         for tail in 0..4 {
             let mut text = alphabet.repeat(3);
