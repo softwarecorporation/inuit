@@ -268,7 +268,11 @@ fn deferred_relayout() {
             }
             let after = keys(&view);
             if survives {
-                if name_changes { assert_ne!(before, after); } else { assert_eq!(before, after); }
+                if name_changes {
+                    assert_ne!(before, after);
+                } else {
+                    assert_eq!(before, after);
+                }
                 assert_eq!(view.field().unwrap().text, "xy");
                 assert_eq!(log, ["preview", "save", "preview", "save"]);
             } else {
