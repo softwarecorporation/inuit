@@ -33,6 +33,8 @@ const PROGRESS: &[(&str, &str)] = &[
     ("progress value={amount + 5}", r#"{"amount":25}"#),
     ("progress value=30", "{}"),
     ("progress value={amount} max={total}", r#"{"amount":3,"total":8}"#),
+    ("progress value=30\n  \"{caption}\"", r#"{"caption":"Transfer"}"#),
+    ("progress value=30 label=\"Transfer\"", "{}"),
 ];
 
 #[test]
@@ -50,6 +52,10 @@ fn progress_fills_only_its_share_of_the_track() {
     assert_eq!(&row(2)[36 * 4..], &row(1)[36 * 4..]);
     assert_eq!(row(4), row(5));
     assert_eq!(row(6), row(2));
+    assert!(frames[7] == frames[8]);
+    let lower = inuit_crepus::lower_for_inuit;
+    assert_eq!(lower("progress value={(25)}").unwrap(), lower("progress value=25").unwrap());
+    assert!(lower("progress value=\"oops\"").unwrap_err().to_string().contains("value"));
     assert!(inuit_crepus::lower_for_inuit("progress bogus=1").unwrap_err().to_string().contains("bogus"));
     let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
     let ir = inuit_crepus::lower_for_inuit(PROGRESS[4].0).unwrap();
@@ -73,6 +79,8 @@ const PICKERS: &[(&str, &str)] = &[
     ("picker bind=mode\n  option value={mode_value} label={mode_label}",
         r#"{"mode":"dynamic-mode","mode_value":"dynamic-mode","mode_label":"Dynamic"}"#),
     ("picker bind=mode\n  option value=\"dynamic-mode\" \"Dynamic\"", r#"{"mode":"dynamic-mode"}"#),
+    ("picker bind=mode\n  option value={mode_value}\n    \"{mode_label}\"",
+        r#"{"mode":"dynamic-mode","mode_value":"dynamic-mode","mode_label":"Dynamic"}"#),
 ];
 
 #[test]
@@ -94,6 +102,10 @@ fn picker_selection_follows_the_model_and_taps_name_the_option() {
     let frame = host.frame(ir.as_bytes(), b"{}", 320., 64., 1.).unwrap();
     assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["hit"], false);
     assert!(pixels[4 * size..5 * size] == pixels[5 * size..6 * size]);
+    assert!(pixels[6 * size..7 * size] == pixels[5 * size..6 * size]);
+    let lower = inuit_crepus::lower_for_inuit;
+    assert_eq!(lower("picker\n  option value={(\"a\")} \"A\"").unwrap(), lower("picker\n  option value=\"a\" \"A\"").unwrap());
+    assert!(lower("picker\n  option value={7} \"A\"").unwrap_err().to_string().contains("value"));
     let ir = inuit_crepus::lower_for_inuit(PICKERS[4].0).unwrap();
     let frame = host.frame(ir.as_bytes(), PICKERS[4].1.as_bytes(), 320., 64., 1.).unwrap();
     assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["key"], "dynamic-mode");
@@ -134,6 +146,7 @@ const PAGES: &[(&str, &str)] = &[
     ("<tabs bind=\"page\" disabled={true}><tab value=\"a\" label=\"Albums\" /></tabs>", "{}"),
     ("tabs bind=page disabled={locked}\n  tab value={tab_value} label={tab_label} icon={tab_icon}\n    div \"Body\"",
         r#"{"page":"files","tab_value":"files","tab_label":"Files","tab_icon":"folder","locked":false}"#),
+    ("tabs bind=page\n  tab value=\"a\"\n    \"{caption}\"", r#"{"page":"a","caption":"Albums"}"#),
 ];
 
 #[test]
@@ -143,6 +156,12 @@ fn tabs_draw_only_the_active_panel_and_default_to_the_first() {
     let tree: serde_json::Value = serde_json::from_str(&ir).unwrap();
     assert_eq!(tree["root"][0]["kind"], "tabs");
     assert_eq!(tree["root"][0]["tabs"][0]["icon"], "photo.on.rectangle");
+    let lower = inuit_crepus::lower_for_inuit;
+    assert_eq!(lower("tabs\n  tab value={(\"a\")} label=\"A\"").unwrap(), lower("tabs\n  tab value=\"a\" label=\"A\"").unwrap());
+    assert!(lower("tabs\n  tab value={7} label=\"A\"").unwrap_err().to_string().contains("value"));
+    let caption = lower(PAGES[6].0).unwrap();
+    let frame = host.frame(caption.as_bytes(), PAGES[6].1.as_bytes(), 320., 144., 1.).unwrap();
+    assert!(frame.screen.nodes.iter().any(|node| node.key == "a" && node.name == "Albums"));
     for (index, expected) in ["Photos screen", "Files screen", "Photos screen"].iter().enumerate() {
         let frame = host.frame(ir.as_bytes(), PAGES[index].1.as_bytes(), 320., 144., 1.).unwrap();
         let panels: Vec<_> = frame.screen.nodes.iter().map(|n| n.text).filter(|t| t.ends_with(" screen")).collect();

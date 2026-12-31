@@ -820,9 +820,13 @@ impl<'a> Lower<'a, '_> {
                     };
                     let choices = scratch.filled(options.len(), ("", "", ""))?;
                     for (choice, option) in choices.iter_mut().zip(options) {
-                        let text = |name| self.choice_text(*option, name, scope, at);
-                        let icon = if option.field("icon").is_some() { text("icon")? } else { "" };
-                        *choice = (text("value")?, text("label")?, icon);
+                        let label = if option.field("labelParts").is_some() {
+                            self.label(*option, None, scope, at, scratch)?
+                        } else { self.choice_text(*option, "label", scope, at)? };
+                        let icon = if option.field("icon").is_some() {
+                            self.choice_text(*option, "icon", scope, at)?
+                        } else { "" };
+                        *choice = (self.choice_text(*option, "value", scope, at)?, label, icon);
                     }
                     let disabled = self.nodes.as_slice()[at as usize].disabled;
                     if source == "tabs" {
@@ -1065,7 +1069,10 @@ impl<'a> Lower<'a, '_> {
                     out.align = Align::Stretch;
                     semantics.role = "progressbar";
                     semantics.min = "0";
-                    if spoken.is_empty() { spoken = self.attribute(node, "label", scope); }
+                    out.name = if node.field("labelParts").is_some() {
+                        self.label(node, None, scope, at, scratch)?
+                    } else { self.attribute(node, "label", scope) };
+                    semantics.explicit_name |= !out.name.is_empty();
                 } else if kind == Kind::Stack && visual.field("axis").and_then(Json::str) == Some("overlay") {
                     if !matches!(style.width, Size::Points(_)) || !matches!(style.height, Size::Points(_)) {
                         return Err(ReadError::BadField { at, field: "overlay width and height" });
@@ -1569,7 +1576,7 @@ impl<'a> Lower<'a, '_> {
         if node.field("label").is_some_and(|label| label.str().is_none()) {
             return Err(ReadError::BadField { at, field: "label" });
         }
-        progress_children(value, max, self.attribute(node, "label", scope), scratch)
+        progress_children(value, max, self.nodes.as_slice()[at as usize].name, scratch)
     }
 
     fn choice_text(&self, item: Json<'a>, field: &'static str, scope: Option<&Scope<'a, '_>>, at: u32) -> Result<&'a str, ReadError> {
