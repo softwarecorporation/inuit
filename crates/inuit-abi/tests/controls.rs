@@ -611,6 +611,12 @@ fn list_override(component: &str, case: &str) -> String {
 }
 
 #[test]
+fn unnamed_group_does_not_borrow_its_child_name() {
+    let ir = list_override("div role=group\n  span\n    \"Item\"", "group");
+    check_readers(&ir, [("group", ""), ("text", "Item")]);
+}
+
+#[test]
 fn list_override_keeps_button_role_in_all_readers() {
     let ir = list_override(
         "button aria-invalid=false @click=\"save\"\n  span\n    \"Save\"",

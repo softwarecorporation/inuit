@@ -487,10 +487,12 @@ These records are a snapshot, not an editable copy of the field.
 The reading order includes text, explicit labels, named images, buttons,
 inputs and lists and list items with authored semantics. Crepus `ul` and `li`
 with `required`, `aria-invalid` or `aria-label` use the role string `list` or
-`listitem` unless the author supplies a role. Unnamed lists and items do not
-borrow their children's names. They add no keyboard stops.
-Decorative images and descendants of buttons and inputs have no
-separate record. Text and images add no keyboard stops: `inuit_focus_next`
+`listitem` unless the author supplies a role. They add no keyboard stops.
+Only buttons derive a missing name from their children. Unnamed groups,
+lists and items keep an empty name.
+Decorative images and direct text or image labels of buttons and inputs have
+no separate record. Nested layouts can contain distinct titles and actionable
+controls, which keep their records. Text and images add no keyboard stops: `inuit_focus_next`
 still walks only controls. Use the visible bit and clipped device-pixel bounds
 to place the accessible elements for the current frame.
 
