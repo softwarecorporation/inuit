@@ -280,7 +280,7 @@ impl Lower {
     /// The tree node for an element and everything inside it.
     fn element(&mut self, element: &Element) -> Result<Vec<Value>, LowerError> {
         let original = element.tag.as_str();
-        if original == "slot" && self.open.len() > 1 {
+        if original == "slot" {
             if element.id.is_some() || !element.bindings.is_empty() || !element.classes.is_empty()
                 || !element.conditional_classes.is_empty() || !element.event_handlers.is_empty()
                 || !element.animations.is_empty()
@@ -291,14 +291,25 @@ impl Lower {
                 slot.used = true;
                 return Ok(slot.children.clone());
             }
-            return self.nodes(&element.children);
+            if self.open.len() > 1 {
+                return self.nodes(&element.children);
+            }
+        }
+        if matches!(original, "motion" | "pre" | "slot") && self.is_component(original) {
+            return self.component_tag(original, element);
+        }
+        if original == "motion" && (!element.animations.is_empty() || !element.bindings.is_empty()
+            || !element.event_handlers.is_empty()) {
+            return Err(LowerError::Unsupported("motion behavior".into()));
         }
         web::validate(element, false)?;
         // Crepus folds a single Text child into its parent, but leaves a raw
         // expression inside the container. Links keep their own inline runs.
         let raw = original != "a" && TEXT_TAGS.contains(&original)
             && matches!(element.children.as_slice(), [Node::RawText(_)]);
-        let tag = if raw || original == "stack" || web::container(original) { "div" } else { original };
+        let tag = if raw || matches!(original, "stack" | "motion" | "slot") || web::container(original) {
+            "div"
+        } else { original };
         // Native evaluates classes against an empty context. Keep size paths
         // out of that pass until the reader knows which row it is drawing.
         let mut sizes = Vec::new();
@@ -325,6 +336,15 @@ impl Lower {
         for (axis, path) in sizes {
             let field = if axis == "h" { "heightBind" } else { "widthBind" };
             known["style"][field] = json!(path);
+        }
+
+        if original == "pre" && known["kind"] == "scroll" {
+            // Native wraps scrolling content in a stack carrying the layout hints.
+            known["children"][0]["children"] = Value::Array(self.nodes(&element.children)?);
+            if let Some(id) = &element.id {
+                known["style"]["id"] = json!(id);
+            }
+            return Ok(vec![known]);
         }
 
         if TEXT_TAGS.contains(&tag) || tag == "br" {

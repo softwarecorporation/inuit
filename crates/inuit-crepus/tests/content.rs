@@ -33,6 +33,23 @@ fn raw_literals_are_text_and_never_markup() {
 }
 
 #[test]
+fn static_containers_keep_the_native_children() {
+    for source in [
+        "motion flex-row gap-2\n  span\n    \"CPU\"",
+        "pre\n  \"line one\"",
+        "slot\n  div\n    \"Fallback\"",
+    ] {
+        let native: Value = serde_json::from_str(&lower(source, &json!({})).unwrap()).unwrap();
+        let actual: Value = serde_json::from_str(&lower_for_inuit(source).unwrap()).unwrap();
+        let (want, got) = (&native["root"][0], &actual["root"][0]);
+        assert_eq!(got["kind"], want["kind"]);
+        assert_eq!(got["axis"], want["axis"]);
+        assert_eq!(texts(got), texts(want));
+    }
+    assert!(lower_for_inuit("motion @click=go").is_err());
+}
+
+#[test]
 fn names_the_missing_host_surface_or_native_refusal() {
     for source in [
         include_str!("../../../examples/template-content/embed.crepus"),

@@ -47,7 +47,7 @@ crepus/docs-site/index.crepus | Inuit does not lower a `an element inside a a` y
 crepus/examples/advanced/benchmarks/crepus-web/index.crepus | match
 crepus/examples/advanced/benchmarks/crepus-webext/views/ui.crepus | node 1 has a kind Inuit does not draw: `+++`
 crepus/examples/advanced/counter/counter.crepus | match
-crepus/examples/advanced/embedded-stm32/ui.crepus | node 1 has a kind Inuit does not draw: `motion`
+crepus/examples/advanced/embedded-stm32/ui.crepus | match
 crepus/examples/advanced/lvgl-pro-mode/ui.crepus | node 5 has a kind Inuit does not draw: `progress`
 crepus/examples/advanced/lvgl-stm32/ui.crepus | node 5 has a kind Inuit does not draw: `progress`
 crepus/examples/advanced/mobile-app/views/main.crepus | node 3 has a kind Inuit does not draw: `tabs`
@@ -57,15 +57,15 @@ crepus/examples/advanced/render/report.crepus | match
 crepus/examples/advanced/ssr-demo/templates/about.crepus | match
 crepus/examples/advanced/ssr-demo/templates/echo.crepus | native: render error: unsupported View IR button type "submit"; only ordinary buttons are supported; Inuit: Inuit does not lower a `form attribute method` yet
 crepus/examples/advanced/ssr-demo/templates/index.crepus | match
-crepus/examples/advanced/ssr-demo/templates/manifest.crepus | node 4 has a kind Inuit does not draw: `pre`
+crepus/examples/advanced/ssr-demo/templates/manifest.crepus | match
 crepus/examples/advanced/ssr-demo/templates/time.crepus | match
 crepus/examples/advanced/todo-web/todo.crepus | match
 crepus/examples/advanced/weather-web/weather.crepus | match
-crepus/examples/embedded-dashboard/ui.crepus | node 1 has a kind Inuit does not draw: `motion`
+crepus/examples/embedded-dashboard/ui.crepus | match
 crepus/examples/native-shells/views/all-components.crepus | node 7 has a kind Inuit does not draw: `picker`
 crepus/examples/native-shells/views/main.crepus | match
 crepus/examples/quicknote/views/ui.crepus | native: render error: unsupported View IR button type "submit"; only ordinary buttons are supported; Inuit: Inuit does not lower a `an element inside a span` yet
-crepus/examples/showcase/components/card.crepus | node 6 has a kind Inuit does not draw: `slot`
+crepus/examples/showcase/components/card.crepus | match
 crepus/examples/showcase/components-demo.crepus | Inuit does not lower a `let` yet
 crepus/examples/showcase/controls.crepus | node 14 has a kind Inuit does not draw: `picker`
 crepus/examples/showcase/full-range.crepus | native: parse error: unexpected text after control-flow expression; Inuit: template: parse error: unexpected text after control-flow expression

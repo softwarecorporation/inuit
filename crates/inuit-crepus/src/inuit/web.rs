@@ -4,7 +4,7 @@ use super::{Element, LowerError, Node, TextPart, Value, attribute, json, raw_att
 pub(super) fn container(tag: &str) -> bool {
     matches!(
         tag,
-        "body" | "main" | "header" | "footer" | "article" | "aside" | "nav" | "form"
+        "body" | "main" | "header" | "footer" | "article" | "aside" | "nav" | "form" | "pre"
     )
 }
 

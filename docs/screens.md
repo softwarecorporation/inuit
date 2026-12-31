@@ -28,7 +28,9 @@ To reuse a component, put its `.crepus` file beside the template. Use
 `include` or a tag with the file's name. The [include examples](../examples/includes)
 show both forms passing a `key` prop to `tray-label`.
 A default `slot` keeps the caller's bindings. Loop variables shadow props
-with the same name.
+with the same name. When you preview the component file on its own, `slot`
+draws its fallback children in a stack. `pre` and a static `motion` also
+draw as stacks. Inuit refuses animation and event handlers on `motion`.
 
 Live templates can compare numeric paths with each other or with signed
 JSON numbers, as in `if {balance >= -0.25 && balance < 1.5e0}`.
