@@ -691,10 +691,12 @@ the wheel, or use the arrow keys. The host chooses the row and calls
 Use a width prefix to start a utility at a minimum viewport width in points.
 The boundary counts: `sm:` applies at 640 points on both 1× and 2× screens.
 
-For `motion` and `pre`, put scrolling on the base element. For example,
-`overflow-y-auto sm:flex-row` changes the layout inside a scroll container.
-Inuit refuses `sm:overflow-y-auto` on its own because a variant cannot add
-a scroll container to the element tree.
+For `motion` and `pre`, Inuit refuses `sm:overflow-x-auto` or `sm:overflow-y-auto`
+on its own because a variant cannot add a scroll container to the element tree.
+Putting `overflow-x-auto` on the base element instead enables horizontal
+scrolling and clips both axes at every width, even below 640 points. Content
+outside the vertical bounds stays out of reach. A variant such as `sm:flex-row`
+can still change the layout inside the scroll container.
 
 | Prefix | `sm:` | `md:` | `lg:` | `xl:` | `2xl:` |
 |---|---:|---:|---:|---:|---:|

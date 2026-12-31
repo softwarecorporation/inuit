@@ -62,14 +62,24 @@ fn unordered_lists_keep_native_rows_and_live_text() {
 #[test]
 fn breakpoint_only_scroll_wrappers_are_refused() {
     for tag in ["motion", "pre"] {
-        let source = format!("{tag} flex-row h-[40px] sm:overflow-y-auto\n  span\n    \"Body\"");
-        assert!(matches!(
-            lower_for_inuit(&source),
-            Err(inuit_crepus::LowerError::Unsupported(reason))
-                if reason.contains(tag) && reason.contains("overflow")
-                    && reason.contains("move scrolling to the base element")
-                    && reason.contains(&format!("`{tag} overflow-y-auto`"))
-        ));
+        for axis in ["x", "y"] {
+            let source =
+                format!("{tag} flex-row h-[40px] sm:overflow-{axis}-auto\n  span\n    \"Body\"");
+            let Err(inuit_crepus::LowerError::Unsupported(reason)) = lower_for_inuit(&source)
+            else {
+                panic!("expected refusal for {source}");
+            };
+            assert!(reason.contains(tag) && reason.contains("overflow"));
+            assert!(reason.contains("move scrolling to the base element"));
+            assert!(
+                reason.contains(&format!("`{tag} overflow-{axis}-auto`")),
+                "{reason}"
+            );
+            assert!(
+                reason.contains("changes behavior")
+                    && reason.contains("clips both axes at every width")
+            );
+        }
     }
 }
 

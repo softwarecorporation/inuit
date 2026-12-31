@@ -298,8 +298,10 @@ impl Lower {
                 let Some(mut choice) = self.element(&variant)?.pop() else { continue };
                 // Adaptive presentation cannot insert or remove the content stack.
                 if matches!(tag, "motion" | "pre") && choice["kind"] != node["kind"] {
+                    let axis = if choice["axis"] == "row" { "x" } else { "y" };
                     return Err(LowerError::Unsupported(format!(
-                        "adaptive overflow on {tag}: move scrolling to the base element, e.g. `{tag} overflow-y-auto`"
+                        "adaptive overflow on {tag}: if you move scrolling to the base element, \
+                         e.g. `{tag} overflow-{axis}-auto`, this changes behavior: the container clips both axes at every width"
                     )));
                 }
                 accessibility(element, &mut choice);
