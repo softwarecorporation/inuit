@@ -5,21 +5,21 @@ inuit/includes/components/action.crepus | native: render error: unsupported View
 inuit/includes/components/details.crepus | match
 inuit/includes/components/flag.crepus | match
 inuit/includes/components/flags-literal.crepus | template: include gives the condition of an if a literal: `on`
-inuit/includes/components/flags.crepus | match
+inuit/includes/components/flags.crepus | screen/#0: (align, justify) (Stretch, Start) vs (Start, Start)
 inuit/includes/components/items.crepus | native: render error: unsupported View IR control state `disabled` on `<button>`; Inuit: frame
 inuit/includes/components/outer.crepus | native: include path error: include path outside base dir: ../inner/pane.crepus; Inuit: frame
 inuit/includes/components/plot-sign.crepus | screen/#0: axis "column" vs "row"
 inuit/includes/components/portrait.crepus | screen/#2: src "{photo}" vs ""
-inuit/includes/components/rows.crepus | match
+inuit/includes/components/rows.crepus | screen/#0: different padding
 inuit/includes/components/tags.crepus | screen/#0/#0/#0: extra child
-inuit/includes/components/tray-label.crepus | match
+inuit/includes/components/tray-label.crepus | screen/#0: (align, justify) (Stretch, Start) vs (Start, Start)
 inuit/includes/inner/badge.crepus | match
-inuit/includes/inner/pane.crepus | match
+inuit/includes/inner/pane.crepus | screen/#0: (align, justify) (Stretch, Start) vs (Start, Start)
 inuit/includes/sections/garden.crepus | native: include path error: include path outside base dir: ../components/plot-sign.crepus; Inuit: frame
 inuit/react/card.crepus | match
 inuit/react/groups.crepus | match
-inuit/react/rows.crepus | match
-inuit/react/spread.crepus | match
+inuit/react/rows.crepus | screen/list/north: (align, justify) (Center, Center) vs (Center, Start)
+inuit/react/spread.crepus | screen/#0/#0: different font
 inuit/template-components/First.crepus | include cycle
 inuit/template-components/Second.crepus | include cycle
 inuit/template-components/indent/SwitchRow.crepus | native: render error: unsupported View IR control state `disabled` on `<button>`; Inuit: frame
@@ -36,9 +36,9 @@ inuit/template-content/island.crepus | Inuit does not lower a `embed card.html n
 inuit/template-content/jsx.crepus | match
 inuit/template-expressions/indent.crepus | Inuit does not lower a `let` yet
 inuit/template-expressions/jsx.crepus | Inuit does not lower a `let` yet
-inuit/template-handlers/indent.crepus | match
-inuit/template-handlers/jsx.crepus | match
-crepus/crates/crepuscularity-cli/templates/native/views/main.crepus | match
+inuit/template-handlers/indent.crepus | screen/#0/#1: (align, justify) (Center, Center) vs (Center, Start)
+inuit/template-handlers/jsx.crepus | screen/#0/#1: (align, justify) (Center, Center) vs (Center, Start)
+crepus/crates/crepuscularity-cli/templates/native/views/main.crepus | screen/#0/#3/#0: (align, justify) (Center, Center) vs (Center, Start)
 crepus/crates/crepuscularity-gpui-kit/examples/support/counter.crepus | node 6 binds with an expression Inuit does not read: `self.count > 0`
 crepus/crates/crepuscularity-native/tests/fixtures/hello.crepus | match
 crepus/crates/crepuscularity-tui/tests/fixtures/reference_fields.crepus | match
@@ -46,7 +46,7 @@ crepus/crates/crepuscularity-tui/tests/fixtures/ui.crepus | Inuit does not lower
 crepus/docs-site/index.crepus | Inuit does not lower a `an element inside a a` yet
 crepus/examples/advanced/benchmarks/crepus-web/index.crepus | match
 crepus/examples/advanced/benchmarks/crepus-webext/views/ui.crepus | node 1 has a kind Inuit does not draw: `+++`
-crepus/examples/advanced/counter/counter.crepus | match
+crepus/examples/advanced/counter/counter.crepus | screen/#0/#2: (align, justify) (Center, Center) vs (Center, Start)
 crepus/examples/advanced/embedded-stm32/ui.crepus | match
 crepus/examples/advanced/lvgl-pro-mode/ui.crepus | node 5 has a kind Inuit does not draw: `progress`
 crepus/examples/advanced/lvgl-stm32/ui.crepus | node 5 has a kind Inuit does not draw: `progress`
@@ -72,7 +72,7 @@ crepus/examples/showcase/full-range.crepus | native: parse error: unexpected tex
 crepus/examples/showcase/jsx-demo.crepus | node 4 has no readable `a length`
 crepus/examples/showcase/layout.crepus | node 4 has no readable `a length`
 crepus/examples/showcase/multi-target-demo.crepus | node 5 binds with an expression Inuit does not read: `score >= 90`
-crepus/examples/showcase/product-dashboard.crepus | match
+crepus/examples/showcase/product-dashboard.crepus | screen/#0/#3/#1: (align, justify) (Center, Center) vs (Center, Start)
 crepus/examples/showcase/typography.crepus | node 4 has no readable `a length`
 crepus/examples/showcase/ui-demo.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: template: include ui.crepus#Card
 crepus/examples/showcase/ui.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `let` yet
@@ -84,17 +84,17 @@ crepus/examples/ui-library/examples/settings.crepus | native: render error: unsu
 crepus/examples/ui-library/examples/ui-library.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `let` yet
 crepus/examples/ui-library/transfer-progress.crepus | Inuit does not lower a `let` yet
 crepus/examples/ui-library/ui-library.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `let` yet
-crepus/examples/web-site/index.crepus | match
+crepus/examples/web-site/index.crepus | screen/#0/status: (align, justify) (Center, Center) vs (Center, Start)
 crepus/plugins/crepuscularity-flutter/test/fixtures/font-sizes.crepus | match
 crepus/plugins/crepuscularity-flutter/test/fixtures/main.crepus | match
 crepus/plugins/crepuscularity-flutter/test/fixtures/styles.crepus | match
 crepus/plugins/fixtures/hello.crepus | match
-crepus/plugins/fixtures/html-multiple.crepus | match
-crepus/plugins/fixtures/interactive.crepus | match
+crepus/plugins/fixtures/html-multiple.crepus | screen/#2: (align, justify) (Center, Center) vs (Center, Start)
+crepus/plugins/fixtures/interactive.crepus | screen/#0/#2: (align, justify) (Center, Center) vs (Center, Start)
 crepus/plugins/fixtures/relative-include/main.crepus | match
 crepus/plugins/fixtures/relative-include/part.crepus | match
-crepus/plugins/ruby/fixtures/interactive.crepus | match
-crepus/plugins/zpui/examples/counter.crepus | match
+crepus/plugins/ruby/fixtures/interactive.crepus | screen/#0/#1: (align, justify) (Center, Center) vs (Center, Start)
+crepus/plugins/zpui/examples/counter.crepus | screen/#0/#1: (align, justify) (Center, Center) vs (Center, Start)
 crepus/plugins/zpui/examples/form.crepus | Inuit does not lower a `a attribute target` yet
 crepus/scripts/fixtures/native-action-queue/KotlinLexicalScope.crepus | match
 crepus/scripts/fixtures/native-action-queue/SwiftLexicalScopes.crepus | match

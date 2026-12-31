@@ -20,6 +20,15 @@ fn adaptive_raw_text_keeps_one_body_and_the_selected_axis() {
                 assert_eq!(nodes[1].style.background, Some(0x112233ff));
             }
         }
+        for attr in ["for", "htmlFor", ":for", ":htmlFor"] {
+            let source = format!("label {attr}=\"name\" sm:flex-row\n  {{\"Name\"}}\ninput #name bind=name\n");
+            let ir = inuit_crepus::lower_for_inuit(&source).unwrap();
+            let frame = host.frame(ir.as_bytes(), b"{}", 640., 80., scale).unwrap();
+            let nodes = frame.screen.nodes;
+            assert_eq!(nodes[1].axis, Axis::Row);
+            let target = nodes[1].semantics.unwrap().label_for;
+            assert_eq!(nodes[target as usize].key, "name");
+        }
     }
 }
 
