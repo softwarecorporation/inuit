@@ -1,0 +1,4 @@
+include library.crepus#Tray spacing=3
+  span
+    "{detail}"
+include library.crepus#Tray title={caption}

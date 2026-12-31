@@ -1,0 +1,5 @@
+tabs bind=page
+  tab value="photos" label="Photos" icon="photo.on.rectangle"
+    div "Photos screen"
+  tab value="files" label="Files"
+    div "Files screen"

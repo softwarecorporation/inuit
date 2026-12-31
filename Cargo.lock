@@ -310,6 +310,7 @@ dependencies = [
 name = "inuit"
 version = "0.1.0"
 dependencies = [
+ "crepuscularity-core",
  "inuit-abi",
  "inuit-core",
  "inuit-crepus",
@@ -335,6 +336,7 @@ dependencies = [
  "inuit",
  "inuit-anim",
  "inuit-core",
+ "inuit-crepus",
  "inuit-inaug",
  "inuit-layout",
  "inuit-scene",

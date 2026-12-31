@@ -19,7 +19,10 @@ with tempfile.TemporaryDirectory() as tmp:
     def build(*args):
         subprocess.run(args, cwd=tmp, check=True, env={k: v for k, v in os.environ.items() if k != "SDKROOT"})
 
-    build("clang", "--target=x86_64-unknown-none", "-ffreestanding", "-fno-stack-protector", "-O2",
+    flags = ["-DCONTROL_FRAMES"] if sys.argv[3:] == ["--controls"] else []
+    if sys.argv[3:] == ["--short-controls"]:
+        flags = ["-DREPORT_WARNINGS"]
+    build("clang", "--target=x86_64-unknown-none", "-ffreestanding", "-fno-stack-protector", "-O2", *flags,
           "-c", here / probe, "-o", "probe.o")
     # Cargo can place each dependency in its own build directory instead of deps/.
     paths = {release / "deps", *(lib.parent for lib in release.glob("build/*/*/out/*.rlib"))}

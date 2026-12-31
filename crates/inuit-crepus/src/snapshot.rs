@@ -153,19 +153,19 @@ struct DisplayFile {
 
 // Check even dormant arms and slot fallbacks. Resolve only the parsed files
 // checked here, so a file cannot change between validation and evaluation.
-fn check_file(nodes: &[Node], open: &mut Vec<PathBuf>, files: &mut HashMap<PathBuf, DisplayFile>) -> Result<bool, LowerError> {
-    let dir = open.last().and_then(|file| file.parent()).ok_or_else(|| LowerError::Template("missing include directory".into()))?.to_owned();
+fn check_file(nodes: &[Node], open: &mut Vec<(PathBuf, Option<String>)>, files: &mut HashMap<PathBuf, DisplayFile>) -> Result<bool, LowerError> {
+    let dir = open.last().and_then(|(file, _)| file.parent()).ok_or_else(|| LowerError::Template("missing include directory".into()))?.to_owned();
     let mut pending: Vec<_> = nodes.iter().collect();
     let mut slot = false;
     while let Some(node) = pending.pop() {
         match node {
             Node::Include(include) => {
                 let path = resolve_include_path(Some(&dir), &include.path).map_err(template_error)?;
-                inuit::check_include(open, &path)?;
+                inuit::check_include(open, &path, None)?;
                 let source = std::fs::read_to_string(&path)
                     .map_err(|e| LowerError::Template(format!("include {}: {e}", path.display())))?;
                 let body = parse_template(&source).map_err(template_error)?;
-                open.push(path.clone());
+                open.push((path.clone(), None));
                 let takes_slot = check_file(&body, open, files)?;
                 open.pop();
                 if takes_slot == include.slot.is_empty() {
@@ -206,7 +206,7 @@ pub(crate) fn file_frame(nodes: &[Node], data: &Value, file: PathBuf) -> Result<
     let mut files = HashMap::new();
     let mut scope = template_context(data)?;
     scope.base_dir = file.parent().map(PathBuf::from);
-    check_file(nodes, &mut vec![file], &mut files)?;
+    check_file(nodes, &mut vec![(file, None)], &mut files)?;
     inuit::lower_nodes(&resolve(nodes, &scope, &files, false)?, None)
 }
 

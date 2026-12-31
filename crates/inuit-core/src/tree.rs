@@ -444,6 +444,8 @@ pub struct Caret {
 pub struct Semantics<'a> {
     pub(crate) explicit_name: bool,
     pub role: &'a str,
+    /// The tab's resolved platform icon name, independent of its visible label.
+    pub icon: &'a str,
     pub form_name: &'a str,
     pub input_type: &'a str,
     pub value: &'a str,

@@ -45,6 +45,7 @@ libc = "0.2"
 objc2 = "0.6.5"
 
 [dev-dependencies]
+crepuscularity-core.workspace = true
 inuit-abi = { path = "../inuit-abi" }
 # A test draws screens through the Rust although the libraries are linked.
 inuit-inaug = { path = "../inuit-inaug", features = ["rust-way"] }

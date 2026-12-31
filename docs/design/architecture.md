@@ -1616,12 +1616,13 @@ it needs.
    row as `item={row}`, including into `:href` action holes. `role` and
    `aria-label` describe the expanded roots rather than naming props.
    A literal prop can fill a label, placeholder, section header, image source,
-   alternative text, role or whole link. A field's `bind`, a `disabled`
+   alternative text, role or whole link. It can supply progress numbers,
+   option and tab values and tab icons. A field's `bind`, a `disabled`
    condition and holes inside actions still require paths from the caller.
    A default `slot` keeps the caller's bindings even when the component
    declares a loop with the same name. Inuit rejects children without a slot,
    literals where a native attribute needs a path, and include cycles.
-   A prop used only in ignored metadata, such as `value` on a `span`, is
+   A prop used only in ignored metadata, such as `value` on a `span` outside a picker, is
    [unknown in both forms](../../crates/inuit-crepus/tests/components.rs).
    Lowering one file is
    `lower_for_inuit_at`; `lower_for_inuit` lowers a bare source and refuses an
@@ -1638,8 +1639,21 @@ it needs.
    refused in a text and in an input, and is never read as the bare name
    `query`. Whoever keeps the state of a field writes nothing through such a
    binding. It draws stacks, text, buttons, spacers, dividers, scrolling
-   boxes, lists, and an input with its value or its
-   placeholder, and a picture. It refuses any other kind of node by name.
+   boxes, lists, an input with its value or its placeholder, pictures and
+   progress bars. A `progress` node keeps numbers or braced paths and sums in
+   View IR. The reader turns it into an optional label and a row whose two
+   boxes share the width in proportion to completed and remaining work.
+   It uses the same resolved numbers for the bar's value and maximum in the reader tree.
+   Metal, software and the guest use the same boxes. A `picker` reads its
+   bound string, option values and labels at frame time. Its buttons share
+   the space left after sizing their labels.
+   For a live label without an explicit value, `valueFromLabel` tells the
+   reader to derive the key after resolving the label. The program
+   owns the selection. A `tabs` node uses the same buttons above the active
+   panel. Each button keeps the resolved icon name in its semantics.
+   View IR keeps every panel, but only the selected one contributes
+   layout, drawing records and hit targets. The reader refuses any other
+   kind of node by name.
    A binding that the data does not hold draws nothing for the node that
    reads it: an empty text, no rows from a loop, no picture. A bar is shown
    with data that changes shape, before its first search and after it. A

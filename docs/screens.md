@@ -4,6 +4,8 @@
 
 Run the [companion example](../README.md#run-the-companion) from the repository
 root. In the commands below, `inuit` stands for `cargo run -p inuit --bin inuit --`.
+Pass the path to a JSON file with `--context`, for example
+`--context examples/companion/context.json`. The flag does not accept inline JSON.
 
 The [template](../examples/companion/CompanionScreen.inui) binds each button
 to one entry in the `items` array in [context.json](../examples/companion/context.json):
@@ -18,6 +20,11 @@ list inset
         span "{item.label}"
 ```
 
+For an unordered list, use `ul` with `li` children. Each row keeps its
+own styling and live bindings. Inuit does not add bullet characters.
+Inuit refuses event handlers on `ul` and `li`. Put a button in a row
+to handle a click.
+
 Changing `item.label` changes what the button says. Changing `item.id`
 changes the event the program receives. Use `input #search bind=query` for
 an editable value, `textarea #notes bind=notes` for multiple lines, or
@@ -27,8 +34,16 @@ includes a script that types into the field.
 To reuse a component, put its `.crepus` file beside the template. Use
 `include` or a tag with the file's name. The [include examples](../examples/includes)
 show both forms passing a `key` prop to `tray-label`.
+In a live template, `include library.crepus#Tray` selects a named section. Supplied props
+override that section's literal defaults. A class suffix such as `gap-{spacing}`
+needs a constant value, not a live model path.
 A default `slot` keeps the caller's bindings. Loop variables shadow props
-with the same name.
+with the same name. In the top-level file, `slot` names a sibling `slot.crepus`
+component if one exists. Otherwise the built-in `slot` takes no attributes
+and draws its fallback children in a stack. A scrolling `pre` or static
+`motion` keeps its content stack inside the scroll container, so a row can
+scroll vertically. Responsive direction, gap and alignment apply to that
+inner stack. Inuit refuses animation and event handlers on `motion`.
 
 Live templates can compare numeric paths with each other or with signed
 JSON numbers, as in `if {balance >= -0.25 && balance < 1.5e0}`.
@@ -51,8 +66,8 @@ For Crepus templates, `inuit render`, `inuit window` and `inuit ir --for-inuit`
 call `inuit_crepus::lower_for_frame_at(path, &data)`. Plain `inuit ir` uses
 Crepuscularity's own lowering. The frame commands use live lowering unless a
 `let` or `default` declaration anywhere in the file requires a display
-snapshot. File snapshots check every included file, even in inactive
-branches, before drawing. Only display content is allowed: a control or
+snapshot. File snapshots include whole files and check them even in inactive
+branches before drawing. Only display content is allowed: a control or
 handler could otherwise stay live beside frozen text. Supply each included
 `slot` with content, which reads the caller's bindings. Included files cannot
 declare locals. Lower again when the data changes. Use `lower_for_inuit_at`
@@ -86,6 +101,61 @@ such as `[2 items]` or control characters other than newline and tab, use
 `lower_snapshot`. Live lowering uses a column and one nested `if` per literal
 arm. At most 21 literal arms fit. Enclosing elements and arm contents count
 toward the same 48-level View IR limit, so fewer may fit.
+
+## Progress
+
+Use `progress value=62 max=100 label="Transfer"` to show how much work has
+finished. The optional label sits above the bar. The bar uses the available
+width, stays empty below zero and fills at or above `max`. The default value
+is zero and the default maximum is 100. A maximum must be positive.
+Use `progress value={amount + 5} max={total}` for live numbers. Each frame
+reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
+The progress bar reports the same numbers to screen readers. A missing
+path uses the default for that field.
+An indented `"{caption}"` below the bar supplies a live label. Numeric
+constants such as `{(25)}` are evaluated when the template is read.
+See [the Crepus example](../examples/controls/progress.crepus).
+
+## Picker
+
+```crepus
+picker bind=mode
+  span value="matrix" "Matrix"
+  span "Stalwart"
+```
+
+With `{"mode":"stalwart"}` the second segment is selected. Crepus derives
+`stalwart` from the label when there is no `value`. An empty picker has no
+buttons. A disabled picker still displays the selection but sends no events.
+A tap reports the option value as `key` and the `@change` handler (by default
+the binding path) as `event`. Set the bound string to that key in the next
+frame to change the selection. See [the example](../examples/controls/picker.crepus).
+Use `option value={mode_value} label={mode_label}` to read both strings
+from the current frame. A tap reports the resolved value.
+Instead of `label`, indent `"{mode_label}"` under the option. Option values
+must be strings: `value={("a")}` is equivalent to `value="a"`.
+With no explicit value, a live caption of `Fast I/O` gives `fast_i_o`.
+Supply a value when the key should stay the same as the caption changes.
+
+## Tabs
+
+```crepus
+tabs bind=page
+  tab value="photos" label="Photos" icon="photo.on.rectangle"
+    div "Photos screen"
+  tab value="files" label="Files"
+    div "Files screen"
+```
+
+Set `page` to `files` to show the Files panel. A missing or unknown value
+opens the first panel. With no tabs there are no choices or panels. As with
+a picker, the caller handles the reported key and updates the binding.
+`disabled=true` prevents tab changes. The [example](../examples/controls/tabs.crepus)
+keeps the platform icon name in View IR; Inuit draws the text label only.
+`tab value={tab_value} label={tab_label} icon={tab_icon}` reads all three
+strings from the frame before choosing the active panel.
+Without a `label` attribute, a direct bound text child such as `"{caption}"`
+also names the tab. The child stays in the panel.
 
 ## Pictures
 
