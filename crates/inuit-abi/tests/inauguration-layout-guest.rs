@@ -88,6 +88,9 @@ fn cases() -> Vec<u8> {
             layout::Ask::Extent(used, gap, count) => (39, vec![
                 used.to_bits().into(), gap.to_bits().into(), *count as u64,
             ], expected),
+            layout::Ask::Outer(fit, fixed, padded) => (43, vec![
+                (*fit).into(), fixed.map_or(1 << 32, |v| u64::from(v.to_bits())), padded.to_bits().into(),
+            ], expected),
             layout::Ask::Advance((w, h), row, before, after, gap, cursor) => (42, vec![
                 w.to_bits().into(), h.to_bits().into(), (*row).into(), before.to_bits().into(),
                 after.to_bits().into(), gap.to_bits().into(), cursor.to_bits().into(),

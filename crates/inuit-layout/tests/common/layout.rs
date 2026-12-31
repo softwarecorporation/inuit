@@ -64,6 +64,7 @@ pub enum Ask {
     CrossExtent((f32, f32), bool, f32, f32),
     MainExtent((f32, f32), bool, f32, f32),
     Advance((f32, f32), bool, f32, f32, f32, f32),
+    Outer(bool, Option<f32>, f32),
     /// Content length, inner viewport length and requested scroll offset.
     Scroll([f32; 3]),
     Inset([f32; 4], [f32; 4]),
@@ -183,6 +184,7 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             let total = used + gap * inuit_layout::gaps(*count);
             vec![if total.is_nan() { 0x7fc0_0000 } else { bits(total) }]
         }
+        Ask::Outer(fit, fixed, padded) => vec![bits(if *fit { *padded } else { fixed.unwrap_or(*padded) })],
         Ask::Advance((w, h), row, before, after, gap, cursor) => {
             let child = if *row { w } else { h };
             let step = child + before + after + gap;
@@ -495,6 +497,15 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         }
     }
     let neg_qnan = f32::from_bits(0xffc0_0012);
+    for fit in [false, true] {
+        for fixed in [None, Some(-3.5), Some(-0.), Some(0.), Some(8.25), Some(f32::INFINITY), Some(neg_qnan)] {
+            for padded in [-9.25, -0., 0., 8.25f32.next_down(), 8.25, 8.25f32.next_up(),
+                           f32::NEG_INFINITY, f32::from_bits(0x7f81_2345)] {
+                visit(&Ask::Outer(fit, fixed, padded));
+                given += 1;
+            }
+        }
+    }
     for outer in [-0., 0., 8.25, f32::MAX, f32::INFINITY, f32::NEG_INFINITY, neg_qnan] {
         for inset in [-0., 0., 8.25f32.next_down(), 8.25, 8.25f32.next_up(), -f32::MAX,
                       f32::INFINITY, f32::NEG_INFINITY, f32::from_bits(0x7f81_2345)] {
