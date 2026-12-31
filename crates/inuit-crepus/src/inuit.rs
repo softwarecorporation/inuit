@@ -348,7 +348,10 @@ impl Lower {
         match tag {
             "button" => self.button(element, &classes, &known),
             "progress" | "picker" => {
-                let ir = render_nodes_to_ir(&[Node::Element(element.clone())], &TemplateContext::new())
+                let mut control = element.clone();
+                // Inuit resolves disabled against the live model. Native rejects it.
+                if tag == "picker" { control.bindings.retain(|b| !b.matches_prop("disabled")); }
+                let ir = render_nodes_to_ir(&[Node::Element(control)], &TemplateContext::new())
                     .map_err(|error| LowerError::Template(error.to_string()))?;
                 let Some(control) = ir.root.first() else { return Ok(vec![]); };
                 let mut value = serde_json::to_value(control)
