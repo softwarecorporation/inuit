@@ -21,6 +21,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.TextAttribute
 import android.widget.OverScroller
+import java.math.MathContext
 import kotlin.math.hypot
 import org.json.JSONArray
 
@@ -266,8 +267,8 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         val invalid: Boolean,
         val name: String,
         val value: String?,
-        val min: Float?,
-        val max: Float?,
+        val min: Double?,
+        val max: Double?,
         val focused: Boolean,
         val disabled: Boolean,
         val left: Float,
@@ -357,8 +358,8 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
                 invalid = entry.getBoolean("invalid"),
                 name = entry.getString("name"),
                 value = if (entry.isNull("value")) null else entry.getString("value"),
-                min = entry.optString("min").toFloatOrNull(),
-                max = entry.optString("max").toFloatOrNull(),
+                min = entry.optString("min").toDoubleOrNull(),
+                max = entry.optString("max").toDoubleOrNull(),
                 focused = entry.getBoolean("focused"),
                 disabled = entry.getBoolean("disabled"),
                 left = left,
@@ -437,12 +438,26 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
         } else if (control.semanticRole == "progressbar") {
             val min = control.min
             val max = control.max
-            val current = control.value?.toFloatOrNull()
+            val current = control.value?.toDoubleOrNull()
             if (min != null && max != null && current != null && min.isFinite() && max.isFinite() &&
                 min < max && current in min..max) {
-                node.rangeInfo = AccessibilityNodeInfo.RangeInfo.obtain(
-                    AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, min, max, current,
-                )
+                val type = AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT
+                val low = min.toFloat()
+                val high = max.toFloat()
+                val value = current.toFloat()
+                // RangeInfo accepts only floats. Keep a partial bar from rounding to empty or full.
+                node.rangeInfo = if (low.isFinite() && high.isFinite() && low < high &&
+                    (current == min || value > low) && (current == max || value < high)) {
+                    AccessibilityNodeInfo.RangeInfo.obtain(type, low, high, value)
+                } else {
+                    // Don't read out the rounding noise from scaling a JSON exponent one digit at a time.
+                    fun spoken(number: Double) = number.toBigDecimal(MathContext(15)).stripTrailingZeros()
+                    val amount = "${spoken(current)} / ${spoken(max)}"
+                    if (android.os.Build.VERSION.SDK_INT >= 30) node.stateDescription = amount
+                    else node.text = if (control.name.isEmpty()) amount else "${control.name}, $amount"
+                    val fraction = (current - min) / (max - min)
+                    AccessibilityNodeInfo.RangeInfo.obtain(type, 0f, 1f, fraction.toFloat())
+                }
             }
         }
         node.isAccessibilityFocused = number == focusedChild

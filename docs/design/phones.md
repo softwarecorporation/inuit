@@ -230,8 +230,12 @@ accessibility of AppKit with the same controls.
 
 On Android, TalkBack gets one read-only `ProgressBar` for a progress bar.
 Its name includes the caption unless `aria-label` replaces it. The view
-reports the range from zero to `max` and the current value within it, so
-an update can change the amount without changing the name.
+reports the range from zero to `max` and the current value within it.
+If Android cannot represent the range or would round a partial bar to empty
+or full, the view reports the fraction from zero to one instead.
+It also reports the amount and maximum in their original units, with up to
+15 significant digits. Android 11 and later get this as the state description.
+Earlier versions get it after the caption.
 
 A text inside a button or an input is not listed: the name of the control joins
 the text inside it, and an element of its own would take the touch from the
