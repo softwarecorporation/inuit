@@ -349,7 +349,12 @@ fn export(
             record.base.flags |= (s.required as u32) << 4 | (s.invalid as u32) << 5;
             record.label_for = s.label_for;
             record.labelled_by = s.labelled_by;
-            (record.role_offset, record.role_len) = put(s.role)?;
+            let role = match (s.role, node.role) {
+                ("", Role::List) => "list",
+                ("", Role::ListItem) => "listitem",
+                _ => s.role,
+            };
+            (record.role_offset, record.role_len) = put(role)?;
             (record.form_name_offset, record.form_name_len) = put(s.form_name)?;
             (record.input_type_offset, record.input_type_len) = put(s.input_type)?;
             (record.min_offset, record.min_len) = put(s.min)?;

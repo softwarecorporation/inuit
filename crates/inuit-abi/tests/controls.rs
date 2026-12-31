@@ -523,6 +523,33 @@ fn list_metadata_reaches_host_and_guest_without_adding_focus_stops() {
 }
 
 #[test]
+fn labelled_lists_export_implicit_roles_unless_overridden() {
+    let mut scratch = vec![0; 128 * 1024];
+    for (attrs, roles) in [
+        (("", ""), ["list", "listitem"]),
+        (("role=listbox", "role=option"), ["listbox", "option"]),
+    ] {
+        let ir = inuit_crepus::lower_for_inuit(&format!(
+            "ul aria-label=Choices {}\n  li aria-label=First {}",
+            attrs.0, attrs.1
+        ))
+        .unwrap();
+        let req = request(&ir, &mut scratch);
+        let (out, records) = accessibility::<2>(&req);
+        for ((record, role), name) in records.into_iter().zip(roles).zip(["Choices", "First"]) {
+            assert_eq!(
+                text(&req, &out, record.base.name_offset, record.base.name_len),
+                name.as_bytes()
+            );
+            assert_eq!(
+                text(&req, &out, record.role_offset, record.role_len),
+                role.as_bytes()
+            );
+        }
+    }
+}
+
+#[test]
 fn accessibility_includes_labels_and_named_images_without_extra_focus_stops() {
     let ir = r#"{"version":7,"root":[
         {"kind":"text","content":"Quantity","style":{"htmlTag":"label","htmlFor":"qty"}},
