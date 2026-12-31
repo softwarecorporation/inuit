@@ -25,7 +25,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crepuscularity_core::ast::{BindingOrigin, Element, Node, TextPart};
-use crepuscularity_core::context::TemplateContext;
+use crepuscularity_core::context::{TemplateContext, TemplateValue};
+use crepuscularity_core::eval::{eval_literal, validate_expr};
 use crepuscularity_native::{render_nodes_to_ir, to_json, IR_VERSION};
 use serde_json::{json, Value};
 
@@ -120,8 +121,9 @@ pub(crate) fn lower_nodes(nodes: &[Node], file: Option<(PathBuf, PathBuf)>) -> R
         None => Lower { oracle: HashMap::new(), dir: None, open: Vec::new(), slot: None, has_match: false },
     };
     let root = lower.nodes(nodes)?;
-    if lower.has_match && !root.iter().all(|node| fits_guest(node, 2)) {
-        return Err(LowerError::Unsupported("match exceeds View IR depth 48".into()));
+    if (lower.has_match || has_declaration(nodes)) && !root.iter().all(|node| fits_guest(node, 2)) {
+        let construct = if lower.has_match { "match" } else { "declaration" };
+        return Err(LowerError::Unsupported(format!("{construct} exceeds View IR depth 48")));
     }
     Ok(json!({ "version": IR_VERSION, "producer": "inuit-crepus", "root": root }).to_string())
 }
@@ -154,12 +156,51 @@ struct Slot {
     used: bool,
 }
 
+fn live_path(path: &str, declaration: bool) -> bool {
+    path.split('.').enumerate().all(|(index, part)| {
+        part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && eval_literal(part).is_none()
+            && (index == 0 || (declaration && matches!(part, "upper" | "trim" | "len" | "length"))
+                || !matches!(part, "upper" | "lower" | "trim" | "len" | "length"
+                | "is_empty" | "empty" | "abs" | "floor" | "ceil" | "round"))
+    })
+}
+
 impl Lower {
     /// The tree nodes for a list of template nodes.
     fn nodes(&mut self, nodes: &[Node]) -> Result<Vec<Value>, LowerError> {
         let mut out = Vec::new();
+        // A declaration encloses only its following siblings. Build from the
+        // inside out without recursing once per declaration in the source.
+        let mut scopes = Vec::new();
         for node in nodes {
-            out.extend(self.node(node)?);
+            let Node::LetDecl(decl) = node else {
+                out.extend(self.node(node)?);
+                continue;
+            };
+            if scopes.len() == 22 {
+                return Err(LowerError::Unsupported("declaration exceeds View IR depth 48".into()));
+            }
+            let expr = decl.expr.trim();
+            validate_expr(expr).map_err(|error| LowerError::Template(error.to_string()))?;
+            if decl.name.contains('.') || !live_path(&decl.name, false) {
+                return Err(LowerError::Unsupported(format!("declaration name {}", decl.name)));
+            }
+            let mut local = json!({"kind":"let", "name":decl.name, "default":decl.is_default});
+            match eval_literal(expr) {
+                Some(TemplateValue::Str(s)) => local["literal"] = Value::String(s),
+                Some(TemplateValue::Bool(b)) => local["literal"] = Value::Bool(b),
+                Some(TemplateValue::Null) => local["literal"] = Value::Null,
+                None if live_path(expr, true) => local["bind"] = json!(expr),
+                _ => return Err(LowerError::Unsupported(format!("let {} = {expr}", decl.name))),
+            }
+            scopes.push((std::mem::take(&mut out), local));
+        }
+        while let Some((mut before, mut local)) = scopes.pop() {
+            local["children"] = Value::Array(out);
+            before.push(local);
+            out = before;
         }
         Ok(out)
     }
@@ -200,13 +241,7 @@ impl Lower {
                 let subject = block.expr.trim();
                 // Only paths through object fields. Crepus also interprets
                 // some property names as operations on strings and numbers.
-                if !subject.split('.').enumerate().all(|(index, part)| {
-                    part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                        && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                        && literal_text(part).is_none()
-                        && (index == 0 || !matches!(part, "upper" | "lower" | "trim" | "len" | "length"
-                            | "is_empty" | "empty" | "abs" | "floor" | "ceil" | "round"))
-                }) {
+                if !live_path(subject, false) {
                     return Err(LowerError::Unsupported(format!("match subject {subject}")));
                 }
                 // Every literal adds an if object and a child array. Stop before
@@ -246,7 +281,7 @@ impl Lower {
                 column["children"] = Value::Array(children);
                 Ok(vec![column])
             }
-            Node::LetDecl(_) => Err(LowerError::Unsupported("let".into())),
+            Node::LetDecl(_) => unreachable!("declarations enclose their following siblings"),
             Node::Include(include) => self.component(&include.path, &include.props, &include.slot),
             Node::Embed(embed) => {
                 let surface = embed.adapter.as_deref().unwrap_or("embedded island");

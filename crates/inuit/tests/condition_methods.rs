@@ -188,6 +188,88 @@ fn each_loop_item_selects_its_own_match_arm() {
 }
 
 #[test]
+fn live_declarations_capture_before_shadowing_and_default_only_absent_names() {
+    let indent = r#"$: default name = " Guest "
+$: let title = name.trim.upper
+$: let size = title.len
+span "[{title}:{size}]"
+div
+  $: let title = title
+  $: default title = "wrong"
+  match {title}
+    GUEST =>
+      $: let title = name.trim
+      span "{title}"
+    _ =>
+      $: let title = other
+      span "{title}"
+  span "after:{title}"
+"#;
+    let jsx = r#"<let-default name="name" value=" Guest "/>
+      <let name="title" value={name.trim.upper}/><let name="size" value={title.len}/>
+      <span>[{title}:{size}]</span><div>
+        <let name="title" value={title}/><let-default name="title" value="wrong"/>
+        <match on={title}>
+          <case pattern="GUEST"><let name="title" value={name.trim}/><span>{title}</span></case>
+          <case><let name="title" value={other}/><span>{title}</span></case>
+        </match><span>after:{title}</span>
+      </div>"#;
+    for source in [indent, jsx] {
+        let live = lower_for_inuit(source).unwrap();
+        for (data, expected) in [
+            (serde_json::json!({}), ["[GUEST:5]", "Guest", "after:GUEST"]),
+            (serde_json::json!({"name":" éß ", "other":"alt"}), ["[ÉSS:3]", "alt", "after:ÉSS"]),
+            (serde_json::json!({"name":null, "other":"empty"}), ["[:]", "empty", "after:"]),
+        ] {
+            assert_texts(&lower_snapshot(source, &data).unwrap(), b"{}", &expected);
+            assert_texts(&live, data.to_string().as_bytes(), &expected);
+        }
+    }
+}
+
+#[test]
+fn declarations_do_not_escape_their_loop_iteration() {
+    let source = r#"$: let title = "outside"
+for group in {groups}
+  $: let title = group.name
+  for row in {group.rows}
+    $: default label = row.name
+    $: let title = label
+    span "{title}"
+  span "{title}"
+span "{title}"
+"#;
+    let data = serde_json::json!({"groups":[
+        {"name":"a", "rows":[{"name":"one"},{"name":"two"}]},
+        {"name":"b", "rows":[{"name":"three"}]}
+    ]});
+    let expected = ["one", "two", "a", "three", "b", "outside"];
+    assert_texts(&lower_snapshot(source, &data).unwrap(), b"{}", &expected);
+    assert_texts(&lower_for_inuit(source).unwrap(), data.to_string().as_bytes(), &expected);
+}
+
+#[test]
+fn live_declaration_errors_name_the_expression() {
+    let bad = "$: let title = name.upper()\n";
+    assert_eq!(lower_for_inuit(bad).unwrap_err(), lower(bad, &serde_json::json!({})).unwrap_err());
+    for expr in ["count + 1", "name.lower", "12"] {
+        let error = lower_for_inuit(&format!("$: let title = {expr}\n")).unwrap_err();
+        assert!(error.to_string().contains(expr), "{error}");
+    }
+    let deep = "$: let title = name\n".repeat(24);
+    assert!(lower_for_inuit(&deep).unwrap_err().to_string().contains("depth"));
+    for (tail, data, name) in [
+        ("span \"{title}\"", r#"{"name":[]}"#, "name"),
+        ("input bind={title}", r#"{"name":"A"}"#, "title"),
+    ] {
+        let live = lower_for_inuit(&format!("$: let title = name\n{tail}\n")).unwrap();
+        let mut arena = [0; 64 * 1024];
+        let error = read_view_ir(live.as_bytes(), Some(data.as_bytes()), 1., &mut Scratch::new(&mut arena)).unwrap_err();
+        assert!(error.to_string().contains(name), "{error}");
+    }
+}
+
+#[test]
 fn license_lines_choose_a_branch_for_each_crlf_line() {
     let ir = lower_for_inuit(
         r#"div

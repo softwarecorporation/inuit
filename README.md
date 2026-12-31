@@ -7,6 +7,8 @@ a software renderer.
 An `.inui` file uses Crepus syntax. You can also pass a `.crepus` file directly.
 The CLI evaluates [scoped declarations](examples/template-expressions/) with
 the supplied context for display-only screens.
+The [live reader](docs/screens.md#live-declarations) can instead reuse a screen
+with scalar declarations as its data changes.
 The [React reader](docs/screens.md#react-input) renders a subset of `.jsx`
 without running JavaScript. [Groups](examples/react/groups.jsx) shows how
 to combine prop spreads with `React.Fragment` without adding a layout box.
