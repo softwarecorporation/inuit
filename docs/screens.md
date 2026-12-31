@@ -81,6 +81,8 @@ width, stays empty below zero and fills at or above `max`. The default value
 is zero and the default maximum is 100. A maximum must be positive.
 Use `progress value={amount + 5} max={total}` for live numbers. Each frame
 reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
+An indented `"{caption}"` below the bar supplies a live label. Numeric
+constants such as `{(25)}` are evaluated when the template is read.
 See [the Crepus example](../examples/controls/progress.crepus).
 
 ## Picker
@@ -99,6 +101,8 @@ the binding path) as `event`. Set the bound string to that key in the next
 frame to change the selection. See [the example](../examples/controls/picker.crepus).
 Use `option value={mode_value} label={mode_label}` to read both strings
 from the current frame. A tap reports the resolved value.
+Instead of `label`, indent `"{mode_label}"` under the option. Option values
+must be strings: `value={("a")}` is equivalent to `value="a"`.
 
 ## Pictures
 
