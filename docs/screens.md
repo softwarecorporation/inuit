@@ -154,8 +154,10 @@ a picker, the caller handles the reported key and updates the binding.
 keeps the platform icon name in View IR; Inuit draws the text label only.
 `tab value={tab_value} label={tab_label} icon={tab_icon}` reads all three
 strings from the frame before choosing the active panel.
-Without a `label` attribute, a direct bound text child such as `"{caption}"`
-also names the tab. The child stays in the panel.
+Without a `label` attribute, the first direct text child of a `tab` or `page`
+also names the tab. The text stays in the panel. If `value` is absent, the
+caption supplies the key: both `"Files"` and `"{caption}"` with `caption`
+set to `Files` give `files`.
 
 ## Pictures
 
