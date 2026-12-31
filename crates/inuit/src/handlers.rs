@@ -33,14 +33,22 @@ pub struct Handlers {
     exports: Vec<[usize; 4]>,
     callbacks: Vec<(Cow<'static, str>, Handler)>,
     rows: Vec<[usize; 2]>,
+    // Node and bound row for each edit event. Immediate keyboard input can
+    // arrive after the frame's borrowed strings have gone away.
+    edits: Vec<(usize, usize)>,
+    bound: bool,
     pending: Vec<[usize; 4]>,
     deferred: Option<Box<dyn FnMut(HandlerTicket)>>,
 }
 
-fn events<'a>(screen: &'a Screen<'_>) -> impl Iterator<Item = &'a str> {
-    screen.nodes.iter().flat_map(|n| std::iter::once(n.event)
-        .chain(n.inline.iter().filter_map(|run| run.link.map(|link| link.event))))
-        .filter(|s| !s.is_empty())
+fn events<'a>(screen: &'a Screen<'_>) -> impl Iterator<Item = (usize, &'static str, &'a str)> {
+    screen.nodes.iter().enumerate().flat_map(|(i, n)| {
+        let clicks = std::iter::once(n.event)
+            .chain(n.inline.iter().filter_map(|run| run.link.map(|link| link.event)))
+            .map(move |name| (i, "click", name));
+        let [input, change] = n.semantics.map_or(["", ""], |s| s.edit_events);
+        clicks.chain([(i, "input", input), (i, "change", change)])
+    }).filter(|(_, _, name)| !name.is_empty())
 }
 
 impl Handlers {
@@ -84,7 +92,7 @@ impl Handlers {
         }).collect();
         exports.sort_unstable_by(|a, b| by_name(&callbacks[a[3] - 1].0, &callbacks[b[3] - 1].0));
         Ok(Self { api, state: [id, 0, 0, 0], bindings, declarations, exports, callbacks,
-            rows: Vec::new(), pending: Vec::new(), deferred: None })
+            rows: Vec::new(), edits: Vec::new(), bound: false, pending: Vec::new(), deferred: None })
     }
 
     /// Queue a ticket instead of calling immediately. Dispatch it on the
@@ -95,45 +103,79 @@ impl Handlers {
         self
     }
 
-    pub(super) fn begin(&mut self) -> Result<(), String> {
+    pub(super) fn retire(&mut self) -> Result<(), String> {
         self.pending.clear();
         if (self.api.begin)(&mut self.state) != 0 { return Err("handler generation exhausted".into()); }
         Ok(())
     }
 
+    pub(super) fn begin(&mut self) -> Result<(), String> {
+        self.bound = false;
+        self.retire()
+    }
+
+    pub(super) fn check_bound(&self) -> Result<(), String> {
+        self.bound.then_some(()).ok_or_else(|| "stale handler frame".into())
+    }
+
     pub(super) fn bind(&mut self, screen: &Screen<'_>) -> Result<(), String> {
         self.rows.clear();
-        self.rows.extend(events(screen).map(|s| [s.as_ptr() as usize, s.len()]));
+        self.edits.clear();
+        for (node, kind, name) in events(screen) {
+            if kind != "click" { self.edits.push((node, self.rows.len())); }
+            self.rows.push([name.as_ptr() as usize, name.len()]);
+        }
         let table = [self.bindings.as_ptr() as usize, self.bindings.len(), self.exports.as_ptr() as usize, self.exports.len()];
         // SAFETY: retained names and literals are immutable. The live screen
         // lends the event bytes until bind replaces the spans with numeric pairs.
         let code = unsafe { (self.api.bind)(&mut self.state, &table, self.rows.as_mut_ptr(), self.rows.len()) };
         let reason = match code {
-            0 => return Ok(()),
+            0 => { self.bound = true; return Ok(()); }
             -1 => "missing handler binding or export",
             -2 => "duplicate handler binding or export",
             -3 => "handler signature mismatch",
             _ => return Err("stale handler frame".into()),
         };
-        let name = events(screen).nth(self.state[3]).unwrap_or_default();
-        Err(format!("{reason} for event `{name}`"))
+        let (node, kind, name) = events(screen).nth(self.state[3]).ok_or("invalid handler row")?;
+        Err(format!("{reason} for @{kind} event `{name}` on `{}`", screen.nodes[node].path))
     }
 
     pub(super) fn replace(&mut self, screen: &Screen<'_>) -> Result<(), String> {
-        // A pending ticket depends only on state and the immutable tables.
-        // Scratch rows are rebuilt before the next input, even on rollback.
+        // Immediate edits still use the previous rows after a failed replacement.
         let current = self.state;
+        let bound = self.bound;
         let pending = std::mem::take(&mut self.pending);
+        let rows = std::mem::take(&mut self.rows);
+        let edits = std::mem::take(&mut self.edits);
         if let Err(error) = self.begin().and_then(|()| self.bind(screen)) {
             self.state = current;
+            self.bound = bound;
             self.pending = pending;
+            self.rows = rows;
+            self.edits = edits;
             return Err(error);
         }
         Ok(())
     }
 
     pub(super) fn activate(&mut self, screen: &Screen<'_>, event: &str, handle: &ScreenHandle) -> Result<(), String> {
-        let hit = events(screen).position(|s| s == event).ok_or("missing handler event")?;
+        let hit = events(screen).position(|(_, kind, s)| kind == "click" && s == event).ok_or("missing handler event")?;
+        self.activate_row(hit, handle)
+    }
+
+    pub(super) fn edit(&mut self, node: usize, handle: &ScreenHandle) -> Result<bool, String> {
+        let first = self.edits.partition_point(|&(index, _)| index < node);
+        let mut end = first;
+        while let Some(&(index, row)) = self.edits.get(end) {
+            if index != node { break; }
+            self.activate_row(row, handle)?;
+            end += 1;
+        }
+        Ok(end != first)
+    }
+
+    fn activate_row(&mut self, hit: usize, handle: &ScreenHandle) -> Result<(), String> {
+        self.check_bound()?;
         let mut ticket = HandlerTicket([0; 3]);
         // SAFETY: rows still hold exactly the pairs bound for this screen.
         let code = unsafe {

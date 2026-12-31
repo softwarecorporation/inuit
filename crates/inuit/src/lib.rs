@@ -2320,8 +2320,20 @@ mod live {
             self
         }
 
-        /// Route button and link activations to declared handlers instead of
-        /// JSON. Other events, including edits, still reach `on_event`.
+        /// Compile the template and check its initial resolved events before
+        /// returning a screen. Later layouts check their own resolved names.
+        pub fn new_with_handlers(host: Host, template: &str, data: &[u8], mut program: Handlers) -> Result<Self, String> {
+            let mut view = Self::new(host, template, data)?;
+            let mut scratch = Scratch::new(&mut view.host.arena);
+            let screen = inuit_core::read_view_ir(&view.ir, Some(data), 1., &mut scratch)
+                .map_err(|e| e.to_string())?;
+            program.begin()?;
+            program.bind(&screen)?;
+            Ok(view.with_handlers(program))
+        }
+
+        /// Check events at the next layout. Declared presses and field edits
+        /// go to the program instead of JSON. Unnamed edits still reach `on_event`.
         pub fn with_handlers(mut self, handlers: Handlers) -> Self {
             self.redraw.clear();
             self.handlers = Some(Box::new(handlers));
@@ -2434,9 +2446,10 @@ mod live {
 
         /// Delete around the selection in UTF-16 units or Unicode code points.
         pub fn delete_surrounding(&mut self, before: usize, after: usize, code_points: bool) -> Result<(), String> {
+            if let Some(program) = &self.handlers { program.check_bound()?; }
             self.handle.0.borrow_mut().edited = true;
             if let Some(change) = self.fields.delete_surrounding(before, after, code_points) {
-                (self.event)(&change_line(&change, &new_id()?).to_string());
+                Self::report_change(&self.fields, &mut self.event, self.handlers.as_deref_mut(), &self.handle, change)?;
             }
             Ok(())
         }
@@ -2491,7 +2504,7 @@ mod live {
                     let frame = self.host.frame(&self.ir, &data, width, height, scale).map_err(|e| e.to_string())?;
                     self.fields.reflow(&frame);
                 }
-                edited = Self::edit(&mut self.fields, &mut self.event, input)?;
+                edited = Self::edit(&mut self.fields, &mut self.event, self.handlers.as_deref_mut(), &self.handle, input)?;
             }
             self.handle.0.borrow_mut().edited |= edited;
             Ok(())
@@ -2504,7 +2517,8 @@ mod live {
         ///
         /// The fields and the callback are taken one by one, because a frame
         /// borrows the rest of the screen while its inputs are applied.
-        fn edit(fields: &mut Fields, event: &mut dyn FnMut(&str), input: &Input) -> Result<bool, String> {
+        fn edit(fields: &mut Fields, event: &mut dyn FnMut(&str), program: Option<&mut Handlers>, handle: &ScreenHandle, input: &Input) -> Result<bool, String> {
+            if let Some(program) = &program { program.check_bound()?; }
             if let Input::Key(key) = input
                 && !(fields.multiline() && matches!(key, Key::Enter | Key::Up | Key::Down)) {
                 // An arrow key is a key event for the program and never text.
@@ -2521,11 +2535,18 @@ mod live {
                     return Ok(false);
                 }
             }
-            let change = fields.apply(input)?;
-            if let Some(change) = change {
-                event(&change_line(&change, &new_id()?).to_string());
+            if let Some(change) = fields.apply(input)? {
+                Self::report_change(fields, event, program, handle, change)?;
             }
             Ok(true)
+        }
+
+        fn report_change(fields: &Fields, event: &mut dyn FnMut(&str), program: Option<&mut Handlers>, handle: &ScreenHandle, change: Change) -> Result<(), String> {
+            if let Some(program) = program && program.edit(fields.anchor().ok_or("missing field target")?.node, handle)? {
+                return Ok(());
+            }
+            event(&change_line(&change, &new_id()?).to_string());
+            Ok(())
         }
 
         fn frame_context(&mut self, bind_field: bool) -> Result<Vec<u8>, String> {
@@ -2739,8 +2760,8 @@ mod live {
                 // modify context independently of set_data.
                 if frame.rebound.is_empty() { self.handle.0.borrow_mut().slot = None; }
                 if let Some(program) = &mut self.handlers { program.bind(&frame.screen)?; }
-                let mut deliver = |target: Option<Press<'_>>, event: &mut dyn FnMut(&str)| -> Result<(), String> {
-                    if let (Some(program), Some(target)) = (&mut self.handlers, &target) {
+                let deliver = |target: Option<Press<'_>>, event: &mut dyn FnMut(&str), handlers: &mut Option<Box<Handlers>>| -> Result<(), String> {
+                    if let (Some(program), Some(target)) = (handlers, &target) {
                         let name = match target { Press::Node(n) => n.event, Press::Link(l) => l.event };
                         return program.activate(&frame.screen, name, &self.handle);
                     }
@@ -2810,12 +2831,12 @@ mod live {
                 for activation in activations.by_ref() {
                     if let Activation::Keyboard = activation {
                         if let Some(target) = focused_target(&frame, &self.fields, &mut control_rect) {
-                            deliver(Some(target), &mut self.event)?;
+                            deliver(Some(target), &mut self.event, &mut self.handlers)?;
                         }
                         continue;
                     }
                     if let Activation::Key(path) = activation && let Some(link) = frame.link_by_path(path) {
-                        deliver(Some(Press::Link(link)), &mut self.event)?;
+                        deliver(Some(Press::Link(link)), &mut self.event, &mut self.handlers)?;
                         continue;
                     }
                     let (index, node) = if let Activation::Row(id) = activation {
@@ -2825,7 +2846,7 @@ mod live {
                             if !node.disabled && !boxed(&frame.screen, node.parent)
                                 && let Some((_, group, _)) = groups.nth(part)
                                 && let Some(link) = group[0].link {
-                                deliver(Some(Press::Link(link)), &mut self.event)?;
+                                deliver(Some(Press::Link(link)), &mut self.event, &mut self.handlers)?;
                             }
                             continue;
                         }
@@ -2839,7 +2860,7 @@ mod live {
                         continue;
                     }
                     if node.is_pressable() {
-                        deliver(Some(Press::Node(node)), &mut self.event)?;
+                        deliver(Some(Press::Node(node)), &mut self.event, &mut self.handlers)?;
                     }
                     // A queued activation must not read the previous editor's preview.
                     if self.fields.tap(&frame, Some(index), &mut before_focus_change) {
@@ -2880,7 +2901,7 @@ mod live {
                         }
                         Input::PressUp(x, y) => {
                             if self.pointer.up(&frame, ids, *x, *y, scale) {
-                                deliver(tap_target(&frame, *x, *y), &mut self.event)?;
+                                deliver(tap_target(&frame, *x, *y), &mut self.event, &mut self.handlers)?;
                             }
                         }
                         Input::Tap(x, y) | Input::PressDown(x, y) => {
@@ -2891,12 +2912,12 @@ mod live {
                                 continue;
                             }
                             if matches!(input, Input::Tap(..)) {
-                                deliver(tap_target(&frame, *x, *y), &mut self.event)?;
+                                deliver(tap_target(&frame, *x, *y), &mut self.event, &mut self.handlers)?;
                             }
                             let mut change = None;
                             changed |= self.fields.focus_reporting(&frame, *x, *y, &mut change, &mut before_focus_change);
                             if let Some(change) = change {
-                                (self.event)(&change_line(&change, &new_id()?).to_string());
+                                Self::report_change(&self.fields, &mut self.event, self.handlers.as_deref_mut(), &self.handle, change)?;
                             }
                         }
                         Input::Key(key @ (Key::Tab | Key::BackTab)) => {
@@ -2923,11 +2944,11 @@ mod live {
                             if press && let Some(target) = focused_target(&frame, &self.fields, &mut control_rect) {
                                 // The button is pressed now, on the screen that was
                                 // drawn, and the ring of the keyboard stays on it.
-                                deliver(Some(target), &mut self.event)?;
+                                deliver(Some(target), &mut self.event, &mut self.handlers)?;
                                 changed = true;
                                 continue;
                             }
-                            if !Self::edit(&mut self.fields, &mut self.event, input)? {
+                            if !Self::edit(&mut self.fields, &mut self.event, self.handlers.as_deref_mut(), &self.handle, input)? {
                                 continue;
                             }
                             edited = true;
@@ -3126,7 +3147,7 @@ mod live {
             if input.is_empty() && !self.needs_frame() && !self.autofocus && self.layout.is_none()
                 && !self.redraw.is_empty() && self.retained.as_ref().is_some_and(|r| !r.updating && r.viewport == (width, height, scale)) {
                 self.hovered_row = None;
-                if let Some(program) = &mut self.handlers { program.begin()?; }
+                if let Some(program) = &mut self.handlers { program.retire()?; }
                 let pages: Vec<_> = self.host.atlas.pages().iter().map(|p| MaskPage {
                     width: p.width, height: p.height, pixels: &p.data,
                 }).collect();
