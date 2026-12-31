@@ -82,7 +82,8 @@ or empty string counts as present. A missing path yields null.
 Use a string, boolean or null literal, or a dotted path to a scalar. Paths
 can use string `trim` and `upper`, and `len` or `length` on a string or list.
 String length counts Unicode characters. Numeric literals, arithmetic, calls,
-collection-valued locals and writing through a local are unsupported. Each
+collection-valued locals and writing through a local are unsupported. Live
+lowering refuses declarations in included files and component libraries. Each
 declaration encloses the rest of its block in View IR and counts toward the
 depth limit. For other expressions use a display snapshot.
 

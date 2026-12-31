@@ -70,7 +70,7 @@ const MAX_INCLUDE_DEPTH: usize = 64;
 /// is refused by name.
 pub fn lower_for_inuit(source: &str) -> Result<String, LowerError> {
     let nodes = crepuscularity_core::parser::parse_template(source).map_err(|error| LowerError::Template(error.to_string()))?;
-    lower_nodes(&nodes, None)
+    lower_live(source, &nodes, None)
 }
 
 /// Lowers the `.inui` file at `path`, finding the files of its includes and
@@ -99,7 +99,19 @@ fn lower_file(path: &Path, data: Option<&Value>) -> Result<String, LowerError> {
         let scope = crate::template_context(data)?;
         return lower_nodes(&crate::snapshot::resolve(&nodes, &scope)?, None);
     }
-    lower_nodes(&nodes, Some((dir, file)))
+    lower_live(&source, &nodes, Some((dir, file)))
+}
+
+fn lower_live(source: &str, nodes: &[Node], file: Option<(PathBuf, PathBuf)>) -> Result<String, LowerError> {
+    // A component library is not one sibling list. Never let a default in
+    // one definition capture the name in another definition.
+    if source.contains("---") && has_declaration(nodes)
+        && !crepuscularity_core::parser::is_markup_mode(source, None)
+        && !crepuscularity_core::parser::split_component_body_sections(source).is_empty()
+    {
+        return Err(LowerError::Unsupported("declaration in a component library".into()));
+    }
+    lower_nodes(nodes, file)
 }
 
 fn has_declaration(nodes: &[Node]) -> bool {
@@ -193,7 +205,10 @@ impl Lower {
                 Some(TemplateValue::Bool(b)) => local["literal"] = Value::Bool(b),
                 Some(TemplateValue::Null) => local["literal"] = Value::Null,
                 None if live_path(expr, true) => local["bind"] = json!(expr),
-                _ => return Err(LowerError::Unsupported(format!("let {} = {expr}", decl.name))),
+                _ => {
+                    let kind = if decl.is_default { "default" } else { "let" };
+                    return Err(LowerError::Unsupported(format!("{kind} {} = {expr}", decl.name)));
+                }
             }
             scopes.push((std::mem::take(&mut out), local));
         }

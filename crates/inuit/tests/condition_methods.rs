@@ -250,6 +250,8 @@ span "{title}"
 
 #[test]
 fn live_declaration_errors_name_the_expression() {
+    let library = "--- One\n$: default title = \"one\"\n--- Two\nspan \"{title}\"\n";
+    assert!(lower_for_inuit(library).unwrap_err().to_string().contains("component library"));
     let bad = "$: let title = name.upper()\n";
     assert_eq!(lower_for_inuit(bad).unwrap_err(), lower(bad, &serde_json::json!({})).unwrap_err());
     for expr in ["count + 1", "name.lower", "12"] {
