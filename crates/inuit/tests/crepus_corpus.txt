@@ -10,7 +10,7 @@ inuit/includes/components/items.crepus | native: render error: unsupported View 
 inuit/includes/components/outer.crepus | native: include path error: include path outside base dir: ../inner/pane.crepus; Inuit: frame
 inuit/includes/components/plot-sign.crepus | screen/#0: axis "column" vs "row"
 inuit/includes/components/portrait.crepus | screen/#2: src "{photo}" vs ""
-inuit/includes/components/rows.crepus | match
+inuit/includes/components/rows.crepus | screen/#0: different padding
 inuit/includes/components/tags.crepus | screen/#0/#0/#0: extra child
 inuit/includes/components/tray-label.crepus | match
 inuit/includes/inner/badge.crepus | match

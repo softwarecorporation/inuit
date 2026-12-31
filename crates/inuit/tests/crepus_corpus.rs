@@ -124,6 +124,11 @@ fn structure(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<Vec
             element["children"].as_array().map_or(&[], Vec::as_slice),
         )?;
         let mut value = element.clone();
+        if node.kind == Kind::Text {
+            // The native renderer already evaluated content. Do not ask the
+            // style reader to interpret the original Crepus expression again.
+            value.as_object_mut().unwrap().remove("bind");
+        }
         if value.get("children").is_some() {
             value["children"] = Value::Array(descendants);
         }
@@ -137,7 +142,11 @@ fn structure(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<Vec
 
 fn compare(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<(), String> {
     let root = structure(screen, parent, expected)?;
-    let ir = serde_json::to_vec(&serde_json::json!({"version":7, "root":root})).unwrap();
+    // Use Crepus defaults on both sides. Bare IR defaults to no flex shrink.
+    let ir = serde_json::to_vec(&serde_json::json!({
+        "version":7, "producer":"inuit-crepus", "root":root
+    }))
+    .unwrap();
     let mut arena = vec![0; 8 * 1024 * 1024];
     let native = read_view_ir(
         &ir,
@@ -314,7 +323,7 @@ fn appearance_distinguishes_identical_text() {
         0,
     )
     .unwrap();
-    let ir = br##"{"version":7,"root":[{"kind":"text","content":"same","style":{"foregroundColor":"#ff0000"}}]}"##;
+    let ir = br##"{"version":7,"producer":"inuit-crepus","root":[{"kind":"text","content":"same","style":{"foregroundColor":"#ff0000"}}]}"##;
     let frame = host.frame(ir, b"{}", 320., 180., 1.).unwrap();
     let mut native: Value = serde_json::from_slice(ir).unwrap();
     compare(&frame.screen, 0, native["root"].as_array().unwrap()).unwrap();
