@@ -125,6 +125,68 @@ fn compare(source: &str, way: Way) -> (serde_json::Value, Vec<u8>, Vec<String>) 
     (tree, pixels, diagnostics)
 }
 
+fn deferred_relayout() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let tickets = Rc::new(RefCell::new(Vec::new()));
+    let screen = |source: &str| {
+        let queue = tickets.clone();
+        let action = |name: &'static str| {
+            let log = calls.clone();
+            (name, Handler::Action(Box::new(move |_| log.borrow_mut().push(name))))
+        };
+        let program = Handlers::new(&[
+            HandlerBinding { event: "preview", export: "preview", argument: None },
+            HandlerBinding { event: "save", export: "save", argument: None },
+        ], vec![action("preview"), action("save")]).unwrap()
+            .defer(move |ticket| queue.borrow_mut().push(ticket));
+        let host = Host::new(FONT.to_vec(), 0).unwrap();
+        ScreenFrames::new_with_handlers(host, source, br#"{"draft":"","other":"second","deny":true}"#, program)
+            .unwrap().on_event(|line| panic!("unexpected {line}"))
+    };
+    let dispatch = |view: &mut ScreenFrames| {
+        let queued = tickets.take();
+        assert_eq!(queued.len(), 2);
+        for ticket in queued { view.dispatch(ticket).unwrap(); }
+        assert_eq!(calls.take(), ["preview", "save"]);
+    };
+    let edit = [Input::Text("x".into())];
+    let mut moved = screen(r#"div
+  if {draft}
+    div #hint h-4
+  input #title bind=draft @input="preview" @change="save""#);
+    moved.show(&[], 160., 96., 1., &mut |frame| assert_eq!(frame.screen.find("title"), Some(2))).unwrap();
+    moved.show(&edit, 160., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.find("title"), Some(3));
+        assert_eq!(frame.screen.nodes[3].text, "x");
+    }).unwrap();
+    dispatch(&mut moved);
+
+    let mut replaced = screen(r#"div
+  if {draft}
+    input #title bind=other @input="preview" @change="save"
+  else
+    input #title bind=draft @input="preview" @change="save""#);
+    replaced.show(&[], 160., 96., 1., &mut |frame| assert_eq!(frame.screen.nodes[2].bind, "draft")).unwrap();
+    replaced.show(&edit, 160., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.find("title"), Some(2));
+        assert_eq!(frame.screen.nodes[2].bind, "other");
+    }).unwrap();
+    assert!(tickets.borrow().is_empty() && calls.borrow().is_empty());
+
+    let mut failed = screen(r#"div
+  input #title bind=draft @input="preview" @change="save"
+  if {draft}
+    if {deny}
+      button @click="unknown""#);
+    failed.frame(160., 96., 1., &[], &mut |_| {}).unwrap();
+    let error = failed.show(&edit, 160., 96., 1., &mut |_| panic!("invalid frame drawn")).unwrap_err();
+    assert!(error.contains("unknown"), "{error}");
+    assert!(tickets.borrow().is_empty() && calls.borrow().is_empty());
+    failed.handle().set_data(br#"{"draft":"","deny":false}"#).unwrap();
+    failed.show(&edit, 160., 96., 1., &mut |_| {}).unwrap();
+    dispatch(&mut failed);
+}
+
 #[test]
 fn declared_field_edits_match_guest_replay() {
     if inuit_inaug::handler().is_none() {
@@ -143,4 +205,5 @@ fn declared_field_edits_match_guest_replay() {
         }
     }
     choose(Way::Built);
+    deferred_relayout();
 }

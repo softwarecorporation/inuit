@@ -26,9 +26,10 @@ pub struct HandlerTicket([usize; 3]);
 
 // A confirmed edit may force several layouts inside show. Keep its checked
 // target, not a ticket from a generation that is about to be retired.
+#[derive(Clone, PartialEq)]
 pub(super) struct DeferredEdit {
-    node: usize,
     path: String,
+    field: String,
     kind: &'static str,
     binding: [usize; 2],
 }
@@ -42,9 +43,9 @@ pub struct Handlers {
     exports: Vec<[usize; 4]>,
     callbacks: Vec<(Cow<'static, str>, Handler)>,
     rows: Vec<[usize; 2]>,
-    // Node and bound row for each edit event. Immediate keyboard input can
+    // Identity and bound row for each edit event. Immediate keyboard input can
     // arrive after the frame's borrowed strings have gone away.
-    edits: Vec<(usize, &'static str, usize)>,
+    edits: Vec<(DeferredEdit, usize)>,
     bound: bool,
     pending: Vec<[usize; 4]>,
     deferred: Option<Box<dyn FnMut(HandlerTicket)>>,
@@ -130,8 +131,7 @@ impl Handlers {
     pub(super) fn bind(&mut self, screen: &Screen<'_>) -> Result<(), String> {
         self.rows.clear();
         self.edits.clear();
-        for (node, kind, name) in events(screen) {
-            if kind != "click" { self.edits.push((node, kind, self.rows.len())); }
+        for (_, _, name) in events(screen) {
             self.rows.push([name.as_ptr() as usize, name.len()]);
         }
         let table = [self.bindings.as_ptr() as usize, self.bindings.len(), self.exports.as_ptr() as usize, self.exports.len()];
@@ -139,7 +139,18 @@ impl Handlers {
         // lends the event bytes until bind replaces the spans with numeric pairs.
         let code = unsafe { (self.api.bind)(&mut self.state, &table, self.rows.as_mut_ptr(), self.rows.len()) };
         let reason = match code {
-            0 => { self.bound = true; return Ok(()); }
+            0 => {
+                for (row, (index, kind, _)) in events(screen).enumerate() {
+                    if kind == "click" { continue; }
+                    let node = &screen.nodes[index];
+                    if node.bind.is_empty() || node.disabled || inuit_scene::disabled(screen, node.parent) { continue; }
+                    self.edits.push((DeferredEdit {
+                        path: node.path.to_owned(), field: node.bind.to_owned(), kind, binding: self.rows[row],
+                    }, row));
+                }
+                self.bound = true;
+                return Ok(());
+            }
             -1 => "missing handler binding or export",
             -2 => "duplicate handler binding or export",
             -3 => "handler signature mismatch",
@@ -172,29 +183,28 @@ impl Handlers {
         self.activate_row(hit, handle)
     }
 
-    pub(super) fn edit(&mut self, node: usize, path: &str, handle: &ScreenHandle, mut batch: Option<&mut Vec<DeferredEdit>>) -> Result<bool, String> {
-        let first = self.edits.partition_point(|&(index, ..)| index < node);
-        let mut end = first;
-        while let Some(&(index, kind, row)) = self.edits.get(end) {
-            if index != node { break; }
+    pub(super) fn edit(&mut self, path: &str, field: &str, handle: &ScreenHandle, mut batch: Option<&mut Vec<DeferredEdit>>) -> Result<bool, String> {
+        let mut handled = false;
+        for kind in ["input", "change"] {
+            let mut matches = self.edits.iter().filter(|(edit, _)| edit.path == path && edit.field == field && edit.kind == kind);
+            let Some((edit, row)) = matches.next() else { continue };
+            if matches.next().is_some() { return Err(format!("ambiguous @{kind} target on `{path}`")); }
             if self.deferred.is_some() && let Some(batch) = &mut batch {
-                batch.push(DeferredEdit { node, path: path.to_owned(), kind, binding: self.rows[row] });
+                batch.push(edit.clone());
             } else {
-                self.activate_row(row, handle)?;
+                self.activate_row(*row, handle)?;
             }
-            end += 1;
+            handled = true;
         }
-        Ok(end != first)
+        Ok(handled)
     }
 
-    pub(super) fn finish_edits(&mut self, screen: &Screen<'_>, batch: Vec<DeferredEdit>, handle: &ScreenHandle) -> Result<(), String> {
+    pub(super) fn finish_edits(&mut self, batch: Vec<DeferredEdit>, handle: &ScreenHandle) -> Result<(), String> {
         for edit in batch {
-            if screen.nodes.get(edit.node).is_none_or(|n| n.path != edit.path || n.bind.is_empty()
-                || n.disabled || inuit_scene::disabled(screen, n.parent)) { continue; }
-            let first = self.edits.partition_point(|&(index, ..)| index < edit.node);
-            let target = self.edits[first..].iter().take_while(|&&(node, ..)| node == edit.node)
-                .find(|&&(_, kind, row)| kind == edit.kind && self.rows[row] == edit.binding);
-            if let Some(&(_, _, row)) = target { self.activate_row(row, handle)?; }
+            let mut matches = self.edits.iter().filter(|(target, _)| *target == edit);
+            if let Some((_, row)) = matches.next() && matches.next().is_none() {
+                self.activate_row(*row, handle)?;
+            }
         }
         Ok(())
     }

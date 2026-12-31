@@ -2549,8 +2549,8 @@ mod live {
             handle: &ScreenHandle, change: Change, batch: Option<&mut Vec<handlers::DeferredEdit>>,
         ) -> Result<(), String> {
             if let Some(program) = program {
-                let node = fields.anchor().ok_or("missing field target")?.node;
-                if program.edit(node, &change.path, handle, batch)? { return Ok(()); }
+                let field = fields.binding().ok_or("missing field target")?;
+                if program.edit(&change.path, field, handle, batch)? { return Ok(()); }
             }
             event(&change_line(&change, &new_id()?).to_string());
             Ok(())
@@ -2974,7 +2974,7 @@ mod live {
                     continue;
                 }
                 if let Some(program) = &mut self.handlers {
-                    program.finish_edits(&frame.screen, deferred_edits, &self.handle)?;
+                    program.finish_edits(deferred_edits, &self.handle)?;
                 }
                 self.caret = caret_rect(&frame);
                 self.resync_editor = false;
