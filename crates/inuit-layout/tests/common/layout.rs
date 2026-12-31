@@ -498,8 +498,9 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
     }
     let neg_qnan = f32::from_bits(0xffc0_0012);
     for fit in [false, true] {
-        for fixed in [None, Some(-0.), Some(0.), Some(8.25), Some(f32::INFINITY), Some(neg_qnan)] {
-            for padded in [-0., 0., 8.25f32.next_down(), 8.25, 8.25f32.next_up(), f32::NEG_INFINITY, f32::from_bits(0x7f81_2345)] {
+        for fixed in [None, Some(-3.5), Some(-0.), Some(0.), Some(8.25), Some(f32::INFINITY), Some(neg_qnan)] {
+            for padded in [-9.25, -0., 0., 8.25f32.next_down(), 8.25, 8.25f32.next_up(),
+                           f32::NEG_INFINITY, f32::from_bits(0x7f81_2345)] {
                 visit(&Ask::Outer(fit, fixed, padded));
                 given += 1;
             }

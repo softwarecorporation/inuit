@@ -2027,7 +2027,7 @@ negative zero on both paths. Rust's `f32::min` alone can choose either sign.
 The shared cases exercise both signs as limits and compare the result bits.
 The tests still exclude ambiguous signed-zero ties at clip edges. Without
 the library the host test prints one line and passes. With the library
-required, the host compares 6,666,931 layout helper calls with Rust.
+required, the host compares 6,666,959 layout helper calls with Rust.
 
 The comparison found two faults in the first writing of the port: the count of
 gaps came back as a whole number and not as the bits of a number, and the
@@ -2041,7 +2041,7 @@ in `inuit-abi` compares the same cases as the compiler writes them for
 of classes borrowed from the case buffer. The harness checks both axes
 and the boundaries of the output and scratch buffers. It runs the fixed
 cases, including both signed-zero limits, and one in fifty seeded cases.
-The 630,188 cases include 84 outer lengths, 82 cursor advances, 82 main extents, 80 cross extents, 84 stack extents,
+The 630,216 cases include 112 outer lengths, 82 cursor advances, 82 main extents, 80 cross extents, 84 stack extents,
 63 inner lengths and 60 wrapping widths with both signs of zero, infinities and NaNs,
 1,053 stack bounds and 14 sets of insets covering unequal edges, rounding,
 signed zero and overflow, 245 box sizes with unequal, crossed, negative or
