@@ -24,6 +24,15 @@ pub enum Handler {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HandlerTicket([usize; 3]);
 
+// A confirmed edit may force several layouts inside show. Keep its checked
+// target, not a ticket from a generation that is about to be retired.
+pub(super) struct DeferredEdit {
+    node: usize,
+    path: String,
+    kind: &'static str,
+    binding: [usize; 2],
+}
+
 /// Immutable declarations and mutable callbacks for `ScreenFrames::with_handlers`.
 pub struct Handlers {
     api: &'static inuit_inaug::HandlerApi,
@@ -35,7 +44,7 @@ pub struct Handlers {
     rows: Vec<[usize; 2]>,
     // Node and bound row for each edit event. Immediate keyboard input can
     // arrive after the frame's borrowed strings have gone away.
-    edits: Vec<(usize, usize)>,
+    edits: Vec<(usize, &'static str, usize)>,
     bound: bool,
     pending: Vec<[usize; 4]>,
     deferred: Option<Box<dyn FnMut(HandlerTicket)>>,
@@ -122,7 +131,7 @@ impl Handlers {
         self.rows.clear();
         self.edits.clear();
         for (node, kind, name) in events(screen) {
-            if kind != "click" { self.edits.push((node, self.rows.len())); }
+            if kind != "click" { self.edits.push((node, kind, self.rows.len())); }
             self.rows.push([name.as_ptr() as usize, name.len()]);
         }
         let table = [self.bindings.as_ptr() as usize, self.bindings.len(), self.exports.as_ptr() as usize, self.exports.len()];
@@ -163,15 +172,31 @@ impl Handlers {
         self.activate_row(hit, handle)
     }
 
-    pub(super) fn edit(&mut self, node: usize, handle: &ScreenHandle) -> Result<bool, String> {
-        let first = self.edits.partition_point(|&(index, _)| index < node);
+    pub(super) fn edit(&mut self, node: usize, path: &str, handle: &ScreenHandle, mut batch: Option<&mut Vec<DeferredEdit>>) -> Result<bool, String> {
+        let first = self.edits.partition_point(|&(index, ..)| index < node);
         let mut end = first;
-        while let Some(&(index, row)) = self.edits.get(end) {
+        while let Some(&(index, kind, row)) = self.edits.get(end) {
             if index != node { break; }
-            self.activate_row(row, handle)?;
+            if self.deferred.is_some() && let Some(batch) = &mut batch {
+                batch.push(DeferredEdit { node, path: path.to_owned(), kind, binding: self.rows[row] });
+            } else {
+                self.activate_row(row, handle)?;
+            }
             end += 1;
         }
         Ok(end != first)
+    }
+
+    pub(super) fn finish_edits(&mut self, screen: &Screen<'_>, batch: Vec<DeferredEdit>, handle: &ScreenHandle) -> Result<(), String> {
+        for edit in batch {
+            if screen.nodes.get(edit.node).is_none_or(|n| n.path != edit.path || n.bind.is_empty()
+                || n.disabled || inuit_scene::disabled(screen, n.parent)) { continue; }
+            let first = self.edits.partition_point(|&(index, ..)| index < edit.node);
+            let target = self.edits[first..].iter().take_while(|&&(node, ..)| node == edit.node)
+                .find(|&&(_, kind, row)| kind == edit.kind && self.rows[row] == edit.binding);
+            if let Some(&(_, _, row)) = target { self.activate_row(row, handle)?; }
+        }
+        Ok(())
     }
 
     fn activate_row(&mut self, hit: usize, handle: &ScreenHandle) -> Result<(), String> {

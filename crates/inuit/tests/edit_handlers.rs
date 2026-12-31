@@ -99,6 +99,17 @@ fn compare(source: &str, way: Way) -> (serde_json::Value, Vec<u8>, Vec<String>) 
     let queue = tickets.clone();
     let deferred = program().defer(move |ticket| queue.borrow_mut().push(ticket));
     let mut view = ScreenFrames::new_with_handlers(host(), source, DATA, deferred).unwrap();
+    view.show(&[Input::Text("é".into())], 160., 48., 1., &mut |frame| {
+        assert_eq!(inuit::tree_json(frame), tree);
+    }).unwrap();
+    assert!(calls.borrow().is_empty());
+    let queued = tickets.take();
+    assert_eq!(queued.len(), 2);
+    for ticket in queued {
+        view.dispatch(ticket).unwrap();
+        assert!(view.dispatch(ticket).is_err());
+    }
+    assert_eq!(calls.take(), ["row:7", "save"]);
     view.frame(160., 48., 1., &[], &mut |_| {}).unwrap();
     view.apply(&Input::Marked { text: "x".into(), selected: 1..1 }).unwrap();
     assert!(tickets.borrow().is_empty());

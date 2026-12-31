@@ -126,6 +126,9 @@ owns callbacks on both paths. Neither C interface changes.
 
 For deferred work, call `program.defer` with a function that queues the
 opaque ticket. Each action in one batch has its own single-use ticket.
+For edits inside `show`, the final layout issues the tickets only if the
+field and its resolved targets still match. Edits between frames issue
+tickets as soon as the editor confirms them.
 Call `screen.dispatch(ticket)` before the next layout, including an
 internal relayout. A failed layout or cached redraw
 also retires the previous ticket. Use immediate dispatch in a native window.

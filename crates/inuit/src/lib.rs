@@ -2449,7 +2449,7 @@ mod live {
             if let Some(program) = &self.handlers { program.check_bound()?; }
             self.handle.0.borrow_mut().edited = true;
             if let Some(change) = self.fields.delete_surrounding(before, after, code_points) {
-                Self::report_change(&self.fields, &mut self.event, self.handlers.as_deref_mut(), &self.handle, change)?;
+                Self::report_change(&self.fields, &mut self.event, self.handlers.as_deref_mut(), &self.handle, change, None)?;
             }
             Ok(())
         }
@@ -2504,7 +2504,7 @@ mod live {
                     let frame = self.host.frame(&self.ir, &data, width, height, scale).map_err(|e| e.to_string())?;
                     self.fields.reflow(&frame);
                 }
-                edited = Self::edit(&mut self.fields, &mut self.event, self.handlers.as_deref_mut(), &self.handle, input)?;
+                edited = Self::edit(&mut self.fields, &mut self.event, self.handlers.as_deref_mut(), &self.handle, input, None)?;
             }
             self.handle.0.borrow_mut().edited |= edited;
             Ok(())
@@ -2517,7 +2517,10 @@ mod live {
         ///
         /// The fields and the callback are taken one by one, because a frame
         /// borrows the rest of the screen while its inputs are applied.
-        fn edit(fields: &mut Fields, event: &mut dyn FnMut(&str), program: Option<&mut Handlers>, handle: &ScreenHandle, input: &Input) -> Result<bool, String> {
+        fn edit(
+            fields: &mut Fields, event: &mut dyn FnMut(&str), program: Option<&mut Handlers>,
+            handle: &ScreenHandle, input: &Input, batch: Option<&mut Vec<handlers::DeferredEdit>>,
+        ) -> Result<bool, String> {
             if let Some(program) = &program { program.check_bound()?; }
             if let Input::Key(key) = input
                 && !(fields.multiline() && matches!(key, Key::Enter | Key::Up | Key::Down)) {
@@ -2536,14 +2539,18 @@ mod live {
                 }
             }
             if let Some(change) = fields.apply(input)? {
-                Self::report_change(fields, event, program, handle, change)?;
+                Self::report_change(fields, event, program, handle, change, batch)?;
             }
             Ok(true)
         }
 
-        fn report_change(fields: &Fields, event: &mut dyn FnMut(&str), program: Option<&mut Handlers>, handle: &ScreenHandle, change: Change) -> Result<(), String> {
-            if let Some(program) = program && program.edit(fields.anchor().ok_or("missing field target")?.node, handle)? {
-                return Ok(());
+        fn report_change(
+            fields: &Fields, event: &mut dyn FnMut(&str), program: Option<&mut Handlers>,
+            handle: &ScreenHandle, change: Change, batch: Option<&mut Vec<handlers::DeferredEdit>>,
+        ) -> Result<(), String> {
+            if let Some(program) = program {
+                let node = fields.anchor().ok_or("missing field target")?.node;
+                if program.edit(node, &change.path, handle, batch)? { return Ok(()); }
             }
             event(&change_line(&change, &new_id()?).to_string());
             Ok(())
@@ -2726,6 +2733,7 @@ mod live {
             let mut activations = activations.iter();
             let capture = self.handle.0.borrow().capture.clone();
             let mut events = focus.iter().chain(input).enumerate().peekable();
+            let mut deferred_edits = Vec::new();
             let mut hovered = false;
             if unchanged && let [Input::PressDown(x, y)] = input
                 && let Some((index, id)) = previous
@@ -2917,7 +2925,8 @@ mod live {
                             let mut change = None;
                             changed |= self.fields.focus_reporting(&frame, *x, *y, &mut change, &mut before_focus_change);
                             if let Some(change) = change {
-                                Self::report_change(&self.fields, &mut self.event, self.handlers.as_deref_mut(), &self.handle, change)?;
+                                Self::report_change(&self.fields, &mut self.event, self.handlers.as_deref_mut(),
+                                    &self.handle, change, Some(&mut deferred_edits))?;
                             }
                         }
                         Input::Key(key @ (Key::Tab | Key::BackTab)) => {
@@ -2948,7 +2957,8 @@ mod live {
                                 changed = true;
                                 continue;
                             }
-                            if !Self::edit(&mut self.fields, &mut self.event, self.handlers.as_deref_mut(), &self.handle, input)? {
+                            if !Self::edit(&mut self.fields, &mut self.event, self.handlers.as_deref_mut(),
+                                &self.handle, input, Some(&mut deferred_edits))? {
                                 continue;
                             }
                             edited = true;
@@ -2962,6 +2972,9 @@ mod live {
                 if !hovered && self.pointer.hover(&frame, ids, scale)? {
                     hovered = true;
                     continue;
+                }
+                if let Some(program) = &mut self.handlers {
+                    program.finish_edits(&frame.screen, deferred_edits, &self.handle)?;
                 }
                 self.caret = caret_rect(&frame);
                 self.resync_editor = false;
