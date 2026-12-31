@@ -18,6 +18,9 @@ list inset
         span "{item.label}"
 ```
 
+For an unordered list, use `ul` with `li` children. Each row keeps its
+own styling and live bindings. Inuit does not add bullet characters.
+
 Changing `item.label` changes what the button says. Changing `item.id`
 changes the event the program receives. Use `input #search bind=query` for
 an editable value, `textarea #notes bind=notes` for multiple lines, or

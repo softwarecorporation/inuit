@@ -82,7 +82,7 @@ fn compare(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<(), S
         }
         check("kind", kind, kind_name(node.kind))?;
         match node.kind {
-            Kind::Stack | Kind::Scroll => {
+            Kind::Stack | Kind::Scroll | Kind::Divider => {
                 let axis = match node.axis {
                     Axis::Column => "column",
                     Axis::Row => "row",
@@ -106,7 +106,7 @@ fn compare(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<(), S
                 compare(screen, index, &[label])?;
                 continue;
             }
-            Kind::List => (),
+            Kind::List | Kind::ListItem => (),
             _ => return Err(format!("{}: unsupported {kind}", node.path)),
         }
         compare(

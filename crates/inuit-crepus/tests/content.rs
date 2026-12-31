@@ -33,6 +33,21 @@ fn raw_literals_are_text_and_never_markup() {
 }
 
 #[test]
+fn unordered_lists_keep_native_rows_and_live_text() {
+    for source in [
+        "ul\n  li text-sm\n    \"{title}\"",
+        "<ul><li class=\"text-sm\">{title}</li></ul>",
+    ] {
+        let actual: Value = serde_json::from_str(&lower_for_inuit(source).unwrap()).unwrap();
+        let list = &actual["root"][0];
+        assert_eq!(list["kind"], "list");
+        let row = &list["children"][0];
+        assert_eq!(row["kind"], "listItem");
+        assert_eq!(row["children"][0]["bind"], "title");
+    }
+}
+
+#[test]
 fn static_containers_keep_the_native_children() {
     for source in [
         "motion flex-row gap-2\n  span\n    \"CPU\"",

@@ -51,7 +51,7 @@ crepus/examples/advanced/embedded-stm32/ui.crepus | match
 crepus/examples/advanced/lvgl-pro-mode/ui.crepus | node 5 has a kind Inuit does not draw: `progress`
 crepus/examples/advanced/lvgl-stm32/ui.crepus | node 5 has a kind Inuit does not draw: `progress`
 crepus/examples/advanced/mobile-app/views/main.crepus | node 3 has a kind Inuit does not draw: `tabs`
-crepus/examples/advanced/moon-site/templates/page.crepus | node 10 has a kind Inuit does not draw: `ul`
+crepus/examples/advanced/moon-site/templates/page.crepus | node 28 binds with an expression Inuit does not read: `count > 0`
 crepus/examples/advanced/render/email.crepus | match
 crepus/examples/advanced/render/report.crepus | match
 crepus/examples/advanced/ssr-demo/templates/about.crepus | match
