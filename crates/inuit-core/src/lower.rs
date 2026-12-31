@@ -1178,11 +1178,15 @@ impl<'a> Lower<'a, '_> {
                 // A gap named for what the button holds, as `gap-3` is, keeps
                 // its content apart, as it does in a row.
                 out.spacing = self.spacing(visual, at)?.unwrap_or(0.0);
-                let content = node.field("children").map(Json::arr).is_some_and(|children| !children.is_empty());
-                if content {
-                    out.name = self.attribute(node, "label", scope);
+                let children = node.field("children").map(Json::arr).unwrap_or(&[]);
+                let generated = self.button_label(children);
+                if let Some(child) = generated && out.is_mesh_object() {
+                    out.name = self.text(child, &mut out, scope, at, scratch)?;
+                } else if !children.is_empty() {
+                    let label = self.attribute(node, "label", scope);
+                    out.name = if generated.is_some() { label.trim() } else { label };
                 }
-                if !content && visual.field("justifyContent").is_none() {
+                if (children.is_empty() || generated.is_some()) && visual.field("justifyContent").is_none() {
                     out.justify = Justify::Center;
                 }
                 if !disabled {
@@ -1287,6 +1291,14 @@ impl<'a> Lower<'a, '_> {
         }
     }
 
+    fn button_label(&self, children: &[Json<'a>]) -> Option<Json<'a>> {
+        match children {
+            [child] if self.template && child.field("kind").and_then(Json::str) == Some("text")
+                && child.field("buttonLabel").and_then(Json::bool) == Some(true) => Some(*child),
+            _ => None,
+        }
+    }
+
     /// Lays the content of a button under it.
     ///
     /// Inuit's own lowering writes a button's content as its children. View IR
@@ -1301,11 +1313,8 @@ impl<'a> Lower<'a, '_> {
         scratch: &mut Scratch<'a>,
     ) -> Result<(), ReadError> {
         let children = node.field("children").map(Json::arr).unwrap_or(&[]);
-        // Crepus gives a childless button an empty text node with its classes.
-        // The label still names the object, but that node is not another face.
-        if self.template && let [child] = children
-            && child.field("kind").and_then(Json::str) == Some("text")
-            && child.field("content").and_then(Json::str) == Some("")
+        // An authored child must still reach mesh validation, even if its binding is empty.
+        if self.button_label(children).is_some()
             && self.nodes.as_slice().get(at as usize).is_some_and(Node::is_mesh_object) {
             return Ok(());
         }
@@ -1751,7 +1760,12 @@ impl<'a> Lower<'a, '_> {
         if matches!(value, Model::Null) {
             self.warn_around(at, "binding `", bind, "` has no value, so an empty text is drawn", scratch)?;
         }
-        self.value_text(value, scratch)
+        let text = self.value_text(value, scratch)?;
+        if self.template && node.field("buttonLabel").and_then(Json::bool) == Some(true) {
+            self.direct = false;
+            return Ok(text.trim());
+        }
+        Ok(text)
     }
 
     /// What a button or link reports when pressed, with each `{name}` replaced by

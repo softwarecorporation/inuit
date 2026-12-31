@@ -25,9 +25,7 @@ mod guest;
 /// The cases of kind 8 for the harness: every case, with the length the Rust
 /// returned and what the caller lent must hold afterwards.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(8u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(8, 0);
     let count = key_names::for_each(|case| {
         let header = [u32::from(case.modifier), case.code, case.room as u32, 0];
         for n in header {
