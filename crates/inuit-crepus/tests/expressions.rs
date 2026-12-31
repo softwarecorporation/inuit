@@ -44,6 +44,59 @@ fn declaration_stacks_keep_the_native_expression_shape() {
 }
 
 #[test]
+fn nested_raw_text_stays_inline_in_snapshots_and_declaration_files() {
+    let data = json!({"title":"Ada"});
+    let path = std::env::temp_dir().join(format!("inuit-inline-{}.crepus", std::process::id()));
+    std::fs::write(&path, "$: let name = title\np\n  span font-bold\n    {name}\n").unwrap();
+    let file = lower_for_frame_at(&path, &data);
+    std::fs::remove_file(path).unwrap();
+    for result in [
+        lower_snapshot("p\n  span font-bold\n    {title}\n", &data),
+        lower_snapshot(r#"<p><span class="font-bold">{title}</span></p>"#, &data),
+        file,
+    ] {
+        let ir: Value = serde_json::from_str(&result.unwrap()).unwrap();
+        assert_eq!(ir["root"].as_array().unwrap().len(), 1);
+        let paragraph = &ir["root"][0];
+        assert_eq!(paragraph["kind"], "text");
+        assert_eq!(paragraph["parts"], json!([
+            {"kind":"literal","value":"Ada","style":{"fontWeight":700}}
+        ]));
+    }
+}
+
+#[test]
+fn included_expressions_and_slots_follow_the_enclosing_text_or_block() {
+    let dir = std::env::temp_dir().join(format!("inuit-inline-slot-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("main.crepus");
+    std::fs::write(dir.join("label.crepus"), "span font-bold\n  {title}\nslot\n").unwrap();
+    std::fs::write(&path, r#"$: let title = name.upper
+p
+  include label.crepus title="From "
+    span
+      {title}
+div
+  include label.crepus title="To "
+    span
+      {title}
+"#).unwrap();
+    let frame = lower_for_frame_at(&path, &json!({"name":"Ada"}));
+    std::fs::remove_dir_all(dir).unwrap();
+    let ir: Value = serde_json::from_str(&frame.unwrap()).unwrap();
+    let root = &ir["root"];
+    assert_eq!(root[0]["parts"], json!([
+        {"kind":"literal","value":"From ","style":{"fontWeight":700}},
+        {"kind":"literal","value":"ADA","style":{}}
+    ]));
+    for (index, label) in ["To ", "ADA"].iter().enumerate() {
+        let block = &root[1]["children"][index];
+        assert_eq!(block["kind"], "stack");
+        assert_eq!(block["children"][0]["content"], *label);
+    }
+}
+
+#[test]
 fn declaration_frames_refuse_included_controls_and_included_declarations() {
     let dir = std::env::temp_dir().join(format!("inuit-includes-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();

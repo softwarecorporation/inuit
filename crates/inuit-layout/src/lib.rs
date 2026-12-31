@@ -1225,10 +1225,13 @@ fn layout_from<'a>(
     Ok(Layout { nodes, paint_indices, warnings: warnings.into_slice(), width, height })
 }
 
-/// Siblings are stored together. Groups and overlays must finish each
-/// sibling's descendants before starting the next sibling.
+/// Siblings are stored together. Groups, overlays and negative margins
+/// must finish each sibling's descendants before starting the next sibling.
 pub fn tree_order(nodes: &[Node<'_>]) -> bool {
-    nodes.iter().any(|n| n.style.overlay || n.style.isolated())
+    nodes.iter().any(|n| {
+        let m = n.style.margin;
+        n.style.overlay || n.style.isolated() || m.left < 0. || m.right < 0. || m.top < 0. || m.bottom < 0.
+    })
 }
 
 /// Visit nodes in draw order, reporting an exit only for isolated groups.
@@ -2796,6 +2799,8 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let mut fixed_heights = true;
         let mut used = 0.0f32;
         let mut cross_content = 0.0f32;
+        let main_edges = |m: Edges| if row { (m.left, m.right) } else { (m.top, m.bottom) };
+        let mut scroll_overlap = false;
         for (position, child) in plan.iter_mut().enumerate() {
             let Some(child_node) = self.node(child.index) else { continue };
             let cross = child.cross;
@@ -2809,6 +2814,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 _ => self.measure(child.index, width_through(axis, main, cross), height_through(axis, main, cross), scratch)?,
             };
             let margins = child_node.style.margin;
+            if scrollable {
+                let (before, after) = main_edges(margins);
+                scroll_overlap |= before < 0. || after < 0.;
+            }
             if wrap_room.is_some() {
                 fixed_heights &= matches!(child_node.style.height, Size::Points(_));
                 // Keep the actual child width for placement. Both the line
@@ -2886,13 +2895,27 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         }
         let (mut cursor, gap) = justify_line(node.justify, main, used, main_gap, count, center_overflow);
         if scrollable {
-            cursor -= self.place_scroll(index, content_main, main, node.scroll);
+            // A negative margin can pull the cursor back past an earlier edge.
+            // Follow the final gaps and sizes without moving that edge back.
+            let mut extent = content_main;
+            if scroll_overlap {
+                let mut start = cursor;
+                extent = 0.;
+                for (child, &size) in plan.iter().zip(sizes.iter()) {
+                    let Some(child_node) = self.node(child.index) else { continue };
+                    let (before, after) = main_edges(child_node.style.margin);
+                    let length = along_through(size, axis);
+                    extent = extent.max(start + before + length + after.max(0.));
+                    start += length + before + after + gap;
+                }
+            }
+            cursor -= self.place_scroll(index, extent, main, node.scroll);
         }
         for (position, child) in plan.iter().enumerate() {
             let Some(child_node) = self.node(child.index) else { continue };
             let size = sizes[position];
             let margins = child_node.style.margin;
-            let (before, after) = if row { (margins.left, margins.right) } else { (margins.top, margins.bottom) };
+            let (before, after) = main_edges(margins);
             let (above, below) = if row { (margins.top, margins.bottom) } else { (margins.left, margins.right) };
             let align = child_node.style.align_self.unwrap_or(node.align);
             let offered = child.cross;

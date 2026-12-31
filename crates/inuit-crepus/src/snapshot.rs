@@ -25,7 +25,7 @@ pub fn lower_snapshot(source: &str, data: &Value) -> Result<String, LowerError> 
 
 fn snapshot_nodes(source: &str, data: &Value) -> Result<Vec<Node>, LowerError> {
     let nodes = parse_template(source).map_err(template_error)?;
-    resolve(&nodes, &template_context(data)?, &HashMap::new())
+    resolve(&nodes, &template_context(data)?, &HashMap::new(), false)
 }
 
 /// A still image supplied by the caller for one exact Crepus source name.
@@ -207,10 +207,15 @@ pub(crate) fn file_frame(nodes: &[Node], data: &Value, file: PathBuf) -> Result<
     let mut scope = template_context(data)?;
     scope.base_dir = file.parent().map(PathBuf::from);
     check_file(nodes, &mut vec![file], &mut files)?;
-    inuit::lower_nodes(&resolve(nodes, &scope, &files)?, None)
+    inuit::lower_nodes(&resolve(nodes, &scope, &files, false)?, None)
 }
 
-fn resolve(nodes: &[Node], parent: &TemplateContext, files: &HashMap<PathBuf, DisplayFile>) -> Result<Vec<Node>, LowerError> {
+fn resolve(
+    nodes: &[Node],
+    parent: &TemplateContext,
+    files: &HashMap<PathBuf, DisplayFile>,
+    inline: bool,
+) -> Result<Vec<Node>, LowerError> {
     let mut scope = Cow::Borrowed(parent);
     let mut out = Vec::new();
     for node in nodes {
@@ -236,7 +241,7 @@ fn resolve(nodes: &[Node], parent: &TemplateContext, files: &HashMap<PathBuf, Di
                 for row in rows {
                     let child =
                         scope.child_with_vars([(block.pattern.clone(), TemplateValue::Scope(row))]);
-                    out.extend(resolve(&block.body, &child, files)?);
+                    out.extend(resolve(&block.body, &child, files, inline)?);
                 }
             }
             Node::If(block) => {
@@ -245,7 +250,7 @@ fn resolve(nodes: &[Node], parent: &TemplateContext, files: &HashMap<PathBuf, Di
                 } else {
                     block.else_children.as_deref().unwrap_or_default()
                 };
-                out.extend(resolve(branch, &scope, files)?);
+                out.extend(resolve(branch, &scope, files, inline)?);
             }
             Node::Match(block) => {
                 let subject = value_to_str(&eval(&block.expr)?);
@@ -269,7 +274,7 @@ fn resolve(nodes: &[Node], parent: &TemplateContext, files: &HashMap<PathBuf, Di
                     event_handlers: vec![],
                     bindings: vec![],
                     animations: vec![],
-                    children: resolve(body, &scope, files)?,
+                    children: resolve(body, &scope, files, false)?,
                 }));
             }
             Node::Text(parts) => {
@@ -287,7 +292,7 @@ fn resolve(nodes: &[Node], parent: &TemplateContext, files: &HashMap<PathBuf, Di
             ))])),
             Node::Element(element) if element.tag == "slot" => {
                 let (children, caller) = scope.slot.as_ref().ok_or_else(|| LowerError::Unsupported("missing display slot".into()))?;
-                out.extend(resolve(children, caller, files)?);
+                out.extend(resolve(children, caller, files, inline)?);
             }
             Node::Element(element) => {
                 if !display_element(element) {
@@ -298,15 +303,17 @@ fn resolve(nodes: &[Node], parent: &TemplateContext, files: &HashMap<PathBuf, Di
                 }
                 let mut resolved = element.clone();
                 // Resolve turns raw expressions into literals. Keep the native
-                // container before that distinction disappears.
+                // container before that distinction disappears. A text parent
+                // consumes its spans as inline parts, not separate containers.
                 if element.tag == "stack"
-                    || (element.tag != "a"
+                    || (!inline && element.tag != "a"
                         && inuit::TEXT_TAGS.contains(&element.tag.as_str())
                         && matches!(element.children.as_slice(), [Node::RawText(_)]))
                 {
                     resolved.tag = "div".into();
                 }
-                resolved.children = resolve(&element.children, &scope, files)?;
+                let text_parent = inuit::TEXT_TAGS.contains(&resolved.tag.as_str());
+                resolved.children = resolve(&element.children, &scope, files, text_parent)?;
                 out.push(Node::Element(resolved));
             }
             Node::Include(include) => {
@@ -321,7 +328,7 @@ fn resolve(nodes: &[Node], parent: &TemplateContext, files: &HashMap<PathBuf, Di
                 if !include.slot.is_empty() {
                     child.slot = Some((include.slot.clone(), Arc::new(scope.as_ref().clone())));
                 }
-                out.extend(resolve(&file.body, &child, files)?);
+                out.extend(resolve(&file.body, &child, files, inline)?);
             }
             Node::RawHtml(_) | Node::Embed(_) => out.push(node.clone()),
         }
