@@ -53,6 +53,30 @@ mod grid;
 pub mod motion;
 mod rtl;
 
+#[cfg(test)]
+thread_local! {
+    static OFFERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn siblings_share_cross_offers_but_keep_their_own_limits() {
+    let ir = br#"{"version":7,"root":[
+        {"kind":"spacer"}, {"kind":"spacer","style":{"maxWidth":37}},
+        {"kind":"spacer","style":{"marginLeft":8}},
+        {"kind":"spacer","style":{"marginLeft":8,"width":21}}
+    ]}"#;
+    let mut bytes = [0; 32768];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let screen = inuit_core::read_view_ir(ir, None, 1., scratch).expect("screen");
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = inuit_text::Face::new(font, 0, 400).expect("font");
+    OFFERS.set(0);
+    let laid = layout(&screen, 100., 80., &mut inuit_text::SingleFace(&face), scratch).expect("layout");
+    let widths: Vec<_> = laid.nodes.iter().skip(1).map(|n| n.rect.w).collect();
+    assert_eq!(widths, [100., 37., 92., 21.]);
+    assert_eq!(OFFERS.get(), 3);
+}
+
 /// A size the caller has fixed, or one the content decides.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Constraint {
@@ -2324,6 +2348,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let mut first = 0;
         let last = (plan.len() as u32, tallest, widths);
         for (end, tallest, used) in lines.as_slice().iter().copied().chain([last]) {
+            let mut cross = Self::cross_offers(node, Some(tallest), Some(tallest));
             let end = end as usize;
             let (mut cursor, gap) = justify_line(node.justify, room, used, gap_x, end - first, false);
             for position in first..end {
@@ -2333,7 +2358,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 let align = child_node.style.align_self.unwrap_or(node.align);
                 let across_constraint = match child_node.style.height {
                     Size::Points(_) => plan[position].cross,
-                    _ => self.cross(child_node, node, Some(tallest), Some(tallest)),
+                    _ => cross(child_node),
                 };
                 let offset = if across == tallest || matches!(align, Align::Start | Align::Stretch) {
                     margins.top
@@ -2369,20 +2394,36 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     /// fixed; under a limit it may take less, as any other child does, and its
     /// text still wraps at the limit. A child that fits its content is never
     /// stretched to the stack.
-    fn cross(&self, child: &Node<'p>, stack: &Node<'p>, fixed: Option<f32>, limit: Option<f32>) -> Constraint {
-        let style = &child.style;
-        let (own, margins, min, max) = match stack.axis {
-            Axis::Row => (style.height, style.margin.vertical(), style.min_height, style.max_height),
-            Axis::Column => (style.width, style.margin.horizontal(), style.min_width, style.max_width),
-        };
-        let align = style.align_self.unwrap_or(stack.align);
-        match Self::offer(own, align == Align::Stretch, fixed, limit, margins) {
-            Constraint::Fixed(value) => Constraint::Fixed(clamp(value, min, max)),
-            other => other,
+    fn cross_offers(stack: &Node<'p>, fixed: Option<f32>, limit: Option<f32>) -> impl FnMut(&Node<'_>) -> Constraint {
+        // Siblings in one stack or wrapped line share the available room.
+        // Reuse the last offer before applying each child's own limits.
+        let mut last = None;
+        move |child| {
+            let style = &child.style;
+            let (own, margins, min, max) = match stack.axis {
+                Axis::Row => (style.height, style.margin.vertical(), style.min_height, style.max_height),
+                Axis::Column => (style.width, style.margin.horizontal(), style.min_width, style.max_width),
+            };
+            let stretch = style.align_self.unwrap_or(stack.align) == Align::Stretch;
+            let key = (size_kind(own), size_bits(own), stretch, margins.to_bits());
+            let offer = match last {
+                Some((prior, offer)) if prior == key => offer,
+                _ => {
+                    let offer = Self::offer(own, stretch, fixed, limit, margins);
+                    last = Some((key, offer));
+                    offer
+                }
+            };
+            match offer {
+                Constraint::Fixed(value) => Constraint::Fixed(clamp(value, min, max)),
+                other => other,
+            }
         }
     }
 
     fn offer(own: Size, stretch: bool, fixed: Option<f32>, limit: Option<f32>, margins: f32) -> Constraint {
+        #[cfg(test)]
+        OFFERS.set(OFFERS.get() + 1);
         if let Some((kind, bits)) = inuit_inaug::cross_of(size_kind(own), size_bits(own), stretch, fixed, limit, margins) {
             return constraint_from_words(kind, bits);
         }
@@ -2530,9 +2571,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // True when a child could not fit in the room that was left for it
         // without breaking a word, so the row continues on a new line for it.
         let mut continues = false;
+        let mut cross_offer = Self::cross_offers(node, child_cross, inner_cross);
         for (child_index, child) in pass(false).chain(pass(true)) {
             let position = (child_index - children.start) as usize;
-            let cross = self.cross(child, node, child_cross, inner_cross);
+            let cross = cross_offer(child);
             let margins = child.style.margin;
             let around = if row { margins.horizontal() } else { margins.vertical() };
             let zero = definite && child.style.flex_basis_zero && child.style.flex_grow > 0.0;
