@@ -807,8 +807,11 @@ compare both fresh and cached pixels with the shaped host.
 Each frame still builds its own map for clicks and caret
 placement. When a label or field changes text or style, or disappears, the
 host drops its old shaping even when the whole screen was rebound.
-Unchanged rows still own their laid-out glyphs. An identical redraw reuses
-the last binding offsets without looking for an edit. When loop scopes
+Unchanged rows still own their laid-out glyphs. The host stores one offset
+and node index per use of a bound string, in screen order. A direct edit
+checks this list for every use of the changed value, skipping literals and
+containers without bindings. An identical redraw reuses the last binding
+offsets without looking for an edit. When loop scopes
 show a second iteration, the host indexes shared template class lists
 during capture and rebuilds each list once on a direct edit. Keys, paths
 and events remain separate for every row. An authored id, whether written

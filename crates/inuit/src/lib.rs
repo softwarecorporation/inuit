@@ -1194,15 +1194,20 @@ impl Retained {
             return;
         }
         // A direct edit changes only uses of one offset. The matcher already
-        // skipped every earlier node; an identical redraw has no first use.
+        // skipped every earlier use; an identical redraw starts at the end.
         let edit = first.zip(self.bindings.as_ref());
         // Parents precede children. Invalidate the path, not sibling rows.
-        for (i, (node, old)) in screen.nodes.iter().zip(&self.nodes).enumerate().skip(first.unwrap_or(0)) {
+        let range = edit.map_or(0..count, |(start, bindings)| start..bindings.text.len());
+        for slot in range {
+            let i = if let Some((start, bindings)) = edit {
+                if bindings.text[slot][0] != bindings.text[start][0] { continue; }
+                bindings.text_nodes[slot]
+            } else { slot };
+            let (node, old) = (&screen.nodes[i], &self.nodes[i]);
             // A scroll rebind restores every other input, including classes.
             // Placement still checks the new origin and clip of each moved row.
             let prior = &self.inputs[i];
             if scroll_rebound && node.scroll == prior.scroll { continue; }
-            if let Some((start, bindings)) = edit && bindings.text[i][0] != bindings.text[start][0] { continue; }
             let same_text = node.text == old.text;
             // Only a direct edit proves the omitted classes stayed the same.
             // A branch switch can remove a grid or placement as well as add one.
@@ -2527,7 +2532,7 @@ mod live {
                         // A callback can already have queued the next document.
                         let range = slot.frame.take();
                         if idle && data.is_none() && cache.presented
-                            && let Some(previous) = cache.bindings.as_ref().filter(|b| !b.text.is_empty())
+                            && let Some(previous) = cache.bindings.as_ref().filter(|b| !b.scroll)
                         {
                             let old = &previous.context;
                             if let Some(range) = range {
@@ -3430,6 +3435,10 @@ mod live {
             let (mut live, mut full) = (screen(template, data), screen(template, data));
             let size = (180., 120., 1.);
             compare(&mut live, &mut full, &[], size);
+            if inuit_inaug::binding().is_some() {
+                // The matcher moves three string uses, not their enclosing stacks.
+                assert_eq!(live.retained.as_ref().unwrap().bindings.as_ref().unwrap().text.len(), 3);
+            }
             for (a, b, direct) in [
                 ("cats", "cat", true), ("cats", "猫", true), ("c", "猫", true),
                 ("猫🐾", "猫", true), ("山", "川", false), ("山", "川岸", true),
