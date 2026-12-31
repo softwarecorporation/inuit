@@ -1630,14 +1630,16 @@ it needs.
    `query`. Whoever keeps the state of a field writes nothing through such a
    binding. It draws stacks, text, buttons, spacers, dividers, scrolling
    boxes, lists, an input with its value or its placeholder, pictures and
-   progress bars. A `progress` node keeps its numeric `value` and `max` in
+   progress bars. A `progress` node keeps numbers or braced paths and sums in
    View IR. The reader turns it into an optional label and a row whose two
    boxes share the width in proportion to completed and remaining work.
    Metal, software and the guest use the same boxes. A `picker` reads its
-   bound string at frame time. Its buttons share the space left after sizing their labels.
+   bound string, option values and labels at frame time. Its buttons share
+   the space left after sizing their labels.
    Their keys identify the values, including when labels repeat. The program
    owns the selection. A `tabs` node uses the same buttons above the active
-   panel. View IR keeps every panel, but only the selected one contributes
+   panel. Each button keeps the resolved icon name in its semantics.
+   View IR keeps every panel, but only the selected one contributes
    layout, drawing records and hit targets. The reader refuses any other
    kind of node by name.
    A binding that the data does not hold draws nothing for the node that

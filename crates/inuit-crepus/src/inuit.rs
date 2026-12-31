@@ -347,21 +347,51 @@ impl Lower {
 
         match tag {
             "button" => self.button(element, &classes, &known),
-            "progress" | "picker" | "tabs" => {
-                // Let Crepus name the tabs, but lower panel contents here so
-                // bindings survive until the frame supplies its context.
+            "progress" => {
+                control_properties(element, &["value", "max", "label"])?;
                 let mut control = element.clone();
-                // Inuit resolves disabled against the live model. Native rejects it.
-                if tag != "progress" { control.bindings.retain(|b| !b.matches_prop("disabled")); }
+                let mut live = Vec::new();
+                for name in ["value", "max", "label"] {
+                    if let Some(expr) = raw_attribute(element, name).and_then(expression) {
+                        if expr.parse::<f64>().is_ok() { continue; }
+                        if matches!(expr, "true" | "false" | "null") || expr.split('+').any(|s| s.trim().is_empty()) {
+                            return Err(LowerError::Unsupported(format!("progress {name} expression {expr}")));
+                        }
+                        control.bindings.retain(|b| !b.matches_prop(name));
+                        live.push((name, format!("{{{expr}}}")));
+                    }
+                }
+                let ir = render_nodes_to_ir(&[Node::Element(control)], &TemplateContext::new())
+                    .map_err(|error| LowerError::Template(error.to_string()))?;
+                let Some(control) = ir.root.first() else { return Ok(vec![]); };
+                let mut value = serde_json::to_value(control)
+                    .map_err(|error| LowerError::Template(error.to_string()))?;
+                if let Some(id) = &element.id { value["style"]["id"] = json!(id); }
+                for (name, expr) in live { value[name] = json!(expr); }
+                Ok(vec![value])
+            }
+            "picker" | "tabs" => {
+                let tabs = tag == "tabs";
+                control_properties(element, if tabs { &["bind", "disabled"] } else { &["bind", "disabled", "multiple"] })?;
+                let mut control = element.clone();
+                control.bindings.retain(|b| !b.matches_prop("disabled"));
+                let mut live = Vec::new();
                 let mut panels = Vec::new();
-                if tag == "tabs" {
-                    for child in &mut control.children {
-                        if let Node::Element(tab) = child {
-                            if !matches!(tab.tag.as_str(), "tab" | "page") {
-                                return Err(LowerError::Unsupported(format!("{} inside tabs", tab.tag)));
-                            }
-                            panels.push(self.nodes(&tab.children)?);
-                            tab.children.clear();
+                for (index, child) in control.children.iter_mut().filter_map(|child| match child {
+                    Node::Element(item) => Some(item), _ => None,
+                }).enumerate() {
+                    if tabs {
+                        if !matches!(child.tag.as_str(), "tab" | "page") {
+                            return Err(LowerError::Unsupported(format!("{} inside tabs", child.tag)));
+                        }
+                        panels.push(self.nodes(&child.children)?);
+                        child.children.clear();
+                    }
+                    control_properties(child, &["value", "label", if tabs { "icon" } else { "selected" }])?;
+                    for name in ["value", "label", "icon"] {
+                        if let Some(path) = raw_attribute(child, name).and_then(expression) {
+                            live.push((index, name, format!("{{{path}}}")));
+                            child.bindings.retain(|b| !b.matches_prop(name));
                         }
                     }
                 }
@@ -371,10 +401,12 @@ impl Lower {
                 let mut value = serde_json::to_value(control)
                     .map_err(|error| LowerError::Template(error.to_string()))?;
                 if let Some(id) = &element.id { value["style"]["id"] = json!(id); }
+                let field = if tabs { "tabs" } else { "options" };
+                for (index, name, expr) in live { value[field][index][name] = json!(expr); }
                 for (index, children) in panels.into_iter().enumerate() {
                     value["tabs"][index]["children"] = Value::Array(children);
                 }
-                if tag != "progress" { self.disabled_state(element, &mut value); }
+                self.disabled_state(element, &mut value);
                 Ok(vec![value])
             }
             "img" | "image" => {
@@ -934,6 +966,19 @@ fn adaptive_class(mut class: &str) -> Option<(u8, Option<bool>, &str)> {
 
 fn style_classes(element: &Element) -> impl Iterator<Item = &str> {
     element.classes.iter().map(String::as_str).filter(|class| colon_attribute(class).is_none())
+}
+
+fn control_properties(element: &Element, allowed: &[&str]) -> Result<(), LowerError> {
+    let mut seen = std::collections::HashSet::new();
+    for binding in &element.bindings {
+        let Some(name) = allowed.iter().find(|name| binding.matches_prop(name)) else {
+            return Err(LowerError::Unsupported(format!("unknown {} property {}", element.tag, binding.prop)));
+        };
+        if !seen.insert(name) {
+            return Err(LowerError::Unsupported(format!("duplicate {} property {name}", element.tag)));
+        }
+    }
+    Ok(())
 }
 
 fn raw_attribute<'a>(element: &'a Element, name: &str) -> Option<&'a str> {
