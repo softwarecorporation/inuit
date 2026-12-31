@@ -33,6 +33,18 @@ fn raw_literals_are_text_and_never_markup() {
 }
 
 #[test]
+fn unordered_lists_refuse_handlers() {
+    let error = lower_for_inuit("ul @click=go\n  li").unwrap_err();
+    assert!(error.to_string().contains("ul event click"));
+}
+
+#[test]
+fn list_items_refuse_handlers() {
+    let error = lower_for_inuit("ul\n  li @click=go").unwrap_err();
+    assert!(error.to_string().contains("li event click"));
+}
+
+#[test]
 fn unordered_lists_keep_native_rows_and_live_text() {
     for source in [
         "ul\n  li text-sm\n    \"{title}\"",
