@@ -2008,6 +2008,7 @@ struct Measurer<'h, 'f> {
 
 #[cfg(test)]
 thread_local! {
+    static FRAME_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static SAVE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static MEASURED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The texts a frame shaped and the texts whose lines it broke, which a
@@ -2538,10 +2539,12 @@ mod live {
                     return Ok(false);
                 }
             }
+            let before = fields.edit_state(input);
             if let Some(change) = fields.apply(input)? {
                 Self::report_change(fields, event, program, handle, change, batch)?;
+                return Ok(true);
             }
-            Ok(true)
+            Ok(before != fields.edit_state(input))
         }
 
         fn report_change(
@@ -2746,6 +2749,8 @@ mod live {
                 hovered = true;
             }
             'frame: loop {
+                #[cfg(test)]
+                FRAME_PASSES.set(FRAME_PASSES.get() + 1);
                 if let Some(program) = &mut self.handlers { program.begin()?; }
                 let context = self.frame_context(!refocus)?;
                 let mut retry = self.retained.as_ref().is_some_and(|r| r.bindings.is_some());
@@ -3200,6 +3205,26 @@ mod live {
             let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
             ScreenFrames::new(Host::new(font.to_vec(), 0).unwrap(), template, data)
                 .unwrap().on_event(|_| {})
+        }
+
+        #[test]
+        fn unchanged_editor_batches_do_not_repeat_layout() {
+            if inuit_inaug::handler().is_none() { return; }
+            let program = Handlers::new(&[HandlerBinding { event: "save", export: "save", argument: None }],
+                vec![("save", Handler::Action(Box::new(|_| panic!("unexpected edit"))))]).unwrap();
+            let mut view = screen(r#"input #title bind=draft @input="save""#, br#"{"draft":""}"#).with_handlers(program);
+            view.show(&[], 160., 48., 1., &mut |_| {}).unwrap();
+            assert!(view.field().is_some());
+            for count in [1, 64] {
+                let batch: Vec<_> = (0..count).map(|_| Input::Unmarked).collect();
+                FRAME_PASSES.set(0);
+                view.show(&batch, 160., 48., 1., &mut |_| {}).unwrap();
+                assert_eq!(FRAME_PASSES.get(), 1);
+            }
+            for text in ["x", "y"] {
+                let marked = Input::Marked { text: text.into(), selected: 1..1 };
+                view.show(&[marked], 160., 48., 1., &mut |frame| assert_eq!(frame.screen.nodes[1].text, text)).unwrap();
+            }
         }
 
         #[test]
