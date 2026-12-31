@@ -923,6 +923,7 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
             return;
         }
         if matches!(node.role, Role::Group | Role::Screen) && !node.semantics.is_some_and(|s| !s.html_for.is_empty() || !s.role.is_empty())
+            || matches!(node.role, Role::List | Role::ListItem) && node.semantics.is_none()
             || node.role == Role::Image && node.name.is_empty() {
             return;
         }

@@ -526,7 +526,45 @@ fn list_metadata_reaches_host_and_guest_without_adding_focus_stops() {
 }
 
 #[test]
+fn plain_lists_leave_only_their_text_in_all_three_readers() {
+    use inuit_window::Frames;
+    let ir = inuit_crepus::lower_for_inuit("ul\n  li\n    span\n      \"Item\"").unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    let req = request(&ir, &mut scratch);
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let frame = host
+        .frame(ir.as_bytes(), CONTEXT, req.width, req.height, req.scale)
+        .unwrap();
+    let tree = inuit::tree_json(&frame);
+    assert!(
+        tree["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "listItem")
+    );
+    assert_eq!(tree["accessibility"].as_array().unwrap().len(), 1);
+    assert_eq!(tree["accessibility"][0]["name"], "Item");
+    let mut live = inuit::ScreenFrames::from_ir(
+        inuit::Host::new(FONT.to_vec(), 0).unwrap(),
+        ir.as_bytes().to_vec(),
+        CONTEXT,
+    )
+    .unwrap();
+    live.frame(req.width, req.height, req.scale, &[], &mut |_| {})
+        .unwrap();
+    assert_eq!(live.accessibility().len(), 1);
+    assert_eq!(live.accessibility()[0].name, "Item");
+    let (out, [item]) = accessibility::<1>(&req);
+    assert_eq!(
+        text(&req, &out, item.base.name_offset, item.base.name_len),
+        b"Item"
+    );
+}
+
+#[test]
 fn labelled_lists_export_implicit_roles_unless_overridden() {
+    use inuit_window::Frames;
     let mut scratch = vec![0; 128 * 1024];
     for (attrs, roles) in [
         (("", ""), ["list", "listitem"]),
@@ -538,8 +576,32 @@ fn labelled_lists_export_implicit_roles_unless_overridden() {
         ))
         .unwrap();
         let req = request(&ir, &mut scratch);
+        let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+        let frame = host
+            .frame(ir.as_bytes(), CONTEXT, req.width, req.height, req.scale)
+            .unwrap();
+        let tree = inuit::tree_json(&frame);
+        let mut live = inuit::ScreenFrames::from_ir(
+            inuit::Host::new(FONT.to_vec(), 0).unwrap(),
+            ir.as_bytes().to_vec(),
+            CONTEXT,
+        )
+        .unwrap();
+        live.frame(req.width, req.height, req.scale, &[], &mut |_| {})
+            .unwrap();
         let (out, records) = accessibility::<2>(&req);
-        for ((record, role), name) in records.into_iter().zip(roles).zip(["Choices", "First"]) {
+        for (i, name) in ["Choices", "First"].into_iter().enumerate() {
+            let role = roles[i];
+            let record = &records[i];
+            let reader = &live.accessibility()[i];
+            let effective = match reader.semantics.role.as_str() {
+                "" => inuit::role_name(reader.role),
+                explicit => explicit,
+            };
+            assert_eq!(tree["accessibility"][i]["role"], role);
+            assert_eq!(tree["accessibility"][i]["name"], name);
+            assert_eq!(effective, role);
+            assert_eq!(reader.name, name);
             assert_eq!(
                 text(&req, &out, record.base.name_offset, record.base.name_len),
                 name.as_bytes()
