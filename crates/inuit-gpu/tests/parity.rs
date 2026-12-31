@@ -260,6 +260,19 @@ pub(crate) fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu
     turned_edges(&mut render);
     turned_picture(&mut render);
     let mut host = host();
+    // The left column has coverage even though its centre misses the picture.
+    let ir = br#"{"version":7,"root":[{"kind":"stack","axis":"row","alignItems":"start","children":[
+        {"kind":"stack","axis":"column","style":{"width":0.875,"height":8}},
+        {"kind":"image","srcBind":"photo","style":{"width":15.125,"height":8,"objectFit":"fill"}}]}]}"#;
+    let data = br#"{"photo":{"width":2,"height":1,"rgba":[255,0,0,255,0,0,255,255]}}"#;
+    for scale in [1, 2] {
+        let frame = host.frame(ir, data, 96., 32., scale as f32).unwrap();
+        let cpu = inuit::software(&frame);
+        assert_eq!(cpu[4 * (scale as usize - 1)], if scale == 1 { 223 } else { 191 });
+        let source = Source { records: frame.records, masks: &frame.pages, pictures: &frame.images, marks: &frame.marks };
+        let gpu = render(&source, 96 * scale, 32 * scale);
+        assert_eq!(compare(&gpu.pixels, &cpu, 0), (0, 0), "picture at {scale}×");
+    }
     let fixture = include_str!("../../../examples/effects/mesh.v7.json");
     let template = inuit_crepus::lower_for_inuit(include_str!("../../../examples/effects/mesh.inui")).unwrap();
     // Keep the target across a change to just the face table, then restore
@@ -301,6 +314,7 @@ pub(crate) fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu
         let (largest, beyond) = compare(&gpu.pixels, &inuit::software(frame), TOLERANCE);
         eprintln!("{w}x{h}: largest RGB difference {largest}, {beyond} pixels beyond tolerance");
         assert_eq!(beyond, 0);
+        largest
     };
     for (angle, scale) in [(0, 1.), (12, 1.25)] {
         let ir = format!(r##"{{"version":7,"root":[{{"kind":"stack","axis":"column","style":{{
@@ -323,7 +337,8 @@ pub(crate) fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu
     let group = include_bytes!("../../../examples/effects/group.v7.json");
     let frame = host.frame(group, b"{}", 160., 140., 1.).unwrap();
     assert_eq!(frame.records.iter().filter(|r| r.operation() == inuit_scene::op::BEGIN).count(), 2);
-    check(&frame, 160, 140);
+    // Half-opacity red over blue must leave 127 blue, not 128. No curved edges here.
+    assert_eq!(check(&frame, 160, 140), 0);
     let ir = inuit_crepus::lower_for_inuit(include_str!("../../../examples/effects/Groups.inui")).unwrap();
     let frame = host.frame(ir.as_bytes(), b"{}", 320., 320., 1.).unwrap();
     assert!(frame.records.iter().any(|r| r.operation() == inuit_scene::op::BEGIN && r.border == 0.5));
@@ -535,6 +550,18 @@ fn turned_picture(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::P
     assert_eq!(cpu[6*4+2], 128);
     assert_eq!(cpu[7*32+6*4], 128);
     assert_eq!(compare(&render(&source, 8, 8).pixels, &cpu, TOLERANCE).1, 0);
+
+    // A negative fraction truncates to zero, but missing texels stay clear.
+    for detail in [[-1.5, 0., 4., 1.], [0., 0., 0., 1.], [0., 0., 2., -1.]] {
+        let image = DrawRecord { detail, rect: [0., 0.875, 8., 3.125], ..records[2] };
+        let turned = [records[0], image, DrawRecord::end()];
+        for draws in [&turned[1..2], &turned[..]] {
+            cpu.fill(0);
+            inuit_soft::paint(draws, &[], &pictures, &mut inuit_soft::Target { width: 8, height: 8, stride: 32, pixels: &mut cpu });
+            let gpu = render(&Source { records: draws, ..source }, 8, 8);
+            assert_eq!(compare(&gpu.pixels, &cpu, 0), (0, 0), "{draws:?}");
+        }
+    }
 }
 
 fn turned_edges(render: &mut impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu::Picture) {
