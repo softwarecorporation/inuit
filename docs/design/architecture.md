@@ -1630,11 +1630,12 @@ it needs.
    `query`. Whoever keeps the state of a field writes nothing through such a
    binding. It draws stacks, text, buttons, spacers, dividers, scrolling
    boxes, lists, an input with its value or its placeholder, pictures and
-   progress bars. A `progress` node keeps its numeric `value` and `max` in
+   progress bars. A `progress` node keeps numbers or braced paths and sums in
    View IR. The reader turns it into an optional label and a row whose two
    boxes share the width in proportion to completed and remaining work.
    Metal, software and the guest use the same boxes. A `picker` reads its
-   bound string at frame time and lays out its options as equal-width buttons.
+   bound string, option values and labels at frame time. Its buttons share
+   the space left after sizing their labels.
    Their keys identify the values, including when labels repeat. The program
    owns the selection. The reader refuses any
    other kind of node by name.

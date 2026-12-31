@@ -30,6 +30,9 @@ const PROGRESS: &[(&str, &str)] = &[
     ("progress value=0 max=8", "{}"),
     ("<progress value={3} max={8} />", "{}"),
     ("progress value=10 max=8", "{}"),
+    ("progress value={amount + 5}", r#"{"amount":25}"#),
+    ("progress value=30", "{}"),
+    ("progress value={amount} max={total}", r#"{"amount":3,"total":8}"#),
 ];
 
 #[test]
@@ -45,6 +48,13 @@ fn progress_fills_only_its_share_of_the_track() {
     assert_ne!(row(1), row(3));
     assert_eq!(&row(2)[..36 * 4], &row(3)[..36 * 4]);
     assert_eq!(&row(2)[36 * 4..], &row(1)[36 * 4..]);
+    assert_eq!(row(4), row(5));
+    assert_eq!(row(6), row(2));
+    assert!(inuit_crepus::lower_for_inuit("progress bogus=1").unwrap_err().to_string().contains("bogus"));
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let ir = inuit_crepus::lower_for_inuit(PROGRESS[4].0).unwrap();
+    let error = host.frame(ir.as_bytes(), br#"{"amount":false}"#, 96., 32., 1.).err().unwrap();
+    assert!(error.to_string().contains("value"));
 }
 
 #[test]
@@ -60,6 +70,9 @@ const PICKERS: &[(&str, &str)] = &[
     (PICKER, r#"{"mode":"stalwart"}"#),
     ("picker bind=mode", "{}"),
     ("<picker bind=\"mode\" disabled={true}><option value=\"a\">Automatic</option></picker>", "{}"),
+    ("picker bind=mode\n  option value={mode_value} label={mode_label}",
+        r#"{"mode":"dynamic-mode","mode_value":"dynamic-mode","mode_label":"Dynamic"}"#),
+    ("picker bind=mode\n  option value=\"dynamic-mode\" \"Dynamic\"", r#"{"mode":"dynamic-mode"}"#),
 ];
 
 #[test]
@@ -80,6 +93,14 @@ fn picker_selection_follows_the_model_and_taps_name_the_option() {
     let ir = inuit_crepus::lower_for_inuit(PICKERS[3].0).unwrap();
     let frame = host.frame(ir.as_bytes(), b"{}", 320., 64., 1.).unwrap();
     assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["hit"], false);
+    assert!(pixels[4 * size..5 * size] == pixels[5 * size..6 * size]);
+    let ir = inuit_crepus::lower_for_inuit(PICKERS[4].0).unwrap();
+    let frame = host.frame(ir.as_bytes(), PICKERS[4].1.as_bytes(), 320., 64., 1.).unwrap();
+    assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["key"], "dynamic-mode");
+    assert!(inuit_crepus::lower_for_inuit("picker bogus=1").unwrap_err().to_string().contains("bogus"));
+    let bad = br#"{"version":7,"root":[{"kind":"picker","options":7}]}"#;
+    let error = host.frame(bad, b"{}", 320., 64., 1.).err().unwrap();
+    assert!(error.to_string().contains("options"));
 }
 
 #[test]

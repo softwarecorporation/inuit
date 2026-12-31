@@ -79,6 +79,8 @@ Use `progress value=62 max=100 label="Transfer"` to show how much work has
 finished. The optional label sits above the bar. The bar uses the available
 width, stays empty below zero and fills at or above `max`. The default value
 is zero and the default maximum is 100. A maximum must be positive.
+Use `progress value={amount + 5} max={total}` for live numbers. Each frame
+reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
 See [the Crepus example](../examples/controls/progress.crepus).
 
 ## Picker
@@ -95,6 +97,8 @@ buttons. A disabled picker still displays the selection but sends no events.
 A tap reports the option value as `key` and the `@change` handler (by default
 the binding path) as `event`. Set the bound string to that key in the next
 frame to change the selection. See [the example](../examples/controls/picker.crepus).
+Use `option value={mode_value} label={mode_label}` to read both strings
+from the current frame. A tap reports the resolved value.
 
 ## Pictures
 
