@@ -956,7 +956,9 @@ outline even when the field keeps its caret and `inuit.focusPath`.
 
 ### Accessibility
 
-Inuit's lowering keeps `label` separate from a button's visible children.
+Inuit keeps `label` separate from a button's explicit children. When a button
+has no children, it displays the label as text, as in Crepuscularity. A mesh
+uses the label only as its accessible name.
 The core borrows a label or placeholder from the template or bound data.
 The host walks child ranges in reading order, joining nonempty text with a
 space for a button without a label. A control with no name uses its key.

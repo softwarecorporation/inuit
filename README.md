@@ -76,6 +76,15 @@ freestanding renderer produces.
 On macOS, plain Escape quits a standalone window by default. Rune and GPUI
 reserve it for keyboard input while the app or view has key handlers.
 
+## Compare Crepus templates
+
+`cargo test --locked -p inuit --test crepus_corpus` compares the `.crepus`
+examples with native View IR. To include the upstream fixtures, point
+`CREPUS_ROOT` at a clean Crepuscularity v0.16.5 checkout and append
+`-- --include-ignored`. Both sides use an empty context. The [expected
+results](crates/inuit/tests/crepus_corpus.txt) distinguish matching trees
+from the first different node or a refusal before a tree exists.
+
 ## Documentation
 
 - [Write a screen](docs/screens.md) or [browse the examples](examples/).
