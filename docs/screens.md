@@ -81,6 +81,8 @@ width, stays empty below zero and fills at or above `max`. The default value
 is zero and the default maximum is 100. A maximum must be positive.
 Use `progress value={amount + 5} max={total}` for live numbers. Each frame
 reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
+An indented `"{caption}"` below the bar supplies a live label. Numeric
+constants such as `{(25)}` are evaluated when the template is read.
 See [the Crepus example](../examples/controls/progress.crepus).
 
 ## Pictures

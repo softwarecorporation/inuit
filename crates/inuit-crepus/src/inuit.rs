@@ -25,7 +25,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crepuscularity_core::ast::{BindingOrigin, Element, Node, TextPart};
-use crepuscularity_core::context::TemplateContext;
+use crepuscularity_core::context::{TemplateContext, TemplateValue};
+use crepuscularity_core::eval::{eval_expr, validate_expr};
 use crepuscularity_native::{render_nodes_to_ir, to_json, IR_VERSION};
 use serde_json::{json, Value};
 
@@ -350,15 +351,12 @@ impl Lower {
             "progress" => {
                 control_properties(element, &["value", "max", "label"])?;
                 let mut control = element.clone();
+                let label = control_label(element)?;
+                if label.is_some() { control.children.clear(); }
                 let mut live = Vec::new();
                 for name in ["value", "max", "label"] {
-                    if let Some(expr) = raw_attribute(element, name).and_then(expression) {
-                        if expr.parse::<f64>().is_ok() { continue; }
-                        if matches!(expr, "true" | "false" | "null") || expr.split('+').any(|s| s.trim().is_empty()) {
-                            return Err(LowerError::Unsupported(format!("progress {name} expression {expr}")));
-                        }
-                        control.bindings.retain(|b| !b.matches_prop(name));
-                        live.push((name, format!("{{{expr}}}")));
+                    if let Some(expr) = control_binding(&mut control, name)? {
+                        live.push((name, expr));
                     }
                 }
                 let ir = render_nodes_to_ir(&[Node::Element(control)], &TemplateContext::new())
@@ -368,6 +366,7 @@ impl Lower {
                     .map_err(|error| LowerError::Template(error.to_string()))?;
                 if let Some(id) = &element.id { value["style"]["id"] = json!(id); }
                 for (name, expr) in live { value[name] = json!(expr); }
+                if let Some(parts) = label { value["labelParts"] = parts; }
                 Ok(vec![value])
             }
             "img" | "image" => {
@@ -927,6 +926,75 @@ fn adaptive_class(mut class: &str) -> Option<(u8, Option<bool>, &str)> {
 
 fn style_classes(element: &Element) -> impl Iterator<Item = &str> {
     element.classes.iter().map(String::as_str).filter(|class| colon_attribute(class).is_none())
+}
+
+// Crepus evaluates unknown names as null. Only fold expressions with no
+// identifiers outside quoted strings; otherwise the frame needs the source.
+fn reads_context(mut source: &str) -> bool {
+    while let Some(byte) = source.as_bytes().first().copied() {
+        if matches!(byte, b'\'' | b'"') {
+            let mut chars = source[1..].chars();
+            while let Some(c) = chars.next() {
+                if c == byte as char { break; }
+                if c == '\\' { chars.next(); }
+            }
+            source = chars.as_str();
+        } else if byte.is_ascii_alphanumeric() || byte == b'_' {
+            let end = source.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
+            let word = &source[..end];
+            if !byte.is_ascii_digit() && !matches!(word, "true" | "false" | "null" | "none" | "None" | "Null") {
+                return true;
+            }
+            source = &source[end..];
+        } else {
+            source = source.trim_start_matches(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '\'' | '"'));
+        }
+    }
+    false
+}
+
+fn control_binding(element: &mut Element, name: &str) -> Result<Option<String>, LowerError> {
+    let Some(raw) = raw_attribute(element, name) else { return Ok(None) };
+    let numeric = element.tag == "progress" && matches!(name, "value" | "max");
+    if let Some(expr) = expression(raw).filter(|expr| reads_context(expr)) {
+        validate_expr(expr).map_err(|error| LowerError::Template(error.to_string()))?;
+        let binding = format!("{{{expr}}}");
+        element.bindings.retain(|b| !b.matches_prop(name));
+        return Ok(Some(binding));
+    }
+    let value = eval_expr(raw, &TemplateContext::new()).map_err(|error| LowerError::Template(error.to_string()))?;
+    let valid = match value {
+        TemplateValue::Int(_) | TemplateValue::Float(_) => numeric,
+        TemplateValue::Str(s) => !numeric || s.parse::<f32>().is_ok_and(f32::is_finite),
+        _ => false,
+    };
+    if !valid {
+        let expected = if numeric { "a number" } else { "a string" };
+        return Err(LowerError::Template(format!("{} {name} must be {expected}", element.tag)));
+    }
+    Ok(None)
+}
+
+fn control_label(element: &Element) -> Result<Option<Value>, LowerError> {
+    if raw_attribute(element, "label").is_some() { return Ok(None); }
+    let Some(parts) = element.children.iter().find_map(|child| match child {
+        Node::Text(parts) => Some(parts.clone()),
+        Node::RawText(expr) => Some(vec![TextPart::Expr(expr.clone())]),
+        _ => None,
+    }) else { return Ok(None) };
+    if !parts.iter().any(|part| matches!(part, TextPart::Expr(expr) if reads_context(expr))) {
+        return Ok(None);
+    }
+    let mut label = Vec::new();
+    for part in parts {
+        if let TextPart::Expr(expr) = &part && !reads_context(expr) {
+            let value = eval_expr(expr, &TemplateContext::new()).map_err(|error| LowerError::Template(error.to_string()))?;
+            label.push(text_part(&TextPart::Literal(crepuscularity_core::context::value_to_str(&value))));
+        } else {
+            label.push(text_part(&part));
+        }
+    }
+    Ok(Some(Value::Array(label)))
 }
 
 fn control_properties(element: &Element, allowed: &[&str]) -> Result<(), LowerError> {
