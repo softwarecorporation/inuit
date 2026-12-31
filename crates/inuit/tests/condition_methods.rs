@@ -249,6 +249,19 @@ span "{title}"
 }
 
 #[test]
+fn quoted_section_marker_is_live_text() {
+    let source = r#"$: let title = "ok"
+span
+  "first
+  --- Example
+  {title}"
+"#;
+    let expected = ["first\n--- Example\nok"];
+    assert_texts(&lower_snapshot(source, &serde_json::json!({})).unwrap(), b"{}", &expected);
+    assert_texts(&lower_for_inuit(source).unwrap(), b"{}", &expected);
+}
+
+#[test]
 fn live_declaration_errors_name_the_expression() {
     let library = "--- One\n$: default title = \"one\"\n--- Two\nspan \"{title}\"\n";
     assert!(lower_for_inuit(library).unwrap_err().to_string().contains("component library"));

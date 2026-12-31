@@ -104,10 +104,11 @@ fn lower_file(path: &Path, data: Option<&Value>) -> Result<String, LowerError> {
 
 fn lower_live(source: &str, nodes: &[Node], file: Option<(PathBuf, PathBuf)>) -> Result<String, LowerError> {
     // A component library is not one sibling list. Never let a default in
-    // one definition capture the name in another definition.
+    // one definition capture the name in another definition. Quoted lines
+    // starting with `---` are part of a text node, not section elements.
     if source.contains("---") && has_declaration(nodes)
         && !crepuscularity_core::parser::is_markup_mode(source, None)
-        && !crepuscularity_core::parser::split_component_body_sections(source).is_empty()
+        && contains_node(nodes, |node| matches!(node, Node::Element(el) if el.tag == "---"))
     {
         return Err(LowerError::Unsupported("declaration in a component library".into()));
     }
@@ -115,15 +116,19 @@ fn lower_live(source: &str, nodes: &[Node], file: Option<(PathBuf, PathBuf)>) ->
 }
 
 fn has_declaration(nodes: &[Node]) -> bool {
-    nodes.iter().any(|node| match node {
-        Node::LetDecl(_) => true,
-        Node::Element(element) => has_declaration(&element.children),
-        Node::For(block) => has_declaration(&block.body),
-        Node::If(block) => has_declaration(&block.then_children)
-            || block.else_children.as_deref().is_some_and(has_declaration),
-        Node::Match(block) => block.arms.iter().any(|arm| has_declaration(&arm.body)),
-        Node::Include(include) => has_declaration(&include.slot),
-        Node::Text(_) | Node::RawText(_) | Node::RawHtml(_) | Node::Embed(_) => false,
+    contains_node(nodes, |node| matches!(node, Node::LetDecl(_)))
+}
+
+fn contains_node(nodes: &[Node], test: fn(&Node) -> bool) -> bool {
+    let children = |nodes: &[Node]| contains_node(nodes, test);
+    nodes.iter().any(|node| test(node) || match node {
+        Node::Element(element) => children(&element.children),
+        Node::For(block) => children(&block.body),
+        Node::If(block) => children(&block.then_children)
+            || block.else_children.as_deref().is_some_and(children),
+        Node::Match(block) => block.arms.iter().any(|arm| children(&arm.body)),
+        Node::Include(include) => children(&include.slot),
+        Node::LetDecl(_) | Node::Text(_) | Node::RawText(_) | Node::RawHtml(_) | Node::Embed(_) => false,
     })
 }
 
