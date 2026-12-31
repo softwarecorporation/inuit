@@ -3,8 +3,11 @@
 ## December 31: borrowing replay nodes saved 24.89 µs per unchanged submission
 
 Borrowing the snapshot's nodes instead of copying and relinking them saved
-time in all 48 pairs. **Edit submission did not change measurably.** The
-edit trace uses `ScreenFrames`, while unchanged frames use `Host::frame`.
+time in all 48 pairs of unchanged `Host::frame` submissions.
+**`ScreenFrames` edit submission did not change measurably.** That path
+rebuilds the frame with a window present and skips snapshot capture.
+We did not measure context changes through `Host::frame`, which capture a
+new snapshot on each eligible miss.
 These times end at Metal commit, before the GPU wait or presentation.
 
 Each [pair](metal-borrow-pairs.csv) ran the release builds in separate
@@ -23,12 +26,10 @@ column reports its own median; ranges span all paired differences.
 | Edit | Copy | 188.281 | 186.594 | −0.708 | −0.35% | −9.146 to +44.250 | 13/24 |
 | Edit | Borrow | 191.084 | 191.562 | +2.438 | +1.22% | −49.875 to +41.459 | 9/24 |
 
-The earlier [24 baseline runs](metal-borrow-controls.csv) form 12 adjacent
+The [controls](metal-borrow-controls.csv) are 24 runs that form 12 adjacent
 pairs. The nearest-rank 90th percentile of absolute differences was 2.438 µs
 unchanged and 4.709 µs edited. Even the smallest unchanged saving exceeded
-that threshold. Edit differences changed sign with the order. Across the
-pooled unchanged frames, median time before encoding fell from 32.917 to
-8.250 µs and median time including the GPU wait fell from 311.917 to 287.958 µs.
+that threshold. Edit differences changed sign with the order.
 
 At 17:35 UTC on December 31, 2026 the 15-core M5 Pro ran macOS 27.0 with
 load averages 6.46, 6.05 and 6.21, 61% free memory and 26.155 GiB free disk.
