@@ -1634,7 +1634,7 @@ it needs.
    View IR. The reader turns it into an optional label and a row whose two
    boxes share the width in proportion to completed and remaining work.
    Metal, software and the guest use the same boxes. A `picker` reads its
-   bound string at frame time and lays out its options as equal-width buttons.
+   bound string at frame time. Its buttons share the space left after sizing their labels.
    Their keys identify the values, including when labels repeat. The program
    owns the selection. A `tabs` node uses the same buttons above the active
    panel. View IR keeps every panel, but only the selected one contributes

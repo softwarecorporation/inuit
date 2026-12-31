@@ -4,6 +4,8 @@
 
 Run the [companion example](../README.md#run-the-companion) from the repository
 root. In the commands below, `inuit` stands for `cargo run -p inuit --bin inuit --`.
+Pass the path to a JSON file with `--context`, for example
+`--context examples/companion/context.json`. The flag does not accept inline JSON.
 
 The [template](../examples/companion/CompanionScreen.inui) binds each button
 to one entry in the `items` array in [context.json](../examples/companion/context.json):
