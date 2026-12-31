@@ -36,24 +36,46 @@ fn compare(source: &str, way: Way) -> (serde_json::Value, Vec<u8>, Vec<String>) 
     }
     let mut view = ScreenFrames::new_with_handlers(host(), source, DATA, program()).unwrap()
         .on_event(|line| panic!("duplicate JSON delivery: {line}"));
+    let ir = inuit_crepus::lower_for_inuit(source).unwrap();
+    let mut model: serde_json::Value = serde_json::from_slice(DATA).unwrap();
+    let text = model["draft"].as_str().unwrap();
+    let end = text.len() as u32;
+    let mut out = [0; 8];
+    let req = EditRequest {
+        text: text.as_ptr(), text_len: end, caret: end, anchor: end, op: edit::INSERT,
+        inserted: "é".as_ptr(), inserted_len: 2, extend: 0, out: out.as_mut_ptr(), out_len: 8,
+    };
+    let mut report = EditReport { code: 0, needed: 0, caret: 0, anchor: 0 };
+    // SAFETY: the spans are live and the output has room for both inputs.
+    assert_eq!(unsafe { inuit_edit(&req, &mut report) }, OK);
+    assert_eq!((report.needed, report.caret, report.anchor), (3, 3, 3));
+    let edited = std::str::from_utf8(&out[..report.needed as usize]).unwrap();
     let input = if way == Way::Rust {
         Input::Text("é".into())
     } else {
-        // The guest returns bytes, never callback addresses. Feed its committed
-        // replacement to the same host that owns the declarations.
-        let mut out = [0; 8];
-        let req = EditRequest {
-            text: b"a".as_ptr(), text_len: 1, caret: 1, anchor: 1, op: edit::INSERT,
-            inserted: "é".as_ptr(), inserted_len: 2, extend: 0, out: out.as_mut_ptr(), out_len: 8,
-        };
-        let mut report = EditReport { code: 0, needed: 0, caret: 0, anchor: 0 };
-        // SAFETY: the spans are live and the output has room for both inputs.
-        assert_eq!(unsafe { inuit_edit(&req, &mut report) }, OK);
-        assert_eq!((report.needed, report.caret, report.anchor), (3, 3, 3));
-        Input::Replace { range: 0..1, text: String::from_utf8(out[..3].to_vec()).unwrap() }
+        Input::Replace { range: 0..text.encode_utf16().count(), text: edited.to_owned() }
     };
+    model["draft"] = edited.into();
+    model["inuit"] = serde_json::json!({"focusPath":"screen/title", "fields":{
+        "title":{"caret":report.caret,"anchor":report.anchor}
+    }});
+    let data = model.to_string();
+    let mut scratch = vec![0; 1 << 20];
+    // Use the guest reader and single-face layout with the exact same inputs
+    // as inuit_render. Pixel comparisons alone cannot detect a lost event.
+    let arena = &mut inuit_core::scratch::Scratch::new(&mut scratch);
+    let viewport = inuit_core::lower::Viewport { width: 160., scale: 1. };
+    let guest_tree = inuit_core::read_view_ir(ir.as_bytes(), Some(data.as_bytes()), viewport, arena).unwrap();
+    let face = inuit_text::Face::new(FONT, 0, 400).unwrap();
+    let layout = inuit_layout::layout(&guest_tree, 160., 48., &mut inuit_text::SingleFace(&face), arena).unwrap();
+    assert_eq!(guest_tree.nodes[1].semantics.unwrap().edit_events, ["preview:7", "save"]);
     let mut result = None;
     view.show(&[input], 160., 48., 1., &mut |frame| {
+        assert_eq!(guest_tree.nodes, frame.screen.nodes);
+        assert_eq!(layout.nodes.len(), frame.layout.nodes.len());
+        for (actual, expected) in layout.nodes.iter().zip(frame.layout.nodes) {
+            assert_eq!((actual.rect, actual.caret), (expected.rect, expected.caret));
+        }
         result = Some((inuit::tree_json(frame), inuit::software(frame)));
     }).unwrap();
     let (tree, pixels) = result.unwrap();
@@ -62,9 +84,6 @@ fn compare(source: &str, way: Way) -> (serde_json::Value, Vec<u8>, Vec<String>) 
     view.frame(160., 48., 1., &[], &mut |_| {}).unwrap();
     assert_eq!(calls.take(), ["row:7", "save"]);
 
-    let ir = inuit_crepus::lower_for_inuit(source).unwrap();
-    let data = r#"{"draft":"aé","id":7,"inuit":{"focusPath":"screen/title","fields":{"title":{"caret":3,"anchor":3}}}}"#;
-    let mut scratch = vec![0; 1 << 20];
     let mut guest = vec![0; 160 * 48 * 4];
     let request = RenderRequest {
         view_ir: ir.as_ptr(), view_ir_len: ir.len() as u32, context: data.as_ptr(), context_len: data.len() as u32,
