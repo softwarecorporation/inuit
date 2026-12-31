@@ -143,6 +143,8 @@ unsafe extern "C" {
     safe fn main_extent(width: usize, height: usize, axis: usize, margins: usize, used: usize) -> usize;
     #[link_name = "inuit-layout-advance"]
     safe fn advance(width: usize, height: usize, axis: usize, before: usize, after: usize, gap: usize, cursor: usize) -> usize;
+    #[link_name = "inuit-layout-outer"]
+    safe fn outer(fit: usize, fixed: usize, padded: usize) -> usize;
     #[link_name = "inuit-layout-inset"]
     fn inset(padding: *mut usize, borders: *const usize) -> usize;
     #[link_name = "inuit-layout-box"]
@@ -493,6 +495,19 @@ pub fn cross_of(kind: usize, bits: usize, stretch: bool, fixed: Option<f32>, lim
 
 #[cfg(not(inauguration_layout))]
 pub fn cross_of(_: usize, _: usize, _: bool, _: Option<f32>, _: Option<f32>, _: f32) -> Option<(usize, usize)> {
+    None
+}
+
+/// Outer length before applying the stack's minimum and maximum.
+#[cfg(inauguration_layout)]
+pub fn outer_of(fit: bool, fixed: Option<f32>, padded: f32) -> Option<f32> {
+    layout()?;
+    let bits = |v: f32| v.to_bits() as usize;
+    Some(f32::from_bits(outer(fit.into(), fixed.map_or(1 << 32, bits), bits(padded)) as u32))
+}
+
+#[cfg(not(inauguration_layout))]
+pub fn outer_of(_: bool, _: Option<f32>, _: f32) -> Option<f32> {
     None
 }
 

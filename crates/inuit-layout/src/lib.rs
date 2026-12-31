@@ -2747,10 +2747,11 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         };
         // A size the caller fixed is kept, even when the content needs more,
         // unless the node asks for the size of its content.
-        let (w, h) = (
-            width.filter(|_| style.width != Size::Fit).unwrap_or(w),
-            height.filter(|_| style.height != Size::Fit).unwrap_or(h),
-        );
+        let outer = |own, fixed: Option<f32>, padded| {
+            inuit_inaug::outer_of(own == Size::Fit, fixed, padded)
+                .unwrap_or_else(|| fixed.filter(|_| own != Size::Fit).unwrap_or(padded))
+        };
+        let (w, h) = (outer(style.width, width, w), outer(style.height, height, h));
         let rect = final_box(style, x, y, w, h);
         let main = if scrollable {
             let room = if row { rect.w - padding.horizontal() } else { rect.h - padding.vertical() };
