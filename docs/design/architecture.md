@@ -1266,13 +1266,15 @@ running the host shaper.
 
 ### Overlapping siblings share one origin
 
-`zstack` lowers to a stack with `axis: "overlay"`. The reader requires fixed
-width and height. Placement uses the padded origin plus each child's margins
+Unlike the signed margins of a Crepus row or column, the left and top
+offsets of a child in Inuit's `zstack` must be nonnegative. `zstack` lowers
+to a stack with `axis: "overlay"`. The reader requires fixed width and
+height. Placement uses the padded origin plus each child's margins
 without advancing a cursor. The enclosing scroll moves the origin and its clip
 together. No offscreen surface or new draw record is needed.
 
 Storage keeps siblings together, so a flat walk could paint the first button's
-image over the second button. On screens with overlays or isolated groups,
+image over the second button. On screens with overlays, isolated groups or negative margins,
 layout records the tree walk in caller scratch (one `u32` per node). The scene
 walk finishes each sibling's subtree in that order. Hit testing reads the
 indices backwards. These screens skip per-node draw reuse because record runs

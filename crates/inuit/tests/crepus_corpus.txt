@@ -69,11 +69,11 @@ crepus/examples/showcase/components/card.crepus | node 6 has a kind Inuit does n
 crepus/examples/showcase/components-demo.crepus | Inuit does not lower a `let` yet
 crepus/examples/showcase/controls.crepus | node 14 has a kind Inuit does not draw: `picker`
 crepus/examples/showcase/full-range.crepus | native: parse error: unexpected text after control-flow expression; Inuit: template: parse error: unexpected text after control-flow expression
-crepus/examples/showcase/jsx-demo.crepus | node 4 has no readable `a length`
-crepus/examples/showcase/layout.crepus | node 4 has no readable `a length`
+crepus/examples/showcase/jsx-demo.crepus | node 14 binds with an expression Inuit does not read: `score > 80`
+crepus/examples/showcase/layout.crepus | match
 crepus/examples/showcase/multi-target-demo.crepus | node 5 binds with an expression Inuit does not read: `score >= 90`
 crepus/examples/showcase/product-dashboard.crepus | screen/#0/#0/#1/#0: kind "if" vs "stack"
-crepus/examples/showcase/typography.crepus | node 4 has no readable `a length`
+crepus/examples/showcase/typography.crepus | node 10 has no readable `alignItems`
 crepus/examples/showcase/ui-demo.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: template: include ui.crepus#Card
 crepus/examples/showcase/ui.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `let` yet
 crepus/examples/ui-library/examples/all-components.crepus | native: parse error: directive prop must have a key and value; Inuit: template: parse error: directive prop must have a key and value

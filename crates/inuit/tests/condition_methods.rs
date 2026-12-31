@@ -300,3 +300,22 @@ fn boolean_and_null_literals_select_the_same_live_and_snapshot_branch() {
         }
     }
 }
+
+#[test]
+fn file_frames_resolve_scoped_declarations_in_both_syntaxes() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/template-expressions");
+    let data = include_bytes!("../../../examples/template-expressions/data.json");
+    for file in ["indent.crepus", "jsx.crepus"] {
+        let path = dir.join(file);
+        let empty = serde_json::json!({});
+        let source = std::fs::read_to_string(&path).unwrap();
+        let native: serde_json::Value = serde_json::from_str(&lower(&source, &empty).unwrap()).unwrap();
+        let actual = inuit_crepus::lower_for_frame_at(&path, &empty).unwrap();
+        // Native retains the loop and the binding alongside its resolved text.
+        let outer = native["root"][0]["children"][1]["content"].as_str().unwrap();
+        assert_eq!(outer, "Outer");
+        assert_texts(&actual, b"{}", &[outer]);
+        let actual = inuit_crepus::lower_for_frame_at(&path, &serde_json::from_slice(data).unwrap()).unwrap();
+        assert_texts(&actual, data, &["EAST", "photos", "EAST", "WEST", "Outer"]);
+    }
+}

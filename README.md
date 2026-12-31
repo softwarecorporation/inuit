@@ -5,6 +5,8 @@ and controls, handles input, and draws the same scene with Metal, Vulkan, or
 a software renderer.
 
 An `.inui` file uses Crepus syntax. You can also pass a `.crepus` file directly.
+The CLI evaluates [scoped declarations](examples/template-expressions/) with
+the supplied context for display-only screens.
 The [React reader](docs/screens.md#react-input) renders a subset of `.jsx`
 without running JavaScript. [Groups](examples/react/groups.jsx) shows how
 to combine prop spreads with `React.Fragment` without adding a layout box.

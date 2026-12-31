@@ -68,13 +68,24 @@ const MAX_INCLUDE_DEPTH: usize = 64;
 /// that file: [`lower_for_inuit_at`]. Lowered from a bare source, an include
 /// is refused by name.
 pub fn lower_for_inuit(source: &str) -> Result<String, LowerError> {
-    lower_from(source, None)
+    let nodes = crepuscularity_core::parser::parse_template(source).map_err(|error| LowerError::Template(error.to_string()))?;
+    lower_nodes(&nodes, None)
 }
 
 /// Lowers the `.inui` file at `path`, finding the files of its includes and
 /// of its components beside it: an include inside an included file is found
 /// beside that file.
 pub fn lower_for_inuit_at(path: &Path) -> Result<String, LowerError> {
+    lower_file(path, None)
+}
+
+/// Lower a file for the supplied frame. Display templates with declarations
+/// need a new snapshot each time their data changes. Other files stay live.
+pub fn lower_for_frame_at(path: &Path, data: &Value) -> Result<String, LowerError> {
+    lower_file(path, Some(data))
+}
+
+fn lower_file(path: &Path, data: Option<&Value>) -> Result<String, LowerError> {
     let source = std::fs::read_to_string(path)
         .map_err(|error| LowerError::Template(format!("{}: {error}", path.display())))?;
     let mut dir = path.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
@@ -82,12 +93,25 @@ pub fn lower_for_inuit_at(path: &Path) -> Result<String, LowerError> {
         dir = PathBuf::from(".");
     }
     let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    lower_from(&source, Some((dir, file)))
+    let nodes = crepuscularity_core::parser::parse_template(&source).map_err(|error| LowerError::Template(error.to_string()))?;
+    if let Some(data) = data && has_declaration(&nodes) {
+        let scope = crate::template_context(data)?;
+        return lower_nodes(&crate::snapshot::resolve(&nodes, &scope)?, None);
+    }
+    lower_nodes(&nodes, Some((dir, file)))
 }
 
-fn lower_from(source: &str, file: Option<(PathBuf, PathBuf)>) -> Result<String, LowerError> {
-    let nodes = crepuscularity_core::parser::parse_template(source).map_err(|error| LowerError::Template(error.to_string()))?;
-    lower_nodes(&nodes, file)
+fn has_declaration(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::LetDecl(_) => true,
+        Node::Element(element) => has_declaration(&element.children),
+        Node::For(block) => has_declaration(&block.body),
+        Node::If(block) => has_declaration(&block.then_children)
+            || block.else_children.as_deref().is_some_and(has_declaration),
+        Node::Match(block) => block.arms.iter().any(|arm| has_declaration(&arm.body)),
+        Node::Include(include) => has_declaration(&include.slot),
+        Node::Text(_) | Node::RawText(_) | Node::RawHtml(_) | Node::Embed(_) => false,
+    })
 }
 
 pub(crate) fn lower_nodes(nodes: &[Node], file: Option<(PathBuf, PathBuf)>) -> Result<String, LowerError> {
@@ -536,6 +560,9 @@ impl Lower {
         }
         let nodes = crepuscularity_core::parser::parse_template(&source)
             .map_err(|error| LowerError::Template(format!("{path}: {error}")))?;
+        if has_declaration(&nodes) {
+            return Err(LowerError::Unsupported("declaration in an included file".into()));
+        }
         // Resolve nested files and forwarded slots before leaving the caller's scope.
         let children = self.nodes(children)?;
         let slot = (!children.is_empty()).then_some(Slot { children, used: false });

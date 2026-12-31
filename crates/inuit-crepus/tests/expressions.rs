@@ -1,4 +1,4 @@
-use inuit_crepus::{lower, lower_snapshot};
+use inuit_crepus::{LowerError, lower, lower_for_frame_at, lower_snapshot};
 use serde_json::{Value, json};
 
 fn texts(ir: &str) -> Vec<String> {
@@ -16,6 +16,86 @@ fn texts(ir: &str) -> Vec<String> {
         collect(node, &mut out);
     }
     out
+}
+
+#[test]
+fn declaration_stacks_keep_the_native_expression_shape() {
+    let data = json!({"name":"Ada"});
+    for source in [
+        "$: let title = name.upper\nstack flex-row\n  span\n    {title}\n",
+        r#"<let name="title" value={name.upper}/><stack class="flex-row"><span>{title}</span></stack>"#,
+    ] {
+        let native: Value = serde_json::from_str(&lower(source, &data).unwrap()).unwrap();
+        let frame: Value = serde_json::from_str(&lower_snapshot(source, &data).unwrap()).unwrap();
+        let (mut want, mut got) = (&native["root"][0], &frame["root"][0]);
+        assert_eq!(want["axis"], "row");
+        while want["kind"] == "stack" {
+            assert_eq!(got["kind"], "stack");
+            assert_eq!(got["axis"], want["axis"]);
+            assert_eq!(got["children"].as_array().unwrap().len(), 1);
+            want = &want["children"][0];
+            got = &got["children"][0];
+        }
+        assert_eq!(want["kind"], "text");
+        assert_eq!(got["kind"], "text");
+        assert_eq!(want["content"], "ADA");
+        assert_eq!(got["content"], want["content"]);
+    }
+}
+
+#[test]
+fn nested_raw_text_stays_inline_in_snapshots_and_declaration_files() {
+    let data = json!({"title":"Ada"});
+    let path = std::env::temp_dir().join(format!("inuit-inline-{}.crepus", std::process::id()));
+    std::fs::write(&path, "$: let name = title\np\n  span font-bold\n    {name}\n").unwrap();
+    let file = lower_for_frame_at(&path, &data);
+    std::fs::remove_file(path).unwrap();
+    for result in [
+        lower_snapshot("p\n  span font-bold\n    {title}\n", &data),
+        lower_snapshot(r#"<p><span class="font-bold">{title}</span></p>"#, &data),
+        file,
+    ] {
+        let ir: Value = serde_json::from_str(&result.unwrap()).unwrap();
+        assert_eq!(ir["root"].as_array().unwrap().len(), 1);
+        let paragraph = &ir["root"][0];
+        assert_eq!(paragraph["kind"], "text");
+        assert_eq!(paragraph["parts"], json!([
+            {"kind":"literal","value":"Ada","style":{"fontWeight":700}}
+        ]));
+    }
+}
+
+#[test]
+fn declaration_frames_refuse_included_controls_and_included_declarations() {
+    let dir = std::env::temp_dir().join(format!("inuit-includes-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("main.crepus");
+    let data = json!({"name":"a"});
+    std::fs::write(dir.join("editor.crepus"), "input #editor bind=name\n").unwrap();
+    std::fs::write(dir.join("label.crepus"), "$: let title = \"inside\"\nspan \"{title}\"\n").unwrap();
+    std::fs::write(&path, "$: let shown = name.upper\nspan \"{shown}\"\ninclude editor.crepus\n").unwrap();
+    let editor = lower_for_frame_at(&path, &data);
+    std::fs::write(&path, "include label.crepus\n").unwrap();
+    let label = lower_for_frame_at(&path, &data);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(matches!(editor, Err(LowerError::Unsupported(reason)) if reason.contains("include")));
+    assert!(matches!(label, Err(LowerError::Unsupported(reason)) if reason.contains("included")));
+}
+
+#[test]
+fn declaration_mode_does_not_depend_on_the_first_unsupported_expression() {
+    let path = std::env::temp_dir().join(format!("inuit-order-{}.crepus", std::process::id()));
+    let data = json!({"state":"ready"});
+    let subject = "match {state.upper}\n  \"READY\" =>\n    span \"ready\"\n";
+    for tail in ["$: let title = \"tail\"\nspan \"{title}\"\n", "div\n  $: let title = \"tail\"\n  span \"{title}\"\n"] {
+        let source = format!("{subject}{tail}");
+        std::fs::write(&path, &source).unwrap();
+        let frame = lower_for_frame_at(&path, &data);
+        std::fs::remove_file(&path).unwrap();
+        let expected = texts(&lower(&source, &data).unwrap());
+        assert_eq!(expected, ["ready", "tail"]);
+        assert_eq!(texts(&frame.unwrap()), expected);
+    }
 }
 
 #[test]
