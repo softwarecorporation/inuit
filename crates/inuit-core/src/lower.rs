@@ -809,7 +809,7 @@ impl<'a> Lower<'a, '_> {
         };
         if matches!(kind, Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem) {
             let children = if progress {
-                progress_children(node, at, self.attribute(node, "label", scope), scratch)?
+                self.progress(node, at, scope, scratch)?
             } else {
                 node.field("children").map(Json::arr).unwrap_or(&[])
             };
@@ -1495,6 +1495,39 @@ impl<'a> Lower<'a, '_> {
             });
         }
         Ok(value)
+    }
+
+    fn progress(&mut self, node: Json<'a>, at: u32, scope: Option<&Scope<'a, '_>>, scratch: &mut Scratch<'a>) -> Result<&'a [Json<'a>], ReadError> {
+        let mut number = |field: &'static str, default: f64| {
+            let bad = ReadError::BadField { at, field };
+            let expr = match node.field(field) {
+                Some(Json::Num(n)) => return Ok(n),
+                Some(Json::Str(text)) => text.strip_prefix('{').and_then(|s| s.strip_suffix('}')).ok_or(bad)?,
+                _ => return Err(bad),
+            };
+            self.direct = false;
+            let mut sum = 0.0;
+            for term in expr.split('+').map(str::trim) {
+                sum += if let Ok(n) = term.parse::<f64>() {
+                    n
+                } else {
+                    if !is_path(term) { return Err(unsupported_expression(at, expr)); }
+                    match self.lookup(term, scope) {
+                        Ok(value) => value.num().ok_or(bad)?,
+                        Err(()) => return Ok(default),
+                    }
+                };
+            }
+            if !sum.is_finite() { return Err(bad); }
+            Ok(sum)
+        };
+        let value = number("value", 0.0)?;
+        let max = number("max", 100.0)?;
+        if max <= 0.0 { return Err(ReadError::BadField { at, field: "positive max" }); }
+        if node.field("label").is_some_and(|label| label.str().is_none()) {
+            return Err(ReadError::BadField { at, field: "label" });
+        }
+        progress_children(value, max, self.attribute(node, "label", scope), scratch)
     }
 
     fn attribute(&mut self, node: Json<'a>, field: &str, scope: Option<&Scope<'a, '_>>) -> &'a str {
@@ -2353,11 +2386,8 @@ pub fn border_width(size: &str) -> Option<f32> {
 
 // Resolve the fraction before layout, but let the row distribute the actual
 // available width, including when a phone rotates or a parent adds padding.
-fn progress_children<'a>(node: Json<'a>, at: u32, label: &'a str, scratch: &mut Scratch<'a>) -> Result<&'a [Json<'a>], ReadError> {
+fn progress_children<'a>(value: f64, max: f64, label: &'a str, scratch: &mut Scratch<'a>) -> Result<&'a [Json<'a>], ReadError> {
     use Json::{Arr, Num, Obj, Str};
-    let max = node.field("max").and_then(Json::num).filter(|m| *m > 0.0)
-        .ok_or(ReadError::BadField { at, field: "max" })?;
-    let value = node.field("value").and_then(Json::num).ok_or(ReadError::BadField { at, field: "value" })?;
     let share = (value / max).clamp(0.0, 1.0);
     let field = |key, value| json::Field { key, value };
     let mut parts = [Json::Null; 2];

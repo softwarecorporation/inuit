@@ -29,6 +29,9 @@ const PROGRESS: &[(&str, &str)] = &[
     ("progress value=0 max=8", "{}"),
     ("<progress value={3} max={8} />", "{}"),
     ("progress value=10 max=8", "{}"),
+    ("progress value={amount + 5}", r#"{"amount":25}"#),
+    ("progress value=30", "{}"),
+    ("progress value={amount} max={total}", r#"{"amount":3,"total":8}"#),
 ];
 
 #[test]
@@ -44,6 +47,13 @@ fn progress_fills_only_its_share_of_the_track() {
     assert_ne!(row(1), row(3));
     assert_eq!(&row(2)[..36 * 4], &row(3)[..36 * 4]);
     assert_eq!(&row(2)[36 * 4..], &row(1)[36 * 4..]);
+    assert_eq!(row(4), row(5));
+    assert_eq!(row(6), row(2));
+    assert!(inuit_crepus::lower_for_inuit("progress bogus=1").unwrap_err().to_string().contains("bogus"));
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let ir = inuit_crepus::lower_for_inuit(PROGRESS[4].0).unwrap();
+    let error = host.frame(ir.as_bytes(), br#"{"amount":false}"#, 96., 32., 1.).err().unwrap();
+    assert!(error.to_string().contains("value"));
 }
 
 #[test]
