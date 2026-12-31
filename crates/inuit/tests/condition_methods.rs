@@ -50,6 +50,16 @@ fn childless_button_literals_match_native_and_only_paths_stay_live() {
 }
 
 #[test]
+fn declarations_alone_do_not_hide_a_button_label() {
+    let source = "button label=\"Open\" @click=\"open\"\n  $: let unused = \"x\"\n";
+    assert_texts(&lower_for_inuit(source).unwrap(), b"{}", &["Open"]);
+    let bound = r#"<button label={title}><let name="title" value="inner"/></button>"#;
+    assert_texts(&lower_for_inuit(bound).unwrap(), br#"{"title":"Save"}"#, &["Save"]);
+    let invalid = source.replace("\"x\"", "count + 1");
+    assert!(lower_for_inuit(&invalid).unwrap_err().to_string().contains("count + 1"));
+}
+
+#[test]
 fn generated_labels_center_unless_the_button_sets_alignment() {
     use inuit_core::tree::Justify;
     let live = lower_for_inuit("div w-[240px]\n  button #open label=\"Open\" h-[48px]\n  button label=\"Next\" justify-end\n  button\n    span\n      \"{name}\"").unwrap();

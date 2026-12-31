@@ -694,6 +694,10 @@ impl Lower {
     /// for a stack with the same classes, which is what they mean there.
     fn button(&mut self, element: &Element, classes: &str, known: &Value) -> Result<Vec<Value>, LowerError> {
         let mut children = self.nodes(&element.children)?;
+        // Declarations need validation, but without a following sibling they draw nothing.
+        if element.children.iter().all(|child| matches!(child, Node::LetDecl(_))) {
+            children.clear();
+        }
         let mut literal_label = None;
         if children.is_empty() {
             let mut label = text_node(&[], known);
