@@ -20,6 +20,8 @@ list inset
 
 For an unordered list, use `ul` with `li` children. Each row keeps its
 own styling and live bindings. Inuit does not add bullet characters.
+Inuit refuses event handlers on `ul` and `li`. Put a button in a row
+to handle a click.
 
 Changing `item.label` changes what the button says. Changing `item.id`
 changes the event the program receives. Use `input #search bind=query` for

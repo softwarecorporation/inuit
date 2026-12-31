@@ -11,7 +11,7 @@ pub(super) fn container(tag: &str) -> bool {
 pub(super) fn validate(element: &Element, inline: bool) -> Result<(), LowerError> {
     let tag = element.tag.as_str();
     let field = matches!(tag, "input" | "textarea");
-    if !container(tag) && !field && !matches!(tag, "a" | "br" | "hr" | "label") {
+    if !container(tag) && !field && !matches!(tag, "a" | "br" | "hr" | "label" | "ul" | "li") {
         return Ok(());
     }
     if matches!(tag, "br" | "hr" | "input") && !element.children.is_empty() {
