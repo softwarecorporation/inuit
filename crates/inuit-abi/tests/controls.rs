@@ -526,6 +526,100 @@ fn list_metadata_reaches_host_and_guest_without_adding_focus_stops() {
 }
 
 #[test]
+fn list_button_has_one_named_record_in_all_readers() {
+    let ir = inuit_crepus::lower_for_inuit(
+        "ul\n  li\n    button @click=\"save\"\n      span\n        \"Save\"",
+    )
+    .unwrap();
+    check_readers(&ir, [("button", "Save")]);
+}
+
+#[test]
+fn nested_titles_and_buttons_keep_their_own_reader_records() {
+    let ir = r#"{"version":7,"root":[
+        {"kind":"button","onClick":"open","style":{"ariaLabel":"Open"},"children":[
+            {"kind":"stack","axis":"column","children":[
+                {"kind":"text","content":"Details"},
+                {"kind":"button","onClick":"save","label":"Save"}
+            ]}
+        ]}
+    ]}"#;
+    check_readers(
+        ir,
+        [("button", "Open"), ("text", "Details"), ("button", "Save")],
+    );
+}
+
+fn check_readers<const N: usize>(ir: &str, expected: [(&str, &str); N]) {
+    use inuit_window::Frames;
+    let mut scratch = vec![0; 128 * 1024];
+    let req = request(ir, &mut scratch);
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let frame = host
+        .frame(ir.as_bytes(), CONTEXT, req.width, req.height, req.scale)
+        .unwrap();
+    let tree = inuit::tree_json(&frame);
+    let json: Vec<_> = tree["accessibility"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["role"].as_str().unwrap(), e["name"].as_str().unwrap()))
+        .collect();
+    let mut live = inuit::ScreenFrames::from_ir(
+        inuit::Host::new(FONT.to_vec(), 0).unwrap(),
+        ir.as_bytes().to_vec(),
+        CONTEXT,
+    )
+    .unwrap();
+    live.frame(req.width, req.height, req.scale, &[], &mut |_| {})
+        .unwrap();
+    let host: Vec<_> = live
+        .accessibility()
+        .iter()
+        .map(|entry| {
+            let role = match entry.semantics.role.as_str() {
+                "" => inuit::role_name(entry.role),
+                explicit => explicit,
+            };
+            (role, entry.name.as_str())
+        })
+        .collect();
+    let (out, records) = accessibility::<N>(&req);
+    let get = |offset, len| String::from_utf8(text(&req, &out, offset, len)).unwrap();
+    let guest = records.map(|r| {
+        let role = if r.role_len == 0 {
+            ["", "button", "input", "image", "text"][r.base.role as usize].to_owned()
+        } else {
+            get(r.role_offset, r.role_len)
+        };
+        (role, get(r.base.name_offset, r.base.name_len))
+    });
+    assert_eq!(host, expected);
+    assert_eq!(json, expected);
+    assert_eq!(guest, expected.map(|(r, n)| (r.to_owned(), n.to_owned())));
+}
+
+fn list_override(component: &str, case: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("inuit-{case}-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("li.crepus"), component).unwrap();
+    let file = dir.join("screen.inui");
+    std::fs::write(&file, "ul\n  li").unwrap();
+    let result = inuit_crepus::lower_for_inuit_at(&file);
+    std::fs::remove_dir_all(dir).unwrap();
+    result.unwrap()
+}
+
+#[test]
+fn list_override_keeps_button_role_in_all_readers() {
+    let ir = list_override(
+        "button aria-invalid=false @click=\"save\"\n  span\n    \"Save\"",
+        "save",
+    );
+    check_readers(&ir, [("button", "Save")]);
+}
+
+#[test]
 fn plain_lists_leave_only_their_text_in_all_three_readers() {
     use inuit_window::Frames;
     let ir = inuit_crepus::lower_for_inuit("ul\n  li\n    span\n      \"Item\"").unwrap();

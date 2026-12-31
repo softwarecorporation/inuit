@@ -86,18 +86,12 @@ pub struct FocusReport {
 
 // Siblings occupy consecutive slots. Climb the parent links instead of
 // keeping a stack of ancestors on the guest's stack or in scratch.
-fn subtree<'a>(
-    screen: &'a Screen<'_>,
-    root: u32,
-    prune_controls: bool,
-) -> impl Iterator<Item = (u32, &'a Node<'a>)> {
+fn subtree<'a>(screen: &'a Screen<'_>, root: u32) -> impl Iterator<Item = (u32, &'a Node<'a>)> {
     let nodes = screen.nodes;
     core::iter::successors(
         nodes.get(root as usize).map(|n| (root, n)),
         move |&(mut id, node)| {
-            if !(prune_controls && matches!(node.role, Role::Button | Role::Input))
-                && let Some(first) = node.children().next()
-            {
+            if let Some(first) = node.children().next() {
                 return Some((first, nodes.get(first as usize)?));
             }
             while id != root {
@@ -199,7 +193,10 @@ fn controls<'a>(
     scope: u32,
     accessibility: bool,
 ) -> impl Iterator<Item = (u32, &'a Node<'a>)> {
-    subtree(screen, scope, accessibility).filter(move |(_, node)| {
+    subtree(screen, scope).filter(move |(_, node)| {
+        if screen.is_control_label(node) {
+            return false;
+        }
         match node.role {
             Role::Button | Role::Input => true,
             Role::Text => accessibility,
@@ -246,7 +243,7 @@ fn write_name(
         return Ok(());
     }
     let start = scratch.used();
-    for (_, child) in subtree(screen, id, false) {
+    for (_, child) in subtree(screen, id) {
         if matches!(child.role, Role::Text | Role::Image) && !child.name.trim().is_empty() {
             if scratch.used() != start {
                 scratch.put_str(" ")?;

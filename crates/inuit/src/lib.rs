@@ -911,6 +911,9 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
     let mut bounds = links::Bounds::default();
     let mut control_rect = control_rect(frame, ReaderTarget::Software);
     visit(&frame.screen, 0, &mut |index, node| {
+        if frame.screen.is_control_label(node) {
+            return;
+        }
         if let Some(parts) = frame.visible_parts(index, &mut bounds, ReaderTarget::Software) {
             for part in parts {
                 accessibility.push(json!({
@@ -2958,6 +2961,9 @@ mod live {
                 let mut next_control = 0;
                 let mut bounds = links::Bounds::default();
                 visit(&frame.screen, 0, &mut |index, node| {
+                    if frame.screen.is_control_label(node) {
+                        return;
+                    }
                     if let Some(parts) = frame.visible_parts(index, &mut bounds, ReaderTarget::Live) {
                         for (i, part) in parts.enumerate() {
                             let rect = part.rect;
