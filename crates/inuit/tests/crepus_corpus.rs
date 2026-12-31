@@ -180,6 +180,8 @@ fn compare(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<(), S
     for (want, got) in native.nodes.iter().zip(screen.nodes) {
         let field = if want.kind != got.kind || want.child_count != got.child_count {
             "resolved structure"
+        } else if matches!(want.kind, Kind::List | Kind::ListItem) && want.spacing != got.spacing {
+            "spacing"
         } else if want.style.color != got.style.color {
             "color"
         } else if want.style.font_size != got.style.font_size
@@ -338,6 +340,34 @@ fn appearance_distinguishes_identical_text() {
     native["root"][0]["style"]["foregroundColor"] = serde_json::json!("#0000ff");
     let error = compare(&frame.screen, 0, native["root"].as_array().unwrap()).unwrap_err();
     assert!(error.contains("color"), "{error}");
+}
+
+#[test]
+fn list_spacing_uses_resolved_defaults_and_rejects_spacing_only_changes() {
+    let ir = br#"{"version":7,"producer":"inuit-crepus","root":[{"kind":"list","children":[{"kind":"listItem"}]}]}"#;
+    let mut arena = vec![0; 128 * 1024];
+    let screen = read_view_ir(
+        ir,
+        Some(b"{}"),
+        Viewport {
+            width: 320.,
+            scale: 1.,
+        },
+        &mut Scratch::new(&mut arena),
+    )
+    .unwrap();
+    let mut native: Value = serde_json::from_slice(ir).unwrap();
+    let root = native["root"].as_array_mut().unwrap();
+    let gap = screen.nodes[1].spacing;
+    assert!(gap > 0.);
+    root[0]["spacing"] = gap.into();
+    compare(&screen, 0, root).unwrap();
+    for (list, item) in [(0., 0.), (gap, 8.)] {
+        root[0]["spacing"] = list.into();
+        root[0]["children"][0]["spacing"] = item.into();
+        let error = compare(&screen, 0, root).unwrap_err();
+        assert!(error.contains("spacing"), "{error}");
+    }
 }
 
 #[test]
