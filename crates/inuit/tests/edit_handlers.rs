@@ -161,6 +161,21 @@ fn deferred_relayout() {
     }).unwrap();
     dispatch(&mut moved);
 
+    let mut twins = screen(r#"div
+  if {draft}
+    div #hint h-4
+  input #title bind=draft @input="preview" @change="save"
+  input #title bind=draft @input="preview" @change="preview""#);
+    twins.show(&[], 160., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.nodes[2].path, frame.screen.nodes[3].path);
+        assert_eq!(frame.screen.nodes[2].bind, frame.screen.nodes[3].bind);
+    }).unwrap();
+    twins.show(&edit, 160., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.nodes[3].text, "x");
+        assert_eq!(frame.screen.nodes[4].text, "x");
+    }).unwrap();
+    dispatch(&mut twins);
+
     let mut replaced = screen(r#"div
   if {draft}
     input #title bind=other @input="preview" @change="save"
@@ -174,16 +189,21 @@ fn deferred_relayout() {
     assert!(tickets.borrow().is_empty() && calls.borrow().is_empty());
 
     let mut failed = screen(r#"div
+  if {draft}
+    div #hint h-4
   input #title bind=draft @input="preview" @change="save"
   if {draft}
     if {deny}
       button @click="unknown""#);
-    failed.frame(160., 96., 1., &[], &mut |_| {}).unwrap();
+    failed.show(&[], 160., 96., 1., &mut |frame| assert_eq!(frame.screen.find("title"), Some(2))).unwrap();
     let error = failed.show(&edit, 160., 96., 1., &mut |_| panic!("invalid frame drawn")).unwrap_err();
     assert!(error.contains("unknown"), "{error}");
     assert!(tickets.borrow().is_empty() && calls.borrow().is_empty());
     failed.handle().set_data(br#"{"draft":"","deny":false}"#).unwrap();
-    failed.show(&edit, 160., 96., 1., &mut |_| {}).unwrap();
+    failed.show(&edit, 160., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.find("title"), Some(3));
+        assert_eq!(frame.screen.nodes[3].text, "x");
+    }).unwrap();
     dispatch(&mut failed);
 }
 

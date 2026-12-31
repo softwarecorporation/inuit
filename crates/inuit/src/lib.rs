@@ -2328,7 +2328,7 @@ mod live {
             let screen = inuit_core::read_view_ir(&view.ir, Some(data), 1., &mut scratch)
                 .map_err(|e| e.to_string())?;
             program.begin()?;
-            program.bind(&screen)?;
+            program.bind(&screen, None)?;
             Ok(view.with_handlers(program))
         }
 
@@ -2550,7 +2550,8 @@ mod live {
         ) -> Result<(), String> {
             if let Some(program) = program {
                 let field = fields.binding().ok_or("missing field target")?;
-                if program.edit(&change.path, field, handle, batch)? { return Ok(()); }
+                let index = fields.anchor().ok_or("missing field focus")?.node;
+                if program.edit(index, &change.path, field, handle, batch)? { return Ok(()); }
             }
             event(&change_line(&change, &new_id()?).to_string());
             Ok(())
@@ -2767,7 +2768,6 @@ mod live {
                 // Only direct frames exclude fields, whose confirmations can
                 // modify context independently of set_data.
                 if frame.rebound.is_empty() { self.handle.0.borrow_mut().slot = None; }
-                if let Some(program) = &mut self.handlers { program.bind(&frame.screen)?; }
                 let deliver = |target: Option<Press<'_>>, event: &mut dyn FnMut(&str), handlers: &mut Option<Box<Handlers>>| -> Result<(), String> {
                     if let (Some(program), Some(target)) = (handlers, &target) {
                         let name = match target { Press::Node(n) => n.event, Press::Link(l) => l.event };
@@ -2780,6 +2780,7 @@ mod live {
                 let clamped = self.pointer.clamp(&frame, &self.context["inuit"]["scroll"]);
                 let mut changed = false;
                 let ids = if same_controls { &self.readers } else { self.readers.frame(&self.context, &frame, published) };
+                if let Some(program) = &mut self.handlers { program.bind(&frame.screen, Some(ids))?; }
                 let resolve = std::mem::take(&mut remap);
                 if self.autofocus || (resolve && self.fields.focused_path().is_some()) {
                     let field = if self.autofocus {

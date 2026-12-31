@@ -824,9 +824,9 @@ impl<'a> Lower<'a, '_> {
             });
             #[cfg(not(target_os = "none"))]
             if let Some(location) = &self.location
-                && (entry.inline.iter().any(|run| run.link.is_some()) || (scope.is_some()
+                && (semantics.edit_events != ["", ""] || entry.inline.iter().any(|run| run.link.is_some()) || (scope.is_some()
                     && (matches!(role, Role::Button | Role::Input | Role::Text | Role::Image) || authored))) {
-                // Outside lists, repeated paragraph ids still need a template address.
+                // Even outside lists, links and edit handlers can share an id.
                 let template = scratch.put_slice(&location[1..=depth as usize])?;
                 let items = scope.map_or(&[][..], |scope| scope.items);
                 self.rows.push(scratch, Row { index: at as usize, template, items })?;

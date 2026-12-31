@@ -28,6 +28,7 @@ pub struct HandlerTicket([usize; 3]);
 // target, not a ticket from a generation that is about to be retired.
 #[derive(Clone, PartialEq)]
 pub(super) struct DeferredEdit {
+    control: u64,
     path: String,
     field: String,
     kind: &'static str,
@@ -45,7 +46,7 @@ pub struct Handlers {
     rows: Vec<[usize; 2]>,
     // Identity and bound row for each edit event. Immediate keyboard input can
     // arrive after the frame's borrowed strings have gone away.
-    edits: Vec<(DeferredEdit, usize)>,
+    edits: Vec<(usize, DeferredEdit, usize)>,
     bound: bool,
     pending: Vec<[usize; 4]>,
     deferred: Option<Box<dyn FnMut(HandlerTicket)>>,
@@ -128,7 +129,7 @@ impl Handlers {
         self.bound.then_some(()).ok_or_else(|| "stale handler frame".into())
     }
 
-    pub(super) fn bind(&mut self, screen: &Screen<'_>) -> Result<(), String> {
+    pub(super) fn bind(&mut self, screen: &Screen<'_>, ids: Option<&super::reader::Readers>) -> Result<(), String> {
         self.rows.clear();
         self.edits.clear();
         for (_, _, name) in events(screen) {
@@ -144,7 +145,11 @@ impl Handlers {
                     if kind == "click" { continue; }
                     let node = &screen.nodes[index];
                     if node.bind.is_empty() || node.disabled || inuit_scene::disabled(screen, node.parent) { continue; }
-                    self.edits.push((DeferredEdit {
+                    // Compilation validates names before there is a live focus target.
+                    let Some(ids) = ids else { continue };
+                    let control = ids.id(index, 0).ok_or("missing edit control identity")?;
+                    self.edits.push((index, DeferredEdit {
+                        control,
                         path: node.path.to_owned(), field: node.bind.to_owned(), kind, binding: self.rows[row],
                     }, row));
                 }
@@ -167,7 +172,7 @@ impl Handlers {
         let pending = std::mem::take(&mut self.pending);
         let rows = std::mem::take(&mut self.rows);
         let edits = std::mem::take(&mut self.edits);
-        if let Err(error) = self.begin().and_then(|()| self.bind(screen)) {
+        if let Err(error) = self.begin().and_then(|()| self.bind(screen, None)) {
             self.state = current;
             self.bound = bound;
             self.pending = pending;
@@ -183,11 +188,11 @@ impl Handlers {
         self.activate_row(hit, handle)
     }
 
-    pub(super) fn edit(&mut self, path: &str, field: &str, handle: &ScreenHandle, mut batch: Option<&mut Vec<DeferredEdit>>) -> Result<bool, String> {
+    pub(super) fn edit(&mut self, index: usize, path: &str, field: &str, handle: &ScreenHandle, mut batch: Option<&mut Vec<DeferredEdit>>) -> Result<bool, String> {
         let mut handled = false;
         for kind in ["input", "change"] {
-            let mut matches = self.edits.iter().filter(|(edit, _)| edit.path == path && edit.field == field && edit.kind == kind);
-            let Some((edit, row)) = matches.next() else { continue };
+            let mut matches = self.edits.iter().filter(|(node, edit, _)| *node == index && edit.path == path && edit.field == field && edit.kind == kind);
+            let Some((_, edit, row)) = matches.next() else { continue };
             if matches.next().is_some() { return Err(format!("ambiguous @{kind} target on `{path}`")); }
             if self.deferred.is_some() && let Some(batch) = &mut batch {
                 batch.push(edit.clone());
@@ -201,8 +206,8 @@ impl Handlers {
 
     pub(super) fn finish_edits(&mut self, batch: Vec<DeferredEdit>, handle: &ScreenHandle) -> Result<(), String> {
         for edit in batch {
-            let mut matches = self.edits.iter().filter(|(target, _)| *target == edit);
-            if let Some((_, row)) = matches.next() && matches.next().is_none() {
+            let mut matches = self.edits.iter().filter(|(_, target, _)| *target == edit);
+            if let Some((_, _, row)) = matches.next() && matches.next().is_none() {
                 self.activate_row(*row, handle)?;
             }
         }
