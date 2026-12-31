@@ -5,6 +5,8 @@ and controls, handles input, and draws the same scene with Metal, Vulkan, or
 a software renderer.
 
 An `.inui` file uses Crepus syntax. You can also pass a `.crepus` file directly.
+The CLI evaluates [scoped declarations](examples/template-expressions/) with
+the supplied context for display-only screens.
 The [React reader](docs/screens.md#react-input) renders a subset of `.jsx`
 without running JavaScript. [Groups](examples/react/groups.jsx) shows how
 to combine prop spreads with `React.Fragment` without adding a layout box.
@@ -81,9 +83,33 @@ reserve it for keyboard input while the app or view has key handlers.
 `cargo test --locked -p inuit --test crepus_corpus` compares the `.crepus`
 examples with native View IR. To include the upstream fixtures, point
 `CREPUS_ROOT` at a clean Crepuscularity v0.16.5 checkout and append
-`-- --include-ignored`. Both sides use an empty context. The [expected
+`-- --include-ignored`. Both sides use an empty context. The test uses the
+Crepus evaluator to select visible branches and verify that loops have no
+rows and skips hidden subtrees. After checking structure, it resolves both
+trees with Inuit's View IR reader at 320 points and 1× and compares node
+styles, alignment and inline runs. This checks the two lowering paths, not
+pixel parity with another renderer. The [expected
 results](crates/inuit/tests/crepus_corpus.txt) distinguish matching trees
 from the first different node or a refusal before a tree exists.
+
+Inuit lays out a button's authored children as a row starting at the leading
+edge unless the template sets `justify-*`. Native View IR reduces the same
+text to a centered label. The comparison records this difference even when
+the button fits its text exactly. Each row records the node path and the
+native and Inuit alignment values, in that order.
+
+The Ruby `interactive.crepus` fixture uses `label=` instead. Centering the
+generated label box leaves a separate limitation: the text inside it starts
+at the leading edge rather than centering as native label text does.
+
+Three [component examples](examples/includes/components/) intentionally differ
+from native View IR. Keep these differences visible in the comparison:
+
+| Template | Inuit | Native View IR |
+|---|---|---|
+| `plot-sign.crepus` | [Horizontal stacks](docs/screens.md#styling-controls-and-groups) place children in a row. | Defaults to a column. |
+| `tags.crepus` | [A sibling component](docs/screens.md#bind-a-template-to-data) supplies the label. | Leaves the box empty. |
+| `portrait.crepus` | [A quoted image path in braces](docs/screens.md#overlapping-controls) reads the current data. | Keeps the third path as literal text. |
 
 ## Documentation
 

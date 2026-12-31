@@ -112,6 +112,30 @@ fn a_field_name_or_a_handler_prefix_is_not_a_prop() {
 }
 
 #[test]
+fn named_sections_keep_defaults_overrides_and_caller_bindings() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/props/named.inui");
+    let actual = lower_for_inuit_at(&file).unwrap();
+    let expected = lower_for_inuit(r#"div gap-3
+  span
+    "Saved"
+  span
+    "{detail}"
+div gap-2
+  span
+    "{caption}""#).unwrap();
+    assert_eq!(actual, expected);
+
+    let dir = std::env::temp_dir().join(format!("inuit-crlf-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let library = include_str!("props/library.crepus").lines().collect::<Vec<_>>().join("\r\n");
+    std::fs::write(dir.join("library.crepus"), library).unwrap();
+    std::fs::copy(&file, dir.join("named.inui")).unwrap();
+    let windows = lower_for_inuit_at(&dir.join("named.inui"));
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(windows.unwrap(), expected);
+}
+
+#[test]
 fn ignored_field_metadata_does_not_consume_a_component_prop() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/props");
     for file in ["tag.inui", "include.inui"] {

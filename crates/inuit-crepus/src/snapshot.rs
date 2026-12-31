@@ -132,7 +132,11 @@ fn template_error(error: crepuscularity_core::CrepusError) -> LowerError {
     LowerError::Template(error.to_string())
 }
 
-fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<Node>, LowerError> {
+pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<Node>, LowerError> {
+    resolve_children(nodes, parent, false)
+}
+
+fn resolve_children(nodes: &[Node], parent: &TemplateContext, inline: bool) -> Result<Vec<Node>, LowerError> {
     let mut scope = Cow::Borrowed(parent);
     let mut out = Vec::new();
     for node in nodes {
@@ -158,7 +162,7 @@ fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<Node>, LowerE
                 for row in rows {
                     let child =
                         scope.child_with_vars([(block.pattern.clone(), TemplateValue::Scope(row))]);
-                    out.extend(resolve(&block.body, &child)?);
+                    out.extend(resolve_children(&block.body, &child, inline)?);
                 }
             }
             Node::If(block) => {
@@ -167,7 +171,7 @@ fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<Node>, LowerE
                 } else {
                     block.else_children.as_deref().unwrap_or_default()
                 };
-                out.extend(resolve(branch, &scope)?);
+                out.extend(resolve_children(branch, &scope, inline)?);
             }
             Node::Match(block) => {
                 let subject = value_to_str(&eval(&block.expr)?);
@@ -217,6 +221,7 @@ fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<Node>, LowerE
                         || matches!(
                             element.tag.as_str(),
                             "div"
+                                | "stack"
                                 | "view"
                                 | "group"
                                 | "section"
@@ -235,10 +240,25 @@ fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<Node>, LowerE
                     )));
                 }
                 let mut resolved = element.clone();
-                resolved.children = resolve(&element.children, &scope)?;
+                // Resolve turns raw expressions into literals. Keep the native
+                // container before that distinction disappears. A text parent
+                // consumes its spans as inline parts, not separate containers.
+                if element.tag == "stack"
+                    || (!inline && element.tag != "a"
+                        && inuit::TEXT_TAGS.contains(&element.tag.as_str())
+                        && matches!(element.children.as_slice(), [Node::RawText(_)]))
+                {
+                    resolved.tag = "div".into();
+                }
+                let text_parent = inuit::TEXT_TAGS.contains(&resolved.tag.as_str());
+                resolved.children = resolve_children(&element.children, &scope, text_parent)?;
                 out.push(Node::Element(resolved));
             }
-            Node::RawHtml(_) | Node::Embed(_) | Node::Include(_) => out.push(node.clone()),
+            Node::Include(_) => {
+                // Live lowering could otherwise add controls after snapshot validation.
+                return Err(LowerError::Unsupported("include in a display snapshot".into()));
+            }
+            Node::RawHtml(_) | Node::Embed(_) => out.push(node.clone()),
         }
     }
     Ok(out)
