@@ -241,7 +241,7 @@ fn write_name(
     node: &Node<'_>,
     scratch: &mut Scratch<'_>,
 ) -> Result<(), Full> {
-    if !node.name.is_empty() {
+    if !node.name.is_empty() || matches!(node.role, Role::List | Role::ListItem) {
         scratch.put_str(node.name)?;
         return Ok(());
     }

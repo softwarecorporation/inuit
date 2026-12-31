@@ -501,6 +501,15 @@ fn list_metadata_reaches_host_and_guest_without_adding_focus_stops() {
             assert_eq!(reader.semantics.invalid, invalid);
         }
         let (out, [list, item, _]) = accessibility::<3>(&req);
+        for (i, record) in [list.base, item.base].into_iter().enumerate() {
+            let name = &live.accessibility()[i].name;
+            assert!(name.is_empty());
+            assert_eq!(tree["accessibility"][i]["name"], name.as_str());
+            assert_eq!(
+                text(&req, &out, record.name_offset, record.name_len),
+                name.as_bytes()
+            );
+        }
         for (record, role, invalid) in [(list, "list", true), (item, "listItem", bad)] {
             assert_eq!(
                 text(&req, &out, record.role_offset, record.role_len),
