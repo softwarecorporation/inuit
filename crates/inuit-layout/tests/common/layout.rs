@@ -60,13 +60,21 @@ pub enum Ask {
     /// Main-axis room, used length, minimum gap, child count and justify mode.
     Justify(f32, f32, f32, usize, u8),
     Balance(f32, f32, f32, usize),
+    Extent(f32, f32, usize),
+    CrossExtent((f32, f32), bool, f32, f32),
+    MainExtent((f32, f32), bool, f32, f32),
+    Advance((f32, f32), bool, f32, f32, f32, f32),
+    Outer(bool, Option<f32>, f32),
     /// Content length, inner viewport length and requested scroll offset.
     Scroll([f32; 3]),
     Inset([f32; 4], [f32; 4]),
     BoxSize([f32; 6]),
     /// Optional fixed size, optional limit, minimum, maximum and axis inset.
     StackBounds(Option<f32>, Option<f32>, f32, f32, f32),
+    /// Bound from stack sizing, row minimum and maximum, horizontal inset.
+    WrapRoom(Option<f32>, f32, f32, f32),
     Overflows(f32, f32),
+    InnerRoom(f32, f32),
     ChildRoom(f32, f32, f32, usize, f32, bool, bool, bool),
     /// Child size, stretch alignment, fixed room, limit and cross-axis margins.
     Cross(u8, u32, bool, Option<f32>, Option<f32>, f32),
@@ -172,6 +180,26 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
             vec![bits(x), bits(y)]
         }
         Ask::Balance(room, used, gap, count) => vec![bits(room - used - gap * inuit_layout::gaps(*count))],
+        Ask::Extent(used, gap, count) => {
+            let total = used + gap * inuit_layout::gaps(*count);
+            vec![if total.is_nan() { 0x7fc0_0000 } else { bits(total) }]
+        }
+        Ask::Outer(fit, fixed, padded) => vec![bits(if *fit { *padded } else { fixed.unwrap_or(*padded) })],
+        Ask::Advance((w, h), row, before, after, gap, cursor) => {
+            let child = if *row { w } else { h };
+            let step = child + before + after + gap;
+            let next = cursor + step;
+            vec![if next.is_nan() { 0x7fc0_0000 } else { bits(next) }]
+        }
+        Ask::MainExtent((w, h), row, margins, used) => {
+            let child = if *row { w } else { h };
+            let total = used + (child + margins);
+            vec![if total.is_nan() { 0x7fc0_0000 } else { bits(total) }]
+        }
+        Ask::CrossExtent((w, h), row, margins, current) => {
+            let child = if *row { h } else { w };
+            vec![bits(current.max(child + margins).abs())]
+        }
         Ask::Inset([t, r, b, l], [bt, br, bb, bl]) => vec![bits(t + bt), bits(r + br), bits(b + bb), bits(l + bl)],
         Ask::BoxSize([w, h, min_w, min_h, max_w, max_h]) => vec![
             bits(inuit_core::math::clamp(*w, *min_w, *max_w).max(0.).abs()),
@@ -195,7 +223,12 @@ pub fn answer(ask: &Ask) -> Vec<u64> {
                 vec![0]
             }
         }
+        Ask::WrapRoom(limit, min, max, inset) => {
+            let outer = limit.or_else(|| max.is_finite().then_some(*max));
+            vec![outer.map_or(1 << 32, |w| bits((w.max(*min) - *inset).max(0.).abs()))]
+        }
         Ask::Overflows(content, room) => vec![u64::from(*content > *room + 0.5)],
+        Ask::InnerRoom(outer, inset) => vec![bits((outer - inset).max(0.).abs())],
         Ask::Scroll([content, room, request]) => {
             let limit = (content - room).max(0.);
             vec![bits(inuit_core::math::clamp(*request, 0., limit)), bits(limit)]
@@ -449,6 +482,9 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
             given += 1;
         }
     }
+    visit(&Ask::Inset([1., f32::NAN, 3., 4.], [0.25, 0.5, 0.75, 1.]));
+    visit(&Ask::Inset([1., 2., 3., 4.], [0.25, 0.5, f32::NAN, 1.]));
+    given += 2;
     for [min_w, min_h, max_w, max_h] in [
         [2.25, 5.5, 31.75, 19.], [12., 23., 7., 9.], [-8., -5., -1., 15.],
         [f32::NAN, 3., 17., f32::NAN], [0., -1., f32::INFINITY, f32::MAX],
@@ -461,6 +497,22 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         }
     }
     let neg_qnan = f32::from_bits(0xffc0_0012);
+    for fit in [false, true] {
+        for fixed in [None, Some(-3.5), Some(-0.), Some(0.), Some(8.25), Some(f32::INFINITY), Some(neg_qnan)] {
+            for padded in [-9.25, -0., 0., 8.25f32.next_down(), 8.25, 8.25f32.next_up(),
+                           f32::NEG_INFINITY, f32::from_bits(0x7f81_2345)] {
+                visit(&Ask::Outer(fit, fixed, padded));
+                given += 1;
+            }
+        }
+    }
+    for outer in [-0., 0., 8.25, f32::MAX, f32::INFINITY, f32::NEG_INFINITY, neg_qnan] {
+        for inset in [-0., 0., 8.25f32.next_down(), 8.25, 8.25f32.next_up(), -f32::MAX,
+                      f32::INFINITY, f32::NEG_INFINITY, f32::from_bits(0x7f81_2345)] {
+            visit(&Ask::InnerRoom(outer, inset));
+            given += 1;
+        }
+    }
     let pos_qnan = f32::from_bits(0x7fc0_0000);
     let stack_pairs = [
         (5.5f32, 41.25f32),
@@ -505,17 +557,70 @@ pub fn for_each(every: usize, mut visit: impl FnMut(&Ask)) -> usize {
         Ask::StackBounds(None, Some(f32::from_bits(0x7f81_2345)), 0., neg_qnan, 4.),
         Ask::StackBounds(Some(f32::NEG_INFINITY), None, f32::NEG_INFINITY, 10., f32::NEG_INFINITY),
         Ask::StackBounds(Some(f32::MAX), None, 0., f32::INFINITY, -f32::MAX),
+        Ask::Overflows(1., f32::NAN),
     ] {
         visit(&case);
         given += 1;
     }
-    for room in [0.0f32, 8.25, 8388608., f32::MAX] {
+    // Distinguish an unbounded line from a line with no space for its contents.
+    for (limit, min, max) in [
+        (None, 3., f32::INFINITY), (None, 3., f32::NEG_INFINITY), (None, 3., neg_qnan),
+        (None, 3., 0.), (None, 3., 12.75), (None, 18., 12.75), (None, 0., f32::MAX),
+        (Some(-0.), -0., 17.), (Some(4.5), 9.25, 18.), (Some(0.), -0., f32::INFINITY),
+        (Some(8.25), neg_qnan, 12.), (Some(neg_qnan), 4.75, pos_qnan),
+        (Some(f32::INFINITY), 3., f32::INFINITY), (Some(f32::NEG_INFINITY), 3., 17.),
+        (Some(4.5), f32::INFINITY, 17.),
+    ] {
+        for inset in [-1.25, 0., 18., f32::NAN] {
+            visit(&Ask::WrapRoom(limit, min, max, inset));
+            given += 1;
+        }
+    }
+    for room in [-0.25f32, 0., 8.25, 8388608., f32::MAX] {
         let edge = room + 0.5;
         for content in [edge.next_down(), edge, edge.next_up(), f32::NAN] {
             visit(&Ask::Overflows(content, room));
             given += 1;
         }
     }
+    for (used, gap) in [
+        (-0., -0.), (-0., 0.), (0., -0.), (7.25, 1.5), (-0.3, 0.1), (f32::MAX, f32::MAX),
+        (f32::INFINITY, 1.), (f32::NEG_INFINITY, f32::INFINITY), (1., f32::NEG_INFINITY),
+        (neg_qnan, 1.), (1., f32::from_bits(0x7f81_2345)), (neg_qnan, pos_qnan),
+    ] {
+        // Conversion to f32 precedes the subtraction of one gap.
+        for count in [0, 1, 2, 4, 16_777_215, 16_777_216, 16_777_217] {
+            visit(&Ask::Extent(used, gap, count));
+            given += 1;
+        }
+    }
+    for row in [false, true] {
+        for size in [
+            (8.25f32.next_down(), 8.25f32.next_up()), (8.25, 2.), (-0., 0.), (f32::MAX, 1.),
+            (f32::INFINITY, f32::NEG_INFINITY), (neg_qnan, 12.), (17., pos_qnan), (3., 11.),
+        ] {
+            for (margins, current) in [(-0., 0.), (0., 8.25), (-3., 7.), (f32::INFINITY, 4.), (neg_qnan, 9.)] {
+                visit(&Ask::CrossExtent(size, row, margins, current));
+                visit(&Ask::MainExtent(size, row, margins, current));
+                given += 2;
+            }
+            for (before, after, gap, cursor) in [
+                (-0., -0., -0., -0.), (1.25, -3., 0.5, -7.), (neg_qnan, 1., 0., 2.),
+                (1., f32::NEG_INFINITY, f32::INFINITY, 0.), (0., 0., 1., f32::INFINITY),
+            ] {
+                visit(&Ask::Advance(size, row, before, after, gap, cursor));
+                given += 1;
+            }
+        }
+    }
+    // Placement rounds each margin separately and adds the cursor last.
+    visit(&Ask::Advance((16_777_216., 2.), true, 1., 1., 0., -16_777_216.));
+    visit(&Ask::Advance((2., 1.), false, 0., 0., 1., 16_777_216.));
+    given += 2;
+    // Adding each unit separately to 2^24 would lose both.
+    visit(&Ask::MainExtent((1., 2.), true, 1., 16_777_216.));
+    visit(&Ask::MainExtent((1., -0.), false, -0., -0.));
+    given += 2;
     // A negative zero balance stays negative only with a positive zero gap.
     for gap in [0., -0.] {
         visit(&Ask::Balance(-0., 0., gap, 1));

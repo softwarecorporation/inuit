@@ -39,7 +39,7 @@ inuit/template-expressions/jsx.crepus | Inuit does not lower a `let` yet
 inuit/template-handlers/indent.crepus | screen/#0/#1: (align, justify) (Center, Center) vs (Center, Start)
 inuit/template-handlers/jsx.crepus | screen/#0/#1: (align, justify) (Center, Center) vs (Center, Start)
 crepus/crates/crepuscularity-cli/templates/native/views/main.crepus | screen/#0/#3/#0: (align, justify) (Center, Center) vs (Center, Start)
-crepus/crates/crepuscularity-gpui-kit/examples/support/counter.crepus | node 6 binds with an expression Inuit does not read: `self.count > 0`
+crepus/crates/crepuscularity-gpui-kit/examples/support/counter.crepus | match
 crepus/crates/crepuscularity-native/tests/fixtures/hello.crepus | match
 crepus/crates/crepuscularity-tui/tests/fixtures/reference_fields.crepus | match
 crepus/crates/crepuscularity-tui/tests/fixtures/ui.crepus | Inuit does not lower a `children of input` yet
@@ -51,7 +51,7 @@ crepus/examples/advanced/embedded-stm32/ui.crepus | match
 crepus/examples/advanced/lvgl-pro-mode/ui.crepus | node 5 has a kind Inuit does not draw: `progress`
 crepus/examples/advanced/lvgl-stm32/ui.crepus | node 5 has a kind Inuit does not draw: `progress`
 crepus/examples/advanced/mobile-app/views/main.crepus | node 3 has a kind Inuit does not draw: `tabs`
-crepus/examples/advanced/moon-site/templates/page.crepus | node 28 binds with an expression Inuit does not read: `count > 0`
+crepus/examples/advanced/moon-site/templates/page.crepus | screen/#0/#3: axis "column" vs "row"
 crepus/examples/advanced/render/email.crepus | match
 crepus/examples/advanced/render/report.crepus | match
 crepus/examples/advanced/ssr-demo/templates/about.crepus | match
@@ -69,11 +69,11 @@ crepus/examples/showcase/components/card.crepus | match
 crepus/examples/showcase/components-demo.crepus | Inuit does not lower a `let` yet
 crepus/examples/showcase/controls.crepus | node 14 has a kind Inuit does not draw: `picker`
 crepus/examples/showcase/full-range.crepus | native: parse error: unexpected text after control-flow expression; Inuit: template: parse error: unexpected text after control-flow expression
-crepus/examples/showcase/jsx-demo.crepus | node 4 has no readable `a length`
-crepus/examples/showcase/layout.crepus | node 4 has no readable `a length`
-crepus/examples/showcase/multi-target-demo.crepus | node 5 binds with an expression Inuit does not read: `score >= 90`
+crepus/examples/showcase/jsx-demo.crepus | screen/#0/#6/#1/#2/#0: kind "stack" vs "text"
+crepus/examples/showcase/layout.crepus | match
+crepus/examples/showcase/multi-target-demo.crepus | match
 crepus/examples/showcase/product-dashboard.crepus | screen/#0/#3/#1: (align, justify) (Center, Center) vs (Center, Start)
-crepus/examples/showcase/typography.crepus | node 4 has no readable `a length`
+crepus/examples/showcase/typography.crepus | node 10 has no readable `alignItems`
 crepus/examples/showcase/ui-demo.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: template: include ui.crepus#Card
 crepus/examples/showcase/ui.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `let` yet
 crepus/examples/ui-library/examples/all-components.crepus | native: parse error: directive prop must have a key and value; Inuit: template: parse error: directive prop must have a key and value
@@ -93,7 +93,7 @@ crepus/plugins/fixtures/html-multiple.crepus | screen/#2: (align, justify) (Cent
 crepus/plugins/fixtures/interactive.crepus | screen/#0/#2: (align, justify) (Center, Center) vs (Center, Start)
 crepus/plugins/fixtures/relative-include/main.crepus | match
 crepus/plugins/fixtures/relative-include/part.crepus | match
-crepus/plugins/ruby/fixtures/interactive.crepus | screen/#0/#1: (align, justify) (Center, Center) vs (Center, Start)
+crepus/plugins/ruby/fixtures/interactive.crepus | screen/#0/#1/#0: text alignment Center vs Start
 crepus/plugins/zpui/examples/counter.crepus | screen/#0/#1: (align, justify) (Center, Center) vs (Center, Start)
 crepus/plugins/zpui/examples/form.crepus | Inuit does not lower a `a attribute target` yet
 crepus/scripts/fixtures/native-action-queue/KotlinLexicalScope.crepus | match

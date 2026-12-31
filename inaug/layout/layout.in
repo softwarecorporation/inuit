@@ -107,6 +107,14 @@ fn inuit-layout-across(first: Int, second: Int, axis: Int) -> Int {
   return first;
 }
 
+// The running maximum starts at positive zero. Keep it on ties and NaN.
+fn inuit-layout-cross-extent(width: Int, height: Int, axis: Int, margins: Int, current: Int) -> Int {
+  let child = f32_from_bits(inuit-layout-across(width, height, axis));
+  let outer = child + f32_from_bits(margins);
+  if outer > f32_from_bits(current) { return outer.to_bits(); }
+  return current;
+}
+
 // Stretch has already set the size. Like start, it keeps the near margin.
 // When the child overflows, centre and end may place it before the stack.
 fn inuit-layout-align(width: Int, height: Int, axis: Int, room: Int, near: Int, far: Int, mode: Int) -> Int {
@@ -164,6 +172,37 @@ fn inuit-layout-gaps(count: Int) -> Int {
   return stack-gaps(count).to_bits();
 }
 
+fn extent-bits(total: f32) -> Int {
+  let bits = total.to_bits();
+  // Invalid sums and products can produce different NaN signs across targets.
+  if (bits & 0x7fffffff) > 0x7f800000 { return 0x7fc00000; }
+  return bits;
+}
+
+fn inuit-layout-extent(used: Int, gap: Int, count: Int) -> Int {
+  return extent-bits(f32_from_bits(used) + f32_from_bits(gap) * stack-gaps(count));
+}
+
+fn inuit-layout-main-extent(width: Int, height: Int, axis: Int, margins: Int, used: Int) -> Int {
+  let child = f32_from_bits(inuit-layout-along(width, height, axis));
+  let outer = child + f32_from_bits(margins);
+  return extent-bits(f32_from_bits(used) + outer);
+}
+
+// Placement adds each margin separately, then the gap, before moving the cursor.
+fn inuit-layout-advance(width: Int, height: Int, axis: Int, before: Int, after: Int, gap: Int, cursor: Int) -> Int {
+  let child = f32_from_bits(inuit-layout-along(width, height, axis));
+  let step = child + f32_from_bits(before) + f32_from_bits(after) + f32_from_bits(gap);
+  return extent-bits(f32_from_bits(cursor) + step);
+}
+
+// Select the original bits, including the sign of zero and any NaN payload.
+fn inuit-layout-outer(fit: Int, fixed: Int, padded: Int) -> Int {
+  if fit == 1 { return padded; }
+  if fixed == 0x100000000 { return padded; }
+  return fixed;
+}
+
 fn inuit-layout-balance(room: Int, used: Int, gap: Int, count: Int) -> Int {
   // Test the bits: subtracting a negative zero can change the sign of the balance.
   if gap == 0 { return (f32_from_bits(room) - f32_from_bits(used)).to_bits(); }
@@ -213,10 +252,33 @@ fn inuit-layout-stack-bounds(fixed: Int, fixed-bits: Int, limit: Int, limit-bits
   } else {
     return 0;
   }
-  let room = f32_from_bits(outer) - f32_from_bits(inset-bits);
   out[0] = outer;
-  if room > 0.0 { out[1] = room.to_bits(); } else { out[1] = 0; }
+  out[1] = inuit-layout-inner-room(outer, inset-bits);
   return 1 + fixed;
+}
+
+// A row in a horizontal scroller may have only its own maximum to wrap at.
+// As for grid space, a word beyond the f32 range means no limit.
+fn inuit-layout-wrap-room(limit: Int, minimum: Int, maximum: Int, inset: Int) -> Int {
+  let width = limit;
+  if width == 0x100000000 {
+    if (maximum & 0x7fffffff) >= 0x7f800000 { return 0x100000000; }
+    width = maximum;
+  }
+  // Ignore a single NaN, but let infinities participate in the comparison.
+  let outer = width;
+  let width-nan = (width & 0x7fffffff) > 0x7f800000;
+  let minimum-nan = (minimum & 0x7fffffff) > 0x7f800000;
+  if !minimum-nan && (width-nan || f32_from_bits(minimum) > f32_from_bits(width)) {
+    outer = minimum;
+  }
+  return inuit-layout-inner-room(outer, inset);
+}
+
+fn inuit-layout-inner-room(outer: Int, inset: Int) -> Int {
+  let room = f32_from_bits(outer) - f32_from_bits(inset);
+  if room > 0.0 { return room.to_bits(); }
+  return 0;
 }
 
 fn inuit-layout-overflows(content: Int, room: Int) -> Int {

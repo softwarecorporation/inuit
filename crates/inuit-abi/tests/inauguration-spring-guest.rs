@@ -24,9 +24,7 @@ const EVERY: usize = 40;
 /// The cases of kind 25 for the harness: the function, seven numbers and what
 /// the Rust gives.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(25u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(25, 0);
     let mut count = 0u32;
     springs::for_each(EVERY, |ask| {
         let (function, mut words): (u64, Vec<u64>) = match ask {

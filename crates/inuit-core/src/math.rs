@@ -81,6 +81,10 @@ pub fn clamp(value: f32, low: f32, high: f32) -> f32 {
 /// The core does not call `floor`, because on a target with no C library that
 /// call needs a function from the C mathematics library.
 pub fn floor(value: f32) -> f32 {
+    // At 2^23 the spacing between consecutive f32 values reaches one.
+    if value.abs() >= 8_388_608.0 {
+        return value;
+    }
     let whole = value as i32 as f32;
     if whole > value {
         whole - 1.0
@@ -96,11 +100,10 @@ pub fn ceil(value: f32) -> f32 {
 
 /// The nearest whole number to `value`. Halfway cases go away from zero.
 pub fn round(value: f32) -> f32 {
-    if value < 0.0 {
-        -floor(-value + 0.5)
-    } else {
-        floor(value + 0.5)
-    }
+    let magnitude = value.abs();
+    let whole = floor(magnitude);
+    let nearest = if magnitude - whole >= 0.5 { whole + 1.0 } else { whole };
+    if value < 0.0 { -nearest } else { nearest }
 }
 
 /// The square root of `value`, for `value` of zero or more.
