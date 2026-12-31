@@ -883,6 +883,12 @@ impl<'a> Lower<'a, '_> {
             (style_for("hover"), style_for("pressed"))
         };
         let (mut style, named) = self.style(base, [hover, focus, active], scope, at, kind, scratch)?;
+        // Inuit's fixed overlay uses the leading margins as offsets from its origin.
+        if (style.margin.left < 0.0 || style.margin.top < 0.0)
+            && self.nodes.as_slice().get(parent as usize).is_some_and(|node| node.style.overlay)
+        {
+            return Err(ReadError::BadField { at, field: "overlay offset" });
+        }
         // Clickable GPUI divs use button input without a native pressed fill.
         if pressed && active.is_none() && !(self.gpui && kind == Kind::Button) {
             style.background = Some(pressed_fill(base, hover));
@@ -1113,11 +1119,15 @@ impl<'a> Lower<'a, '_> {
                 // A gap named for what the button holds, as `gap-3` is, keeps
                 // its content apart, as it does in a row.
                 out.spacing = self.spacing(visual, at)?.unwrap_or(0.0);
-                let content = node.field("children").map(Json::arr).is_some_and(|children| !children.is_empty());
-                if content {
-                    out.name = self.attribute(node, "label", scope);
+                let children = node.field("children").map(Json::arr).unwrap_or(&[]);
+                let generated = self.button_label(children);
+                if let Some(child) = generated && out.is_mesh_object() {
+                    out.name = self.text(child, &mut out, scope, at, scratch)?;
+                } else if !children.is_empty() {
+                    let label = self.attribute(node, "label", scope);
+                    out.name = if generated.is_some() { label.trim() } else { label };
                 }
-                if !content && visual.field("justifyContent").is_none() {
+                if (children.is_empty() || generated.is_some()) && visual.field("justifyContent").is_none() {
                     out.justify = Justify::Center;
                 }
                 if !disabled {
@@ -1222,6 +1232,14 @@ impl<'a> Lower<'a, '_> {
         }
     }
 
+    fn button_label(&self, children: &[Json<'a>]) -> Option<Json<'a>> {
+        match children {
+            [child] if self.template && child.field("kind").and_then(Json::str) == Some("text")
+                && child.field("buttonLabel").and_then(Json::bool) == Some(true) => Some(*child),
+            _ => None,
+        }
+    }
+
     /// Lays the content of a button under it.
     ///
     /// Inuit's own lowering writes a button's content as its children. View IR
@@ -1236,11 +1254,8 @@ impl<'a> Lower<'a, '_> {
         scratch: &mut Scratch<'a>,
     ) -> Result<(), ReadError> {
         let children = node.field("children").map(Json::arr).unwrap_or(&[]);
-        // Crepus gives a childless button an empty text node with its classes.
-        // The label still names the object, but that node is not another face.
-        if self.template && let [child] = children
-            && child.field("kind").and_then(Json::str) == Some("text")
-            && child.field("content").and_then(Json::str) == Some("")
+        // An authored child must still reach mesh validation, even if its binding is empty.
+        if self.button_label(children).is_some()
             && self.nodes.as_slice().get(at as usize).is_some_and(Node::is_mesh_object) {
             return Ok(());
         }
@@ -1639,7 +1654,12 @@ impl<'a> Lower<'a, '_> {
         if matches!(value, Model::Null) {
             self.warn_around(at, "binding `", bind, "` has no value, so an empty text is drawn", scratch)?;
         }
-        self.value_text(value, scratch)
+        let text = self.value_text(value, scratch)?;
+        if self.template && node.field("buttonLabel").and_then(Json::bool) == Some(true) {
+            self.direct = false;
+            return Ok(text.trim());
+        }
+        Ok(text)
     }
 
     /// What a button or link reports when pressed, with each `{name}` replaced by
@@ -2028,6 +2048,9 @@ impl<'a> Lower<'a, '_> {
             let length = |this: &Self, value: Json<'a>| {
                 this.length(Some(value), at).map(|length| length.unwrap_or(0.0))
             };
+            // Margins offset the cursor and may pull the next child back.
+            let margin = || value.num().map(|n| n as f32 * self.scale)
+                .filter(|n| n.is_finite()).ok_or(ReadError::BadField { at, field: "margin" });
             let factor = |this: &Self, value: Json<'a>| this.factor(value, "a number", at);
             let color = |value: Json<'a>| {
                 value
@@ -2051,21 +2074,21 @@ impl<'a> Lower<'a, '_> {
                 b"paddingRight" => style.padding.right = length(self, value)?,
                 b"paddingBottom" => style.padding.bottom = length(self, value)?,
                 b"paddingLeft" => style.padding.left = length(self, value)?,
-                b"margin" => style.margin = Edges::all(length(self, value)?),
+                b"margin" => style.margin = Edges::all(margin()?),
                 b"marginHorizontal" => {
-                    let value = length(self, value)?;
+                    let value = margin()?;
                     style.margin.left = value;
                     style.margin.right = value;
                 }
                 b"marginVertical" => {
-                    let value = length(self, value)?;
+                    let value = margin()?;
                     style.margin.top = value;
                     style.margin.bottom = value;
                 }
-                b"marginTop" => style.margin.top = length(self, value)?,
-                b"marginRight" => style.margin.right = length(self, value)?,
-                b"marginBottom" => style.margin.bottom = length(self, value)?,
-                b"marginLeft" => style.margin.left = length(self, value)?,
+                b"marginTop" => style.margin.top = margin()?,
+                b"marginRight" => style.margin.right = margin()?,
+                b"marginBottom" => style.margin.bottom = margin()?,
+                b"marginLeft" => style.margin.left = margin()?,
                 b"width" => style.width = self.size(value, at)?,
                 b"height" => style.height = self.size(value, at)?,
                 b"widthBind" | b"heightBind" => {
@@ -3547,14 +3570,14 @@ mod tests {
     #[test]
     fn refused_calls_keep_the_node_and_whole_condition() {
         for condition in ["!line.unknown()", "line.is_empty(1)", "off && missing.bad()", "count.is_empty()",
-                          "count <= missing", "count < 1 < 2", "count >=", "off && count <> 2",
+                          "count <= rows", "count < 1 < 2", "count >=", "off && count <> 2",
                           "count == 1.2.3", "count < -1e", "count > 1e400", "off && count == 1.",
                           r#"9007199254740993 == "9007199254740992""#, r#""x" != -9007199254740992"#,
                           r#"1e-7 == "0.0000001""#, r#"count == "0""#,
                           r#"off && count == "abc"#, r#"count == "x" junk"#, r#"count > "1""#,
                           r#"count == "\u0030""#, r#"count != "x" == "y""#, r#"count == "x" &&"#] {
             let ir = format!(r#"{{"version":7,"root":[{{"kind":"text"}},{{"kind":"if","condition":{condition:?}}}]}}"#);
-            let result = read_view_ir(ir.as_bytes(), Some(br#"{"count":0}"#), 1.0, &mut Scratch::new(arena(65536)));
+            let result = read_view_ir(ir.as_bytes(), Some(br#"{"count":0,"rows":[]}"#), 1.0, &mut Scratch::new(arena(65536)));
             assert_eq!(result, Err(unsupported_expression(2, condition)));
         }
     }

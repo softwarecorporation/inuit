@@ -1194,15 +1194,20 @@ impl Retained {
             return;
         }
         // A direct edit changes only uses of one offset. The matcher already
-        // skipped every earlier node; an identical redraw has no first use.
+        // skipped every earlier use; an identical redraw starts at the end.
         let edit = first.zip(self.bindings.as_ref());
         // Parents precede children. Invalidate the path, not sibling rows.
-        for (i, (node, old)) in screen.nodes.iter().zip(&self.nodes).enumerate().skip(first.unwrap_or(0)) {
+        let range = edit.map_or(0..count, |(start, bindings)| start..bindings.text.len());
+        for slot in range {
+            let i = if let Some((start, bindings)) = edit {
+                if bindings.text[slot][0] != bindings.text[start][0] { continue; }
+                bindings.text_nodes[slot]
+            } else { slot };
+            let (node, old) = (&screen.nodes[i], &self.nodes[i]);
             // A scroll rebind restores every other input, including classes.
             // Placement still checks the new origin and clip of each moved row.
             let prior = &self.inputs[i];
             if scroll_rebound && node.scroll == prior.scroll { continue; }
-            if let Some((start, bindings)) = edit && bindings.text[i][0] != bindings.text[start][0] { continue; }
             let same_text = node.text == old.text;
             // Only a direct edit proves the omitted classes stayed the same.
             // A branch switch can remove a grid or placement as well as add one.
@@ -1235,8 +1240,14 @@ impl Retained {
         prior: &mut Vec<SavedInput>, memo: &[Memo], starts: &[usize],
         screen: &Screen<'_>, layout: &Layout<'_>, records: &[DrawRecord],
     ) {
-        for (i, (&node, &laid)) in screen.nodes.iter().zip(layout.nodes).enumerate() {
-            if memo[i].reused() { continue; }
+        let read = |i: usize| {
+            #[cfg(test)]
+            SAVE_READS.set(SAVE_READS.get() + 1);
+            (screen.nodes[i], layout.nodes[i])
+        };
+        for (i, entry) in memo.iter().enumerate() {
+            if entry.reused() { continue; }
+            let (node, laid) = read(i);
             let saved = Saved {
                 index: i as u32,
                 uses_layout_classes: inuit_layout::uses_layout_classes(&node, screen.scale),
@@ -1651,12 +1662,16 @@ impl<'f> BorrowedHost<'f> {
         let saved_pages = measurer.pictures.len();
         let layout = if let Some(cache) = cache {
             cache.prepare(&screen, width, height, first, scroll_rebound, measurer.shaped);
-            let previous: Vec<_> = cache.nodes.iter().zip(&cache.runs).map(|(old, run)| LayoutNode {
-                text: old.layout.text.map(|t| TextLayout { glyphs: &run.glyphs, cells: &run.cells, ..t }),
-                plain_cells: &run.plain_cells,
-                ..old.layout
-            }).collect();
-            let layout = inuit_layout::layout_cached_borrowed(&view, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous);
+            let count = cache.nodes.len().min(cache.runs.len());
+            let layout = inuit_layout::layout_cached_by(&view, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, count, &|i| {
+                let old = cache.nodes[i].layout;
+                let run = &cache.runs[i];
+                LayoutNode {
+                    text: old.text.map(|t| TextLayout { glyphs: &run.glyphs, cells: &run.cells, ..t }),
+                    plain_cells: &run.plain_cells,
+                    ..old
+                }
+            });
             if self.rounding == Rounding::Device && let Ok(current) = &layout {
                 // An ancestor can move while a descendant stays at the same
                 // fractional coordinate. Borrow the run offsets until paint.
@@ -1993,6 +2008,7 @@ struct Measurer<'h, 'f> {
 
 #[cfg(test)]
 thread_local! {
+    static SAVE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static MEASURED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The texts a frame shaped and the texts whose lines it broke, which a
     /// frame that measures a text again for a room it was laid out for adds
@@ -2527,7 +2543,7 @@ mod live {
                         // A callback can already have queued the next document.
                         let range = slot.frame.take();
                         if idle && data.is_none() && cache.presented
-                            && let Some(previous) = cache.bindings.as_ref().filter(|b| !b.text.is_empty())
+                            && let Some(previous) = cache.bindings.as_ref().filter(|b| !b.scroll)
                         {
                             let old = &previous.context;
                             if let Some(range) = range {
@@ -3430,6 +3446,10 @@ mod live {
             let (mut live, mut full) = (screen(template, data), screen(template, data));
             let size = (180., 120., 1.);
             compare(&mut live, &mut full, &[], size);
+            if inuit_inaug::binding().is_some() {
+                // The matcher moves three string uses, not their enclosing stacks.
+                assert_eq!(live.retained.as_ref().unwrap().bindings.as_ref().unwrap().text.len(), 3);
+            }
             for (a, b, direct) in [
                 ("cats", "cat", true), ("cats", "猫", true), ("c", "猫", true),
                 ("猫🐾", "猫", true), ("山", "川", false), ("山", "川岸", true),
@@ -3806,6 +3826,10 @@ span
                 assert!(calls.iter().all(|text| text == label || text == "day_hike"), "{calls:?}");
             }
             assert!(compare(&mut live, &mut full, &[], size).is_empty());
+            // The retained layout can supply the whole tree on another draw.
+            SAVE_READS.set(0);
+            live.show(&[], size.0, size.1, size.2, &mut |_| {}).unwrap();
+            assert_eq!(SAVE_READS.get(), 0);
         }
 
         #[test]

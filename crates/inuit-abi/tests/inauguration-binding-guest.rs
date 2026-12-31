@@ -28,9 +28,7 @@ mod guest;
 /// The cases of kind 9 for the harness: every text, with the kind of its step,
 /// the length of its name, its position and whether it is a plain path.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(9u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(9, 0);
     let count = binding_steps::for_each(|case| {
         // The record holds the length of the text in a `u32`.
         let Ok(len) = u32::try_from(case.text.len()) else {
