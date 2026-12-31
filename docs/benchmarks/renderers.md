@@ -1,5 +1,52 @@
 # Renderer comparisons on a 320-row screen
 
+## December 31: borrowing replay nodes saved 24.89 µs per unchanged submission
+
+Borrowing the snapshot's nodes instead of copying and relinking them saved
+time in all 48 pairs of unchanged `Host::frame` submissions.
+**`ScreenFrames` edit submission did not change measurably.** That path
+rebuilds the frame with a window present and skips snapshot capture.
+We did not measure context changes through `Host::frame`, which capture a
+new snapshot on each eligible miss.
+These times end at Metal commit, before the GPU wait or presentation.
+
+Each [pair](metal-borrow-pairs.csv) ran the release builds in separate
+processes, alternating which ran first. Each process ran the [320-row
+trace](#repeat-the-320-row-trace) once. Take the median submission time of
+frames 21–140 and separately of frames 161–280. Subtract copy from borrow
+within each pair and divide by the copy time for the percentage. Each
+column reports its own median; ranges span all paired differences.
+
+| Frames | First | Copy, µs | Borrow, µs | Difference, µs | Change | Difference range, µs | Faster |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Unchanged | Both orders | 43.948 | 18.781 | −24.886 | −56.69% | −37.792 to −12.667 | 48/48 |
+| Unchanged | Copy | 43.709 | 18.719 | −24.928 | −56.98% | −37.792 to −21.126 | 24/24 |
+| Unchanged | Borrow | 44.073 | 19.271 | −24.855 | −56.53% | −32.584 to −12.667 | 24/24 |
+| Edit | Both orders | 189.531 | 190.927 | +1.198 | +0.61% | −49.875 to +44.250 | 22/48 |
+| Edit | Copy | 188.281 | 186.594 | −0.708 | −0.35% | −9.146 to +44.250 | 13/24 |
+| Edit | Borrow | 191.084 | 191.562 | +2.438 | +1.22% | −49.875 to +41.459 | 9/24 |
+
+The [controls](metal-borrow-controls.csv) are 24 runs that form 12 adjacent
+pairs. The nearest-rank 90th percentile of absolute differences was 2.438 µs
+unchanged and 4.709 µs edited. Even the smallest unchanged saving exceeded
+that threshold. Edit differences changed sign with the order.
+
+At 17:35 UTC on December 31, 2026 the 15-core M5 Pro ran macOS 27.0 with
+load averages 6.46, 6.05 and 6.21, 61% free memory and 26.155 GiB free disk.
+The benchmark held both job slots. A background process used about one
+core. macOS reported no thermal or performance warnings. Both builds used
+Inuit `f0abe265`, Rust 1.98.1, standard AppKit bindings and required
+Inauguration 0.9.323 (`d43e8499`). Only the candidate borrowed replay nodes.
+
+All 26,976 timed frames matched the expected dimensions and record counts.
+Separate PNGs matched byte for byte at frames 140, 279 and 280. Across 28
+screens, cold and two repeated draws matched screen trees, layout, 1,455
+records and every software and Metal pixel. Five rejected inputs gave the
+same error in both comparisons each. All 57 host tests and five replay
+tests with Inauguration disabled passed. The freestanding x86-64 build
+passed. QEMU found zero differences in 630,216 layout cases, 126 cases of
+kind 54 and 223,688 math cases. The additional grid checks passed too.
+
 ## December 31: egui and Impeller finished edits sooner than Inuit
 
 Both Metal adapters finished edits sooner than Inuit in **all 24 rounds**.
@@ -208,6 +255,53 @@ with Inauguration 0.9.323. One-minute load was 4.22–4.41 and 3.77–4.18.
 All 26,976 frames passed the trace checks. Separate captures at frames
 140, 279 and 280 matched exactly, including the standalone change on main.
 The edit changed 102 pixels and undo restored them.
+
+## December 31 UTC: borrowed nodes cut unchanged submission from 40 to 18 µs
+
+Inuit `383e5a6b` submitted unchanged frames sooner than `f0abe265` in all
+24 orders of the four builds, then again in all 24 orders of the repeat.
+The median paired reductions were 55.75% and 55.30%. `ScreenFrames` edit
+submission did not change measurably. Inuit finished edits sooner than
+Rune and GPUI in every round of both runs.
+
+Times are medians in µs across 24 processes per build. The first four rows
+are the earlier [December 30 UTC comparison](metal-2026-12-31.csv) below.
+The [first run](metal-borrow-engines.csv) and [repeat](metal-borrow-repeat.csv)
+on December 31 used the same Rune and GPUI binaries as that comparison.
+Compare Inuit versions within a run because machine load varies between runs.
+
+| UTC date | Build | Unchanged submission | Edit CPU | Edit through completion |
+| --- | --- | ---: | ---: | ---: |
+| Dec 30 | Inuit `8d3b9092` | 49 | 178 | 390 |
+| Dec 30 | Inuit `4c44f87a` | 50 | 172 | 384 |
+| Dec 30 | Rune `1e8b886a` | 215 | 258 | 470 |
+| Dec 30 | GPUI 0.3.0 | 1,276 | 1,348 | 1,641 |
+| Dec 31 | Inuit `f0abe265` | 40 | 164 | 374 |
+| Dec 31 | Inuit `383e5a6b` | 18 | 165 | 375 |
+| Dec 31 | Rune `1e8b886a` | 221 | 264 | 476 |
+| Dec 31 | GPUI 0.3.0 | 1,301 | 1,394 | 1,654 |
+| Dec 31 repeat | Inuit `f0abe265` | 40 | 164 | 375 |
+| Dec 31 repeat | Inuit `383e5a6b` | 18 | 164 | 372 |
+| Dec 31 repeat | Rune `1e8b886a` | 217 | 264 | 475 |
+| Dec 31 repeat | GPUI 0.3.0 | 1,305 | 1,386 | 1,625 |
+
+The December 31 runs started at 17:46 UTC on a 15-core M5 Pro running
+macOS 27.0. Load averages were 5.96, 4.98 and 5.34 with 61% free memory.
+We repeated the run because Inuit's per-process median edit GPU time
+ranged from 52 to 240 µs. The repeat started at 5.63, 5.08 and 5.36 with
+62% free memory. Neither start showed a thermal or performance warning.
+We kept every round, including a GPUI repeat that took 3,413 µs through
+edit completion. All builds used Rust 1.100.1 (LLVM 23.1.8). Both new Inuit
+builds used Inauguration 0.9.323 (`d43e8499`). The pinned Rune revision
+is [11 commits ahead of `10a7c672`](https://github.com/anomalyco/rune/compare/10a7c672...1e8b886a).
+
+All 53,952 timed frames passed the [trace checks](#repeat-the-320-row-trace).
+Each Inuit build produced 359 records, Rune 360 and GPUI 383, plus one on
+each edit. Separate captures verified the edit changed 102 RGB pixels in
+each Inuit build, 121 in Rune and 98 in GPUI. Undo restored every pixel.
+The two Inuit builds matched at frames 140, 279 and 280. The engines use
+different update paths and rasterizers. Completion includes the GPU wait
+and excludes presentation and readback.
 
 ## December 31: the edit saving and unchanged-frame cost repeated
 
