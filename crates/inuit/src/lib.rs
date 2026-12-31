@@ -2108,6 +2108,7 @@ mod live {
     enum KeyboardTarget {
         Button(Box<str>),
         Editor,
+        BoundEditor(reader::EditorKey),
         Ambiguous,
         Row(u64),
     }
@@ -2116,6 +2117,7 @@ mod live {
         fn resolve(&self, frame: &Frame<'_>, ids: &reader::Readers, fields: &Fields) -> Option<(usize, usize)> {
             let (role, path, action) = match self {
                 Self::Row(id) => return ids.target(*id),
+                Self::BoundEditor(key) => return ids.editor_target(key).map(|index| (index, 0)),
                 Self::Ambiguous => return None,
                 Self::Button(event) => (Role::Button, fields.keyboard_focus()?, event.as_ref()),
                 Self::Editor => (Role::Input, fields.focused_path()?, fields.binding()?),
@@ -2787,7 +2789,7 @@ mod live {
                 // An edit can move or remove its own control. Read the identity
                 // while the anchor still indexes the previous layout.
                 let editor = if !remap && self.handlers.is_some() && self.fields.focused_path().is_some() {
-                    self.fields.anchor().and_then(|a| self.readers.id(a.node, 0)).map(KeyboardTarget::Row)
+                    self.fields.anchor().and_then(|a| self.readers.editor(a.node)).map(KeyboardTarget::BoundEditor)
                 } else { None };
                 let ids = if same_controls { &self.readers } else { self.readers.frame(&self.context, &frame, published) };
                 if let Some(program) = &mut self.handlers { program.bind(&frame.screen, Some(ids))?; }

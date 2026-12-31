@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 
-#[derive(Clone, Hash)]
+#[derive(Clone, Hash, PartialEq)]
 enum Item<T> {
     Key(&'static str, T),
     Position(usize),
@@ -27,6 +27,13 @@ enum Part {
     Link(Box<str>),
     RepeatedLink(usize),
     Position(usize),
+}
+
+// Inputs have a single part. Their spoken name can follow the text being edited.
+#[derive(Clone, PartialEq)]
+pub(super) struct EditorKey {
+    template: Box<[u32]>,
+    items: Box<[Item<Value>]>,
 }
 
 #[derive(Clone)]
@@ -256,6 +263,17 @@ impl Readers {
 
     pub fn id(&self, index: usize, part: usize) -> Option<u64> {
         self.action(index, part).map(|(id, _)| id)
+    }
+
+    pub fn editor(&self, index: usize) -> Option<EditorKey> {
+        let row = &self.last.get(*self.first.get(index)?)?.identity;
+        Some(EditorKey { template: row.template.clone(), items: row.items.clone() })
+    }
+
+    pub fn editor_target(&self, key: &EditorKey) -> Option<usize> {
+        self.last.iter().find(|entry| {
+            entry.identity.template == key.template && entry.identity.items == key.items
+        }).map(|entry| entry.index)
     }
 
     pub fn action(&self, index: usize, part: usize) -> Option<(u64, &str)> {

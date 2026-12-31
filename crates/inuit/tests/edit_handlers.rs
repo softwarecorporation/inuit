@@ -221,8 +221,14 @@ fn deferred_relayout() {
     let keys = |view: &ScreenFrames| view.accessibility().iter().enumerate()
         .filter(|(_, control)| control.role == inuit_core::tree::Role::Input)
         .map(|(i, _)| view.reader_key(i).into_owned()).collect::<Vec<_>>();
-    for source in [moving, paired, replacing, disappearing] {
-        let survives = source == moving || source == paired;
+    let renamed = r#"div
+  if {draft}
+    div #hint h-4
+  input #title bind=draft aria-label={draft} @input="preview" @change="save""#;
+    let labelled = r#"<div><input id="title" bind={draft} onInput="preview" onChange="save" /><label for="title">Title {draft}</label></div>"#;
+    for source in [moving, paired, replacing, disappearing, renamed, labelled] {
+        let name_changes = source == renamed || source == labelled;
+        let survives = source == moving || source == paired || name_changes;
         let mut expected = None;
         for (way, together) in [(Way::Rust, true), (Way::Rust, false), (Way::Inauguration, true), (Way::Inauguration, false)] {
             choose(way);
@@ -262,7 +268,7 @@ fn deferred_relayout() {
             }
             let after = keys(&view);
             if survives {
-                assert_eq!(before, after);
+                if name_changes { assert_ne!(before, after); } else { assert_eq!(before, after); }
                 assert_eq!(view.field().unwrap().text, "xy");
                 assert_eq!(log, ["preview", "save", "preview", "save"]);
             } else {
@@ -274,7 +280,7 @@ fn deferred_relayout() {
             if let [Input::Replace { text: first, .. }, Input::Replace { text: second, .. }] = &batch {
                 let mut model = serde_json::json!({"draft": if survives { second } else { first }, "other":"second"});
                 if survives {
-                    model["inuit"] = serde_json::json!({"focusPath":path, "focusNode":3,
+                    model["inuit"] = serde_json::json!({"focusPath":path, "focusNode":if source == labelled { 2 } else { 3 },
                         "fields":{"title":{"caret":2,"anchor":2}}});
                 }
                 let ir = inuit_crepus::lower_for_inuit(source).unwrap();

@@ -28,7 +28,7 @@ pub struct HandlerTicket([usize; 3]);
 // target, not a ticket from a generation that is about to be retired.
 #[derive(Clone, PartialEq)]
 pub(super) struct DeferredEdit {
-    control: u64,
+    control: super::reader::EditorKey,
     path: String,
     field: String,
     kind: &'static str,
@@ -147,7 +147,7 @@ impl Handlers {
                     if node.bind.is_empty() || node.disabled || inuit_scene::disabled(screen, node.parent) { continue; }
                     // Compilation validates names before there is a live focus target.
                     let Some(ids) = ids else { continue };
-                    let control = ids.id(index, 0).ok_or("missing edit control identity")?;
+                    let control = ids.editor(index).ok_or("missing edit control identity")?;
                     self.edits.push((index, DeferredEdit {
                         control,
                         path: node.path.to_owned(), field: node.bind.to_owned(), kind, binding: self.rows[row],

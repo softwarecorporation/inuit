@@ -141,6 +141,44 @@ fn repeated_rows_do_not_recycle_reader_keys_between_documents() {
     }
 }
 
+fn editing_screen(source: &str, calls: Rc<RefCell<usize>>) -> ScreenFrames {
+    let program = Handlers::new(&[
+        HandlerBinding { event: "preview", export: "preview", argument: None },
+    ], vec![("preview", Handler::Action(Box::new(move |_| *calls.borrow_mut() += 1)))]).unwrap();
+    screen(source, br#"{"draft":""}"#).with_handlers(program).on_event(|line| panic!("unexpected {line}"))
+}
+
+#[test]
+fn editing_keeps_focus_when_the_accessible_name_changes() {
+    if inuit_inaug::handler().is_none() { return; }
+    let calls = Rc::new(RefCell::new(0));
+    let mut view = editing_screen(r#"input #title bind=draft aria-label={draft} @input="preview""#, calls.clone());
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    let before = view.reader_key(0).into_owned();
+    for key in ["x", "y"] {
+        view.show(&[Input::Text(key.into())], 160., 96., 1., &mut |_| {}).unwrap();
+    }
+    assert_ne!(view.reader_key(0), before);
+    assert_eq!(view.field().unwrap().text, "xy");
+    assert_eq!(calls.take(), 2);
+}
+
+#[test]
+fn editing_drops_focus_when_an_identical_sibling_replaces_the_field() {
+    if inuit_inaug::handler().is_none() { return; }
+    let calls = Rc::new(RefCell::new(0));
+    let mut view = editing_screen(r#"div
+  if {!draft}
+    input #title bind=draft aria-label={draft} @input="preview"
+  input #title bind=draft aria-label={draft} @input="preview""#, calls.clone());
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    view.show(&[Input::Text("x".into()), Input::Text("y".into())], 160., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.nodes[2].text, "x");
+    }).unwrap();
+    assert!(view.field().is_none());
+    assert_eq!(calls.take(), 1);
+}
+
 #[test]
 fn replacement_commits_handlers_and_document_together() {
     if inuit_inaug::handler().is_none() { return; }
