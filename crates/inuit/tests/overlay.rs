@@ -67,6 +67,38 @@ fn signed_margins_keep_the_farthest_child_scrollable() {
 }
 
 #[test]
+fn signed_margins_extend_scroll_through_wrappers_but_not_clips() {
+    for (axis, before) in [("column", "marginTop"), ("row", "marginLeft")] {
+        for (kind, clip, limit) in [("stack", false, 50.), ("stack", true, 0.), ("scroll", false, 0.)] {
+            let ir = format!(r#"{{"version":7,"root":[{{"kind":"scroll","axis":"{axis}",
+                "style":{{"id":"port","width":50,"height":50}},"children":[
+                {{"kind":"{kind}","axis":"{axis}","style":{{"id":"wrapper","overflowHidden":{clip}}},"children":[
+                    {{"kind":"spacer","size":100,"style":{{"id":"first"}}}},
+                    {{"kind":"spacer","size":20,"style":{{"{before}":-80}}}}
+                ]}},
+                {{"kind":"spacer","size":5,"style":{{"id":"next"}}}}
+            ]}}]}}"#);
+            let mut live = ScreenFrames::from_ir(host(), ir.as_bytes().to_vec(), b"{}").unwrap();
+            for request in [0_f32, 12.5, 200., 200., 0.] {
+                let context = format!(r#"{{"inuit":{{"scroll":{{"screen/port":{request}}}}}}}"#);
+                live.handle().set_data(context.as_bytes()).unwrap();
+                live.show(&[], 50., 50., 1.25, &mut |frame| {
+                    let node = |id| frame.layout.nodes[frame.screen.find(id).unwrap() as usize];
+                    let start = |id| if axis == "row" { node(id).rect.x } else { node(id).rect.y };
+                    let offset = request.min(limit) * 1.25;
+                    let port = node("port");
+                    assert_eq!((port.scroll, port.scroll_max), (offset, limit * 1.25), "{ir}");
+                    assert_eq!((start("first"), start("next")), (-offset, 40. * 1.25 - offset), "{ir}");
+                    if kind == "scroll" {
+                        assert_eq!(node("wrapper").scroll_max, 60. * 1.25);
+                    }
+                }).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
 fn crepus_signed_margins_move_the_child_and_the_following_sibling() {
     let source = "div flex flex-col gap-6 p-4 p-[-2px]\n  div h-8\n  div #middle -mt-4 -mx-2 h-5\n  div #last h-4";
     let native: Value = serde_json::from_str(&inuit_crepus::lower(source, &serde_json::json!({})).unwrap()).unwrap();
