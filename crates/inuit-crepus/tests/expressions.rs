@@ -214,6 +214,18 @@ fn nested_include_errors_name_the_failing_file() {
     for part in ["circle", "a.crepus", "b.crepus", "c.crepus"] {
         assert!(message.contains(part), "{message}");
     }
+
+    std::fs::write(&root, "$: let title = name\ninclude a.crepus rows=\"not-list\"\n").unwrap();
+    std::fs::write(dir.join("a.crepus"), "include b.crepus rows={rows}\n").unwrap();
+    std::fs::write(dir.join("b.crepus"), "for row in {rows}\n  span \"{row}\"\n").unwrap();
+    let failure = lower_for_frame_at(&root, &json!({})).unwrap_err();
+    let dir = dir.canonicalize().unwrap();
+    let expected = format!(
+        "{}: {}: expected a list for rows",
+        dir.join("a.crepus").display(),
+        dir.join("b.crepus").display()
+    );
+    assert!(matches!(&failure, LowerError::Context(message) if message == &expected), "{failure}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

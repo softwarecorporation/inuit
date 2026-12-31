@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
 };
@@ -136,6 +136,16 @@ fn template_error(error: crepuscularity_core::CrepusError) -> LowerError {
     LowerError::Template(error.to_string())
 }
 
+fn include_error(path: &Path, mut error: LowerError) -> LowerError {
+    let message = match &mut error {
+        LowerError::Template(message)
+        | LowerError::Unsupported(message)
+        | LowerError::Context(message) => message,
+    };
+    *message = format!("{}: {message}", path.display());
+    error
+}
+
 fn display_element(element: &Element) -> bool {
     element.bindings.is_empty()
         && element.event_handlers.is_empty()
@@ -246,16 +256,7 @@ fn check_file(
                     open.push((path.clone(), None));
                     let result = check_file(&body, open, files);
                     open.pop();
-                    let checked = result.map_err(|mut error| {
-                        match &mut error {
-                            LowerError::Template(message)
-                            | LowerError::Unsupported(message)
-                            | LowerError::Context(message) => {
-                                *message = format!("{}: {message}", path.display());
-                            }
-                        }
-                        error
-                    })?;
+                    let checked = result.map_err(|error| include_error(&path, error))?;
                     let file = Rc::new(DisplayFile {
                         path: path.clone(),
                         body,
@@ -481,7 +482,10 @@ fn resolve(
                 if !include.slot.is_empty() {
                     child.slot = Some((include.slot.clone(), Arc::new(scope.as_ref().clone())));
                 }
-                out.extend(resolve(&file.body, &child, files, inline)?);
+                out.extend(
+                    resolve(&file.body, &child, files, inline)
+                        .map_err(|error| include_error(&file.path, error))?,
+                );
             }
             Node::RawHtml(_) | Node::Embed(_) => out.push(node.clone()),
         }
