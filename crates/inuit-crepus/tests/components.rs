@@ -136,6 +136,17 @@ div gap-2
 }
 
 #[test]
+fn list_named_components_receive_forwarded_paths_and_literals() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/list-components/screen.inui");
+    let actual = lower_for_inuit_at(&file).unwrap();
+    let expected = lower_for_inuit(
+        "span\n  \"{title}\"\nspan\n  \"{title}\"\nspan\n  \"Saved\"\nspan\n  \"Saved\"",
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn ignored_field_metadata_does_not_consume_a_component_prop() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/props");
     for file in ["tag.inui", "include.inui"] {

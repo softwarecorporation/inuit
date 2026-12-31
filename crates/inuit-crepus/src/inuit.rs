@@ -341,7 +341,11 @@ impl Lower {
                 return self.nodes(&element.children);
             }
         }
-        if matches!(original, "motion" | "pre" | "ul" | "li") && self.is_component(original) {
+        if self
+            .dir
+            .as_deref()
+            .is_some_and(|dir| overrides_native(dir, original))
+        {
             return self.component_tag(original, element);
         }
         if original == "motion" && (!element.animations.is_empty() || !element.bindings.is_empty()
@@ -888,6 +892,10 @@ impl Lower {
     }
 }
 
+fn overrides_native(dir: &Path, tag: &str) -> bool {
+    matches!(tag, "motion" | "pre" | "ul" | "li") && dir.join(format!("{tag}.crepus")).is_file()
+}
+
 fn native_element(tag: &str) -> bool {
     TEXT_TAGS.contains(&tag) || web::container(tag) || matches!(tag,
         "input" | "textfield" | "textinput" | "textarea" | "div" | "view" | "group" | "stack" |
@@ -1156,6 +1164,9 @@ struct Scope<'a> {
 
 impl Scope<'_> {
     fn accepts_literal(&self, tag: &str, key: &str) -> bool {
+        if overrides_native(self.dir, tag) {
+            return true;
+        }
         if !native_element(tag) {
             return self.dir.join(format!("{tag}.crepus")).is_file();
         }
@@ -1216,7 +1227,11 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
         )),
         Node::Element(mut element) => {
             // A nested component can consume names such as `value` as ordinary props.
-            let reads = |name: &str| !ignores_metadata(&element.tag, name) || !native_element(&element.tag);
+            let reads = |name: &str| {
+                !ignores_metadata(&element.tag, name)
+                    || !native_element(&element.tag)
+                    || overrides_native(scope.dir, &element.tag)
+            };
             for binding in &mut element.bindings {
                 if !reads(&binding.prop) { continue; }
                 if let Some(path) = expression(&binding.value) {
