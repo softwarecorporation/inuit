@@ -1657,12 +1657,16 @@ impl<'f> BorrowedHost<'f> {
         let saved_pages = measurer.pictures.len();
         let layout = if let Some(cache) = cache {
             cache.prepare(&screen, width, height, first, scroll_rebound, measurer.shaped);
-            let previous: Vec<_> = cache.nodes.iter().zip(&cache.runs).map(|(old, run)| LayoutNode {
-                text: old.layout.text.map(|t| TextLayout { glyphs: &run.glyphs, cells: &run.cells, ..t }),
-                plain_cells: &run.plain_cells,
-                ..old.layout
-            }).collect();
-            let layout = inuit_layout::layout_cached_borrowed(&view, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous);
+            let count = cache.nodes.len().min(cache.runs.len());
+            let layout = inuit_layout::layout_cached_by(&view, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, count, &|i| {
+                let old = cache.nodes[i].layout;
+                let run = &cache.runs[i];
+                LayoutNode {
+                    text: old.text.map(|t| TextLayout { glyphs: &run.glyphs, cells: &run.cells, ..t }),
+                    plain_cells: &run.plain_cells,
+                    ..old
+                }
+            });
             if self.rounding == Rounding::Device && let Ok(current) = &layout {
                 // An ancestor can move while a descendant stays at the same
                 // fractional coordinate. Borrow the run offsets until paint.

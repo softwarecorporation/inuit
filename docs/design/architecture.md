@@ -746,6 +746,11 @@ those bytes for as long as the host lives. A host made with
 `BorrowedHost::from_font` borrows its fonts instead, as the hosted C interface
 does for one call.
 
+The live host stores each previous placement separately from its glyphs
+and cells. `layout_cached_by` asks for a node by index when layout needs
+it, so the host can lend those buffers without first assembling a second
+tree. A partial snapshot invalidates the memo before any lookup.
+
 `inuit_layout::layout_cached` borrows a `Memo` per node. A stack can ask for
 an unchanged child's size under several constraints. The memo keeps the last
 four distinct probes and the longest word needed to decide row breaks. Each

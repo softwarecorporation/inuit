@@ -60,6 +60,35 @@ Separate captures of frames 140, 279 and 280 changed only the punctuation:
 Every undo restored the original PNG byte for byte. Before editing, wgpu,
 tiny-skia and Vello CPU differed from Inuit at 75,907, 73,905 and 74,583 pixels.
 
+## December 31: reading saved layout nodes on demand cut edit CPU by 1.48%
+
+In a 1 ms profile of 40,000 edits without drawing, building a temporary
+vector of previous layout nodes took 112 leaf samples and restoring nodes
+took another 151. The host now lends the saved layout and glyph buffers
+directly when layout needs a node. The warm edit in the 128-spacer memory
+test no longer allocates an 18,864-byte vector.
+
+| Measure | Median paired change | Median interval, µs | Faster pairs of 48 |
+|---|---:|---:|---:|
+| Edit process CPU | −2.00 µs (−1.48%) | −2.50 to −1.00 | 39 |
+| Edit submission | −1.86 µs (−1.40%) | −2.67 to −1.25 | 40 |
+| Edit through completion | −1.77 µs (−0.51%) | −3.08 to −1.48 | 37 |
+| Unchanged submission | +0.09 µs (+0.19%) | −0.06 to +0.25 | 20 |
+
+The [96 runs](metal-2026-12-31-restore.csv) alternate build order in two
+24-pair blocks. Both blocks saved 2 µs of edit CPU. Unchanged submission
+was inconclusive (−0.05 and +0.10 µs). Intervals use the 17th and 32nd
+sorted paired differences. Process-wide instructions retired increased
+0.72% over the whole trace despite the lower edit CPU time.
+
+Both builds used `4e4381b7` with the renderer changes from #16, #18 and
+#22 applied. Only the candidate read saved nodes on demand. Both ran the
+[320-row trace](#repeat-the-320-row-trace) on offscreen Metal on an M5 Pro
+with Inauguration 0.9.323. One-minute load was 4.22–4.41 and 3.77–4.18.
+All 26,976 frames passed the trace checks. Separate captures at frames
+140, 279 and 280 matched exactly, including the standalone change on main.
+The edit changed 102 pixels and undo restored them.
+
 ## December 31: the edit saving and unchanged-frame cost repeated
 
 Copying saved nodes reduced edit CPU by **4.65%** in the repeat run.
