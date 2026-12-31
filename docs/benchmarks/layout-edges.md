@@ -38,15 +38,30 @@ median. A positive difference counts as a slower pair.
 ## Native clamp also slowed frame construction
 
 Routing layout and grid bounds through `inuit-math-clamp-bits` instead of
-Rust's `inuit_core::math::clamp` added 3.35 µs per 26-screen pass. We did
-not keep the change. The [48 pairs in run order](layout-clamp.csv) show
-the slowdown with either process going first.
+Rust's `inuit_core::math::clamp` added a median 3.3545 µs per 26-screen
+pass. We did not keep the change. Individual pairs varied widely, but
+the median and mean both show a slowdown in either running order.
 
-| First process | Rust median, µs | Native median, µs | Paired change, µs | Paired change | Slower pairs |
+Each [CSV row](layout-clamp.csv) pairs two process medians. The Rust and
+native columns below summarize those medians separately. For each pair,
+subtract Rust from native, then divide that difference by the pair's Rust
+time for the percentage. Take the median of each series independently.
+
+| First process | Rust median, µs | Native median, µs | Median difference, µs | Median change | Slower pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Both orders | 234.313 | 237.771 | +3.355 | +1.43% | 42 of 48 |
-| Rust | 234.958 | 237.834 | +3.397 | +1.46% | 23 of 24 |
-| Native | 233.167 | 237.375 | +3.146 | +1.36% | 19 of 24 |
+| Both orders | 234.3125 | 237.771 | +3.3545 | +1.43% | 42 of 48 |
+| Rust | 234.958 | 237.8335 | +3.3965 | +1.46% | 23 of 24 |
+| Native | 233.1665 | 237.375 | +3.146 | +1.36% | 19 of 24 |
+
+The range spans the smallest and largest paired differences. The last
+column divides the mean difference by the mean Rust time. This gives
+longer baseline runs more weight than averaging the individual percentages.
+
+| First process | Difference range, µs | Mean difference, µs | Change in mean time |
+| --- | ---: | ---: | ---: |
+| Both orders | −50.041 to +18.625 | +2.746 | +1.16% |
+| Rust | −2.916 to +9.625 | +3.658 | +1.56% |
+| Native | −50.041 to +18.625 | +1.833 | +0.77% |
 
 On 31 December 2026 an Apple M5 Pro running macOS 27.0 ran both release
 builds in an exclusive benchmark slot. Both used Inuit `74be7254`, required
