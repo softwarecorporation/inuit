@@ -31,9 +31,7 @@ const MARK: u64 = 0xa5a5_a5a5_a5a5_a5a5;
 
 /// The cases of kind 19 for the harness, with what the Rust gives for each.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(19u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(19, 0);
     let mut count = 0u32;
     // A helper that may write nothing gives a code and then a word, which keeps
     // the mark when the code is 0.
@@ -418,9 +416,7 @@ fn cases() -> Vec<u8> {
 }
 
 fn wrap_cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(54u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(54, 0);
     let mut count = 0u32;
     let bits = |x: f32| x.to_bits() as usize;
     // At 0.69, (0.1 + 0.1) + 0.5 fits exactly, while 0.1 + (0.1 + 0.5) breaks.

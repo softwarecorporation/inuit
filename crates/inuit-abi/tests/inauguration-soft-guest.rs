@@ -27,9 +27,7 @@ const EVERY: usize = 50;
 
 /// The cases of kind 18 for the harness, with what the Rust gives for each.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(18u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(18, 0);
     let mut count = 0u32;
     soft32::for_each(EVERY, |pair| {
         for (operation, expected) in soft32::answers(pair, false).into_iter().enumerate() {
