@@ -60,6 +60,44 @@ Separate captures of frames 140, 279 and 280 changed only the punctuation:
 Every undo restored the original PNG byte for byte. Before editing, wgpu,
 tiny-skia and Vello CPU differed from Inuit at 75,907, 73,905 and 74,583 pixels.
 
+## December 31: unchanged frames submit 23% faster
+
+Replaying the same screen took **11.10 µs less** through Metal commit in
+the median pair. All 24 pairs improved. Preparation fell from 39.41 to
+28.29 µs. Metal encoding and commit took 8.74 and 8.80 µs respectively.
+Edited frames showed no clear improvement.
+
+| Measure, µs | Before, median [range] | After, median [range] | Paired change, µs | Paired change, % |
+|---|---:|---:|---:|---:|
+| Unchanged submission | 48.42 [47.90–50.75] | 37.38 [36.75–38.98] | −11.10 | −23.03 |
+| Edited submission | 170.48 [168.42–176.44] | 170.97 [168.73–179.54] | +0.48 | +0.28 |
+| Edited process CPU | 170.50 [168–176] | 171.00 [169–176.50] | 0.00 | 0.00 |
+| Edit through completion | 382.70 [378.12–613.31] | 383.38 [376.96–433.77] | +0.52 | +0.14 |
+
+The [48 runs in order](metal-2026-12-31-replay.csv) alternate which build
+ran first in each pair. Both used the [320-row trace](#repeat-the-320-row-trace),
+Rust 1.100.1, Inauguration 0.9.323 and offscreen Metal on a shared M5 Pro
+(one-minute load 3.99–4.08). Compare `0722a92b` with the replay change here.
+Take the median of the 24 differences (after minus before) and separately
+of those differences divided by the before value. `prep_us` and `encode_us`
+cover unchanged frames. All 13,488 timed frames passed the trace checks.
+Separate captures at 140, 279 and 280 matched the previous Inuit build
+exactly. The edit changed 102 pixels and the undo restored them.
+
+In ten separate alternating pairs, timers around replay and Metal showed
+that restoring 1,612 nodes cost the most: 41.74 µs before and 23.98 µs after.
+Restoring classes took 2.43 → 2.44 µs, restoring layout 8.40 → 8.67 µs,
+encoding 26.41 → 27.69 µs and committing 7.21 → 7.34 µs. Replay reused the
+draw records. These instrumented runs had higher load (7.3–7.4); their
+times do not add up to the uninstrumented results above.
+
+The `8d3b9092` binary inlined six string slices. In `4c44f87a` the compiler
+instead called `array::try_map` for each node. In a separate 12-round
+control, changing only that map to direct slices brought preparation from
+53.61 to 49.79 µs, close to the earlier binary's 49.60 µs. Copying the
+nodes together and saving seven offsets instead of six pairs brought it
+to 37.66 µs in that comparison.
+
 ## December 31: the edit saving and unchanged-frame cost repeated
 
 Copying saved nodes reduced edit CPU by **4.65%** in the repeat run.
