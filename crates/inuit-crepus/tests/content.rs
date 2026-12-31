@@ -1,5 +1,5 @@
 use inuit_crepus::{
-    OfflineSurface, lower, lower_for_inuit, lower_snapshot, lower_snapshot_with_surfaces,
+    OfflineSurface, lower, lower_for_inuit, lower_for_inuit_at, lower_snapshot, lower_snapshot_with_surfaces,
 };
 use serde_json::{Value, json};
 
@@ -30,6 +30,40 @@ fn raw_literals_are_text_and_never_markup() {
         assert_eq!(span["axis"], expected["axis"]);
         assert_eq!(texts(&actual["root"][0]), ["plain <b>", "a < b"]);
     }
+}
+
+#[test]
+fn scrolling_motion_keeps_the_content_axis_and_order() {
+    for source in [
+        "motion flex-row overflow-y-auto\n  span\n    \"First\"\n  span\n    \"Second\"\n  span\n    \"Third\"",
+        "motion flex-row overflow-y-auto",
+    ] {
+        let native: Value = serde_json::from_str(&lower(source, &json!({})).unwrap()).unwrap();
+        let actual: Value = serde_json::from_str(&lower_for_inuit(source).unwrap()).unwrap();
+        let (want, got) = (&native["root"][0], &actual["root"][0]);
+        assert_eq!(want["kind"], "scroll");
+        assert_eq!(got["kind"], want["kind"]);
+        assert_eq!(got["axis"], want["axis"]);
+        assert_eq!(got["children"].as_array().unwrap().len(), 1);
+        let (inner, expected) = (&got["children"][0], &want["children"][0]);
+        assert_eq!(inner["kind"], "stack");
+        assert_ne!(want["axis"], expected["axis"]);
+        assert_eq!(inner["axis"], expected["axis"]);
+        assert_eq!(texts(inner), texts(expected));
+    }
+}
+
+#[test]
+fn a_top_level_slot_component_receives_its_props() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/props/slot.inui");
+    let actual = lower_for_inuit_at(&path).unwrap();
+    assert_eq!(actual, lower_for_inuit("span\n  \"{title}\"").unwrap());
+}
+
+#[test]
+fn built_in_slots_refuse_attributes() {
+    let error = lower_for_inuit("<slot caption={title} />").unwrap_err();
+    assert!(error.to_string().contains("attributes on a slot"));
 }
 
 #[test]
