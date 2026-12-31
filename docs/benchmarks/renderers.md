@@ -256,6 +256,53 @@ All 26,976 frames passed the trace checks. Separate captures at frames
 140, 279 and 280 matched exactly, including the standalone change on main.
 The edit changed 102 pixels and undo restored them.
 
+## December 31 UTC: borrowed nodes cut unchanged submission from 40 to 18 µs
+
+Inuit `383e5a6b` submitted unchanged frames sooner than `f0abe265` in all
+24 orders of the four builds, then again in all 24 orders of the repeat.
+The median paired reductions were 55.75% and 55.30%. `ScreenFrames` edit
+submission did not change measurably. Inuit finished edits sooner than
+Rune and GPUI in every round of both runs.
+
+Times are medians in µs across 24 processes per build. The first four rows
+are the earlier [December 30 UTC comparison](metal-2026-12-31.csv) below.
+The [first run](metal-borrow-engines.csv) and [repeat](metal-borrow-repeat.csv)
+on December 31 used the same Rune and GPUI binaries as that comparison.
+Compare Inuit versions within a run because machine load varies between runs.
+
+| UTC date | Build | Unchanged submission | Edit CPU | Edit through completion |
+| --- | --- | ---: | ---: | ---: |
+| Dec 30 | Inuit `8d3b9092` | 49 | 178 | 390 |
+| Dec 30 | Inuit `4c44f87a` | 50 | 172 | 384 |
+| Dec 30 | Rune `1e8b886a` | 215 | 258 | 470 |
+| Dec 30 | GPUI 0.3.0 | 1,276 | 1,348 | 1,641 |
+| Dec 31 | Inuit `f0abe265` | 40 | 164 | 374 |
+| Dec 31 | Inuit `383e5a6b` | 18 | 165 | 375 |
+| Dec 31 | Rune `1e8b886a` | 221 | 264 | 476 |
+| Dec 31 | GPUI 0.3.0 | 1,301 | 1,394 | 1,654 |
+| Dec 31 repeat | Inuit `f0abe265` | 40 | 164 | 375 |
+| Dec 31 repeat | Inuit `383e5a6b` | 18 | 164 | 372 |
+| Dec 31 repeat | Rune `1e8b886a` | 217 | 264 | 475 |
+| Dec 31 repeat | GPUI 0.3.0 | 1,305 | 1,386 | 1,625 |
+
+The December 31 runs started at 17:46 UTC on a 15-core M5 Pro running
+macOS 27.0. Load averages were 5.96, 4.98 and 5.34 with 61% free memory.
+We repeated the run because Inuit's per-process median edit GPU time
+ranged from 52 to 240 µs. The repeat started at 5.63, 5.08 and 5.36 with
+62% free memory. Neither start showed a thermal or performance warning.
+We kept every round, including a GPUI repeat that took 3,413 µs through
+edit completion. All builds used Rust 1.100.1 (LLVM 23.1.8). Both new Inuit
+builds used Inauguration 0.9.323 (`d43e8499`). The pinned Rune revision
+is [11 commits ahead of `10a7c672`](https://github.com/anomalyco/rune/compare/10a7c672...1e8b886a).
+
+All 53,952 timed frames passed the [trace checks](#repeat-the-320-row-trace).
+Each Inuit build produced 359 records, Rune 360 and GPUI 383, plus one on
+each edit. Separate captures verified the edit changed 102 RGB pixels in
+each Inuit build, 121 in Rune and 98 in GPUI. Undo restored every pixel.
+The two Inuit builds matched at frames 140, 279 and 280. The engines use
+different update paths and rasterizers. Completion includes the GPU wait
+and excludes presentation and readback.
+
 ## December 31: the edit saving and unchanged-frame cost repeated
 
 Copying saved nodes reduced edit CPU by **4.65%** in the repeat run.
