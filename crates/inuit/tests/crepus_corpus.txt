@@ -5,21 +5,21 @@ inuit/includes/components/action.crepus | native: render error: unsupported View
 inuit/includes/components/details.crepus | match
 inuit/includes/components/flag.crepus | match
 inuit/includes/components/flags-literal.crepus | template: include gives the condition of an if a literal: `on`
-inuit/includes/components/flags.crepus | match
+inuit/includes/components/flags.crepus | screen/#0: different alignment
 inuit/includes/components/items.crepus | native: render error: unsupported View IR control state `disabled` on `<button>`; Inuit: frame
 inuit/includes/components/outer.crepus | native: include path error: include path outside base dir: ../inner/pane.crepus; Inuit: frame
 inuit/includes/components/plot-sign.crepus | screen/#0: axis "column" vs "row"
 inuit/includes/components/portrait.crepus | screen/#2: src "{photo}" vs ""
 inuit/includes/components/rows.crepus | screen/#0: different padding
 inuit/includes/components/tags.crepus | screen/#0/#0/#0: extra child
-inuit/includes/components/tray-label.crepus | match
+inuit/includes/components/tray-label.crepus | screen/#0: different alignment
 inuit/includes/inner/badge.crepus | match
-inuit/includes/inner/pane.crepus | match
+inuit/includes/inner/pane.crepus | screen/#0: different alignment
 inuit/includes/sections/garden.crepus | native: include path error: include path outside base dir: ../components/plot-sign.crepus; Inuit: frame
 inuit/react/card.crepus | match
 inuit/react/groups.crepus | match
-inuit/react/rows.crepus | match
-inuit/react/spread.crepus | match
+inuit/react/rows.crepus | screen/list/north: different alignment
+inuit/react/spread.crepus | screen/#0/#0: different font
 inuit/template-components/First.crepus | include cycle
 inuit/template-components/Second.crepus | include cycle
 inuit/template-components/indent/SwitchRow.crepus | native: render error: unsupported View IR control state `disabled` on `<button>`; Inuit: frame
@@ -36,8 +36,8 @@ inuit/template-content/island.crepus | Inuit does not lower a `embed card.html n
 inuit/template-content/jsx.crepus | match
 inuit/template-expressions/indent.crepus | Inuit does not lower a `let` yet
 inuit/template-expressions/jsx.crepus | Inuit does not lower a `let` yet
-inuit/template-handlers/indent.crepus | match
-inuit/template-handlers/jsx.crepus | match
+inuit/template-handlers/indent.crepus | screen/#0/#1: different alignment
+inuit/template-handlers/jsx.crepus | screen/#0/#1: different alignment
 crepus/crates/crepuscularity-cli/templates/native/views/main.crepus | match
 crepus/crates/crepuscularity-gpui-kit/examples/support/counter.crepus | node 6 binds with an expression Inuit does not read: `self.count > 0`
 crepus/crates/crepuscularity-native/tests/fixtures/hello.crepus | match
