@@ -228,6 +228,11 @@ has the focus, whether it is disabled or pressed, and the text of an input. A
 new frame replaces them and their actions. The view on macOS answers the
 accessibility of AppKit with the same controls.
 
+On Android, TalkBack gets one read-only `ProgressBar` for a progress bar.
+Its name includes the caption unless `aria-label` replaces it. The view
+reports the range from zero to `max` and the current value within it, so
+an update can change the amount without changing the name.
+
 A text inside a button or an input is not listed: the name of the control joins
 the text inside it, and an element of its own would take the touch from the
 control, where pressing it would do nothing. Outside a loop a control keeps its

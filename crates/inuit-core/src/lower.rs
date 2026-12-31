@@ -1091,7 +1091,9 @@ impl<'a> Lower<'a, '_> {
                     semantics.min = "0";
                     out.name = if node.field("labelParts").is_some() {
                         self.label(node, None, scope, at, scratch)?
-                    } else { self.attribute(node, "label", scope) };
+                    } else if node.field("label").is_some() {
+                        self.choice_text(node, "label", scope, at)?
+                    } else { "" };
                     semantics.explicit_name |= !out.name.is_empty();
                 } else if kind == Kind::Stack && visual.field("axis").and_then(Json::str) == Some("overlay") {
                     if !matches!(style.width, Size::Points(_)) || !matches!(style.height, Size::Points(_)) {
@@ -1612,11 +1614,12 @@ impl<'a> Lower<'a, '_> {
         progress_children(value, max, self.nodes.as_slice()[at as usize].name, scratch)
     }
 
-    fn choice_text(&self, item: Json<'a>, field: &'static str, scope: Option<&Scope<'a, '_>>, at: u32) -> Result<&'a str, ReadError> {
+    fn choice_text(&mut self, item: Json<'a>, field: &'static str, scope: Option<&Scope<'a, '_>>, at: u32) -> Result<&'a str, ReadError> {
         let bad = ReadError::BadField { at, field };
         let text = item.field(field).and_then(Json::str).ok_or(bad)?;
         let Some(path) = text.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else { return Ok(text) };
         if !is_path(path) { return Err(unsupported_expression(at, path)); }
+        if self.live { self.direct = false; }
         match self.lookup(path, scope) {
             Ok(value) => value.str().ok_or(bad),
             Err(()) => Ok(""),
@@ -3821,6 +3824,29 @@ mod tests {
             let screen = read(ir, data, 1.);
             let bar = screen.nodes[1].semantics.unwrap();
             assert_eq!((bar.value, bar.max), (expected, "80"));
+        }
+    }
+
+    #[test]
+    fn a_progress_label_bound_to_a_boolean_is_refused() {
+        let ir = br#"{"version":7,"root":[{"kind":"progress","value":20,"max":80,"label":"{caption}"}]}"#;
+        let result = read_view_ir(ir, Some(br#"{"caption":true}"#), 1., &mut Scratch::new(arena(64 * 1024)));
+        assert_eq!(result, Err(ReadError::BadField { at: 1, field: "label" }));
+    }
+
+    #[test]
+    fn a_progress_label_with_an_unsupported_expression_is_refused() {
+        let ir = br#"{"version":7,"root":[{"kind":"progress","value":20,"max":80,"label":"{caption + 1}"}]}"#;
+        let result = read_view_ir(ir, Some(br#"{"caption":"Loading"}"#), 1., &mut Scratch::new(arena(64 * 1024)));
+        assert_eq!(result, Err(unsupported_expression(1, "caption + 1")));
+    }
+
+    #[test]
+    fn a_progress_label_reads_a_string_or_an_absent_path() {
+        let ir = br#"{"version":7,"root":[{"kind":"progress","value":20,"max":80,"label":"{caption}"}]}"#;
+        for (data, expected) in [(r#"{"caption":"Loading"}"#, "Loading"), (r#"{}"#, "")] {
+            let screen = read_view_ir(ir, Some(data.as_bytes()), 1., &mut Scratch::new(arena(64 * 1024))).unwrap();
+            assert_eq!(screen.nodes[1].name, expected);
         }
     }
 
