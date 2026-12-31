@@ -53,11 +53,46 @@ fn declaration_frames_refuse_included_controls_and_included_declarations() {
     std::fs::write(dir.join("label.crepus"), "$: let title = \"inside\"\nspan \"{title}\"\n").unwrap();
     std::fs::write(&path, "$: let shown = name.upper\nspan \"{shown}\"\ninclude editor.crepus\n").unwrap();
     let editor = lower_for_frame_at(&path, &data);
+    std::fs::write(dir.join("panel.crepus"), "if {hidden}\n  include editor.crepus\n").unwrap();
+    std::fs::write(&path, "$: let shown = name.upper\ninclude panel.crepus\n").unwrap();
+    let nested = lower_for_frame_at(&path, &data);
     std::fs::write(&path, "include label.crepus\n").unwrap();
     let label = lower_for_frame_at(&path, &data);
     std::fs::remove_dir_all(dir).unwrap();
     assert!(matches!(editor, Err(LowerError::Unsupported(reason)) if reason.contains("include")));
+    assert!(matches!(nested, Err(LowerError::Unsupported(reason)) if reason.contains("input")));
     assert!(matches!(label, Err(LowerError::Unsupported(reason)) if reason.contains("included")));
+}
+
+#[test]
+fn display_includes_keep_caller_slots_separate_from_component_props() {
+    let dir = std::env::temp_dir().join(format!("inuit-slots-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("parts")).unwrap();
+    let path = dir.join("main.crepus");
+    let panel = dir.join("parts/panel.crepus");
+    std::fs::write(&panel, "div\n  include title.crepus text={title}\n  slot\n").unwrap();
+    std::fs::write(dir.join("parts/title.crepus"), "span\n  \"{text}\"\n").unwrap();
+    std::fs::write(&path, "$: let title = name.upper\ninclude parts/panel.crepus title=\"Panel\"\n  span\n    \"{title}\"\n").unwrap();
+    for (name, expected) in [("one", "ONE"), ("two", "TWO")] {
+        let ir = lower_for_frame_at(&path, &json!({"name":name})).unwrap();
+        assert_eq!(texts(&ir), ["Panel", expected]);
+    }
+    std::fs::write(&path, "$: let title = name.upper\ninclude parts/panel.crepus\n").unwrap();
+    let missing = lower_for_frame_at(&path, &json!({})).unwrap_err();
+    assert!(missing.to_string().contains("slot"));
+    std::fs::write(&panel, "include panel.crepus\n").unwrap();
+    let cycle = lower_for_frame_at(&path, &json!({})).unwrap_err();
+    assert!(cycle.to_string().contains("circle"));
+    std::fs::write(&panel, "include 0.crepus\n").unwrap();
+    for i in 0..62 {
+        std::fs::write(dir.join(format!("parts/{i}.crepus")), format!("include {}.crepus\n", i + 1)).unwrap();
+    }
+    std::fs::write(dir.join("parts/62.crepus"), "span \"end\"\n").unwrap();
+    let depth = lower_for_frame_at(&path, &json!({})).unwrap_err();
+    assert!(depth.to_string().contains("deeper than 64"));
+    std::fs::write(dir.join("parts/61.crepus"), "span \"end\"\n").unwrap();
+    assert_eq!(texts(&lower_for_frame_at(&path, &json!({"name":"ok"})).unwrap()), ["end"]);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

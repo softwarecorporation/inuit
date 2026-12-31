@@ -53,6 +53,18 @@ const HEADER_COLOR: &str = "#71717a";
 /// is reached.
 const MAX_INCLUDE_DEPTH: usize = 64;
 
+pub(crate) fn check_include(open: &[PathBuf], file: &Path) -> Result<(), LowerError> {
+    if let Some(start) = open.iter().position(|path| path == file) {
+        let circle = open[start..].iter().map(|path| path.display().to_string())
+            .chain(std::iter::once(file.display().to_string())).collect::<Vec<_>>().join(" → ");
+        return Err(LowerError::Template(format!("include is a circle: {circle}")));
+    }
+    if open.len() >= MAX_INCLUDE_DEPTH {
+        return Err(LowerError::Template(format!("include goes deeper than {MAX_INCLUDE_DEPTH} files")));
+    }
+    Ok(())
+}
+
 /// Lowers an `.inui` file to the tree Inuit draws.
 ///
 /// An `image` or `img` accepts one source, `src` or `href`. Use
@@ -95,8 +107,7 @@ fn lower_file(path: &Path, data: Option<&Value>) -> Result<String, LowerError> {
     let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let nodes = crepuscularity_core::parser::parse_template(&source).map_err(|error| LowerError::Template(error.to_string()))?;
     if let Some(data) = data && has_declaration(&nodes) {
-        let scope = crate::template_context(data)?;
-        return lower_nodes(&crate::snapshot::resolve(&nodes, &scope)?, None);
+        return crate::snapshot::file_frame(&nodes, data, file);
     }
     lower_nodes(&nodes, Some((dir, file)))
 }
@@ -533,20 +544,7 @@ impl Lower {
             LowerError::Template(format!("include {path} beside {}: {error}", dir.display()))
         })?;
         let file = std::fs::canonicalize(&beside).unwrap_or_else(|_| beside.clone());
-        if let Some(start) = self.open.iter().position(|open| *open == file) {
-            let circle = self.open[start..]
-                .iter()
-                .map(|file| file.display().to_string())
-                .chain(std::iter::once(file.display().to_string()))
-                .collect::<Vec<_>>()
-                .join(" → ");
-            return Err(LowerError::Template(format!("include is a circle: {circle}")));
-        }
-        if self.open.len() >= MAX_INCLUDE_DEPTH {
-            return Err(LowerError::Template(format!(
-                "include goes deeper than {MAX_INCLUDE_DEPTH} files"
-            )));
-        }
+        check_include(&self.open, &file)?;
         let nodes = crepuscularity_core::parser::parse_template(&source)
             .map_err(|error| LowerError::Template(format!("{path}: {error}")))?;
         if has_declaration(&nodes) {

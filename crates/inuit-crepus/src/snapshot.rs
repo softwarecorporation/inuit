@@ -5,12 +5,15 @@ use crepuscularity_core::{
     ast::{Binding, BindingOrigin, Element, Node, TextPart},
     context::{TemplateContext, TemplateValue, value_to_str},
     eval::{eval_condition, eval_expr},
+    include_paths::resolve_include_path,
     parser::{parse_template, unescape_crepus_text_literal},
 };
 use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap},
+    path::PathBuf,
+    sync::Arc,
 };
 
 /// Lower text, containers and scoped branches to one self-contained frame.
@@ -22,7 +25,7 @@ pub fn lower_snapshot(source: &str, data: &Value) -> Result<String, LowerError> 
 
 fn snapshot_nodes(source: &str, data: &Value) -> Result<Vec<Node>, LowerError> {
     let nodes = parse_template(source).map_err(template_error)?;
-    resolve(&nodes, &template_context(data)?)
+    resolve(&nodes, &template_context(data)?, &HashMap::new())
 }
 
 /// A still image supplied by the caller for one exact Crepus source name.
@@ -132,7 +135,82 @@ fn template_error(error: crepuscularity_core::CrepusError) -> LowerError {
     LowerError::Template(error.to_string())
 }
 
-pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<Node>, LowerError> {
+fn display_element(element: &Element) -> bool {
+    element.bindings.is_empty()
+        && element.event_handlers.is_empty()
+        && element.conditional_classes.is_empty()
+        && element.animations.is_empty()
+        && !element.classes.iter().any(|class| class.contains('{'))
+        && (inuit::TEXT_TAGS.contains(&element.tag.as_str()) || matches!(element.tag.as_str(),
+            "div" | "stack" | "view" | "group" | "section" | "list" | "scroll" | "vstack"
+            | "hstack" | "zstack" | "divider" | "spacer" | "slot"))
+}
+
+struct DisplayFile {
+    path: PathBuf,
+    body: Vec<Node>,
+}
+
+// Check even dormant arms and slot fallbacks. Resolve only the parsed files
+// checked here, so a file cannot change between validation and evaluation.
+fn check_file(nodes: &[Node], open: &mut Vec<PathBuf>, files: &mut HashMap<PathBuf, DisplayFile>) -> Result<bool, LowerError> {
+    let dir = open.last().and_then(|file| file.parent()).ok_or_else(|| LowerError::Template("missing include directory".into()))?.to_owned();
+    let mut pending: Vec<_> = nodes.iter().collect();
+    let mut slot = false;
+    while let Some(node) = pending.pop() {
+        match node {
+            Node::Include(include) => {
+                let path = resolve_include_path(Some(&dir), &include.path).map_err(template_error)?;
+                inuit::check_include(open, &path)?;
+                let source = std::fs::read_to_string(&path)
+                    .map_err(|e| LowerError::Template(format!("include {}: {e}", path.display())))?;
+                let body = parse_template(&source).map_err(template_error)?;
+                open.push(path.clone());
+                let takes_slot = check_file(&body, open, files)?;
+                open.pop();
+                if takes_slot == include.slot.is_empty() {
+                    return Err(LowerError::Unsupported(format!("include {} slot mismatch", include.path)));
+                }
+                files.insert(dir.join(&include.path), DisplayFile { path, body });
+                pending.extend(&include.slot);
+            }
+            Node::Element(element) => {
+                if !display_element(element) || element.tag == "a" || element.classes.iter().any(|c| c.contains('=')) {
+                    return Err(LowerError::Unsupported(format!("{} in a display snapshot or include", element.tag)));
+                }
+                if element.tag == "slot" {
+                    if open.len() == 1 || element.id.is_some() || !element.classes.is_empty() {
+                        return Err(LowerError::Unsupported("invalid display slot".into()));
+                    }
+                    slot = true;
+                }
+                pending.extend(&element.children);
+            }
+            Node::For(block) => pending.extend(&block.body),
+            Node::If(block) => {
+                pending.extend(&block.then_children);
+                pending.extend(block.else_children.iter().flatten());
+            }
+            Node::Match(block) => pending.extend(block.arms.iter().flat_map(|arm| &arm.body)),
+            Node::LetDecl(_) if open.len() > 1 => {
+                return Err(LowerError::Unsupported("declaration in an included file".into()));
+            }
+            Node::RawHtml(_) | Node::Embed(_) => return Err(LowerError::Unsupported("embedded content in a display snapshot".into())),
+            Node::Text(_) | Node::RawText(_) | Node::LetDecl(_) => {}
+        }
+    }
+    Ok(slot)
+}
+
+pub(crate) fn file_frame(nodes: &[Node], data: &Value, file: PathBuf) -> Result<String, LowerError> {
+    let mut files = HashMap::new();
+    let mut scope = template_context(data)?;
+    scope.base_dir = file.parent().map(PathBuf::from);
+    check_file(nodes, &mut vec![file], &mut files)?;
+    inuit::lower_nodes(&resolve(nodes, &scope, &files)?, None)
+}
+
+fn resolve(nodes: &[Node], parent: &TemplateContext, files: &HashMap<PathBuf, DisplayFile>) -> Result<Vec<Node>, LowerError> {
     let mut scope = Cow::Borrowed(parent);
     let mut out = Vec::new();
     for node in nodes {
@@ -158,7 +236,7 @@ pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<No
                 for row in rows {
                     let child =
                         scope.child_with_vars([(block.pattern.clone(), TemplateValue::Scope(row))]);
-                    out.extend(resolve(&block.body, &child)?);
+                    out.extend(resolve(&block.body, &child, files)?);
                 }
             }
             Node::If(block) => {
@@ -167,7 +245,7 @@ pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<No
                 } else {
                     block.else_children.as_deref().unwrap_or_default()
                 };
-                out.extend(resolve(branch, &scope)?);
+                out.extend(resolve(branch, &scope, files)?);
             }
             Node::Match(block) => {
                 let subject = value_to_str(&eval(&block.expr)?);
@@ -191,7 +269,7 @@ pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<No
                     event_handlers: vec![],
                     bindings: vec![],
                     animations: vec![],
-                    children: resolve(body, &scope)?,
+                    children: resolve(body, &scope, files)?,
                 }));
             }
             Node::Text(parts) => {
@@ -207,29 +285,12 @@ pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<No
             Node::RawText(expr) => out.push(Node::Text(vec![TextPart::Literal(value_to_str(
                 &eval(expr)?,
             ))])),
+            Node::Element(element) if element.tag == "slot" => {
+                let (children, caller) = scope.slot.as_ref().ok_or_else(|| LowerError::Unsupported("missing display slot".into()))?;
+                out.extend(resolve(children, caller, files)?);
+            }
             Node::Element(element) => {
-                if !element.bindings.is_empty()
-                    || !element.event_handlers.is_empty()
-                    || !element.conditional_classes.is_empty()
-                    || !element.animations.is_empty()
-                    || element.classes.iter().any(|class| class.contains('{'))
-                    || !(inuit::TEXT_TAGS.contains(&element.tag.as_str())
-                        || matches!(
-                            element.tag.as_str(),
-                            "div"
-                                | "stack"
-                                | "view"
-                                | "group"
-                                | "section"
-                                | "list"
-                                | "scroll"
-                                | "vstack"
-                                | "hstack"
-                                | "zstack"
-                                | "divider"
-                                | "spacer"
-                        ))
-                {
+                if !display_element(element) {
                     return Err(LowerError::Unsupported(format!(
                         "{} or its attributes in a display snapshot",
                         element.tag
@@ -245,12 +306,22 @@ pub(crate) fn resolve(nodes: &[Node], parent: &TemplateContext) -> Result<Vec<No
                 {
                     resolved.tag = "div".into();
                 }
-                resolved.children = resolve(&element.children, &scope)?;
+                resolved.children = resolve(&element.children, &scope, files)?;
                 out.push(Node::Element(resolved));
             }
-            Node::Include(_) => {
-                // Live lowering could otherwise add controls after snapshot validation.
-                return Err(LowerError::Unsupported("include in a display snapshot".into()));
+            Node::Include(include) => {
+                let path = scope.base_dir.as_ref().map(|dir| dir.join(&include.path));
+                let file = path.as_ref().and_then(|path| files.get(path))
+                    .ok_or_else(|| LowerError::Unsupported("include in a display snapshot".into()))?;
+                let mut child = TemplateContext::new();
+                child.base_dir = file.path.parent().map(PathBuf::from);
+                for (key, expr) in &include.props {
+                    child.set(key, eval(expr)?);
+                }
+                if !include.slot.is_empty() {
+                    child.slot = Some((include.slot.clone(), Arc::new(scope.as_ref().clone())));
+                }
+                out.extend(resolve(&file.body, &child, files)?);
             }
             Node::RawHtml(_) | Node::Embed(_) => out.push(node.clone()),
         }

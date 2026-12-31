@@ -48,10 +48,12 @@ and includes.
 
 The CLI and `inuit_crepus::lower_for_frame_at(path, &data)` use live lowering
 unless a `let` or `default` declaration anywhere in the file requires a
-display snapshot. Snapshots reject includes because included controls could
-change while computed text stays frozen. Live files can include other live
-files, but included files cannot declare locals. Lower again when the data
-changes. Use `lower_for_inuit_at` to require a live template.
+display snapshot. File snapshots check every included file, even in inactive
+branches, before drawing. Only display content is allowed: a control or
+handler could otherwise stay live beside frozen text. Supply each included
+`slot` with content, which reads the caller's bindings. Included files cannot
+declare locals. Lower again when the data changes. Use `lower_for_inuit_at`
+to require a live template.
 
 ## Match a live value
 
