@@ -98,6 +98,35 @@ control, changing only that map to direct slices brought preparation from
 nodes together and saving seven offsets instead of six pairs brought it
 to 37.66 µs in that comparison.
 
+## December 31: reading saved layout nodes on demand cut edit CPU by 1.48%
+
+In a 1 ms profile of 40,000 edits without drawing, building a temporary
+vector of previous layout nodes took 112 leaf samples and restoring nodes
+took another 151. The host now lends the saved layout and glyph buffers
+directly when layout needs a node. The warm edit in the 128-spacer memory
+test no longer allocates an 18,864-byte vector.
+
+| Measure | Median paired change | Median interval, µs | Faster pairs of 48 |
+|---|---:|---:|---:|
+| Edit process CPU | −2.00 µs (−1.48%) | −2.50 to −1.00 | 39 |
+| Edit submission | −1.86 µs (−1.40%) | −2.67 to −1.25 | 40 |
+| Edit through completion | −1.77 µs (−0.51%) | −3.08 to −1.48 | 37 |
+| Unchanged submission | +0.09 µs (+0.19%) | −0.06 to +0.25 | 20 |
+
+The [96 runs](metal-2026-12-31-restore.csv) alternate build order in two
+24-pair blocks. Both blocks saved 2 µs of edit CPU. Unchanged submission
+was inconclusive (−0.05 and +0.10 µs). Intervals use the 17th and 32nd
+sorted paired differences. Process-wide instructions retired increased
+0.72% over the whole trace despite the lower edit CPU time.
+
+Both builds used `4e4381b7` with the renderer changes from #16, #18 and
+#22 applied. Only the candidate read saved nodes on demand. Both ran the
+[320-row trace](#repeat-the-320-row-trace) on offscreen Metal on an M5 Pro
+with Inauguration 0.9.323. One-minute load was 4.22–4.41 and 3.77–4.18.
+All 26,976 frames passed the trace checks. Separate captures at frames
+140, 279 and 280 matched exactly, including the standalone change on main.
+The edit changed 102 pixels and undo restored them.
+
 ## December 31: the edit saving and unchanged-frame cost repeated
 
 Copying saved nodes reduced edit CPU by **4.65%** in the repeat run.
@@ -138,6 +167,37 @@ The [earlier matched run](metal-2026-12-30.csv) remains below. We also kept
 the 16:15 UTC run locally for comparison because it overlapped another
 benchmark. With the same binaries under that load, edit CPU fell 3.95%,
 completion time fell 2.04% and unchanged submission time rose 4.34%.
+
+## December 31: skipping reused nodes cut edit CPU by 7.9%
+
+The host used less CPU in 23 of 24 pairs when saving the next frame.
+Preparation fell from 163.09 to 150.19 µs. Encoding and committing the
+Metal commands took 10.28 and 10.05 µs. Unchanged frames showed no clear
+difference. They use a separate headless replay path.
+
+| Measure, µs | Before, median [range] | After, median [range] | Median paired change | Faster pairs |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 174.00 [161–178] | 160.50 [149–166] | −14.00 µs (−7.90%) | 23 |
+| Edited submission | 173.45 [160.44–178.33] | 160.45 [148.46–166.00] | −13.74 µs (−8.02%) | 23 |
+| Edit through completion | 606.84 [370.35–619.50] | 592.12 [359.65–605.58] | −13.48 µs (−2.22%) | 20 |
+| Unchanged submission | 48.93 [46.29–51.27] | 49.32 [47.38–51.23] | −0.10 µs (−0.21%) | 13 |
+
+The [48 runs in order](metal-2026-12-31-save.csv) alternate which build
+ran first. Compare `17891060` with only the change to `Retained::save`.
+For each pair subtract before from after, then divide by before for the
+percentage. Take the two medians independently. Both release builds used
+Rust 1.100.1, Inauguration 0.9.323 and the [same trace](#repeat-the-320-row-trace)
+on an M5 Pro at one-minute load 3.51–3.55. All 13,488 frames passed the
+trace checks. Metal captures of frames 140, 279 and 280 matched across
+builds. The edit changed 102 pixels and the undo restored them.
+
+In a separate instrumented run, all 120 measured edits took the string
+update and rebind paths. Layout took the most time (107 µs), but the scene
+save also copied each 496-byte node before checking whether layout reused
+it. A 1 ms profile of 40,000 alternating updates without Metal drawing
+found 176 leaf samples in that copy. Those updates emitted 14,380,000
+records. The release binary now branches on reuse before loading either
+the screen node or its layout.
 
 ## December 30: copying saved nodes cut edit CPU by 4.5%
 
@@ -188,6 +248,33 @@ changed: 102 RGB pixels in Inuit, 121 in Rune and 98 in GPUI. Each undo
 restored the original pixels. The unedited Rune and GPUI images differed from
 Inuit at 57,086 and 107,617 pixels respectively. Compare the cost of these
 update paths, not identical rasterization or screen presentation.
+
+## December 31: sharing sibling size calculations cut edit CPU by 2.25%
+
+The same cross-axis size calculation accounted for 173 leaf samples in a
+1 ms profile of 40,000 alternating edits without drawing. A stack now
+reuses the last offer for siblings with the same requested size, stretch
+and margins. Each child still applies its own minimum and maximum.
+
+| Measure, µs | Before, median [range] | After, median [range] | Median paired change | Faster pairs |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 169 [163–199.50] | 165 [159–190.50] | −3.75 µs (−2.25%) | 21 |
+| Edited submission | 169 [162.88–199.73] | 164.74 [159.52–190.92] | −3.69 µs (−2.22%) | 21 |
+| Edit through completion | 449.29 [375.31–638.73] | 398.26 [369.75–616.71] | −4.32 µs (−1.15%) | 17 |
+| Unchanged submission | 51.41 [47.25–52.04] | 49.88 [46.75–53.23] | −0.29 µs (−0.59%) | 13 |
+
+The [48 runs in order](metal-2026-12-31-cross.csv) compare `17891060` with
+only the change to sibling sizing. Each pair reverses the preceding order.
+Take the median of the 24 differences (after minus before) and separately
+of the percentages relative to before. GPU waits varied widely, so the
+difference between the two completion medians overstates the paired gain.
+Unchanged submission showed no consistent change.
+
+Both release builds ran the [320-row trace](#repeat-the-320-row-trace) on
+offscreen Metal with Rust 1.100.1 and Inauguration 0.9.323 on an M5 Pro.
+One-minute load was 7.28–7.53. All 13,488 timed frames passed the trace
+checks. Separate captures of frames 140, 279 and 280 matched exactly across
+builds. The edit changed 102 pixels and the undo restored them.
 
 ## December 28: less CPU work before Metal submission
 
@@ -258,6 +345,33 @@ five-sample reporting threshold. In the Metal runs, median time per edit
 before encoding fell from 750 to 502 µs. Encoding took 89 and 79 µs.
 The comparison includes the native box and inset changes, so it cannot
 separate their cost from the savings on these paths.
+
+## December 31: skipping unused height limits cut edit CPU by 8.13%
+
+With [sibling offers](https://github.com/softwarecorporation/inuit/pull/18)
+already shared, a 1 ms profile of 40,000 edits without drawing still showed
+204 samples under one `child_room_of` call site. On each of 139 warm edits,
+324 of 342 calls computed remaining height for children measured at content
+height. Only fill heights and scrolling boxes use that limit in a column.
+
+| Measure | Median paired change | Faster pairs out of 48 |
+|---|---:|---:|
+| Edit process CPU | −13.00 µs (−8.13%) | 46 |
+| Edit submission | −12.63 µs (−7.93%) | 46 |
+| Edit through completion | −13.25 µs (−3.57%) | 44 |
+| Unchanged submission | +0.17 µs (+0.35%) | 20 |
+
+Unchanged submission was inconclusive. The 17th and 32nd sorted paired
+differences give a distribution-free median interval of −0.17 to +0.37 µs
+assuming independent pairs. The two 24-pair blocks gave +0.04 and +0.24 µs.
+
+The [96 runs](metal-2026-12-31-room.csv) alternate order within each block.
+Both builds used `17891060` with the layout change from `0000429b`; only
+the second skipped unused height limits. The [320-row trace](#repeat-the-320-row-trace)
+ran on offscreen Metal on an M5 Pro with Inauguration 0.9.323. One-minute
+load was 3.27–4.13. All 26,976 frames passed the trace checks. Separate
+captures of frames 140, 279 and 280 matched exactly, including a build
+without sibling reuse. The edit changed 102 pixels and undo restored them.
 
 ## December 28: all three renderers edited the same row
 

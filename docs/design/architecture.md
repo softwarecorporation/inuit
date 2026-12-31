@@ -65,7 +65,9 @@ An intervening input, model edit or viewport change discards the hit. The
 release still checks the row under the pointer against the one pressed.
 
 An edit still binds the document and visits its nodes. Unchanged branches
-lend their glyphs and cells until the frame ends.
+lend their glyphs and cells until the frame ends. When saving the frame,
+the host checks the layout memo before reading a node and its placement.
+It skips both reads for a reused placement.
 The host keeps one layout input per node and updates it in place. Pending
 placements replace the old ones after those borrows end. Staging grows up
 to the node count. A cold frame hands its buffer to the retained tree, and a
@@ -746,6 +748,11 @@ those bytes for as long as the host lives. A host made with
 `BorrowedHost::from_font` borrows its fonts instead, as the hosted C interface
 does for one call.
 
+The live host stores each previous placement separately from its glyphs
+and cells. `layout_cached_by` asks for a node by index when layout needs
+it, so the host can lend those buffers without first assembling a second
+tree. A partial snapshot invalidates the memo before any lookup.
+
 `inuit_layout::layout_cached` borrows a `Memo` per node. A stack can ask for
 an unchanged child's size under several constraints. The memo keeps the last
 four distinct probes and the longest word needed to decide row breaks. Each
@@ -754,6 +761,11 @@ need a probe table in scratch. Final placement also checks the origin and inheri
 clip. When these match, the engine copies the subtree's layout and warnings
 in placement order. When a row moves, its text can still use the same glyphs
 at the same line width. Moving the caret keeps the field's measurements.
+
+Within one stack or wrapped line, the available cross-axis room stays
+fixed. The next child can reuse the last size offer when its requested
+size, stretch and margins match. Each child applies its own minimum and
+maximum after this lookup. No offer survives a line or stack change.
 
 A layout that has no memo between frames, as `Host::frame` has, keeps two
 things for the length of one pass. Each node keeps the last four sizes
@@ -771,6 +783,10 @@ child was measured at its final size in the pass before, and is placed once,
 where the stack is placed for real. The engine lends a node from the screen instead of
 copying it. A node is 416 bytes and a stack asks for each of its children
 several times; a frame of a list of 320 rows asked 69,000 times.
+
+When measuring a column, the stack calculates remaining height only for
+children that fill it or scroll. Other children measure at content height,
+but their heights still count against the room left for later siblings.
 
 A host keeps what it measured of the texts of a screen from one frame to the
 next. Shaping a text costs more than laying out everything else around it: on

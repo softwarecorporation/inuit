@@ -53,6 +53,30 @@ mod grid;
 pub mod motion;
 mod rtl;
 
+#[cfg(test)]
+thread_local! {
+    static OFFERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn siblings_share_cross_offers_but_keep_their_own_limits() {
+    let ir = br#"{"version":7,"root":[
+        {"kind":"spacer"}, {"kind":"spacer","style":{"maxWidth":37}},
+        {"kind":"spacer","style":{"marginLeft":8}},
+        {"kind":"spacer","style":{"marginLeft":8,"width":21}}
+    ]}"#;
+    let mut bytes = [0; 32768];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let screen = inuit_core::read_view_ir(ir, None, 1., scratch).expect("screen");
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = inuit_text::Face::new(font, 0, 400).expect("font");
+    OFFERS.set(0);
+    let laid = layout(&screen, 100., 80., &mut inuit_text::SingleFace(&face), scratch).expect("layout");
+    let widths: Vec<_> = laid.nodes.iter().skip(1).map(|n| n.rect.w).collect();
+    assert_eq!(widths, [100., 37., 92., 21.]);
+    assert_eq!(OFFERS.get(), 3);
+}
+
 /// A size the caller has fixed, or one the content decides.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Constraint {
@@ -1107,7 +1131,7 @@ pub fn layout_cached<'a>(
     memo: &mut [Memo],
     previous: &[LayoutNode<'_>],
 ) -> Result<Layout<'a>, Full> {
-    layout_from(screen, width, height, text, scratch, memo, previous, &[])
+    layout_from(screen, width, height, text, scratch, memo, previous.len(), Previous::Copy(previous))
 }
 
 /// Like [`layout_cached`], but lend the previous glyphs and cells to the
@@ -1122,7 +1146,37 @@ pub fn layout_cached_borrowed<'a>(
     memo: &mut [Memo],
     previous: &[LayoutNode<'a>],
 ) -> Result<Layout<'a>, Full> {
-    layout_from(screen, width, height, text, scratch, memo, previous, previous)
+    layout_cached_by(screen, width, height, text, scratch, memo, previous.len(), &|i| previous[i])
+}
+
+/// Like [`layout_cached_borrowed`], for hosts that store layout and runs
+/// separately. Read only the descriptors needed by this pass. `previous`
+/// must supply the last layout at every index below `count`.
+pub fn layout_cached_by<'a>(
+    screen: &Screen<'_>,
+    width: f32,
+    height: f32,
+    text: &mut impl TextMeasurer,
+    scratch: &mut Scratch<'a>,
+    memo: &mut [Memo],
+    count: usize,
+    previous: &dyn Fn(usize) -> LayoutNode<'a>,
+) -> Result<Layout<'a>, Full> {
+    layout_from(screen, width, height, text, scratch, memo, count, Previous::Borrow(previous))
+}
+
+enum Previous<'p, 'a> {
+    Copy(&'p [LayoutNode<'p>]),
+    Borrow(&'p dyn Fn(usize) -> LayoutNode<'a>),
+}
+
+impl<'p, 'a: 'p> Previous<'p, 'a> {
+    fn get(&self, index: usize) -> Option<LayoutNode<'p>> {
+        match self {
+            Self::Copy(nodes) => nodes.get(index).copied(),
+            Self::Borrow(read) => Some(read(index)),
+        }
+    }
 }
 
 fn layout_from<'a>(
@@ -1132,14 +1186,15 @@ fn layout_from<'a>(
     text: &mut impl TextMeasurer,
     scratch: &mut Scratch<'a>,
     memo: &mut [Memo],
-    previous: &[LayoutNode<'_>],
-    borrowed: &[LayoutNode<'a>],
+    previous_count: usize,
+    previous: Previous<'_, 'a>,
 ) -> Result<Layout<'a>, Full> {
     let count = screen.nodes.len();
     // A partial snapshot cannot supply all the children of a cache hit.
-    if previous.len() != count || memo.len() != count {
+    let previous = if previous_count != count || memo.len() != count {
         memo.fill(Memo::default());
-    }
+        Previous::Copy(&[])
+    } else { previous };
     let nodes = scratch.filled(count, LayoutNode {
         rect: Rect::ZERO, clip: None, scroll: 0.0, scroll_max: 0.0,
         text: None, plain_cells: &[], text_origin: (0.0, 0.0), caret: None,
@@ -1156,7 +1211,7 @@ fn layout_from<'a>(
     let mut warnings = ScratchVec::<Warning>::new(scratch)?;
     let mut placer = Placer { screen, nodes: &mut *nodes, cache, texts, flex: &mut [], grid_tables: grid::Tables::default(),
         fixed_row: None,
-        warnings: &mut warnings, text, measuring: false, memo, previous, borrowed };
+        warnings: &mut warnings, text, measuring: false, memo, previous };
     placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
     drop(placer);
     let paint_indices = if tree_order(screen.nodes) {
@@ -1396,8 +1451,7 @@ struct Placer<'p, 'a, T: TextMeasurer> {
     grid_tables: grid::Tables<'a>,
     fixed_row: Option<FixedRow<'a>>,
     memo: &'p mut [Memo],
-    previous: &'p [LayoutNode<'p>],
-    borrowed: &'p [LayoutNode<'a>],
+    previous: Previous<'p, 'a>,
     warnings: &'p mut ScratchVec<'a, Warning>,
     text: &'p mut T,
     /// True while a node is measured for its size. A warning found there may
@@ -1525,6 +1579,29 @@ fn fixed_main_of(node: &Node<'_>, axis: Axis) -> Option<f32> {
         Axis::Row => fixed_through(node.style.width),
         Axis::Column => fixed_through(node.style.height),
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static ROOM_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn column_checks_remaining_room_only_for_the_scroller() {
+    let ir = br#"{"version":7,"root":[
+        {"kind":"stack","axis":"column","children":[{"kind":"spacer","style":{"height":23}}]},
+        {"kind":"scroll","axis":"column","children":[{"kind":"spacer","style":{"height":120}}]}
+    ]}"#;
+    let mut bytes = [0; 32768];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let screen = inuit_core::read_view_ir(ir, None, 1., scratch).expect("screen");
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = inuit_text::Face::new(font, 0, 400).expect("font");
+    ROOM_PROBES.set(0);
+    let laid = layout(&screen, 100., 80., &mut inuit_text::SingleFace(&face), scratch).expect("layout");
+    let heights: Vec<_> = laid.nodes.iter().skip(1).take(2).map(|n| n.rect.h).collect();
+    assert_eq!(heights, [23., 57.]);
+    assert_eq!(ROOM_PROBES.get(), 1);
 }
 
 /// How many gaps lie between `count` children.
@@ -1715,13 +1792,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     fn restore_node(&mut self, index: u32, reused: bool, scratch: &mut Scratch<'a>) -> Result<(), Full> {
         let at = index as usize;
         let Some(node) = self.nodes.get_mut(at) else { return Ok(()) };
-        if let Some(saved) = self.borrowed.get(at) {
-            *node = *saved;
+        if let Previous::Borrow(read) = self.previous {
+            *node = read(at);
         } else if let Some(old) = self.previous.get(at) {
             *node = LayoutNode {
                 text: old.text.map(|t| t.copy_into(scratch)).transpose()?,
                 plain_cells: scratch.put_slice(old.plain_cells)?,
-                ..*old
+                ..old
             };
         }
         if let Some(entry) = self.memo.get_mut(at) {
@@ -1901,6 +1978,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             || (node.multiline && node.kind == Kind::Input && node.inline.is_empty() && !node.text.is_ascii()) {
             self.text.plain_face().and_then(|face| missing_accent(face, node, &mut probes.missing_accent))
         } else { None };
+        let mut borrowed = None;
         let old = self.memo.get_mut(index as usize).and_then(|entry| {
             let same = entry.room == Some(room);
             if !self.measuring {
@@ -1908,7 +1986,13 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             }
             // Mixed rows can recover the missing map from the saved baselines.
             // Other visual runs still need a fresh logical measurement.
-            self.previous.get(index as usize).filter(|prev| same && (!plain_rtl || mixed_rows || !prev.plain_cells.is_empty()))?.text
+            if !same { return None; }
+            let prev = match self.previous {
+                Previous::Borrow(read) => *borrowed.insert(read(index as usize)),
+                Previous::Copy(nodes) => *nodes.get(index as usize)?,
+            };
+            if plain_rtl && !mixed_rows && prev.plain_cells.is_empty() { return None; }
+            Some((prev.text?, prev.plain_cells))
         });
         // A text that was laid out in this pass for this room keeps its glyphs.
         // Each stack around it measures it again, and that lays it out no
@@ -1921,7 +2005,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             .and_then(|n| n.text.map(|text| (text, n.plain_cells)));
         let mut laid = match (placed, old) {
             (Some((text, _)), _) => text,
-            (_, Some(t)) => match self.borrowed.get(index as usize).and_then(|saved| saved.text) {
+            (_, Some((t, _))) => match borrowed.and_then(|saved| saved.text) {
                 Some(saved) => saved,
                 None => t.copy_into(scratch)?,
             },
@@ -1969,12 +2053,12 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         } else if plain_rtl && (laid.lines == 1 || visual_rows) && laid.cells().is_empty() && let Some(face) = self.text.plain_face() {
             // Previous frames already have visual glyphs. Measurements from
             // the guest's font cache are still in logical order.
-            if let Some(rows) = rows && (old.is_none() || self.previous.get(index as usize).is_none_or(|prev| prev.plain_cells.is_empty())) {
+            if let Some(rows) = rows && old.is_none_or(|(_, cells)| cells.is_empty()) {
                 rtl::mixed_rows(face, node, &mut laid, rows, old.is_some(), room, scratch)?
-            } else if old.is_some() {
-                match self.borrowed.get(index as usize) {
+            } else if let Some((_, cells)) = old {
+                match borrowed {
                     Some(saved) => saved.plain_cells,
-                    None => scratch.put_slice(self.previous[index as usize].plain_cells)?,
+                    None => scratch.put_slice(cells)?,
                 }
             } else if accent_rows {
                 let logical = inuit_text::plain_cells(face, node.text, &style, room, scratch)?;
@@ -2324,6 +2408,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let mut first = 0;
         let last = (plan.len() as u32, tallest, widths);
         for (end, tallest, used) in lines.as_slice().iter().copied().chain([last]) {
+            let mut cross = Self::cross_offers(node, Some(tallest), Some(tallest));
             let end = end as usize;
             let (mut cursor, gap) = justify_line(node.justify, room, used, gap_x, end - first, false);
             for position in first..end {
@@ -2333,7 +2418,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                 let align = child_node.style.align_self.unwrap_or(node.align);
                 let across_constraint = match child_node.style.height {
                     Size::Points(_) => plan[position].cross,
-                    _ => self.cross(child_node, node, Some(tallest), Some(tallest)),
+                    _ => cross(child_node),
                 };
                 let offset = if across == tallest || matches!(align, Align::Start | Align::Stretch) {
                     margins.top
@@ -2369,20 +2454,36 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
     /// fixed; under a limit it may take less, as any other child does, and its
     /// text still wraps at the limit. A child that fits its content is never
     /// stretched to the stack.
-    fn cross(&self, child: &Node<'p>, stack: &Node<'p>, fixed: Option<f32>, limit: Option<f32>) -> Constraint {
-        let style = &child.style;
-        let (own, margins, min, max) = match stack.axis {
-            Axis::Row => (style.height, style.margin.vertical(), style.min_height, style.max_height),
-            Axis::Column => (style.width, style.margin.horizontal(), style.min_width, style.max_width),
-        };
-        let align = style.align_self.unwrap_or(stack.align);
-        match Self::offer(own, align == Align::Stretch, fixed, limit, margins) {
-            Constraint::Fixed(value) => Constraint::Fixed(clamp(value, min, max)),
-            other => other,
+    fn cross_offers(stack: &Node<'p>, fixed: Option<f32>, limit: Option<f32>) -> impl FnMut(&Node<'_>) -> Constraint {
+        // Siblings in one stack or wrapped line share the available room.
+        // Reuse the last offer before applying each child's own limits.
+        let mut last = None;
+        move |child| {
+            let style = &child.style;
+            let (own, margins, min, max) = match stack.axis {
+                Axis::Row => (style.height, style.margin.vertical(), style.min_height, style.max_height),
+                Axis::Column => (style.width, style.margin.horizontal(), style.min_width, style.max_width),
+            };
+            let stretch = style.align_self.unwrap_or(stack.align) == Align::Stretch;
+            let key = (size_kind(own), size_bits(own), stretch, margins.to_bits());
+            let offer = match last {
+                Some((prior, offer)) if prior == key => offer,
+                _ => {
+                    let offer = Self::offer(own, stretch, fixed, limit, margins);
+                    last = Some((key, offer));
+                    offer
+                }
+            };
+            match offer {
+                Constraint::Fixed(value) => Constraint::Fixed(clamp(value, min, max)),
+                other => other,
+            }
         }
     }
 
     fn offer(own: Size, stretch: bool, fixed: Option<f32>, limit: Option<f32>, margins: f32) -> Constraint {
+        #[cfg(test)]
+        OFFERS.set(OFFERS.get() + 1);
         if let Some((kind, bits)) = inuit_inaug::cross_of(size_kind(own), size_bits(own), stretch, fixed, limit, margins) {
             return constraint_from_words(kind, bits);
         }
@@ -2530,9 +2631,10 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         // True when a child could not fit in the room that was left for it
         // without breaking a word, so the row continues on a new line for it.
         let mut continues = false;
+        let mut cross_offer = Self::cross_offers(node, child_cross, inner_cross);
         for (child_index, child) in pass(false).chain(pass(true)) {
             let position = (child_index - children.start) as usize;
-            let cross = self.cross(child, node, child_cross, inner_cross);
+            let cross = cross_offer(child);
             let margins = child.style.margin;
             let around = if row { margins.horizontal() } else { margins.vertical() };
             let zero = definite && child.style.flex_basis_zero && child.style.flex_grow > 0.0;
@@ -2555,12 +2657,16 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     // and keeps its own width and height there.
                     // A row that centers overflow measures auto text at its natural width.
                     let intrinsic = center_overflow && child.kind == Kind::Text && child.style.width == Size::Auto;
-                    let left = inner_main.filter(|_| !scrollable && !intrinsic && !zero).map(|room| {
+                    let cap_scroll = !row && matches!(child.kind, Kind::Scroll | Kind::List);
+                    let needs_room = row || child.style.height == Size::Fill || cap_scroll;
+                    let left = inner_main.filter(|_| needs_room && !scrollable && !intrinsic && !zero).map(|room| {
                         // Measure siblings against the same width before dividing
                         // a shortage. Otherwise the last text pays for it all.
                         let fills = child.style.width == Size::Fill || (child.style.flex_grow > 0.0 && child.kind != Kind::Text);
                         let wrap = row && node.style.wrap;
                         let shrink = row && shrink;
+                        #[cfg(test)]
+                        ROOM_PROBES.set(ROOM_PROBES.get() + 1);
                         inuit_inaug::child_room_of(room, used, main_gap, count, around, wrap, shrink, fills).unwrap_or_else(|| {
                             if wrap { (room - around).max(0.) }
                             else if shrink && !fills { room }
@@ -2588,7 +2694,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     let main = if wrapping { size.0 } else { along_through(size, axis) };
                     // A box that scrolls is no taller than the room that is left
                     // in the column, and scrolls what does not fit.
-                    if !row && matches!(child.kind, Kind::Scroll | Kind::List) {
+                    if cap_scroll {
                         left.map_or(main, |left| main.min(left))
                     } else {
                         main

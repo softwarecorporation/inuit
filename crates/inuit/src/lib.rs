@@ -1240,8 +1240,14 @@ impl Retained {
         prior: &mut Vec<SavedInput>, memo: &[Memo], starts: &[usize],
         screen: &Screen<'_>, layout: &Layout<'_>, records: &[DrawRecord],
     ) {
-        for (i, (&node, &laid)) in screen.nodes.iter().zip(layout.nodes).enumerate() {
-            if memo[i].reused() { continue; }
+        let read = |i: usize| {
+            #[cfg(test)]
+            SAVE_READS.set(SAVE_READS.get() + 1);
+            (screen.nodes[i], layout.nodes[i])
+        };
+        for (i, entry) in memo.iter().enumerate() {
+            if entry.reused() { continue; }
+            let (node, laid) = read(i);
             let saved = Saved {
                 index: i as u32,
                 uses_layout_classes: inuit_layout::uses_layout_classes(&node, screen.scale),
@@ -1656,12 +1662,16 @@ impl<'f> BorrowedHost<'f> {
         let saved_pages = measurer.pictures.len();
         let layout = if let Some(cache) = cache {
             cache.prepare(&screen, width, height, first, scroll_rebound, measurer.shaped);
-            let previous: Vec<_> = cache.nodes.iter().zip(&cache.runs).map(|(old, run)| LayoutNode {
-                text: old.layout.text.map(|t| TextLayout { glyphs: &run.glyphs, cells: &run.cells, ..t }),
-                plain_cells: &run.plain_cells,
-                ..old.layout
-            }).collect();
-            let layout = inuit_layout::layout_cached_borrowed(&view, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, &previous);
+            let count = cache.nodes.len().min(cache.runs.len());
+            let layout = inuit_layout::layout_cached_by(&view, width * scale, height * scale, &mut measurer, scratch, &mut cache.memo, count, &|i| {
+                let old = cache.nodes[i].layout;
+                let run = &cache.runs[i];
+                LayoutNode {
+                    text: old.text.map(|t| TextLayout { glyphs: &run.glyphs, cells: &run.cells, ..t }),
+                    plain_cells: &run.plain_cells,
+                    ..old
+                }
+            });
             if self.rounding == Rounding::Device && let Ok(current) = &layout {
                 // An ancestor can move while a descendant stays at the same
                 // fractional coordinate. Borrow the run offsets until paint.
@@ -1998,6 +2008,7 @@ struct Measurer<'h, 'f> {
 
 #[cfg(test)]
 thread_local! {
+    static SAVE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static MEASURED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The texts a frame shaped and the texts whose lines it broke, which a
     /// frame that measures a text again for a room it was laid out for adds
@@ -3815,6 +3826,10 @@ span
                 assert!(calls.iter().all(|text| text == label || text == "day_hike"), "{calls:?}");
             }
             assert!(compare(&mut live, &mut full, &[], size).is_empty());
+            // The retained layout can supply the whole tree on another draw.
+            SAVE_READS.set(0);
+            live.show(&[], size.0, size.1, size.2, &mut |_| {}).unwrap();
+            assert_eq!(SAVE_READS.get(), 0);
         }
 
         #[test]
