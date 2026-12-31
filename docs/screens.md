@@ -691,6 +691,11 @@ the wheel, or use the arrow keys. The host chooses the row and calls
 Use a width prefix to start a utility at a minimum viewport width in points.
 The boundary counts: `sm:` applies at 640 points on both 1× and 2× screens.
 
+For `motion` and `pre`, put scrolling on the base element. For example,
+`overflow-y-auto sm:flex-row` changes the layout inside a scroll container.
+Inuit refuses `sm:overflow-y-auto` on its own because a variant cannot add
+a scroll container to the element tree.
+
 | Prefix | `sm:` | `md:` | `lg:` | `xl:` | `2xl:` |
 |---|---:|---:|---:|---:|---:|
 | Minimum width | 640 | 768 | 1024 | 1280 | 1536 |

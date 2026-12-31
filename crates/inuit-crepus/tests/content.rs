@@ -60,6 +60,18 @@ fn unordered_lists_keep_native_rows_and_live_text() {
 }
 
 #[test]
+fn breakpoint_only_scroll_wrappers_are_refused() {
+    for tag in ["motion", "pre"] {
+        let source = format!("{tag} flex-row h-[40px] sm:overflow-y-auto\n  span\n    \"Body\"");
+        assert!(matches!(
+            lower_for_inuit(&source),
+            Err(inuit_crepus::LowerError::Unsupported(reason))
+                if reason.contains(tag) && reason.contains("overflow")
+        ));
+    }
+}
+
+#[test]
 fn scrolling_motion_keeps_the_content_axis_and_order() {
     for source in [
         "motion flex-row overflow-y-auto\n  span\n    \"First\"\n  span\n    \"Second\"\n  span\n    \"Third\"",
