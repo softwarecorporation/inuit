@@ -92,7 +92,7 @@ fn lower_from(source: &str, file: Option<(PathBuf, PathBuf)>) -> Result<String, 
 
 pub(crate) fn lower_nodes(nodes: &[Node], file: Option<(PathBuf, PathBuf)>) -> Result<String, LowerError> {
     let mut lower = match file {
-        Some((dir, file)) => Lower { oracle: HashMap::new(), dir: Some(dir), open: vec![file], slot: None, has_match: false },
+        Some((dir, file)) => Lower { oracle: HashMap::new(), dir: Some(dir), open: vec![(file, None)], slot: None, has_match: false },
         None => Lower { oracle: HashMap::new(), dir: None, open: Vec::new(), slot: None, has_match: false },
     };
     let root = lower.nodes(nodes)?;
@@ -119,9 +119,8 @@ struct Lower {
     /// was given a file. An include and the file of a tag of its own are
     /// found beside it.
     dir: Option<PathBuf>,
-    /// The files being lowered, from the template down, so that a circle of
-    /// includes is seen before it is lowered twice.
-    open: Vec<PathBuf>,
+    /// Different sections of one library can include one another.
+    open: Vec<(PathBuf, Option<String>)>,
     slot: Option<Slot>,
 }
 
@@ -534,16 +533,20 @@ impl Lower {
                 "include {path} needs the file it is lowered from"
             )));
         };
-        let beside = dir.join(path);
+        let (filename, section) = path.split_once('#').map_or((path, None), |(file, name)| (file, Some(name)));
+        let beside = dir.join(filename);
         let source = std::fs::read_to_string(&beside).map_err(|error| {
             LowerError::Template(format!("include {path} beside {}: {error}", dir.display()))
         })?;
         let file = std::fs::canonicalize(&beside).unwrap_or_else(|_| beside.clone());
-        if let Some(start) = self.open.iter().position(|open| *open == file) {
+        if let Some(start) = self.open.iter().position(|(open, name)| *open == file && name.as_deref() == section) {
             let circle = self.open[start..]
                 .iter()
-                .map(|file| file.display().to_string())
-                .chain(std::iter::once(file.display().to_string()))
+                .chain(std::iter::once(&self.open[start]))
+                .map(|(file, name)| match name {
+                    Some(name) => format!("{}#{name}", file.display()),
+                    None => file.display().to_string(),
+                })
                 .collect::<Vec<_>>()
                 .join(" → ");
             return Err(LowerError::Template(format!("include is a circle: {circle}")));
@@ -553,20 +556,35 @@ impl Lower {
                 "include goes deeper than {MAX_INCLUDE_DEPTH} files"
             )));
         }
-        let nodes = crepuscularity_core::parser::parse_template(&source)
-            .map_err(|error| LowerError::Template(format!("{path}: {error}")))?;
+        let mut props = read_props(props);
+        let supplied = props.len();
+        let nodes = if let Some(name) = section {
+            let mut library = crepuscularity_core::parser::parse_component_file(&source)
+                .map_err(|error| LowerError::Template(format!("{path}: {error}")))?;
+            let component = library.components.remove(name)
+                .ok_or_else(|| LowerError::Template(format!("unknown component {path}")))?;
+            for (key, value) in component.meta.defaults {
+                if !props.iter().any(|prop| prop.name == key) {
+                    let text = literal_text(&value).ok_or_else(|| LowerError::Unsupported(format!("default {key} in {path}")))?;
+                    props.push(Prop { name: key, value: Over::Literal(text), used: false.into() });
+                }
+            }
+            component.nodes
+        } else {
+            crepuscularity_core::parser::parse_template(&source)
+                .map_err(|error| LowerError::Template(format!("{path}: {error}")))?
+        };
         // Resolve nested files and forwarded slots before leaving the caller's scope.
         let children = self.nodes(children)?;
         let slot = (!children.is_empty()).then_some(Slot { children, used: false });
-        let props = read_props(props);
         let component_dir = file.parent().unwrap_or(Path::new("."));
         let scope = Scope { source: &source, dir: component_dir, slot: slot.as_ref() };
         let nodes = bind_props(&props.iter().collect::<Vec<_>>(), nodes, &scope)?;
-        if let Some(prop) = props.iter().find(|prop| !prop.used.get()) {
+        if let Some(prop) = props[..supplied].iter().find(|prop| !prop.used.get()) {
             return Err(LowerError::Template(format!("{path}: unknown prop `{}`", prop.name)));
         }
         let saved = self.dir.replace(component_dir.to_path_buf());
-        self.open.push(file);
+        self.open.push((file, section.map(str::to_owned)));
         let outer = std::mem::replace(&mut self.slot, slot);
         let lowered = self.nodes(&nodes);
         let slot = std::mem::replace(&mut self.slot, outer);
@@ -1157,6 +1175,16 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
                     } else if element.tag == "a" && key == "href" {
                         rewrite_action(props, class)?;
                     }
+                } else if let Some((prefix, name)) = class.strip_suffix('}').and_then(|s| s.split_once('{'))
+                    && prefix.ends_with('-') && !prefix.contains('=')
+                    && let Some((key, value)) = over(props, name)?
+                {
+                    let text = match value {
+                        Over::Literal(text) => Some(text),
+                        Over::Path(expr) => literal_text(&expr),
+                    }.filter(|s| !s.contains(['{', '}']) && !s.contains(char::is_whitespace))
+                        .ok_or_else(|| LowerError::Unsupported(format!("dynamic class prop {key}")))?;
+                    *class = format!("{prefix}{text}");
                 }
             }
             for handler in &mut element.event_handlers {

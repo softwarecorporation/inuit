@@ -74,13 +74,13 @@ crepus/examples/showcase/layout.crepus | node 4 has no readable `a length`
 crepus/examples/showcase/multi-target-demo.crepus | node 5 binds with an expression Inuit does not read: `score >= 90`
 crepus/examples/showcase/product-dashboard.crepus | match
 crepus/examples/showcase/typography.crepus | node 4 has no readable `a length`
-crepus/examples/showcase/ui-demo.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: template: include ui.crepus#Card
+crepus/examples/showcase/ui-demo.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: template: include gives the condition of an if a literal: `subtitle`
 crepus/examples/showcase/ui.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `let` yet
 crepus/examples/ui-library/examples/all-components.crepus | native: parse error: directive prop must have a key and value; Inuit: template: parse error: directive prop must have a key and value
-crepus/examples/ui-library/examples/dashboard.crepus | template: include ui-library.crepus#Tabs
-crepus/examples/ui-library/examples/file-browser.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: template: include ui-library.crepus#Button
-crepus/examples/ui-library/examples/gallery.crepus | template: include ui-library.crepus#Grid
-crepus/examples/ui-library/examples/settings.crepus | native: render error: unsupported input type "range"; Inuit: template: include ui-library.crepus#Panel
+crepus/examples/ui-library/examples/dashboard.crepus | template: ui-library.crepus#Tabs: unknown prop `active`
+crepus/examples/ui-library/examples/file-browser.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: template: ui-library.crepus#Button: unknown prop `variant`
+crepus/examples/ui-library/examples/gallery.crepus | screen/#0/#1/#0: missing stack
+crepus/examples/ui-library/examples/settings.crepus | native: render error: unsupported input type "range"; Inuit: Inuit does not lower a `an element inside a label` yet
 crepus/examples/ui-library/examples/ui-library.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `let` yet
 crepus/examples/ui-library/transfer-progress.crepus | Inuit does not lower a `let` yet
 crepus/examples/ui-library/ui-library.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `let` yet

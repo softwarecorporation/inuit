@@ -32,6 +32,9 @@ includes a script that types into the field.
 To reuse a component, put its `.crepus` file beside the template. Use
 `include` or a tag with the file's name. The [include examples](../examples/includes)
 show both forms passing a `key` prop to `tray-label`.
+Use `include library.crepus#Tray` to select a named section. Supplied props
+override that section's literal defaults. A class suffix such as `gap-{spacing}`
+needs a constant value, not a live model path.
 A default `slot` keeps the caller's bindings. Loop variables shadow props
 with the same name. When you preview the component file on its own, `slot`
 draws its fallback children in a stack. `pre` and a static `motion` also
