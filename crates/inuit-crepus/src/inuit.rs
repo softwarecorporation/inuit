@@ -67,7 +67,11 @@ pub(crate) fn check_include(open: &[(PathBuf, Option<String>)], file: &Path, sec
             .join(" → ");
         return Err(LowerError::Template(format!("include is a circle: {circle}")));
     }
-    if open.len() >= MAX_INCLUDE_DEPTH {
+    check_include_depth(open.len() + 1)
+}
+
+pub(crate) fn check_include_depth(depth: usize) -> Result<(), LowerError> {
+    if depth > MAX_INCLUDE_DEPTH {
         return Err(LowerError::Template(format!("include goes deeper than {MAX_INCLUDE_DEPTH} files")));
     }
     Ok(())

@@ -66,9 +66,10 @@ For Crepus templates, `inuit render`, `inuit window` and `inuit ir --for-inuit`
 call `inuit_crepus::lower_for_frame_at(path, &data)`. Plain `inuit ir` uses
 Crepuscularity's own lowering. The frame commands use live lowering unless a
 `let` or `default` declaration anywhere in the file requires a display
-snapshot. File snapshots include whole files and check them even in inactive
-branches before drawing. Only display content is allowed: a control or
-handler could otherwise stay live beside frozen text. Supply each included
+snapshot. File snapshots check each whole file once per frame, even in inactive
+branches. Supply only props the included file reads. A field name or a loop
+variable does not count as a prop. Only display content is allowed: a control
+or handler could otherwise stay live beside frozen text. Supply each included
 `slot` with content, which reads the caller's bindings. Included files cannot
 declare locals. Lower again when the data changes. Use `lower_for_inuit_at`
 to require a live template.

@@ -11,8 +11,9 @@ use crepuscularity_core::{
 use serde_json::Value;
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
+    rc::Rc,
     sync::Arc,
 };
 
@@ -149,57 +150,209 @@ fn display_element(element: &Element) -> bool {
 struct DisplayFile {
     path: PathBuf,
     body: Vec<Node>,
+    checked: Checked,
+}
+
+type Files = HashMap<PathBuf, Rc<DisplayFile>>;
+
+struct Checked {
+    slot: bool,
+    depth: usize,
+    props: HashSet<String>,
+}
+
+// Crepus exposes expressions as strings. Count variable roots on either side
+// of operators, never quoted text, member names or loop-local variables.
+fn collect_props(mut expr: &str, locals: &[&str], props: &mut HashSet<String>) {
+    let mut member = false;
+    while let Some(first) = expr.chars().next() {
+        match first {
+            '"' | '\'' => {
+                let mut chars = expr[1..].chars();
+                while let Some(c) = chars.next() {
+                    if c == '\\' {
+                        chars.next();
+                    } else if c == first {
+                        break;
+                    }
+                }
+                expr = chars.as_str();
+            }
+            'a'..='z' | 'A'..='Z' | '_' | '0'..='9' => {
+                let end = expr
+                    .bytes()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                    .count();
+                let word = &expr[..end];
+                if !member
+                    && !first.is_ascii_digit()
+                    && !locals.contains(&word)
+                    && !matches!(word, "true" | "false" | "none" | "None" | "null" | "Null")
+                {
+                    props.insert(word.to_owned());
+                }
+                expr = &expr[end..];
+            }
+            _ => expr = &expr[first.len_utf8()..],
+        }
+        member = first == '.';
+        expr = expr.trim_start();
+    }
 }
 
 // Check even dormant arms and slot fallbacks. Resolve only the parsed files
 // checked here, so a file cannot change between validation and evaluation.
-fn check_file(nodes: &[Node], open: &mut Vec<(PathBuf, Option<String>)>, files: &mut HashMap<PathBuf, DisplayFile>) -> Result<bool, LowerError> {
-    let dir = open.last().and_then(|(file, _)| file.parent()).ok_or_else(|| LowerError::Template("missing include directory".into()))?.to_owned();
-    let mut pending: Vec<_> = nodes.iter().collect();
-    let mut slot = false;
-    while let Some(node) = pending.pop() {
+fn check_file(
+    nodes: &[Node],
+    open: &mut Vec<(PathBuf, Option<String>)>,
+    files: &mut Files,
+) -> Result<Checked, LowerError> {
+    let dir = open
+        .last()
+        .and_then(|(file, _)| file.parent())
+        .ok_or_else(|| LowerError::Template("missing include directory".into()))?
+        .to_owned();
+    let mut pending: Vec<_> = nodes.iter().map(|node| (node, 0)).collect();
+    let mut locals = Vec::new();
+    let mut checked = Checked {
+        slot: false,
+        depth: 1,
+        props: HashSet::new(),
+    };
+    while let Some((node, level)) = pending.pop() {
+        locals.truncate(level);
+        let mut read = |expr: &str| {
+            if open.len() > 1 {
+                collect_props(expr, &locals, &mut checked.props);
+            }
+        };
         match node {
             Node::Include(include) => {
-                let path = resolve_include_path(Some(&dir), &include.path).map_err(template_error)?;
-                inuit::check_include(open, &path, None)?;
-                let source = std::fs::read_to_string(&path)
-                    .map_err(|e| LowerError::Template(format!("include {}: {e}", path.display())))?;
-                let body = parse_template(&source).map_err(template_error)?;
-                open.push((path.clone(), None));
-                let takes_slot = check_file(&body, open, files)?;
-                open.pop();
-                if takes_slot == include.slot.is_empty() {
-                    return Err(LowerError::Unsupported(format!("include {} slot mismatch", include.path)));
+                for (_, expr) in &include.props {
+                    read(expr);
                 }
-                files.insert(dir.join(&include.path), DisplayFile { path, body });
-                pending.extend(&include.slot);
+                let path =
+                    resolve_include_path(Some(&dir), &include.path).map_err(template_error)?;
+                inuit::check_include(open, &path, None)?;
+                let file = if let Some(file) = files.get(&path) {
+                    inuit::check_include_depth(open.len() + file.checked.depth)?;
+                    Rc::clone(file)
+                } else {
+                    let source = std::fs::read_to_string(&path).map_err(|e| {
+                        LowerError::Template(format!("include {}: {e}", path.display()))
+                    })?;
+                    let body = parse_template(&source)
+                        .map_err(|e| LowerError::Template(format!("{}: {e}", path.display())))?;
+                    open.push((path.clone(), None));
+                    let result = check_file(&body, open, files);
+                    open.pop();
+                    let checked = result.map_err(|mut error| {
+                        match &mut error {
+                            LowerError::Template(message)
+                            | LowerError::Unsupported(message)
+                            | LowerError::Context(message) => {
+                                *message = format!("{}: {message}", path.display());
+                            }
+                        }
+                        error
+                    })?;
+                    let file = Rc::new(DisplayFile {
+                        path: path.clone(),
+                        body,
+                        checked,
+                    });
+                    files.insert(path, Rc::clone(&file));
+                    file
+                };
+                if let Some((name, _)) = include
+                    .props
+                    .iter()
+                    .find(|(name, _)| !file.checked.props.contains(name))
+                {
+                    return Err(LowerError::Template(format!(
+                        "{}: unknown prop `{name}`",
+                        include.path
+                    )));
+                }
+                if file.checked.slot == include.slot.is_empty() {
+                    return Err(LowerError::Unsupported(format!(
+                        "include {} slot mismatch",
+                        include.path
+                    )));
+                }
+                checked.depth = checked.depth.max(1 + file.checked.depth);
+                // Resolution uses the authored path, including any symlink alias.
+                let authored = dir.join(&include.path);
+                if authored != file.path {
+                    files.insert(authored, file);
+                }
+                pending.extend(include.slot.iter().map(|node| (node, level)));
             }
             Node::Element(element) => {
-                if !display_element(element) || element.tag == "a" || element.classes.iter().any(|c| c.contains('=')) {
-                    return Err(LowerError::Unsupported(format!("{} in a display snapshot or include", element.tag)));
+                if !display_element(element)
+                    || element.tag == "a"
+                    || element.classes.iter().any(|c| c.contains('='))
+                {
+                    return Err(LowerError::Unsupported(format!(
+                        "{} in a display snapshot or include",
+                        element.tag
+                    )));
                 }
                 if element.tag == "slot" {
                     if open.len() == 1 || element.id.is_some() || !element.classes.is_empty() {
                         return Err(LowerError::Unsupported("invalid display slot".into()));
                     }
-                    slot = true;
+                    checked.slot = true;
                 }
-                pending.extend(&element.children);
+                pending.extend(element.children.iter().map(|node| (node, level)));
             }
-            Node::For(block) => pending.extend(&block.body),
+            Node::For(block) => {
+                read(&block.iterator);
+                locals.push(block.pattern.as_str());
+                pending.extend(block.body.iter().map(|node| (node, level + 1)));
+            }
             Node::If(block) => {
-                pending.extend(&block.then_children);
-                pending.extend(block.else_children.iter().flatten());
+                read(&block.condition);
+                pending.extend(
+                    block
+                        .then_children
+                        .iter()
+                        .chain(block.else_children.iter().flatten())
+                        .map(|node| (node, level)),
+                );
             }
-            Node::Match(block) => pending.extend(block.arms.iter().flat_map(|arm| &arm.body)),
+            Node::Match(block) => {
+                read(&block.expr);
+                pending.extend(
+                    block
+                        .arms
+                        .iter()
+                        .flat_map(|arm| &arm.body)
+                        .map(|node| (node, level)),
+                );
+            }
             Node::LetDecl(_) if open.len() > 1 => {
-                return Err(LowerError::Unsupported("declaration in an included file".into()));
+                return Err(LowerError::Unsupported(
+                    "declaration in an included file".into(),
+                ));
             }
-            Node::RawHtml(_) | Node::Embed(_) => return Err(LowerError::Unsupported("embedded content in a display snapshot".into())),
-            Node::Text(_) | Node::RawText(_) | Node::LetDecl(_) => {}
+            Node::RawHtml(_) | Node::Embed(_) => {
+                return Err(LowerError::Unsupported(
+                    "embedded content in a display snapshot".into(),
+                ));
+            }
+            Node::Text(parts) => {
+                for part in parts {
+                    if let TextPart::Expr(expr) = part {
+                        read(expr);
+                    }
+                }
+            }
+            Node::RawText(expr) => read(expr),
+            Node::LetDecl(_) => {}
         }
     }
-    Ok(slot)
+    Ok(checked)
 }
 
 pub(crate) fn file_frame(nodes: &[Node], data: &Value, file: PathBuf) -> Result<String, LowerError> {
@@ -213,7 +366,7 @@ pub(crate) fn file_frame(nodes: &[Node], data: &Value, file: PathBuf) -> Result<
 fn resolve(
     nodes: &[Node],
     parent: &TemplateContext,
-    files: &HashMap<PathBuf, DisplayFile>,
+    files: &Files,
     inline: bool,
 ) -> Result<Vec<Node>, LowerError> {
     let mut scope = Cow::Borrowed(parent);
