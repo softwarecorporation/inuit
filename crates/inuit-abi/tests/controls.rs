@@ -468,6 +468,52 @@ fn mesh_controls_follow_visible_pixels_and_skip_a_fully_covered_object() {
 }
 
 #[test]
+fn list_metadata_reaches_host_and_guest_without_adding_focus_stops() {
+    use inuit_window::Frames;
+    let ir = inuit_crepus::lower_for_inuit(
+        "ul required=true aria-invalid=true\n  li required=true aria-invalid={bad}\n    span\n      \"Item\"",
+    ).unwrap();
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    for bad in [false, true] {
+        let data = format!(r#"{{"bad":{bad}}}"#);
+        let frame = host
+            .frame(ir.as_bytes(), data.as_bytes(), 320., 200., 2.)
+            .unwrap();
+        let tree = inuit::tree_json(&frame);
+        let mut live = inuit::ScreenFrames::from_ir(
+            inuit::Host::new(FONT.to_vec(), 0).unwrap(),
+            ir.as_bytes().to_vec(),
+            data.as_bytes(),
+        )
+        .unwrap();
+        live.frame(320., 200., 2., &[], &mut |_| {}).unwrap();
+        let mut req = request(&ir, &mut scratch);
+        req.context = data.as_ptr();
+        req.context_len = data.len() as u32;
+        for (i, invalid) in [true, bad].into_iter().enumerate() {
+            let entry = &tree["accessibility"][i];
+            assert_eq!(entry["required"], true);
+            assert_eq!(entry["invalid"], invalid);
+            let reader = &live.accessibility()[i];
+            assert_eq!(entry["path"], reader.path);
+            assert!(reader.semantics.required);
+            assert_eq!(reader.semantics.invalid, invalid);
+        }
+        let (out, [list, item, _]) = accessibility::<3>(&req);
+        for (record, role, invalid) in [(list, "list", true), (item, "listItem", bad)] {
+            assert_eq!(
+                text(&req, &out, record.role_offset, record.role_len),
+                role.as_bytes()
+            );
+            assert_ne!(record.base.flags & 16, 0);
+            assert_eq!(record.base.flags & 32 != 0, invalid);
+        }
+        assert_eq!(step(&req, 0, 0, 0), 0);
+    }
+}
+
+#[test]
 fn accessibility_includes_labels_and_named_images_without_extra_focus_stops() {
     let ir = r#"{"version":7,"root":[
         {"kind":"text","content":"Quantity","style":{"htmlTag":"label","htmlFor":"qty"}},

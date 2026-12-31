@@ -891,7 +891,7 @@ impl Lower {
 fn native_element(tag: &str) -> bool {
     TEXT_TAGS.contains(&tag) || web::container(tag) || matches!(tag,
         "input" | "textfield" | "textinput" | "textarea" | "div" | "view" | "group" | "stack" |
-        "hstack" | "vstack" | "zstack" | "section" | "list" | "scroll" | "button" |
+        "hstack" | "vstack" | "zstack" | "section" | "list" | "ul" | "li" | "scroll" | "button" |
         "img" | "image" | "hr" | "br" | "spacer" | "divider")
 }
 
@@ -935,6 +935,13 @@ fn accessibility(element: &Element, node: &mut Value) {
         } else {
             node["style"][key] = value;
         }
+    }
+    // Keep an authored false state in the reader even when all flags are clear.
+    if matches!(tag, "ul" | "li")
+        && node.get("role").is_none()
+        && (node.get("invalid").is_some() || node["style"].get("required").is_some())
+    {
+        node["role"] = node["kind"].clone();
     }
 }
 

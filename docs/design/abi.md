@@ -484,8 +484,11 @@ Read the input's displayed `value` separately: secure text stays masked and
 a placeholder gives an empty value. Other nodes can carry a form value.
 These records are a snapshot, not an editable copy of the field.
 
-The reading order includes text, explicit labels, named images, buttons and
-inputs. Decorative images and descendants of buttons and inputs have no
+The reading order includes text, explicit labels, named images, buttons,
+inputs and lists and list items with authored semantics. Crepus `ul` and `li`
+with `required` or `aria-invalid` use the role string `list` or `listItem`
+unless the author supplies a role. They add no keyboard stops.
+Decorative images and descendants of buttons and inputs have no
 separate record. Text and images add no keyboard stops: `inuit_focus_next`
 still walks only controls. Use the visible bit and clipped device-pixel bounds
 to place the accessible elements for the current frame.
