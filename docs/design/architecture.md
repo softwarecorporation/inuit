@@ -1641,16 +1641,17 @@ it needs.
    binding. It draws stacks, text, buttons, spacers, dividers, scrolling
    boxes, lists, an input with its value or its placeholder, pictures and
    progress bars. A `progress` node keeps numbers or braced paths and sums in
-   View IR. The reader turns it into an optional label and a row whose two
-   boxes share the width in proportion to completed and remaining work.
-   It uses the same resolved numbers for the bar's value and maximum in the reader tree.
+   View IR. The reader turns it into an optional label and a row with a grey
+   track behind the blue fill. A fractional edge blends with the track.
+   The reader tree reports the same clamped value and maximum as the drawing.
    Metal, software and the guest use the same boxes. A `picker` reads its
    bound string, option values and labels at frame time. Its buttons share
    the space left after sizing their labels.
    For a live label without an explicit value, `valueFromLabel` tells the
    reader to derive the key after resolving the label. The program
    owns the selection. A `tabs` node uses the same buttons above the active
-   panel. Each button keeps the resolved icon name in its semantics.
+   panel. Each button keeps the resolved icon name in its semantics and
+   the active one reports `Selected`. Resolved tab keys must be unique.
    View IR keeps every panel, but only the selected one contributes
    layout, drawing records and hit targets. The reader refuses any other
    kind of node by name.

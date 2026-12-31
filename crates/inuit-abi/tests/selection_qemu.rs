@@ -1,5 +1,8 @@
 //! Build `cargo build --release -p inuit-abi --target x86_64-unknown-none` first.
 //! Run `cargo test -p inuit-abi --test selection_qemu -- --ignored --nocapture`.
+use inuit_abi::{ControlRecord, ControlRecordV2};
+use inuit_core::Role;
+use serde_json::Value;
 use std::{env, fs, io::Write, path::Path, process::{Command, Stdio}};
 
 #[path = "../../inuit-text/tests/common/subset.rs"]
@@ -7,22 +10,177 @@ mod subset;
 
 const FACE: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
 
-// selection.c reads pairs of NUL-terminated View IR and context documents.
-fn control_cases(cases: &[(&str, &str)]) -> (Vec<u8>, Vec<u8>) {
+const HALF_PROGRESS: (&str, &str) = ("progress value=50 max=100", "{}");
+
+fn check_half_track(pixels: &[u8], source: &str) {
+    // At 97 points and 1x, pixel 48 blends the fill with the track, not the white page.
+    for (y, bgr) in [(3, [237, 163, 128]), (8, [255; 3])] {
+        let at = (y * 97 + 48) * 4;
+        assert_eq!(&pixels[at..at + 3], &bgr, "{source} at (48,{y})");
+    }
+}
+
+// Keep every case at 96×120. For QEMU, repeat one fixture at the other three sizes
+// in the same boot. Each NUL-terminated IR/context pair has a width and scale byte.
+fn control_cases(cases: &[(&str, &str)], guest_sample: Option<(&str, &str)>) -> Vec<u8> {
+    let baseline = cases.iter().map(|&case| (case, 96u8, 1u8));
+    let extra = guest_sample.into_iter().flat_map(|case| [(case, 97, 1), (case, 96, 2), (case, 97, 2)]);
+    let cases: Vec<_> = baseline.chain(extra).map(|((template, context), width, scale)| {
+        (template, inuit_crepus::lower_for_inuit(template).unwrap(), context, width, scale)
+    }).collect();
+    let output = guest_sample.map(|_| {
+        let mut input = Vec::new();
+        for (_, ir, context, width, scale) in &cases {
+            input.extend([*width, *scale]);
+            for document in [ir.as_str(), *context] {
+                input.extend_from_slice(document.as_bytes());
+                input.push(0);
+            }
+        }
+        guest(FACE, &input, &["--controls"])
+    });
+    let mut output = output.as_deref();
     let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
-    let mut input = Vec::new();
     let mut expected = Vec::new();
-    for &(template, context) in cases {
-        let ir = inuit_crepus::lower_for_inuit(template).unwrap();
-        let frame = host.frame(ir.as_bytes(), context.as_bytes(), 96., 120., 1.).unwrap();
+    for (template, ir, context, width, scale) in cases {
+        let frame = host.frame(ir.as_bytes(), context.as_bytes(), width.into(), 120., scale.into()).unwrap();
         assert!(frame.warnings().is_empty(), "{template}: {:?}", frame.warnings());
-        expected.extend(inuit::software(&frame));
-        for document in [ir.as_str(), context] {
-            input.extend_from_slice(document.as_bytes());
-            input.push(0);
+        let pixels = inuit::software(&frame);
+        if let Some(bytes) = &mut output {
+            let actual = bytes.split_off(..pixels.len()).unwrap();
+            if (template, width, scale) == (HALF_PROGRESS.0, 97, 1) {
+                check_half_track(&pixels, "host");
+                check_half_track(actual, "guest");
+            }
+            assert!(actual == pixels, "{template} {context}, {width}×120 @{scale}: pixels differ");
+            check_controls(bytes, &frame, context);
+        } else {
+            expected.extend(pixels);
         }
     }
-    (input, expected)
+    assert!(output.unwrap_or_default().is_empty(), "unexpected guest bytes");
+    expected
+}
+
+fn word(bytes: &mut &[u8]) -> u32 {
+    u32::from_le_bytes(bytes.split_off(..4).unwrap().try_into().unwrap())
+}
+
+fn string<'a>(bytes: &mut &'a [u8]) -> &'a str {
+    let len = word(bytes) as usize;
+    std::str::from_utf8(bytes.split_off(..len).unwrap()).unwrap()
+}
+
+// Use child links, not path prefixes: generated text shares its button's path and has no key.
+fn descendant_name(nodes: &[inuit_core::Node<'_>], id: usize, name: &mut String) {
+    for child in nodes[id].children() {
+        let node = &nodes[child as usize];
+        if matches!(node.role, Role::Text | Role::Image) && !node.name.trim().is_empty() {
+            if !name.is_empty() { name.push(' '); }
+            name.push_str(node.name.trim());
+        }
+        descendant_name(nodes, child as usize, name);
+    }
+}
+
+fn check_controls(bytes: &mut &[u8], frame: &inuit::Frame<'_>, context: &str) {
+    let tree = inuit::tree_json(frame);
+    let nodes = frame.screen.nodes;
+    let scale = frame.screen.scale;
+    let entries = tree["accessibility"].as_array().unwrap();
+    for (v2, navigation) in [(false, "tab"), (true, "shift+tab")] {
+        assert_eq!(serde_json::from_str::<Value>(string(bytes)).unwrap(), inuit::command_line(navigation).unwrap());
+        let mut fields = inuit::Fields::new();
+        let mut model = serde_json::from_str(context).unwrap();
+        let step = fields.focus_step(frame, &mut model, navigation == "shift+tab").unwrap();
+        let focused = step.map_or(0, |_| {
+            let path = fields.keyboard_focus().unwrap();
+            nodes.iter().position(|n| n.path == path && n.role == Role::Button).unwrap() as u32
+        });
+        assert_eq!(word(bytes), focused, "focus after {navigation}: {context}");
+        assert_eq!(serde_json::from_str::<Value>(string(bytes)).unwrap(), inuit::command_line("enter").unwrap());
+
+        // The ABI folds a button's generated text into its name, not a separate record.
+        let expected = entries.iter().filter_map(|entry| {
+            let id = nodes.iter().position(|n| entry["key"] == n.key && entry["path"] == n.path).unwrap();
+            let node = &nodes[id];
+            if matches!(nodes[node.parent as usize].role, Role::Button | Role::Input) { return None; }
+            (v2 || matches!(node.role, Role::Button | Role::Input)).then_some((id, entry))
+        });
+        let count = word(bytes) as usize;
+        assert_eq!(count, expected.clone().count(), "{navigation}: {entries:?}");
+        let len = word(bytes) as usize;
+        let stride = if v2 { size_of::<ControlRecordV2>() } else { size_of::<ControlRecord>() };
+        let records = bytes.split_off(..count * stride).unwrap();
+        let table = bytes.split_off(..len).unwrap();
+        let text = |at: u32, len: u32| std::str::from_utf8(&table[at as usize..][..len as usize]).unwrap();
+        let mut activation = None;
+        for (raw, (id, entry)) in records.chunks_exact(stride).zip(expected) {
+            // SAFETY: each chunk holds one whole C record. All fields are u32 or f32;
+            // the debug port gives no alignment guarantee.
+            let r = unsafe {
+                if v2 { raw.as_ptr().cast::<ControlRecordV2>().read_unaligned() } else {
+                    ControlRecordV2 { base: raw.as_ptr().cast::<ControlRecord>().read_unaligned(), ..Default::default() }
+                }
+            };
+            let b = r.base;
+            let node = &nodes[id];
+            let role = match node.role {
+                Role::Button => 1, Role::Input => 2, Role::Image => 3, Role::Text | Role::Group => 4,
+                other => panic!("unexpected reader role {other:?}"),
+            };
+            assert_eq!((b.version, b.id, b.role), (if v2 { 2 } else { 1 }, id as u32, role), "{entry}");
+            let path = text(b.path_offset, b.path_len);
+            let key = text(b.key_offset, b.key_len);
+            let action = text(b.action_offset, b.action_len);
+            assert_eq!((path, key), (node.path, node.key));
+            let disabled = inuit_scene::disabled(&frame.screen, b.id);
+            let interactive = matches!(node.role, Role::Button | Role::Input);
+            assert_eq!(action, if interactive && !disabled { node.event } else { "" }, "{path}");
+            // Unlike tree_json, the ABI names an unnamed group from descendant text, then its key.
+            let mut name = entry["name"].as_str().unwrap().to_owned();
+            if name.is_empty() {
+                descendant_name(nodes, id, &mut name);
+                if name.is_empty() { name.push_str(node.key); }
+            }
+            assert_eq!(text(b.name_offset, b.name_len), name, "{path}");
+            let points: [f32; 4] = serde_json::from_value(entry["rect"].clone()).unwrap();
+            let visible = points[2] > 0. && points[3] > 0.;
+            let pixels = if visible { points.map(|v| v * scale) } else { [0.; 4] };
+            assert_eq!([b.x, b.y, b.w, b.h], pixels, "{path}");
+            let s = node.semantics.copied().unwrap_or_default();
+            let flags = u32::from(b.id == focused) | u32::from(disabled) << 1 | u32::from(node.pressed) << 2
+                | u32::from(visible) << 3 | u32::from(v2 && s.required) << 4
+                | u32::from(v2 && s.invalid) << 5;
+            assert_eq!(b.flags, flags, "{path}");
+            if b.flags & 1 != 0 && b.role == 1 && !action.is_empty() {
+                activation = Some(serde_json::json!({"type":"event", "key":key, "path":path, "event":action}));
+            }
+            if v2 {
+                for (at, len, value) in [
+                    (r.role_offset, r.role_len, s.role), (r.form_name_offset, r.form_name_len, s.form_name),
+                    (r.input_type_offset, r.input_type_len, s.input_type),
+                    (r.value_offset, r.value_len, entry["value"].as_str().unwrap_or_default()),
+                    (r.min_offset, r.min_len, s.min), (r.max_offset, r.max_len, s.max),
+                    (r.step_offset, r.step_len, s.step), (r.html_for_offset, r.html_for_len, s.html_for),
+                ] {
+                    assert_eq!(text(at, len), value, "{path}");
+                }
+                assert_eq!((r.label_for, r.labelled_by), (s.label_for, s.labelled_by), "{path}");
+            }
+        }
+        assert_eq!(activation, inuit::focused_press(frame, &fields), "Enter after {navigation}: {context}");
+    }
+    for (x, y) in [(24., 4.), (72., 16.), (48., 96.)] {
+        let tap = inuit::tap_line(frame, x * scale, y * scale, Value::Null);
+        let handled = word(bytes);
+        assert_eq!(handled, u32::from(tap["type"] == "event"), "tap at ({x},{y}): {context}");
+        if handled != 0 {
+            for field in ["key", "path", "event"] {
+                assert_eq!(string(bytes), tap[field].as_str().unwrap(), "tap at ({x},{y}): {field}");
+            }
+        }
+    }
 }
 
 const PROGRESS: &[(&str, &str)] = &[
@@ -35,7 +193,63 @@ const PROGRESS: &[(&str, &str)] = &[
     ("progress value={amount} max={total}", r#"{"amount":3,"total":8}"#),
     ("progress value=30\n  \"{caption}\"", r#"{"caption":"Transfer"}"#),
     ("progress value=30 label=\"Transfer\"", "{}"),
+    ("progress value=30 aria-label=\"Transfer\" role=\"meter\" required aria-invalid={bad}", r#"{"bad":true}"#),
+    ("progress value={amount} max=8", r#"{"amount":-2}"#),
+    HALF_PROGRESS,
 ];
+
+#[test]
+fn control_sizes_follow_the_current_frame() {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    for tag in ["progress value=30", "picker bind=mode", "tabs bind=page"] {
+        let ir = inuit_crepus::lower_for_inuit(&format!("{tag} #control w-[{{width}}px] h-[{{height}}px]")).unwrap();
+        for (width, height) in [(128, 72), (217, 90)] {
+            let data = serde_json::json!({"width":width, "height":height}).to_string();
+            let frame = host.frame(ir.as_bytes(), data.as_bytes(), 320., 144., 1.).unwrap();
+            let index = frame.screen.nodes.iter().position(|node| node.key == "control").unwrap();
+            let rect = frame.layout.nodes[index].rect;
+            assert_eq!((rect.w, rect.h), (width as f32, height as f32), "{tag}");
+        }
+    }
+}
+
+#[test]
+fn control_names_reach_the_accessibility_tree() {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    for tag in ["progress value=30", "picker bind=mode", "tabs bind=page"] {
+        let ir = inuit_crepus::lower_for_inuit(&format!(r#"{tag} aria-label="Mode" required aria-invalid={{bad}}"#)).unwrap();
+        let frame = host.frame(ir.as_bytes(), br#"{"bad":true}"#, 320., 144., 1.).unwrap();
+        let tree = inuit::tree_json(&frame);
+        let control = tree["accessibility"].as_array().unwrap().iter().find(|node| node["name"] == "Mode").unwrap();
+        assert_eq!(control["required"], true, "{tag}");
+        assert_eq!(control["invalid"], true, "{tag}");
+        assert!(inuit_crepus::lower_for_inuit(&format!("{tag} :bogus=1")).is_err());
+    }
+    for ((template, context), name, role) in [
+        (PROGRESS[9], "Transfer", "meter"), (PICKERS[8], "Mode", "listbox"), (PAGES[7], "Pages", "region"),
+    ] {
+        let ir = inuit_crepus::lower_for_inuit(template).unwrap();
+        let frame = host.frame(ir.as_bytes(), context.as_bytes(), 96., 120., 1.).unwrap();
+        let tree = inuit::tree_json(&frame);
+        assert!(tree["accessibility"].as_array().unwrap().iter().any(|e| e["name"] == name && e["role"] == role), "{template}");
+    }
+}
+
+#[test]
+fn colon_control_values_match_ordinary_bindings() {
+    let lower = inuit_crepus::lower_for_inuit;
+    for source in [
+        "progress :value=30 :max=80",
+        "progress :value={amount}",
+        "picker bind=mode\n  option :value=\"manual\" \"Automatic\"",
+        "tabs bind=page\n  tab :value=\"manual\" label=\"Automatic\"",
+    ] {
+        assert_eq!(lower(source).unwrap(), lower(&source.replace(':', "")).unwrap(), "{source}");
+    }
+    for source in ["progress :value=1 :value=2", "progress value=1 :value=2"] {
+        assert!(lower(source).unwrap_err().to_string().contains("duplicate"));
+    }
+}
 
 #[test]
 fn progress_fills_only_its_share_of_the_track() {
@@ -44,7 +258,12 @@ fn progress_fills_only_its_share_of_the_track() {
     let bar = &tree["root"][0]["children"][0];
     assert_eq!(bar["kind"], "progress");
     assert_eq!(bar["label"], "Transfer");
-    let (_, pixels) = control_cases(PROGRESS);
+    let lower = inuit_crepus::lower_for_inuit;
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let ir = lower(HALF_PROGRESS.0).unwrap();
+    let frame = host.frame(ir.as_bytes(), HALF_PROGRESS.1.as_bytes(), 97., 120., 1.).unwrap();
+    check_half_track(&inuit::software(&frame), "host");
+    let pixels = control_cases(PROGRESS, None);
     let frames: Vec<_> = pixels.chunks_exact(96 * 120 * 4).collect();
     let row = |i: usize| &frames[i][3 * 96 * 4..4 * 96 * 4];
     assert_ne!(row(1), row(3));
@@ -53,11 +272,10 @@ fn progress_fills_only_its_share_of_the_track() {
     assert_eq!(row(4), row(5));
     assert_eq!(row(6), row(2));
     assert!(frames[7] == frames[8]);
-    let lower = inuit_crepus::lower_for_inuit;
+    assert_eq!(row(10), row(1));
     assert_eq!(lower("progress value={(25)}").unwrap(), lower("progress value=25").unwrap());
     assert!(lower("progress value=\"oops\"").unwrap_err().to_string().contains("value"));
     assert!(inuit_crepus::lower_for_inuit("progress bogus=1").unwrap_err().to_string().contains("bogus"));
-    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
     let ir = inuit_crepus::lower_for_inuit(PROGRESS[4].0).unwrap();
     let error = host.frame(ir.as_bytes(), br#"{"amount":false}"#, 96., 32., 1.).err().unwrap();
     assert!(error.to_string().contains("value"));
@@ -73,8 +291,7 @@ fn progress_fills_only_its_share_of_the_track() {
 #[test]
 #[ignore = "requires the freestanding release library and QEMU"]
 fn progress_matches_the_host() {
-    let (input, pixels) = control_cases(PROGRESS);
-    assert!(guest(FACE, &input, &["--controls"]) == pixels, "progress pixels differ");
+    control_cases(PROGRESS, Some(HALF_PROGRESS));
 }
 
 const PICKER: &str = include_str!("../../../examples/controls/picker.crepus");
@@ -89,19 +306,31 @@ const PICKERS: &[(&str, &str)] = &[
     ("picker bind=mode\n  option value={mode_value}\n    \"{mode_label}\"",
         r#"{"mode":"dynamic-mode","mode_value":"dynamic-mode","mode_label":"Dynamic"}"#),
     ("picker bind=mode\n  option\n    \"{caption}\"", r#"{"mode":"fast_i_o","caption":"Fast I/O"}"#),
+    ("picker bind=mode #choice aria-label=\"Mode\" role=\"listbox\" required\n  option value=\"manual\" \"Manual\"",
+        r#"{"mode":"manual","inuit":{"pressPath":"screen/choice/manual"}}"#),
+    (PICKER, r#"{"mode":"unknown"}"#),
 ];
 
 #[test]
 fn picker_selection_follows_the_model_and_taps_name_the_option() {
-    let (_, pixels) = control_cases(PICKERS);
-    let size = 96 * 120 * 4;
-    assert_ne!(pixels[..size], pixels[size..2 * size]);
     let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
     let ir = inuit_crepus::lower_for_inuit(PICKER).unwrap();
     let tree: serde_json::Value = serde_json::from_str(&ir).unwrap();
     let picker = &tree["root"][0]["children"][0];
     assert_eq!(picker["kind"], "picker");
     assert_eq!(picker["options"][1]["value"], "stalwart");
+    for (data, selected) in [(PICKERS[0].1, "matrix"), (PICKERS[1].1, "stalwart")] {
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 320., 64., 1.).unwrap();
+        let tree = inuit::tree_json(&frame);
+        let choices: Vec<_> = tree["accessibility"].as_array().unwrap().iter()
+            .filter(|entry| entry["value"] == "Selected").map(|entry| entry["key"].as_str().unwrap()).collect();
+        assert_eq!(choices, [selected]);
+    }
+    let frame = host.frame(ir.as_bytes(), PICKERS[9].1.as_bytes(), 320., 64., 1.).unwrap();
+    assert!(!frame.screen.nodes.iter().any(|node| node.semantics.is_some_and(|s| s.value == "Selected")));
+    let pixels = control_cases(PICKERS, None);
+    let size = 96 * 120 * 4;
+    assert_ne!(pixels[..size], pixels[size..2 * size]);
     let frame = host.frame(ir.as_bytes(), PICKERS[0].1.as_bytes(), 320., 64., 1.).unwrap();
     let tap = inuit::tap_line(&frame, 240., 16., serde_json::Value::Null);
     assert_eq!(tap["event"], "mode");
@@ -134,8 +363,7 @@ fn picker_selection_follows_the_model_and_taps_name_the_option() {
 #[test]
 #[ignore = "requires the freestanding release library and QEMU"]
 fn picker_matches_the_host() {
-    let (input, pixels) = control_cases(PICKERS);
-    assert!(guest(FACE, &input, &["--controls"]) == pixels, "picker pixels differ");
+    control_cases(PICKERS, Some(PICKERS[0]));
 }
 
 #[test]
@@ -163,6 +391,9 @@ const PAGES: &[(&str, &str)] = &[
     ("tabs bind=page disabled={locked}\n  tab value={tab_value} label={tab_label} icon={tab_icon}\n    div \"Body\"",
         r#"{"page":"files","tab_value":"files","tab_label":"Files","tab_icon":"folder","locked":false}"#),
     ("tabs bind=page\n  tab value=\"a\"\n    \"{caption}\"", r#"{"page":"a","caption":"Albums"}"#),
+    ("tabs bind=page aria-label=\"Pages\" role=\"region\" aria-invalid={bad}\n  tab value=\"files\" label=\"Files\"",
+        r#"{"page":"unknown","bad":true}"#),
+    (TABS, r#"{"page":"unknown"}"#),
 ];
 
 #[test]
@@ -206,10 +437,16 @@ fn tabs_draw_only_the_active_panel_and_default_to_the_first() {
     let implicit = lower("tabs bind=page\n  tab label={caption}").unwrap();
     let frame = host.frame(implicit.as_bytes(), br#"{"caption":"Photo Albums"}"#, 320., 144., 1.).unwrap();
     assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["key"], "photo_albums");
-    for (index, expected) in ["Photos screen", "Files screen", "Photos screen"].iter().enumerate() {
-        let frame = host.frame(ir.as_bytes(), PAGES[index].1.as_bytes(), 320., 144., 1.).unwrap();
+    for (data, expected, selected) in [
+        (PAGES[0].1, "Photos screen", "photos"), (PAGES[1].1, "Files screen", "files"),
+        ("{}", "Photos screen", "photos"), (r#"{"page":"unknown"}"#, "Photos screen", "photos"),
+    ] {
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 320., 144., 1.).unwrap();
         let panels: Vec<_> = frame.screen.nodes.iter().map(|n| n.text).filter(|t| t.ends_with(" screen")).collect();
-        assert_eq!(panels, [*expected]);
+        assert_eq!(panels, [expected]);
+        let active: Vec<_> = frame.screen.nodes.iter().filter(|n| n.semantics.is_some_and(|s| s.value == "Selected"))
+            .map(|n| n.key).collect();
+        assert_eq!(active, [selected]);
         let tap = inuit::tap_line(&frame, 240., 16., serde_json::Value::Null);
         assert_eq!(tap["event"], "page");
         assert_eq!(tap["key"], "files");
@@ -223,20 +460,20 @@ fn tabs_draw_only_the_active_panel_and_default_to_the_first() {
     for (template, context) in [PAGES[4], (PAGES[5].0, r#"{"locked":true,"tab_value":"files","tab_label":"Files"}"#)] {
         let ir = inuit_crepus::lower_for_inuit(template).unwrap();
         let frame = host.frame(ir.as_bytes(), context.as_bytes(), 320., 144., 1.).unwrap();
+        assert!(frame.screen.nodes.iter().any(|node| node.disabled && node.semantics.is_some_and(|s| s.value == "Selected")));
         assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["hit"], false);
     }
     assert!(inuit_crepus::lower_for_inuit("tabs bogus=1").unwrap_err().to_string().contains("bogus"));
     let bad = br#"{"version":7,"root":[{"kind":"tabs","tabs":7}]}"#;
     let error = host.frame(bad, b"{}", 320., 64., 1.).err().unwrap();
     assert!(error.to_string().contains("tabs array"));
-    control_cases(PAGES);
+    control_cases(PAGES, None);
 }
 
 #[test]
 #[ignore = "requires the freestanding release library and QEMU"]
 fn tabs_match_the_host() {
-    let (input, pixels) = control_cases(PAGES);
-    assert!(guest(FACE, &input, &["--controls"]) == pixels, "tab pixels differ");
+    control_cases(PAGES, Some(PAGES[0]));
 }
 
 #[test]
