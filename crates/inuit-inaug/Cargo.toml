@@ -12,9 +12,9 @@ unicode-segmentation = { version = "1.14", default-features = false }
 # The hosted PNG writer uses the same compressor as the Rust reference.
 miniz_oxide_c_api = { version = "=0.3.1", optional = true }
 
-# Reads what Inauguration's compiler says of a build, which it writes as JSON.
-# It is needed to run the build script, and never to build this crate.
+# Read compiler output and write the ordered build report.
 [build-dependencies]
+serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 
 # The test that includes the build script reads the same reports.
