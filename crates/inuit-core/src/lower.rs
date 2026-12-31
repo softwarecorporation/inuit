@@ -820,7 +820,7 @@ impl<'a> Lower<'a, '_> {
             let authored = !matches!(semantics, Semantics {
                 explicit_name: false, role: "", form_name: "", input_type: "", value: "",
                 min: "", max: "", step: "", required: false, invalid: false, html_for: "",
-                label_for: 0, labelled_by: 0,
+                label_for: 0, labelled_by: 0, edit_events: ["", ""],
             });
             #[cfg(not(target_os = "none"))]
             if let Some(location) = &self.location
@@ -1053,6 +1053,11 @@ impl<'a> Lower<'a, '_> {
             }
             Kind::Input => {
                 self.direct = false;
+                for (event, key) in semantics.edit_events.iter_mut().zip(["onInput", "onChange"]) {
+                    if let Some(handler) = node.field(key).and_then(Json::str) {
+                        *event = self.event(handler, scope, at, scratch)?;
+                    }
+                }
                 let placeholder = self.attribute(node, "placeholder", scope);
                 let label = self.attribute(node, "label", scope);
                 out.name = if label.is_empty() {
@@ -1662,7 +1667,7 @@ impl<'a> Lower<'a, '_> {
         Ok(text)
     }
 
-    /// What a button or link reports when pressed, with each `{name}` replaced by
+    /// What a control reports, with each `{name}` replaced by
     /// the value it names.
     fn event(
         &mut self,
