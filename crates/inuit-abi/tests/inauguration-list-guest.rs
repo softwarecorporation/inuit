@@ -33,9 +33,7 @@ mod guest;
 /// The cases of kind 12 for the harness: every step of every list in the order
 /// to replay them, with what the Rust gave after it.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(12u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(12, 0);
     let count = lists::for_each(|case| {
         let plan = case.plan;
         let (opens, count, value): (u64, u64, &[u8]) = match &case.step {
