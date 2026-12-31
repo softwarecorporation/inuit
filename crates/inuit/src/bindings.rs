@@ -75,7 +75,7 @@ pub(super) struct Escaped<'a> {
 impl<'a> Escaped<'a> {
     pub(super) fn observe(&mut self, previous: Option<&Bindings>, context: &[u8], text: &'a str, at: usize, len: usize) {
         if !self.seen {
-            self.diff = previous.filter(|b| !b.text.is_empty())
+            self.diff = previous.filter(|b| !b.scroll)
                 .and_then(|b| inuit_inaug::binding().map(|reader| reader.prefix(&b.context, context)));
         }
         if let Some(diff) = self.diff {
@@ -89,7 +89,9 @@ impl<'a> Escaped<'a> {
 
 pub(super) struct Bindings {
     pub(super) context: Vec<u8>,
-    // Only direct edits need offsets. Scroll bindings have no offset table.
+    pub(super) scroll: bool,
+    // The native matcher indexes string uses, in screen order, not nodes.
+    pub(super) text_nodes: Vec<usize>,
     pub(super) text: Vec<[usize; 2]>,
     // First use and encoded length. [offset, 0] follows earlier plain
     // edits in the native table without exposing escaped bytes as text.
@@ -130,7 +132,8 @@ impl Bindings {
         let repeat = scopes.iter().any(|row| row.items.iter().any(|&(_, position)| position != 0));
         let mut spans = BTreeMap::<_, Range<usize>>::new();
         let mut names = Vec::with_capacity(screen.nodes.len());
-        let mut text = if scroll.is_some() { Vec::new() } else { Vec::with_capacity(screen.nodes.len()) };
+        let mut text = Vec::new();
+        let mut text_nodes = Vec::new();
         let (mut rows, mut templates, mut items) = (Vec::new(), Vec::new(), Vec::new());
         for n in screen.nodes {
             if n.semantics.is_some() || !n.inline.is_empty() || n.focused || n.pressed
@@ -155,13 +158,14 @@ impl Bindings {
             };
             let decoded = escaped_source.filter(|&(s, _, _)| std::ptr::eq(s, n.text));
             let bound = scroll.is_none() && (decoded.is_some() || is_bound(n.text));
-            if scroll.is_none() {
+            if bound {
+                text_nodes.push(names.len());
                 if let Some((_, at, len)) = decoded {
                     escaped.get_or_insert((text.len(), len));
                     text.push([at, 0]);
                 } else {
                     let offset = (n.text.as_ptr() as usize).wrapping_sub(context.as_ptr() as usize);
-                    text.push(if bound { [offset, n.text.len()] } else { [0, 0] });
+                    text.push([offset, n.text.len()]);
                 }
             }
             // Preserve the reader's own suffix, never another row's equal key.
@@ -193,13 +197,13 @@ impl Bindings {
         let context = if let Some(scroll) = scroll {
             [&context[..scroll.state.start], &context[scroll.state.end..]].concat()
         } else { context.to_vec() };
-        Some(Self { context, text, escaped, strings: strings.into_boxed_str(), classes, names, rows, templates, items })
+        Some(Self { context, scroll: scroll.is_some(), text_nodes, text, escaped, strings: strings.into_boxed_str(), classes, names, rows, templates, items })
     }
 
     pub(super) fn rebind<'a>(&mut self, saved: &[Saved], inputs: &[SavedInput], context: &'a [u8], scale: f32, scratch: &mut Scratch<'a>, scroll: Option<&Scroll>)
         -> Result<Option<(Screen<'a>, Option<&'a [Row<'a>]>, Option<usize>)>, Full>
     {
-        if self.text.is_empty() != scroll.is_some() { return Ok(None); }
+        if self.scroll != scroll.is_some() { return Ok(None); }
         // Validate the document once, not every label in every row. Scroll
         // bindings use only literals, so they need no source text at all.
         let source = if scroll.is_some() { "" } else {
@@ -241,15 +245,19 @@ impl Bindings {
         } else { (Some(self.text.len()), false) };
         let decoded = if let Some(s) = replacement { s }
         else if let Some((index, _)) = self.escaped {
-            scratch.put_str(&saved[index].text)?
+            scratch.put_str(&saved[self.text_nodes[index]].text)?
         } else { "" };
         let strings = scratch.put_str(&self.strings)?;
         let classes = scratch.init_with(self.classes.len(), |i| Json::Str(&strings[self.classes[i].clone()]))?;
         let nodes: &mut [Node<'a>] = scratch.put_slice_mut(inputs)?;
+        let mut uses = self.text_nodes.iter().zip(&self.text).peekable();
         for (i, node) in nodes.iter_mut().enumerate() {
             let [key, path, event, literal, span] = self.names[i].clone().map(|r| r.start as usize..r.end as usize);
-            let [at, len] = self.text.get(i).copied().unwrap_or_default();
-            let text = if at == 0 { &strings[literal] } else if len == 0 { decoded } else { &source[at..at + len] };
+            let text = match uses.next_if(|&(&index, _)| index == i) {
+                None => &strings[literal],
+                Some((_, &[_, 0])) => decoded,
+                Some((_, &[at, len])) => &source[at..at + len],
+            };
             node.text = text;
             node.name = text;
             node.key = &strings[key];
