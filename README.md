@@ -83,7 +83,10 @@ examples with native View IR. To include the upstream fixtures, point
 `CREPUS_ROOT` at a clean Crepuscularity v0.16.5 checkout and append
 `-- --include-ignored`. Both sides use an empty context. The test uses the
 Crepus evaluator to select visible branches and verify that loops have no
-rows before comparing the native tree with the Inuit frame. The [expected
+rows and skips hidden subtrees. After checking structure, it resolves both
+trees with Inuit's View IR reader at 320 points and 1× and compares node
+styles, alignment and inline runs. This checks the two lowering paths, not
+pixel parity with another renderer. The [expected
 results](crates/inuit/tests/crepus_corpus.txt) distinguish matching trees
 from the first different node or a refusal before a tree exists.
 
