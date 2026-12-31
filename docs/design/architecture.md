@@ -397,8 +397,11 @@ content and any supported opacity. With no pairs keep versions 1–3.
 Push transparent premultiplied BGRA on begin. At end approximate a Gaussian
 by three box filters, each horizontal then vertical. In each step average
 each channel over 2r+1 pixels, counting offscreen samples as zero, round to
-nearest, then scale the final channels by opacity and composite once over the
-saved parent within the inherited clips. Distributing alpha to children
+nearest, then scale the final channels by opacity. Round each scaled byte,
+including alpha, halves up [before blending with the parent](abi.md#isolated-groups).
+For example, an opaque red group at half opacity over blue leaves 127 blue
+and 128 red. Metal must pass the rounded alpha to its blend unit. Composite
+once within the inherited clips. Distributing alpha to children
 would darken overlaps. Skip compaction for streams with groups: a solid
 child can leave the entire earlier background visible through its parent.
 Like [WebRender's capture](../research/webrender.md#a-filter-can-need-clean-pixels),

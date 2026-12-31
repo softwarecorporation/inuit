@@ -301,6 +301,7 @@ pub(crate) fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu
         let (largest, beyond) = compare(&gpu.pixels, &inuit::software(frame), TOLERANCE);
         eprintln!("{w}x{h}: largest RGB difference {largest}, {beyond} pixels beyond tolerance");
         assert_eq!(beyond, 0);
+        largest
     };
     for (angle, scale) in [(0, 1.), (12, 1.25)] {
         let ir = format!(r##"{{"version":7,"root":[{{"kind":"stack","axis":"column","style":{{
@@ -323,7 +324,8 @@ pub(crate) fn screens(mut render: impl FnMut(&Source<'_>, u32, u32) -> inuit_gpu
     let group = include_bytes!("../../../examples/effects/group.v7.json");
     let frame = host.frame(group, b"{}", 160., 140., 1.).unwrap();
     assert_eq!(frame.records.iter().filter(|r| r.operation() == inuit_scene::op::BEGIN).count(), 2);
-    check(&frame, 160, 140);
+    // Half-opacity red over blue must leave 127 blue, not 128. No curved edges here.
+    assert_eq!(check(&frame, 160, 140), 0);
     let ir = inuit_crepus::lower_for_inuit(include_str!("../../../examples/effects/Groups.inui")).unwrap();
     let frame = host.frame(ir.as_bytes(), b"{}", 320., 320., 1.).unwrap();
     assert!(frame.records.iter().any(|r| r.operation() == inuit_scene::op::BEGIN && r.border == 0.5));
