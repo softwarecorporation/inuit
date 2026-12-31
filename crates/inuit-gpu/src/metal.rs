@@ -1,8 +1,8 @@
 //! The Metal backend.
 //!
-//! One shader draws every record. Its vertex function makes a quad for each
-//! record and its fragment function fills a rounded rectangle or copies a
-//! pixel of a mask or a picture. `rounded` and `coverage_of` here are the same
+//! The vertex function makes a quad for each record. Fragment functions
+//! fill a rounded rectangle or copy a pixel of a mask or a picture.
+//! `rounded` and `coverage_of` here are the same
 //! two functions as `distance` and `coverage` in `inuit-soft`, so the pictures
 //! agree.
 //!
@@ -52,10 +52,11 @@ pub struct Renderer {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     plain: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    picture: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    layer_picture: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     layer: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     composite: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     blur: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
-    sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
     replace: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     screen: RefCell<Option<Screen>>,
     /// Room for the records of a frame. Three buffers go around, so that the
@@ -155,15 +156,22 @@ impl Renderer {
         descriptor.setFragmentFunction(Some(&plain));
         let plain = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|error| format!("the plain pipeline could not be made: {}", message(&error)))?;
-        descriptor.setFragmentFunction(Some(&fragment));
+        let picture_fragment = library.newFunctionWithName(&NSString::from_str("inuit_picture")).ok_or("missing picture fragment function")?;
+        descriptor.setFragmentFunction(Some(&picture_fragment));
+        let picture = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|error| format!("the picture pipeline could not be made: {}", message(&error)))?;
         // Only the intermediate layer needs real coverage in its fourth byte.
         attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+        let layer_picture = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|error| format!("the layer picture pipeline could not be made: {}", message(&error)))?;
+        descriptor.setFragmentFunction(Some(&fragment));
         let layer = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|error| format!("the layer pipeline could not be made: {}", message(&error)))?;
         attachment.setSourceRGBBlendFactor(MTLBlendFactor::One);
         let composite = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|error| format!("the group pipeline could not be made: {}", message(&error)))?;
         attachment.setBlendingEnabled(false);
+        descriptor.setFragmentFunction(Some(&picture_fragment));
         let replace = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|error| format!("the copy pipeline could not be made: {}", message(&error)))?;
         let fullscreen = library.newFunctionWithName(&NSString::from_str("inuit_fullscreen")).ok_or("missing fullscreen vertex function")?;
@@ -173,13 +181,7 @@ impl Renderer {
         descriptor.setFragmentFunction(Some(&box_filter));
         let blur = device.newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|error| format!("the blur pipeline could not be made: {}", message(&error)))?;
-        let sampler = MTLSamplerDescriptor::new();
-        sampler.setMinFilter(MTLSamplerMinMagFilter::Nearest);
-        sampler.setMagFilter(MTLSamplerMinMagFilter::Nearest);
-        sampler.setSAddressMode(MTLSamplerAddressMode::ClampToEdge);
-        sampler.setTAddressMode(MTLSamplerAddressMode::ClampToEdge);
-        let sampler = device.newSamplerStateWithDescriptor(&sampler).ok_or("Metal made no sampler")?;
-        Ok(Self { device, queue, pipeline, plain, layer, composite, blur, sampler, replace, screen: RefCell::default(), records: RefCell::default(), masks: RefCell::default(), pictures: RefCell::default() })
+        Ok(Self { device, queue, pipeline, plain, picture, layer_picture, layer, composite, blur, replace, screen: RefCell::default(), records: RefCell::default(), masks: RefCell::default(), pictures: RefCell::default() })
     }
 
     /// Draws a screen and gives its picture.
@@ -350,7 +352,6 @@ impl Renderer {
             encoder.setVertexBytes_length_atIndex(NonNull::from(viewport).cast(), 8, 1);
             encoder.setVertexBytes_length_atIndex(NonNull::from(mapping).cast(), size_of::<Mapping>(), 3);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(mapping).cast(), size_of::<Mapping>(), 3);
-            encoder.setFragmentSamplerState_atIndex(Some(&self.sampler), 0);
         }
         encoder.setCullMode(MTLCullMode::None);
     }
@@ -447,8 +448,8 @@ impl Renderer {
             }
             bind_records(&encoder);
             loop {
-                encoder.setRenderPipelineState(if begins.is_empty() { root } else { &self.layer });
-                first = Self::runs(&encoder, &records[..end], first, masks, pictures);
+                let (draw, picture) = if begins.is_empty() { (root, &self.picture) } else { (&self.layer, &self.layer_picture) };
+                first = Self::runs(&encoder, &records[..end], first, masks, pictures, (draw, picture));
                 if first == end {
                     break;
                 }
@@ -498,14 +499,21 @@ impl Renderer {
         Ok(())
     }
 
-    fn runs(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, records: &[DrawRecord], mut first: usize, masks: &[Texture], pictures: &[Texture]) -> usize {
+    fn runs(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, records: &[DrawRecord], mut first: usize, masks: &[Texture], pictures: &[Texture],
+            (draw, picture): (&ProtocolObject<dyn MTLRenderPipelineState>, &ProtocolObject<dyn MTLRenderPipelineState>)) -> usize {
         // Records are drawn in order. A run of neighbouring records that use
         // the same page is drawn with one call.
+        let mut painting_picture = None;
         while first < records.len() {
             let head = &records[first];
             let operation = head.operation();
             if matches!(operation, op::BEGIN | op::END) {
                 break;
+            }
+            let image = operation == op::IMAGE;
+            if painting_picture != Some(image) {
+                encoder.setRenderPipelineState(if image { picture } else { draw });
+                painting_picture = Some(image);
             }
             let same = |record: &DrawRecord| record.operation() == operation && (operation == op::RECT || record.extra == head.extra);
             let count = records[first..].iter().take_while(|record| same(record)).count();
