@@ -1,5 +1,87 @@
 # Renderer comparisons on a 320-row screen
 
+## December 31: egui and Impeller finished edits sooner than Inuit
+
+Both Metal adapters finished edits sooner than Inuit in **all 24 rounds**.
+Inuit submitted edits sooner than Impeller in 19 rounds, but spent longer
+waiting for completion. Against egui, Inuit submitted unchanged frames
+sooner in every round and edited frames later in every round. CALayer
+rendered into a CPU bitmap and took longer on both workloads.
+
+The [96 runs in execution order](toolkits-2026-12-31.csv) cover all 24
+orders on one M5 Pro. One-minute load ranged from 8.07 to 9.38 on 15
+logical CPUs. Each cell gives the median [minimum–maximum] of 24 run
+medians in microseconds.
+
+| Measure, µs | Inuit `4c44f87a` | CALayer | egui 0.29.1 | Impeller `83675ed2` |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 174 [170–205] | 1,351 [1,324.5–1,877.5] | 59 [56–88] | 177 [172–216] |
+| Edit through completion | 618 [603–653] | 1,351 [1,326–1,878] | 383 [376–415] | 542 [381–572] |
+| Edited submission | 174 [170–205] | 1,351 [1,326–1,878] | 55 [52–82] | 177 [172–216] |
+| Unchanged submission | 49 [48–59] | 1,353 [1,310–2,109] | 57 [53–88] | 170 [164–219] |
+
+Take the median of `100 × (1 − Inuit / reference)` across the 24 pairs.
+Negative values mean Inuit took longer. Parentheses count rounds in which
+Inuit took less time.
+
+| Reference | Edit CPU (`cpu_us`) | Completion (`completion_us`) | Submission (`edit_us`) |
+|---|---:|---:|---:|
+| CALayer | +87.19% (24/24) | +54.81% (24/24) | +87.20% (24/24) |
+| egui | −193.78% (0/24) | −60.51% (0/24) | −218.45% (0/24) |
+| Impeller | +1.43% (18/24) | −14.37% (0/24) | +1.52% (19/24) |
+
+All four ran the [320-row trace](#repeat-the-320-row-trace) offscreen.
+Inuit received replacement JSON. The external adapters changed the parsed
+label and used Geist at weights 400, 500 and 600. The retained paths rebuilt
+only that label's outlines before drawing the viewport. The immediate-mode
+path laid out visible rows each frame. These update costs matter: median
+edit preparation took 164 µs in Inuit and 7 µs in egui.
+
+- CALayer (macOS 27.0 system framework, QuartzCore 1223.0.14) retained
+  shape layers for backgrounds and individual Core Text glyphs. Both wall
+  timers stop after `renderInContext:` and bitmap flush. This measures CPU
+  rendering, not the onscreen Core Animation compositor.
+- egui and egui-wgpu 0.29.1 (MIT or Apache-2.0) used the immediate-mode
+  painter and wgpu 22.1.0 on Metal. Submission ends at the last Metal
+  commit. CPU includes the return from submit. Completion waits for the
+  buffers and `gpu_us` sums their GPU intervals.
+- Flutter 3.44.6's standalone Impeller SDK (BSD-3-Clause) drew a display
+  list of retained paths into a Metal texture without Dart or widgets.
+  Submission ends when the draw call returns. Completion includes a
+  same-queue Metal fence with no onscreen presentation. The fence does
+  not time the drawing commands, so `gpu_us` is blank here and for CALayer.
+
+All 26,976 frame records passed dimension, timing and count checks. Separate
+captures at frames 140, 279 and 280 showed that `!` changed 102 pixels in
+Inuit, CALayer and egui, and 96 in Impeller, all beside `Ridge map`. Undo
+restored every RGBA byte. Before editing, 74,176 RGB pixels differed from
+Inuit for CALayer, 61,227 for egui and 76,074 for Impeller out of 1,316,640.
+
+### The rankings held at lower load, but Impeller and Inuit finished close together
+
+The [second measurement](toolkits-repeat-2026-12-31.csv) used the same
+inputs, binaries, harness and 24 run orders. One-minute load ranged from
+4.50 to 4.92. All 26,976 frame records passed the same checks.
+
+The median order stayed the same for all four measures. Inuit finished
+edits before Impeller in **11 of 24 rounds**, up from zero. Their median
+completion times differed by 4.3 µs, down from 76.6 µs. The first run's
+consistent Impeller lead did not repeat. Inuit's median GPU interval also
+fell from 262.8 to 56.5 µs. These runs do not isolate the effect of load.
+
+| Measure, µs | Inuit `4c44f87a` | CALayer | egui 0.29.1 | Impeller `83675ed2` |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 173 [170–182] | 1,393 [1,379–1,509] | 60.5 [58–77] | 176 [173.5–186] |
+| Edit through completion | 384 [359–611] | 1,395 [1,382–1,511] | 254 [249–411] | 380 [355–538] |
+| Edited submission | 173 [170–182] | 1,395 [1,382–1,511] | 56 [54–71] | 176 [173–186] |
+| Unchanged submission | 50 [48–52] | 1,393 [1,370–1,477] | 61 [58–81] | 168 [166–176] |
+
+| Reference | Edit CPU | Completion | Submission |
+|---|---:|---:|---:|
+| CALayer | +87.66% (24/24) | +72.60% (24/24) | +87.66% (24/24) |
+| egui | −185.36% (0/24) | −51.26% (0/24) | −207.70% (0/24) |
+| Impeller | +2.07% (20/24) | −0.91% (11/24) | +2.05% (22/24) |
+
 ## December 31: wgpu submitted edits sooner, Inuit submitted unchanged frames sooner
 
 The wgpu adapter used less CPU and submitted edits sooner than Inuit in all
@@ -60,6 +142,73 @@ Separate captures of frames 140, 279 and 280 changed only the punctuation:
 Every undo restored the original PNG byte for byte. Before editing, wgpu,
 tiny-skia and Vello CPU differed from Inuit at 75,907, 73,905 and 74,583 pixels.
 
+## December 31: unchanged frames submit 23% faster
+
+Replaying the same screen took **11.10 µs less** through Metal commit in
+the median pair. All 24 pairs improved. Preparation fell from 39.41 to
+28.29 µs. Metal encoding and commit took 8.74 and 8.80 µs respectively.
+Edited frames showed no clear improvement.
+
+| Measure, µs | Before, median [range] | After, median [range] | Paired change, µs | Paired change, % |
+|---|---:|---:|---:|---:|
+| Unchanged submission | 48.42 [47.90–50.75] | 37.38 [36.75–38.98] | −11.10 | −23.03 |
+| Edited submission | 170.48 [168.42–176.44] | 170.97 [168.73–179.54] | +0.48 | +0.28 |
+| Edited process CPU | 170.50 [168–176] | 171.00 [169–176.50] | 0.00 | 0.00 |
+| Edit through completion | 382.70 [378.12–613.31] | 383.38 [376.96–433.77] | +0.52 | +0.14 |
+
+The [48 runs in order](metal-2026-12-31-replay.csv) alternate which build
+ran first in each pair. Both used the [320-row trace](#repeat-the-320-row-trace),
+Rust 1.100.1, Inauguration 0.9.323 and offscreen Metal on a shared M5 Pro
+(one-minute load 3.99–4.08). Compare `0722a92b` with the replay change here.
+Take the median of the 24 differences (after minus before) and separately
+of those differences divided by the before value. `prep_us` and `encode_us`
+cover unchanged frames. All 13,488 timed frames passed the trace checks.
+Separate captures at 140, 279 and 280 matched the previous Inuit build
+exactly. The edit changed 102 pixels and the undo restored them.
+
+In ten separate alternating pairs, timers around replay and Metal showed
+that restoring 1,612 nodes cost the most: 41.74 µs before and 23.98 µs after.
+Restoring classes took 2.43 → 2.44 µs, restoring layout 8.40 → 8.67 µs,
+encoding 26.41 → 27.69 µs and committing 7.21 → 7.34 µs. Replay reused the
+draw records. These instrumented runs had higher load (7.3–7.4); their
+times do not add up to the uninstrumented results above.
+
+The `8d3b9092` binary inlined six string slices. In `4c44f87a` the compiler
+instead called `array::try_map` for each node. In a separate 12-round
+control, changing only that map to direct slices brought preparation from
+53.61 to 49.79 µs, close to the earlier binary's 49.60 µs. Copying the
+nodes together and saving seven offsets instead of six pairs brought it
+to 37.66 µs in that comparison.
+
+## December 31: reading saved layout nodes on demand cut edit CPU by 1.48%
+
+In a 1 ms profile of 40,000 edits without drawing, building a temporary
+vector of previous layout nodes took 112 leaf samples and restoring nodes
+took another 151. The host now lends the saved layout and glyph buffers
+directly when layout needs a node. The warm edit in the 128-spacer memory
+test no longer allocates an 18,864-byte vector.
+
+| Measure | Median paired change | Median interval, µs | Faster pairs of 48 |
+|---|---:|---:|---:|
+| Edit process CPU | −2.00 µs (−1.48%) | −2.50 to −1.00 | 39 |
+| Edit submission | −1.86 µs (−1.40%) | −2.67 to −1.25 | 40 |
+| Edit through completion | −1.77 µs (−0.51%) | −3.08 to −1.48 | 37 |
+| Unchanged submission | +0.09 µs (+0.19%) | −0.06 to +0.25 | 20 |
+
+The [96 runs](metal-2026-12-31-restore.csv) alternate build order in two
+24-pair blocks. Both blocks saved 2 µs of edit CPU. Unchanged submission
+was inconclusive (−0.05 and +0.10 µs). Intervals use the 17th and 32nd
+sorted paired differences. Process-wide instructions retired increased
+0.72% over the whole trace despite the lower edit CPU time.
+
+Both builds used `4e4381b7` with the renderer changes from #16, #18 and
+#22 applied. Only the candidate read saved nodes on demand. Both ran the
+[320-row trace](#repeat-the-320-row-trace) on offscreen Metal on an M5 Pro
+with Inauguration 0.9.323. One-minute load was 4.22–4.41 and 3.77–4.18.
+All 26,976 frames passed the trace checks. Separate captures at frames
+140, 279 and 280 matched exactly, including the standalone change on main.
+The edit changed 102 pixels and undo restored them.
+
 ## December 31: the edit saving and unchanged-frame cost repeated
 
 Copying saved nodes reduced edit CPU by **4.65%** in the repeat run.
@@ -100,6 +249,37 @@ The [earlier matched run](metal-2026-12-30.csv) remains below. We also kept
 the 16:15 UTC run locally for comparison because it overlapped another
 benchmark. With the same binaries under that load, edit CPU fell 3.95%,
 completion time fell 2.04% and unchanged submission time rose 4.34%.
+
+## December 31: skipping reused nodes cut edit CPU by 7.9%
+
+The host used less CPU in 23 of 24 pairs when saving the next frame.
+Preparation fell from 163.09 to 150.19 µs. Encoding and committing the
+Metal commands took 10.28 and 10.05 µs. Unchanged frames showed no clear
+difference. They use a separate headless replay path.
+
+| Measure, µs | Before, median [range] | After, median [range] | Median paired change | Faster pairs |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 174.00 [161–178] | 160.50 [149–166] | −14.00 µs (−7.90%) | 23 |
+| Edited submission | 173.45 [160.44–178.33] | 160.45 [148.46–166.00] | −13.74 µs (−8.02%) | 23 |
+| Edit through completion | 606.84 [370.35–619.50] | 592.12 [359.65–605.58] | −13.48 µs (−2.22%) | 20 |
+| Unchanged submission | 48.93 [46.29–51.27] | 49.32 [47.38–51.23] | −0.10 µs (−0.21%) | 13 |
+
+The [48 runs in order](metal-2026-12-31-save.csv) alternate which build
+ran first. Compare `17891060` with only the change to `Retained::save`.
+For each pair subtract before from after, then divide by before for the
+percentage. Take the two medians independently. Both release builds used
+Rust 1.100.1, Inauguration 0.9.323 and the [same trace](#repeat-the-320-row-trace)
+on an M5 Pro at one-minute load 3.51–3.55. All 13,488 frames passed the
+trace checks. Metal captures of frames 140, 279 and 280 matched across
+builds. The edit changed 102 pixels and the undo restored them.
+
+In a separate instrumented run, all 120 measured edits took the string
+update and rebind paths. Layout took the most time (107 µs), but the scene
+save also copied each 496-byte node before checking whether layout reused
+it. A 1 ms profile of 40,000 alternating updates without Metal drawing
+found 176 leaf samples in that copy. Those updates emitted 14,380,000
+records. The release binary now branches on reuse before loading either
+the screen node or its layout.
 
 ## December 30: copying saved nodes cut edit CPU by 4.5%
 
@@ -150,6 +330,33 @@ changed: 102 RGB pixels in Inuit, 121 in Rune and 98 in GPUI. Each undo
 restored the original pixels. The unedited Rune and GPUI images differed from
 Inuit at 57,086 and 107,617 pixels respectively. Compare the cost of these
 update paths, not identical rasterization or screen presentation.
+
+## December 31: sharing sibling size calculations cut edit CPU by 2.25%
+
+The same cross-axis size calculation accounted for 173 leaf samples in a
+1 ms profile of 40,000 alternating edits without drawing. A stack now
+reuses the last offer for siblings with the same requested size, stretch
+and margins. Each child still applies its own minimum and maximum.
+
+| Measure, µs | Before, median [range] | After, median [range] | Median paired change | Faster pairs |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 169 [163–199.50] | 165 [159–190.50] | −3.75 µs (−2.25%) | 21 |
+| Edited submission | 169 [162.88–199.73] | 164.74 [159.52–190.92] | −3.69 µs (−2.22%) | 21 |
+| Edit through completion | 449.29 [375.31–638.73] | 398.26 [369.75–616.71] | −4.32 µs (−1.15%) | 17 |
+| Unchanged submission | 51.41 [47.25–52.04] | 49.88 [46.75–53.23] | −0.29 µs (−0.59%) | 13 |
+
+The [48 runs in order](metal-2026-12-31-cross.csv) compare `17891060` with
+only the change to sibling sizing. Each pair reverses the preceding order.
+Take the median of the 24 differences (after minus before) and separately
+of the percentages relative to before. GPU waits varied widely, so the
+difference between the two completion medians overstates the paired gain.
+Unchanged submission showed no consistent change.
+
+Both release builds ran the [320-row trace](#repeat-the-320-row-trace) on
+offscreen Metal with Rust 1.100.1 and Inauguration 0.9.323 on an M5 Pro.
+One-minute load was 7.28–7.53. All 13,488 timed frames passed the trace
+checks. Separate captures of frames 140, 279 and 280 matched exactly across
+builds. The edit changed 102 pixels and the undo restored them.
 
 ## December 28: less CPU work before Metal submission
 
@@ -221,6 +428,33 @@ before encoding fell from 750 to 502 µs. Encoding took 89 and 79 µs.
 The comparison includes the native box and inset changes, so it cannot
 separate their cost from the savings on these paths.
 
+## December 31: skipping unused height limits cut edit CPU by 8.13%
+
+With [sibling offers](https://github.com/softwarecorporation/inuit/pull/18)
+already shared, a 1 ms profile of 40,000 edits without drawing still showed
+204 samples under one `child_room_of` call site. On each of 139 warm edits,
+324 of 342 calls computed remaining height for children measured at content
+height. Only fill heights and scrolling boxes use that limit in a column.
+
+| Measure | Median paired change | Faster pairs out of 48 |
+|---|---:|---:|
+| Edit process CPU | −13.00 µs (−8.13%) | 46 |
+| Edit submission | −12.63 µs (−7.93%) | 46 |
+| Edit through completion | −13.25 µs (−3.57%) | 44 |
+| Unchanged submission | +0.17 µs (+0.35%) | 20 |
+
+Unchanged submission was inconclusive. The 17th and 32nd sorted paired
+differences give a distribution-free median interval of −0.17 to +0.37 µs
+assuming independent pairs. The two 24-pair blocks gave +0.04 and +0.24 µs.
+
+The [96 runs](metal-2026-12-31-room.csv) alternate order within each block.
+Both builds used `17891060` with the layout change from `0000429b`; only
+the second skipped unused height limits. The [320-row trace](#repeat-the-320-row-trace)
+ran on offscreen Metal on an M5 Pro with Inauguration 0.9.323. One-minute
+load was 3.27–4.13. All 26,976 frames passed the trace checks. Separate
+captures of frames 140, 279 and 280 matched exactly, including a build
+without sibling reuse. The edit changed 102 pixels and undo restored them.
+
 ## December 28: all three renderers edited the same row
 
 Median edit submission took **864 µs for Inuit, 1,439 µs for Rune and 6,445 µs
@@ -263,6 +497,57 @@ found 144 leaf samples in `restore_node`, 111 in JSON string escaping and
 rows and serializing the document are candidates for a controlled experiment.
 These samples do not measure the savings from skipping either operation.
 
+## December 31: Skia came closest to Inuit on edit completion
+
+Inuit submitted edits 30.14% sooner than the Skia adapter, but its lead
+fell to **4.64% through completion**. Skia spent less time executing on
+the GPU in 23 rounds. ThorVG submitted edits sooner than CPU-only raqote
+in every round, yet finished them later in every round.
+
+The [96 runs in execution order](paths-2026-12-31.csv) cover all 24 orders
+of four release builds on one M5 Pro. One-minute load ranged from 4.36 to
+5.36 on 15 logical CPUs. Each entry is the median [minimum–maximum] of
+24 run medians in microseconds.
+
+| Measure, µs | Inuit `4c44f87a` | Skia via skia-safe 0.159.0 | ThorVG 1.1.4 | raqote 0.8.5 |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 171 [164–177] | 245 [237–286] | 403.5 [391–706.5] | 1,593.5 [1,572–1,634.5] |
+| Edit through completion | 606 [377–619] | 632 [456–665] | 1,866 [1,857–2,152] | 1,594 [1,572–1,635] |
+| Edited submission | 171 [164–176] | 244 [237–288] | 349 [341–619] | 1,594 [1,572–1,635] |
+| Unchanged submission | 49 [48–52] | 245 [237–255] | 347 [329–414] | 1,594 [1,582–1,689] |
+
+For each metric, take the median of `100 × (1 − Inuit / reference)` across
+matched rounds. Positive values mean Inuit took less time. Parentheses
+count the rounds in which Inuit took less time.
+
+| Reference | Edit CPU (`cpu_us`) | Completion (`completion_us`) | Submission (`edit_us`) |
+|---|---:|---:|---:|
+| Skia | 30.33% (24/24) | 4.64% (23/24) | 30.14% (24/24) |
+| ThorVG | 57.38% (24/24) | 67.47% (24/24) | 50.80% (24/24) |
+| raqote | 89.27% (24/24) | 61.95% (24/24) | 89.26% (24/24) |
+
+Inuit received replacement JSON in the [320-row trace](#repeat-the-320-row-trace).
+The external adapters changed the parsed label, laid out fixed-height rows
+with Geist advances and no kerning, and redrew visible paths from cached
+outlines. These timings include those different update paths. Process CPU
+includes the return from drawing and submission, before the explicit wait.
+No timing includes presentation or pixel readback.
+
+Skia (BSD, via MIT-licensed skia-safe) used Ganesh on Metal. Submission ends
+at the last Metal commit, completion waits for all buffers, and `gpu_us`
+sums their GPU intervals. ThorVG (MIT) used WebGPU over Metal through
+wgpu-native 29.0.1.1 (MIT or Apache-2.0). Submission ends at the last
+queue submit and completion includes a blocking device poll. Its timestamp
+queries returned zeros in preflight, so the timed build omitted them and
+left `gpu_us` blank. For raqote (BSD-3-Clause), CPU rasterization ends
+both wall timers and there is no GPU interval.
+
+All 26,976 frame records passed dimension, timing and draw-count checks.
+Separate captures at frames 140, 279 and 280 showed that `!` changed 102
+pixels in Inuit and 96 in each adapter in the same second-row region. Undo
+restored every RGBA byte. Before editing, 75,805 RGB pixels differed from
+Inuit for Skia, 75,918 for ThorVG and 75,480 for raqote out of 1,316,640.
+
 ## December 28: the 320-row edit took less CPU time
 
 Twelve pairs of release runs on the same M5 Pro alternated which revision
@@ -290,6 +575,52 @@ The edit changed 102 pixels and undoing it restored the original PNG exactly.
 The December 26 run below had a higher load, so its 640 µs is a poor baseline
 for attributing the change to code.
 
+## December 31: Inuit finished edits sooner, SpriteKit submitted unchanged frames sooner
+
+Inuit used less CPU, submitted sooner and finished sooner on edits in all
+24 rounds against each adapter. SpriteKit submitted unchanged frames in
+41 µs versus Inuit's 51 µs and led in every round on that measure.
+
+The [96 runs in execution order](compositors-2026-12-31.csv) cover all 24
+orders on an M5 Pro with 15 logical CPUs running macOS 27.0. One-minute
+load ranged from 3.86 to 4.58. Each cell gives the median [minimum–maximum]
+of the 24 run medians in microseconds.
+
+| Measure, µs | Inuit `4c44f87a` | SpriteKit 53.0.2 | Core Image 1667 | Pixman 0.46.4 |
+|---|---:|---:|---:|---:|
+| Edited process CPU | 172 [170–180] | 200 [196–213.5] | 1,915 [1,868.5–1,990] | 435 [428–444.5] |
+| Edit through completion | 383 [381–394] | 409 [404–440] | 2,832 [2,712–2,914] | 435 [428–445] |
+| Edited submission | 172 [170–180] | 200 [196–214] | 1,803 [1,757–1,873] | 435 [428–445] |
+| Unchanged submission | 51 [49–52] | 41 [39–42] | 541 [512–583] | 402 [397–417] |
+
+The paired savings below are the median of `100 × (1 − Inuit / reference)`
+across rounds. Parentheses count rounds in which Inuit took less time.
+
+| Reference | Edit CPU | Completion | Submission |
+|---|---:|---:|---:|
+| SpriteKit | +13.89% (24/24) | +6.06% (24/24) | +14.13% (24/24) |
+| Core Image | +91.01% (24/24) | +86.43% (24/24) | +90.45% (24/24) |
+| Pixman | +60.57% (24/24) | +11.74% (24/24) | +60.56% (24/24) |
+
+All four ran the [320-row trace](#repeat-the-320-row-trace) offscreen.
+Inuit received replacement JSON. The three adapters kept separate bitmap
+tiles for visible labels, tags and backgrounds. They drew Geist with Core
+Text, rebuilt only the edited label's tile and composited the whole viewport
+each frame. These times include each adapter's update path.
+
+SpriteKit and Core Image are macOS system frameworks. SpriteKit retained
+sprites in an `SKRenderer` scene. Core Image assembled an image graph each
+frame. Both submitted to Metal. Submission ends at command buffer commit,
+completion includes the wait, and GPU time comes from the buffer timestamps.
+Pixman (MIT) used CPU source-over compositing. Both wall timers stop when
+the bitmap is ready and `gpu_us` is blank.
+
+All 26,976 frames passed timing, size and count checks. Separate captures
+at frames 140, 279 and 280 showed that adding `!` to `Ridge map` changed
+102 pixels in each renderer, two pixels farther right in the adapters.
+Undo restored every RGBA byte. Before editing, 83,631 RGB pixels differed
+from Inuit for SpriteKit and Pixman and 83,633 for Core Image out of 1,316,640.
+
 ## December 28: software rendering improved on two screens
 
 Eight more alternating pairs ran the [stage benchmark](../../crates/inuit/examples/bench.rs).
@@ -310,6 +641,34 @@ the example data and builds records without GPU submission, rose from 17.9 µs
 process peaked at 66.3 MiB RSS [65.2–66.4] and 130.6 MiB footprint [130.5–130.6].
 Both ranges overlap those of the rerun, 65.1 MiB [65.0–66.2] and 130.5 MiB
 [130.4–130.6], respectively.
+
+## December 31: tracking only bound strings cut edit CPU by 2.69%
+
+A 1 ms sample during 40,000 alternating edits without drawing found 237
+samples in stack layout and 131 in `Bindings::rebind` itself. Rebinding
+also spent 216 samples in one memory copy and 172 in `inuit-binding-edit`.
+When a label changed length, the matcher visited even nodes without a
+binding. It now updates offsets only for bound strings. The host uses the
+same compact list to find which nodes need layout again.
+
+| Measure | Median paired change | Faster pairs out of 48 |
+|---|---:|---:|
+| Edit process CPU | −3.75 µs (−2.69%) | 38 |
+| Edit submission | −3.79 µs (−2.76%) | 38 |
+| Edit through completion | −3.62 µs (−1.03%) | 39 |
+| Unchanged submission | +0.06 µs (+0.12%) | 23 |
+
+The two 24-pair blocks saved 2.33% and 2.86% of edit CPU. Unchanged
+submission was inconclusive (−0.39 and +0.15 µs). The whole process
+retired fewer instructions in every pair, a median reduction of 1.68%.
+
+The [96 runs](metal-2026-12-31-bindings.csv) alternated order on an M5 Pro
+with offscreen Metal and Inauguration 0.9.323. Both builds used `4b5f0526`
+with the code changes from `128549bb`, `0000429b`, `ed1f96d9` and `80049918`.
+One-minute load ranged from 3.64 to 4.39. All 26,976 frames passed the
+[320-row trace](#repeat-the-320-row-trace) checks. Captures of frames 140,
+279 and 280 matched exactly, including the change alone on `4b5f0526`.
+The edit changed 102 pixels and undo restored all of them.
 
 ## Stationary selection on Linux
 

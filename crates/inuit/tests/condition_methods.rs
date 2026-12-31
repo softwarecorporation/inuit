@@ -24,6 +24,99 @@ fn assert_texts(ir: &str, data: &[u8], expected: &[&str]) {
 }
 
 #[test]
+fn childless_button_literals_match_native_and_only_paths_stay_live() {
+    let source = "button label=\"{name}\"\nbutton label={true}\nbutton label={42}\nbutton label={name}\n";
+    let live = lower_for_inuit(source).unwrap();
+    let mut host = inuit::Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
+    for name in [" Alice ", "Bob", "\tClaire  "] {
+        let data = serde_json::json!({"name":name});
+        let native: serde_json::Value = serde_json::from_str(&lower(source, &data).unwrap()).unwrap();
+        let labels: Vec<_> = native["root"].as_array().unwrap().iter()
+            .map(|button| button["label"].as_str().unwrap()).collect();
+        assert_eq!(labels, ["{name}", "true", "42", name.trim()]);
+        let data = data.to_string();
+        assert_texts(&live, data.as_bytes(), &labels);
+        let frame = host.frame(live.as_bytes(), data.as_bytes(), 240., 240., 1.).unwrap();
+        let visible: Vec<_> = frame.screen.nodes[0].children().map(|id| {
+            let child = frame.screen.node(id).unwrap().children().next().unwrap();
+            frame.screen.node(child).unwrap().text
+        }).collect();
+        assert_eq!(visible, labels);
+        let tree = inuit::tree_json(&frame);
+        let names: Vec<_> = tree["accessibility"].as_array().unwrap().iter()
+            .filter(|node| node["role"] == "button").map(|node| node["name"].as_str().unwrap()).collect();
+        assert_eq!(names, labels);
+    }
+}
+
+#[test]
+fn generated_labels_center_unless_the_button_sets_alignment() {
+    use inuit_core::tree::Justify;
+    let live = lower_for_inuit("div w-[240px]\n  button #open label=\"Open\" h-[48px]\n  button label=\"Next\" justify-end\n  button\n    span\n      \"{name}\"").unwrap();
+    let mut host = inuit::Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
+    let frame = host.frame(live.as_bytes(), br#"{"name":" Alice "}"#, 240., 240., 1.).unwrap();
+    let screen = &frame.screen;
+    let open = screen.find("open").unwrap();
+    let label = screen.node(open).unwrap().children().next().unwrap();
+    let button = frame.layout.nodes[open as usize].rect;
+    let text = frame.layout.nodes[label as usize].rect;
+    assert!(text.h < button.h);
+    assert!((text.x + text.w / 2. - button.x - button.w / 2.).abs() < 1.);
+    assert!((text.y + text.h / 2. - button.y - button.h / 2.).abs() < 1.);
+    let positions: Vec<_> = screen.nodes.iter().filter(|n| n.kind == Kind::Button).map(|n| n.justify).collect();
+    assert_eq!(positions, [Justify::Center, Justify::End, Justify::Start]);
+    assert!(screen.nodes.iter().any(|n| n.text == " Alice "));
+}
+
+#[test]
+fn generated_labels_follow_responsive_text_styles() {
+    use inuit_core::tree::Align;
+    let live = lower_for_inuit(r#"button label={title} w-[80px] text-left line-clamp-1 sm:text-right sm:line-clamp-2 dark:truncate"#).unwrap();
+    let mut host = inuit::Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
+    for (width, appearance, align, lines) in [
+        (639., "light", Align::Start, 1),
+        (640., "light", Align::End, 2),
+        (640., "dark", Align::End, 1),
+        (639., "light", Align::Start, 1),
+    ] {
+        let data = serde_json::json!({"title":"One two three", "inuit":{"appearance":appearance}}).to_string();
+        let frame = host.frame(live.as_bytes(), data.as_bytes(), width, 160., 1.).unwrap();
+        let label = frame.screen.nodes.iter().find(|n| n.kind == Kind::Text).unwrap();
+        assert_eq!(label.text, "One two three");
+        assert_eq!((label.style.text_align, label.style.line_clamp), (align, lines), "{width} {appearance}");
+    }
+}
+
+#[test]
+fn generated_labels_leave_spacing_on_the_button() {
+    use inuit_core::tree::Edges;
+    let live = lower_for_inuit(r#"button label="Open" p-4 m-2 sm:p-2 sm:m-1"#).unwrap();
+    let mut host = inuit::Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
+    for width in [639., 640.] {
+        let frame = host.frame(live.as_bytes(), b"{}", width, 160., 1.).unwrap();
+        let button = frame.screen.nodes.iter().find(|n| n.kind == Kind::Button).unwrap();
+        let label = frame.screen.node(button.children().next().unwrap()).unwrap();
+        assert!(button.style.padding.left > 0. && button.style.margin.top > 0.);
+        assert_eq!((label.style.padding, label.style.margin), (Edges::ZERO, Edges::ZERO));
+    }
+}
+
+#[test]
+fn responsive_mesh_keeps_only_the_generated_name() {
+    let source = "vstack sm:mesh-3d w-[256px] h-[192px]\n  button label=\"Port\" sm:triangle-[-3,-2,2,6,-4,4,0,5,4] bg-[#ec5247]";
+    let live = lower_for_inuit(source).unwrap();
+    let mut host = inuit::Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
+    for width in [639., 640., 639.] {
+        let frame = host.frame(live.as_bytes(), b"{}", width, 240., 1.).unwrap();
+        let button = frame.screen.nodes.iter().find(|n| n.kind == Kind::Button).unwrap();
+        assert_eq!(button.name, "Port");
+        assert_eq!(button.children().len(), usize::from(width < 640.));
+    }
+    let explicit = lower_for_inuit(&format!("{source}\n    span\n      \"{{name}}\"")).unwrap();
+    assert!(host.frame(explicit.as_bytes(), br#"{"name":"Port"}"#, 640., 240., 1.).is_err());
+}
+
+#[test]
 fn match_keeps_one_column_and_the_first_arm() {
     let indent = r#"match {state}
   "a&&b" =>

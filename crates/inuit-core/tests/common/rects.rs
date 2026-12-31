@@ -213,6 +213,29 @@ pub fn for_each(every: usize, nan_results: bool, mut visit: impl FnMut(&Case)) -
         }
     }
 
+    // Check both implementations against explicit answers, even when they agree.
+    for (value, down, up, nearest) in [
+        (0.5f32.next_down(), 0., 1., 0.),
+        (0.5, 0., 1., 1.),
+        (0.5f32.next_up(), 0., 1., 1.),
+        (8_388_607.5, 8_388_607., 8_388_608., 8_388_608.),
+        (8_388_609., 8_388_609., 8_388_609., 8_388_609.),
+        (4_294_967_296., 4_294_967_296., 4_294_967_296., 4_294_967_296.),
+        (f32::MAX, f32::MAX, f32::MAX, f32::MAX),
+    ] {
+        for (x, lo, hi, near) in [(value, down, up, nearest), (-value, -up, -down, -nearest)] {
+            let bits = x.to_bits();
+            for (ask, actual, expected) in [
+                (Ask::Floor(bits), floor(x), lo),
+                (Ask::Ceil(bits), ceil(x), hi),
+                (Ask::Round(bits), round(x), near),
+            ] {
+                assert_eq!(actual.to_bits(), expected.to_bits(), "{ask:?}");
+                visit(&Case { ask, expected: vec![expected.to_bits()] });
+                cases += 1;
+            }
+        }
+    }
     for value in EDGES {
         for single in [Ask::Floor, Ask::Ceil, Ask::Round, Ask::Sqrt] {
             ask(&mut visit, &mut cases, &mut seen, 1, nan_results, single(value));
