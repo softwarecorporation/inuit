@@ -1636,8 +1636,10 @@ it needs.
    Metal, software and the guest use the same boxes. A `picker` reads its
    bound string at frame time and lays out its options as equal-width buttons.
    Their keys identify the values, including when labels repeat. The program
-   owns the selection. The reader refuses any
-   other kind of node by name.
+   owns the selection. A `tabs` node uses the same buttons above the active
+   panel. View IR keeps every panel, but only the selected one contributes
+   layout, drawing records and hit targets. The reader refuses any other
+   kind of node by name.
    A binding that the data does not hold draws nothing for the node that
    reads it: an empty text, no rows from a loop, no picture. A bar is shown
    with data that changes shape, before its first search and after it. A

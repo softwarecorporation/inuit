@@ -347,14 +347,32 @@ impl Lower {
 
         match tag {
             "button" => self.button(element, &classes, &known),
-            "progress" | "picker" => {
-                let ir = render_nodes_to_ir(&[Node::Element(element.clone())], &TemplateContext::new())
+            "progress" | "picker" | "tabs" => {
+                // Let Crepus name the tabs, but lower panel contents here so
+                // bindings survive until the frame supplies its context.
+                let mut control = element.clone();
+                let mut panels = Vec::new();
+                if tag == "tabs" {
+                    for child in &mut control.children {
+                        if let Node::Element(tab) = child {
+                            if !matches!(tab.tag.as_str(), "tab" | "page") {
+                                return Err(LowerError::Unsupported(format!("{} inside tabs", tab.tag)));
+                            }
+                            panels.push(self.nodes(&tab.children)?);
+                            tab.children.clear();
+                        }
+                    }
+                }
+                let ir = render_nodes_to_ir(&[Node::Element(control)], &TemplateContext::new())
                     .map_err(|error| LowerError::Template(error.to_string()))?;
                 let Some(control) = ir.root.first() else { return Ok(vec![]); };
                 let mut value = serde_json::to_value(control)
                     .map_err(|error| LowerError::Template(error.to_string()))?;
                 if let Some(id) = &element.id { value["style"]["id"] = json!(id); }
-                if tag == "picker" { self.disabled_state(element, &mut value); }
+                for (index, children) in panels.into_iter().enumerate() {
+                    value["tabs"][index]["children"] = Value::Array(children);
+                }
+                if tag != "progress" { self.disabled_state(element, &mut value); }
                 Ok(vec![value])
             }
             "img" | "image" => {

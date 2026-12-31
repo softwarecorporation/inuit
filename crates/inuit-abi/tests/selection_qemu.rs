@@ -14,7 +14,7 @@ fn control_cases(cases: &[(&str, &str)]) -> (Vec<u8>, Vec<u8>) {
     let mut expected = Vec::new();
     for &(template, context) in cases {
         let ir = inuit_crepus::lower_for_inuit(template).unwrap();
-        let frame = host.frame(ir.as_bytes(), context.as_bytes(), 96., 32., 1.).unwrap();
+        let frame = host.frame(ir.as_bytes(), context.as_bytes(), 96., 120., 1.).unwrap();
         expected.extend(inuit::software(&frame));
         for document in [ir.as_str(), context] {
             input.extend_from_slice(document.as_bytes());
@@ -39,7 +39,7 @@ fn progress_fills_only_its_share_of_the_track() {
     assert_eq!(bar["kind"], "progress");
     assert_eq!(bar["label"], "Transfer");
     let (_, pixels) = control_cases(PROGRESS);
-    let frames: Vec<_> = pixels.chunks_exact(96 * 32 * 4).collect();
+    let frames: Vec<_> = pixels.chunks_exact(96 * 120 * 4).collect();
     let row = |i: usize| &frames[i][3 * 96 * 4..4 * 96 * 4];
     assert_ne!(row(1), row(3));
     assert_eq!(&row(2)[..36 * 4], &row(3)[..36 * 4]);
@@ -50,7 +50,7 @@ fn progress_fills_only_its_share_of_the_track() {
 #[ignore = "requires the freestanding release library and QEMU"]
 fn progress_matches_the_host() {
     let (input, pixels) = control_cases(PROGRESS);
-    assert!(guest(FACE, &input, &[]) == pixels, "progress pixels differ");
+    assert!(guest(FACE, &input, &["--controls"]) == pixels, "progress pixels differ");
 }
 
 const PICKER: &str = include_str!("../../../examples/controls/picker.crepus");
@@ -64,7 +64,7 @@ const PICKERS: &[(&str, &str)] = &[
 #[test]
 fn picker_selection_follows_the_model_and_taps_name_the_option() {
     let (_, pixels) = control_cases(PICKERS);
-    let size = 96 * 32 * 4;
+    let size = 96 * 120 * 4;
     assert_ne!(pixels[..size], pixels[size..2 * size]);
     let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
     let ir = inuit_crepus::lower_for_inuit(PICKER).unwrap();
@@ -85,7 +85,41 @@ fn picker_selection_follows_the_model_and_taps_name_the_option() {
 #[ignore = "requires the freestanding release library and QEMU"]
 fn picker_matches_the_host() {
     let (input, pixels) = control_cases(PICKERS);
-    assert!(guest(FACE, &input, &[]) == pixels, "picker pixels differ");
+    assert!(guest(FACE, &input, &["--controls"]) == pixels, "picker pixels differ");
+}
+
+const TABS: &str = include_str!("../../../examples/controls/tabs.crepus");
+const PAGES: &[(&str, &str)] = &[
+    (TABS, r#"{"page":"photos"}"#),
+    (TABS, r#"{"page":"files"}"#),
+    (TABS, "{}"),
+    ("tabs bind=page", "{}"),
+    ("<tabs bind=\"page\" disabled={true}><tab value=\"a\" label=\"Albums\" /></tabs>", "{}"),
+];
+
+#[test]
+fn tabs_draw_only_the_active_panel_and_default_to_the_first() {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let ir = inuit_crepus::lower_for_inuit(TABS).unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&ir).unwrap();
+    assert_eq!(tree["root"][0]["kind"], "tabs");
+    assert_eq!(tree["root"][0]["tabs"][0]["icon"], "photo.on.rectangle");
+    for (index, expected) in ["Photos screen", "Files screen", "Photos screen"].iter().enumerate() {
+        let frame = host.frame(ir.as_bytes(), PAGES[index].1.as_bytes(), 320., 144., 1.).unwrap();
+        let panels: Vec<_> = frame.screen.nodes.iter().map(|n| n.text).filter(|t| t.ends_with(" screen")).collect();
+        assert_eq!(panels, [*expected]);
+        let tap = inuit::tap_line(&frame, 240., 16., serde_json::Value::Null);
+        assert_eq!(tap["event"], "page");
+        assert_eq!(tap["key"], "files");
+    }
+    control_cases(PAGES);
+}
+
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
+fn tabs_match_the_host() {
+    let (input, pixels) = control_cases(PAGES);
+    assert!(guest(FACE, &input, &["--controls"]) == pixels, "tab pixels differ");
 }
 
 #[test]

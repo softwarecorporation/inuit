@@ -96,6 +96,22 @@ A tap reports the option value as `key` and the `@change` handler (by default
 the binding path) as `event`. Set the bound string to that key in the next
 frame to change the selection. See [the example](../examples/controls/picker.crepus).
 
+## Tabs
+
+```crepus
+tabs bind=page
+  tab value="photos" label="Photos" icon="photo.on.rectangle"
+    div "Photos screen"
+  tab value="files" label="Files"
+    div "Files screen"
+```
+
+Set `page` to `files` to show the Files panel. A missing or unknown value
+opens the first panel. With no tabs there are no choices or panels. As with
+a picker, the caller handles the reported key and updates the binding.
+`disabled=true` prevents tab changes. The [example](../examples/controls/tabs.crepus)
+keeps the platform icon name in View IR; Inuit draws the text label only.
+
 ## Pictures
 
 Use `image href="noon.svg"` for a local file or `image href={photo}` for a

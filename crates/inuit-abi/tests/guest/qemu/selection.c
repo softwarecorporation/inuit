@@ -6,9 +6,14 @@ extern uint32_t inuit_render(const RenderRequest *, RenderReport *);
 
 __attribute__((section(".entry")))
 int boot(const uint8_t *font, const uint8_t *cases, const uint8_t *end) {
-    uint8_t scratch[1 << 20], pixels[96 * 32 * 4];
+#ifdef CONTROL_FRAMES
+    enum { height = 120 }; // Include the panel below the tab row.
+#else
+    enum { height = 32 };
+#endif
+    uint8_t scratch[1 << 20], pixels[96 * height * 4];
     RenderRequest req = {
-        .width = 96, .height = 32, .scale = 1, .font = font, .font_len = cases - font,
+        .width = 96, .height = height, .scale = 1, .font = font, .font_len = cases - font,
         .scratch = scratch, .scratch_len = sizeof scratch, .pixels = pixels, .stride = 96 * 4,
     };
     while (cases < end) {

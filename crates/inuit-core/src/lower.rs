@@ -763,7 +763,7 @@ impl<'a> Lower<'a, '_> {
 
         let source = kind;
         let (kind, role) = match kind.as_bytes() {
-            b"progress" | b"picker" | b"stack" => (Kind::Stack, Role::Group),
+            b"progress" | b"picker" | b"tabs" | b"stack" => (Kind::Stack, Role::Group),
             // GPUI's invisible leaves still measure as text, but contribute
             // neither a reader row nor a name to an enclosing button.
             #[cfg(feature = "gpui-layout-text")]
@@ -809,14 +809,30 @@ impl<'a> Lower<'a, '_> {
         if matches!(kind, Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem) {
             let children = match source {
                 "progress" => progress_children(node, at, self.attribute(node, "label", scope), scratch)?,
-                "picker" => {
+                "picker" | "tabs" => {
                     self.direct = false;
                     let bind = node.field("bind").and_then(Json::str).unwrap_or("");
                     let selected = self.lookup(bind, scope).ok().and_then(Model::str);
                     let event = node.field("onChange").and_then(Json::str).unwrap_or(self.address(bind, scope, scratch)?);
-                    let options = node.field("options").map(Json::arr).ok_or(ReadError::BadField { at, field: "options" })?;
+                    let field = if source == "tabs" { "tabs" } else { "options" };
+                    let options = node.field(field).map(Json::arr).ok_or(ReadError::BadField { at, field })?;
                     let disabled = self.nodes.as_slice()[at as usize].disabled;
-                    choice_buttons(options, selected, event, disabled, at, scratch)?
+                    if source == "tabs" {
+                        let active = options.iter().find(|tab| tab.field("value").and_then(Json::str) == selected)
+                            .or_else(|| options.first());
+                        let value = active.and_then(|tab| tab.field("value")).and_then(Json::str);
+                        let buttons = choice_buttons(options, value, event, disabled, at, scratch)?;
+                        let header = Json::Obj(scratch.put_slice(&[
+                            json::Field { key: "kind", value: Json::Str("stack") },
+                            json::Field { key: "axis", value: Json::Str("row") },
+                            json::Field { key: "role", value: Json::Str("tablist") },
+                            json::Field { key: "children", value: Json::Arr(buttons) },
+                        ])?);
+                        let panel = active.and_then(|tab| tab.field("children")).map(Json::arr).unwrap_or(&[]);
+                        &*scratch.init_with(panel.len() + 1, |i| if i == 0 { header } else { panel[i - 1] })?
+                    } else {
+                        choice_buttons(options, selected, event, disabled, at, scratch)?
+                    }
                 }
                 _ => node.field("children").map(Json::arr).unwrap_or(&[]),
             };
@@ -1026,7 +1042,10 @@ impl<'a> Lower<'a, '_> {
         semantics.explicit_name = !spoken.is_empty() || !self.attribute(node, "label", scope).is_empty();
         match kind {
             Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem => {
-                if node.field("kind").and_then(Json::str) == Some("picker") {
+                if node.field("kind").and_then(Json::str) == Some("tabs") {
+                    out.axis = Axis::Column;
+                    out.align = Align::Stretch;
+                } else if node.field("kind").and_then(Json::str) == Some("picker") {
                     out.axis = Axis::Row;
                     out.align = Align::Stretch;
                     semantics.role = "radiogroup";
