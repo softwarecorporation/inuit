@@ -69,9 +69,7 @@ fn path_pixels_and_limits() {
     if !linked {
         println!("path.in not linked; checking Rust fixtures only on host");
     }
-    let mut file = b"INUITCG1".to_vec();
-    file.extend(27u32.to_le_bytes());
-    file.extend(0u32.to_le_bytes());
+    let mut file = guest::header(27, 0);
     let mut count = 0u32;
     let mut check =
         |cmd: &[C], window: [i32; 4], mode: i64, room: usize, bytes: usize, status: i64| {

@@ -2,9 +2,7 @@
 mod guest;
 
 fn cases<const N: usize>(kind: u32, rows: impl Iterator<Item = [i64; N]>) -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(kind.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(kind, 0);
     let mut count = 0u32;
     for row in rows {
         for word in row {

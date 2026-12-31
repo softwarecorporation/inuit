@@ -28,9 +28,7 @@ const EVERY: usize = 40;
 
 /// The cases of kind 23 for the harness: every call, with what the Rust gives.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(23u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(23, 0);
     let mut count = 0u32;
     numbers::for_each(EVERY, |case| {
         let (kept, bits) = numbers::answer(case);
@@ -59,9 +57,7 @@ fn guest_numbers_of_json_match_rust() {
 /// Kind 38: source length, visible length, returned word, output bits, then
 /// source bytes padded to eight. Hidden suffixes test the explicit length.
 fn read_cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(38u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(38, 0);
     let mut count = 0u32;
     let mut push = |text: &str, len: usize, returned: u64, bits: u64| {
         assert!(len <= text.len());

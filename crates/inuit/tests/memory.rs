@@ -8,9 +8,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 struct Counting;
 
 static ALIVE: AtomicUsize = AtomicUsize::new(0);
+static LARGEST: AtomicUsize = AtomicUsize::new(0);
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        LARGEST.fetch_max(layout.size(), Ordering::Relaxed);
         ALIVE.fetch_add(layout.size(), Ordering::Relaxed);
         unsafe { System.alloc(layout) }
     }
@@ -55,4 +57,22 @@ fn a_dropped_host_gives_back_its_fonts_and_its_arena() {
         let after = ALIVE.load(Ordering::Relaxed);
         assert!(after <= before, "{}: {} bytes stayed after the host was dropped", if owned { "an owning host" } else { "a borrowing host" }, after - before);
     }
+    warm_edit_does_not_allocate_a_second_tree(font);
+}
+
+fn warm_edit_does_not_allocate_a_second_tree(font: &[u8]) {
+    use inuit_window::Frames;
+    let source = format!("div\n  span\n    \"{{label}}\"\n{}", "  spacer h-1\n".repeat(128));
+    let a = br#"{"label":"Trail"}"#;
+    let b = br#"{"label":"Trail!"}"#;
+    let host = inuit::Host::new(font.to_vec(), 0).unwrap();
+    let mut app = inuit::ScreenFrames::new(host, &source, a).unwrap();
+    let handle = app.handle();
+    for data in [a.as_slice(), b, a, b] {
+        handle.set_data(data).unwrap();
+        LARGEST.store(0, Ordering::Relaxed);
+        app.frame(320., 600., 1., &[], &mut |_| {}).unwrap();
+    }
+    let largest = LARGEST.load(Ordering::Relaxed);
+    assert!(largest < 128 * size_of::<inuit_layout::LayoutNode>(), "allocated {largest} bytes");
 }

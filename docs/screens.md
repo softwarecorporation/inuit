@@ -41,13 +41,18 @@ Crepus literals even when the model has fields with those names.
 For display-only text and containers with static classes,
 `inuit_crepus::lower_snapshot(source, &data)`
 evaluates [scoped declarations and branches](../examples/template-expressions).
+Snapshots keep the direction of a `stack` and the container around a raw
+text expression, even after the expression becomes a literal. Inside a
+paragraph, a span around an expression keeps its inline style instead.
 Call it again when the data changes. It rejects controls, handlers, bindings,
 and includes.
 
 The CLI and `inuit_crepus::lower_for_frame_at(path, &data)` use live lowering
-unless a `let` or `default` declaration requires a display snapshot. The file
-supplies a base directory for includes with literal props. Lower again when
-the data changes. Use `lower_for_inuit_at` to require a live template.
+unless a `let` or `default` declaration anywhere in the file requires a
+display snapshot. Snapshots reject includes because included controls could
+change while computed text stays frozen. Live files can include other live
+files, but included files cannot declare locals. Lower again when the data
+changes. Use `lower_for_inuit_at` to require a live template.
 
 ## Match a live value
 
@@ -268,6 +273,8 @@ to compare both trees and PNGs with the paired Crepus templates.
 
 In a row or column, negative margins such as `-mt-4` move a child back
 toward the preceding content and shift the siblings that follow it.
+Where siblings overlap, the later one paints on top and receives taps.
+You can still scroll to the far edge of an earlier, larger child.
 Crepus ignores negative padding classes and keeps the last valid padding.
 
 Give `zstack` a fixed width and height. Each child starts at the same padded
@@ -506,7 +513,13 @@ The [word movement test](../crates/inuit/tests/typing.rs) covers both directions
 
 ## Accessibility and control paths
 
-Give a button or input a spoken name with `label="Search files"`. Without a
+Give a button or input a spoken name with `label="Search files"`. A button
+without children centers the label unless you set its alignment. The label
+follows responsive text alignment, line limits and overflow. Padding and
+margins apply once, to the button. A mesh button keeps only the spoken name.
+Inuit trims outer whitespace each time
+it reads a bound label, but preserves it in ordinary text. `label="{name}"` displays the
+braces literally, while `label={name}` reads the current name. Without a
 label, Inuit joins the text inside a button in reading order or uses an
 input's placeholder. The key is the last fallback. The `accessibility` list
 in `--tree` and `--after-tree` reports names, paths, rectangles in points,
