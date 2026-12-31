@@ -53,6 +53,41 @@ fn progress_matches_the_host() {
     assert!(guest(FACE, &input, &[]) == pixels, "progress pixels differ");
 }
 
+const PICKER: &str = include_str!("../../../examples/controls/picker.crepus");
+const PICKERS: &[(&str, &str)] = &[
+    (PICKER, r#"{"mode":"matrix"}"#),
+    (PICKER, r#"{"mode":"stalwart"}"#),
+    ("picker bind=mode", "{}"),
+    ("<picker bind=\"mode\" disabled={true}><option value=\"a\">Automatic</option></picker>", "{}"),
+];
+
+#[test]
+fn picker_selection_follows_the_model_and_taps_name_the_option() {
+    let (_, pixels) = control_cases(PICKERS);
+    let size = 96 * 32 * 4;
+    assert_ne!(pixels[..size], pixels[size..2 * size]);
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let ir = inuit_crepus::lower_for_inuit(PICKER).unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&ir).unwrap();
+    let picker = &tree["root"][0]["children"][0];
+    assert_eq!(picker["kind"], "picker");
+    assert_eq!(picker["options"][1]["value"], "stalwart");
+    let frame = host.frame(ir.as_bytes(), PICKERS[0].1.as_bytes(), 320., 64., 1.).unwrap();
+    let tap = inuit::tap_line(&frame, 240., 16., serde_json::Value::Null);
+    assert_eq!(tap["event"], "mode");
+    assert_eq!(tap["key"], "stalwart");
+    let ir = inuit_crepus::lower_for_inuit(PICKERS[3].0).unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 320., 64., 1.).unwrap();
+    assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["hit"], false);
+}
+
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
+fn picker_matches_the_host() {
+    let (input, pixels) = control_cases(PICKERS);
+    assert!(guest(FACE, &input, &[]) == pixels, "picker pixels differ");
+}
+
 #[test]
 #[ignore = "requires the freestanding release library and QEMU"]
 fn mesh_pixels_and_taps_follow_the_nearest_face() {

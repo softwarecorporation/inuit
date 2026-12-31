@@ -1633,7 +1633,10 @@ it needs.
    progress bars. A `progress` node keeps its numeric `value` and `max` in
    View IR. The reader turns it into an optional label and a row whose two
    boxes share the width in proportion to completed and remaining work.
-   Metal, software and the guest use the same boxes. The reader refuses any
+   Metal, software and the guest use the same boxes. A `picker` reads its
+   bound string at frame time and lays out its options as equal-width buttons.
+   Their keys identify the values, including when labels repeat. The program
+   owns the selection. The reader refuses any
    other kind of node by name.
    A binding that the data does not hold draws nothing for the node that
    reads it: an empty text, no rows from a loop, no picture. A bar is shown

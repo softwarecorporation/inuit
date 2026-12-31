@@ -761,10 +761,9 @@ impl<'a> Lower<'a, '_> {
             return Ok(());
         }
 
-        let progress = kind == "progress";
+        let source = kind;
         let (kind, role) = match kind.as_bytes() {
-            b"progress" => (Kind::Stack, Role::Group),
-            b"stack" => (Kind::Stack, Role::Group),
+            b"progress" | b"picker" | b"stack" => (Kind::Stack, Role::Group),
             // GPUI's invisible leaves still measure as text, but contribute
             // neither a reader row nor a name to an enclosing button.
             #[cfg(feature = "gpui-layout-text")]
@@ -808,10 +807,18 @@ impl<'a> Lower<'a, '_> {
             return Ok(());
         };
         if matches!(kind, Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem) {
-            let children = if progress {
-                progress_children(node, at, self.attribute(node, "label", scope), scratch)?
-            } else {
-                node.field("children").map(Json::arr).unwrap_or(&[])
+            let children = match source {
+                "progress" => progress_children(node, at, self.attribute(node, "label", scope), scratch)?,
+                "picker" => {
+                    self.direct = false;
+                    let bind = node.field("bind").and_then(Json::str).unwrap_or("");
+                    let selected = self.lookup(bind, scope).ok().and_then(Model::str);
+                    let event = node.field("onChange").and_then(Json::str).unwrap_or(self.address(bind, scope, scratch)?);
+                    let options = node.field("options").map(Json::arr).ok_or(ReadError::BadField { at, field: "options" })?;
+                    let disabled = self.nodes.as_slice()[at as usize].disabled;
+                    choice_buttons(options, selected, event, disabled, at, scratch)?
+                }
+                _ => node.field("children").map(Json::arr).unwrap_or(&[]),
             };
             for (index, child) in children.iter().enumerate() {
                 self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
@@ -1019,7 +1026,11 @@ impl<'a> Lower<'a, '_> {
         semantics.explicit_name = !spoken.is_empty() || !self.attribute(node, "label", scope).is_empty();
         match kind {
             Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem => {
-                if node.field("kind").and_then(Json::str) == Some("progress") {
+                if node.field("kind").and_then(Json::str) == Some("picker") {
+                    out.axis = Axis::Row;
+                    out.align = Align::Stretch;
+                    semantics.role = "radiogroup";
+                } else if node.field("kind").and_then(Json::str) == Some("progress") {
                     out.axis = Axis::Column;
                     out.align = Align::Stretch;
                     semantics.role = "progressbar";
@@ -2349,6 +2360,31 @@ pub fn border_width(size: &str) -> Option<f32> {
         }
     };
     Some(points)
+}
+
+fn choice_buttons<'a>(options: &[Json<'a>], selected: Option<&str>, event: &'a str, disabled: bool,
+    at: u32, scratch: &mut Scratch<'a>) -> Result<&'a [Json<'a>], ReadError> {
+    use Json::{Bool, Num, Obj, Str};
+    let buttons = scratch.filled(options.len(), Json::Null)?;
+    let field = |key, value| json::Field { key, value };
+    for (button, option) in buttons.iter_mut().zip(options) {
+        let value = option.field("value").and_then(Json::str).ok_or(ReadError::BadField { at, field: "value" })?;
+        let label = option.field("label").and_then(Json::str).ok_or(ReadError::BadField { at, field: "label" })?;
+        let (background, ink) = match (disabled, selected == Some(value)) {
+            (true, true) => ("#cbd5e1", "#475569"),
+            (true, false) => ("#f1f5f9", "#64748b"),
+            (false, true) => ("#1d4ed8", "#ffffff"),
+            (false, false) => ("#e2e8f0", "#1e293b"),
+        };
+        let style = Obj(scratch.put_slice(&[
+            field("id", Str(value)), field("flexGrow", Num(1.0)), field("width", Num(0.0)),
+            field("minHeight", Num(44.0)), field("padding", Num(4.0)), field("fontSize", Num(14.0)),
+            field("backgroundColor", Str(background)), field("foregroundColor", Str(ink)),
+        ])?);
+        *button = Obj(scratch.put_slice(&[field("kind", Str("button")), field("label", Str(label)),
+            field("style", style), field("onClick", Str(event)), field("disabled", Bool(disabled))])?);
+    }
+    Ok(buttons)
 }
 
 // Resolve the fraction before layout, but let the row distribute the actual

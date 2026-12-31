@@ -81,6 +81,21 @@ width, stays empty below zero and fills at or above `max`. The default value
 is zero and the default maximum is 100. A maximum must be positive.
 See [the Crepus example](../examples/controls/progress.crepus).
 
+## Picker
+
+```crepus
+picker bind=mode
+  span value="matrix" "Matrix"
+  span "Stalwart"
+```
+
+With `{"mode":"stalwart"}` the second segment is selected. Crepus derives
+`stalwart` from the label when there is no `value`. An empty picker has no
+buttons. A disabled picker still displays the selection but sends no events.
+A tap reports the option value as `key` and the `@change` handler (by default
+the binding path) as `event`. Set the bound string to that key in the next
+frame to change the selection. See [the example](../examples/controls/picker.crepus).
+
 ## Pictures
 
 Use `image href="noon.svg"` for a local file or `image href={photo}` for a

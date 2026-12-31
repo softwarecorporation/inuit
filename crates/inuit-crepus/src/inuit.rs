@@ -347,13 +347,14 @@ impl Lower {
 
         match tag {
             "button" => self.button(element, &classes, &known),
-            "progress" => {
+            "progress" | "picker" => {
                 let ir = render_nodes_to_ir(&[Node::Element(element.clone())], &TemplateContext::new())
                     .map_err(|error| LowerError::Template(error.to_string()))?;
                 let Some(control) = ir.root.first() else { return Ok(vec![]); };
                 let mut value = serde_json::to_value(control)
                     .map_err(|error| LowerError::Template(error.to_string()))?;
                 if let Some(id) = &element.id { value["style"]["id"] = json!(id); }
+                if tag == "picker" { self.disabled_state(element, &mut value); }
                 Ok(vec![value])
             }
             "img" | "image" => {
