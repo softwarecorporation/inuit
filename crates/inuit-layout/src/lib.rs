@@ -1551,6 +1551,29 @@ fn fixed_main_of(node: &Node<'_>, axis: Axis) -> Option<f32> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static ROOM_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn column_checks_remaining_room_only_for_the_scroller() {
+    let ir = br#"{"version":7,"root":[
+        {"kind":"stack","axis":"column","children":[{"kind":"spacer","style":{"height":23}}]},
+        {"kind":"scroll","axis":"column","children":[{"kind":"spacer","style":{"height":120}}]}
+    ]}"#;
+    let mut bytes = [0; 32768];
+    let scratch = &mut Scratch::new(&mut bytes);
+    let screen = inuit_core::read_view_ir(ir, None, 1., scratch).expect("screen");
+    let font = include_bytes!("../../../examples/fonts/InstrumentSans[wdth,wght].ttf");
+    let face = inuit_text::Face::new(font, 0, 400).expect("font");
+    ROOM_PROBES.set(0);
+    let laid = layout(&screen, 100., 80., &mut inuit_text::SingleFace(&face), scratch).expect("layout");
+    let heights: Vec<_> = laid.nodes.iter().skip(1).take(2).map(|n| n.rect.h).collect();
+    assert_eq!(heights, [23., 57.]);
+    assert_eq!(ROOM_PROBES.get(), 1);
+}
+
 /// How many gaps lie between `count` children.
 pub fn gaps(count: usize) -> f32 {
     if count > 1 { count as f32 - 1.0 } else { 0.0 }
@@ -2597,12 +2620,16 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     // and keeps its own width and height there.
                     // A row that centers overflow measures auto text at its natural width.
                     let intrinsic = center_overflow && child.kind == Kind::Text && child.style.width == Size::Auto;
-                    let left = inner_main.filter(|_| !scrollable && !intrinsic && !zero).map(|room| {
+                    let cap_scroll = !row && matches!(child.kind, Kind::Scroll | Kind::List);
+                    let needs_room = row || child.style.height == Size::Fill || cap_scroll;
+                    let left = inner_main.filter(|_| needs_room && !scrollable && !intrinsic && !zero).map(|room| {
                         // Measure siblings against the same width before dividing
                         // a shortage. Otherwise the last text pays for it all.
                         let fills = child.style.width == Size::Fill || (child.style.flex_grow > 0.0 && child.kind != Kind::Text);
                         let wrap = row && node.style.wrap;
                         let shrink = row && shrink;
+                        #[cfg(test)]
+                        ROOM_PROBES.set(ROOM_PROBES.get() + 1);
                         inuit_inaug::child_room_of(room, used, main_gap, count, around, wrap, shrink, fills).unwrap_or_else(|| {
                             if wrap { (room - around).max(0.) }
                             else if shrink && !fills { room }
@@ -2630,7 +2657,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
                     let main = if wrapping { size.0 } else { along_through(size, axis) };
                     // A box that scrolls is no taller than the room that is left
                     // in the column, and scrolls what does not fit.
-                    if !row && matches!(child.kind, Kind::Scroll | Kind::List) {
+                    if cap_scroll {
                         left.map_or(main, |left| main.min(left))
                     } else {
                         main

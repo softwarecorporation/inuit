@@ -777,6 +777,10 @@ where the stack is placed for real. The engine lends a node from the screen inst
 copying it. A node is 416 bytes and a stack asks for each of its children
 several times; a frame of a list of 320 rows asked 69,000 times.
 
+When measuring a column, the stack calculates remaining height only for
+children that fill it or scroll. Other children measure at content height,
+but their heights still count against the room left for later siblings.
+
 A host keeps what it measured of the texts of a screen from one frame to the
 next. Shaping a text costs more than laying out everything else around it: on
 the Mac of 2026-12-22 the shortest time to shape a text of nine characters was
