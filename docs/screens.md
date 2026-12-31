@@ -278,11 +278,13 @@ to compare both trees and PNGs with the paired Crepus templates.
 
 ## Overlapping controls
 
+These examples assume start alignment and start justification.
 In a column, `-mt-4` moves the child and its following siblings up. A
 negative bottom margin moves only the following siblings up. In a row,
 the same rules apply to the left and right margins. A top margin in a
 row changes the child's vertical position without shifting siblings along
 the row.
+
 Where siblings overlap, the later one paints on top and receives taps.
 You can scroll to the far edge of an earlier, larger child through a
 wrapper unless the wrapper clips its content or scrolls independently.
