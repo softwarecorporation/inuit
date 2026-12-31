@@ -604,10 +604,10 @@ impl Lower {
         let mut literal_label = None;
         if children.is_empty() {
             let mut label = text_node(&[], known);
-            // A mesh's label names the object without adding a visible face.
-            if !classes.split_whitespace().any(|class| class.starts_with("triangle-["))
-                && let Some(raw) = raw_attribute(element, "label")
-            {
+            // Only the reader knows whether the selected presentation is a mesh.
+            label["buttonLabel"] = json!(true);
+            let authored = raw_attribute(element, "label");
+            if let Some(raw) = authored {
                 if let Some(text) = literal_text(raw) {
                     label["content"] = json!(text.trim());
                     literal_label = Some(text);
@@ -617,9 +617,9 @@ impl Lower {
                     label["content"] = json!(display_attribute(raw).trim());
                 }
             }
-            if element.classes.iter().any(|c| adaptive_class(c).is_some()) {
-                // Keep the label's intrinsic spacing and non-inherited text settings.
-                // Copying the button's paint or hover classes would mask state changes.
+            if authored.is_some() || element.classes.iter().any(|c| adaptive_class(c).is_some()) {
+                // Copying the button's dimensions makes its label fill the box,
+                // leaving no room for alignment. Its paint would also mask hover.
                 if let Some(style) = label.get_mut("style").and_then(Value::as_object_mut) {
                     style.retain(|key, _| key.starts_with("padding") || key.starts_with("margin")
                         || matches!(key.as_str(), "textAlign" | "lineClamp" | "textOverflow"));
