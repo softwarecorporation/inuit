@@ -1024,14 +1024,14 @@ div
         // Inspect the guest tree before the ABI releases the caller's arena.
         with_layout(&request, &mut report, |_, screen, layout, _, _| {
             assert_eq!(screen.nodes, frame.screen.nodes);
-            // The host also caches per-character editing cells for plain text.
-            // Compare the geometry exposed by the element tree, not that cache.
+            // Only the host caches per-character editing cells for this plain text.
             assert_eq!(layout.nodes.len(), frame.layout.nodes.len());
-            for (guest, host) in layout.nodes.iter().zip(frame.layout.nodes) {
-                assert_eq!(guest.rect, host.rect);
-                assert_eq!(guest.clip, host.clip);
-                assert_eq!(guest.text_origin, host.text_origin);
-                assert_eq!(guest.text.map(|t| t.glyphs), host.text.map(|t| t.glyphs));
+            for (guest, mut host) in layout.nodes.iter().zip(frame.layout.nodes.iter().copied()) {
+                assert_eq!((guest.scroll, guest.scroll_max, guest.caret), (0., 0., None));
+                if let Some(text) = &mut host.text {
+                    text.cells = &[];
+                }
+                assert_eq!(*guest, host);
             }
             Ok(())
         })
