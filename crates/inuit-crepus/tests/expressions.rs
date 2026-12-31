@@ -101,7 +101,7 @@ fn declaration_frames_refuse_included_controls_and_included_declarations() {
     let dir = std::env::temp_dir().join(format!("inuit-includes-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let path = dir.join("main.crepus");
-    let data = json!({"name":"a"});
+    let data = json!({"name":"a", "rows":[]});
     std::fs::write(dir.join("editor.crepus"), "input #editor bind=name\n").unwrap();
     std::fs::write(dir.join("label.crepus"), "$: let title = \"inside\"\nspan \"{title}\"\n").unwrap();
     std::fs::write(&path, "$: let shown = name.upper\nspan \"{shown}\"\ninclude editor.crepus\n").unwrap();
@@ -109,12 +109,112 @@ fn declaration_frames_refuse_included_controls_and_included_declarations() {
     std::fs::write(dir.join("panel.crepus"), "if {hidden}\n  include editor.crepus\n").unwrap();
     std::fs::write(&path, "$: let shown = name.upper\ninclude panel.crepus\n").unwrap();
     let nested = lower_for_frame_at(&path, &data);
+    for (indent, jsx, reason) in [
+        ("input", "<input/>", "input"),
+        (
+            "$: let title = name",
+            "<let name=\"title\" value={name}/>",
+            "declaration",
+        ),
+        ("div @click=\"save\"", "<div @click=\"save\"/>", "div"),
+        ("div bind:title={name}", "<div bind:title={name}/>", "div"),
+        (
+            "div class:bold={active}",
+            "<div class:bold={active}/>",
+            "div",
+        ),
+        (
+            "div animate:opacity={200 linear}",
+            "<div animate:opacity=\"200 linear\"/>",
+            "div",
+        ),
+        ("slot\n  input", "<slot><input/></slot>", "input"),
+        (
+            "for row in {rows}\n  input",
+            "<for let=\"row\" in={rows}><input/></for>",
+            "input",
+        ),
+        (
+            "match {name}\n  \"other\" =>\n    input\n  _ =>\n    span \"ok\"",
+            r#"<match on={name}><case pattern="other"><input/></case><case><span>ok</span></case></match>"#,
+            "input",
+        ),
+    ] {
+        let fallback = indent.starts_with("slot");
+        let props = match indent.split_whitespace().next() {
+            Some("for") => " rows={rows}",
+            Some("match") => " name={name}",
+            _ => "",
+        };
+        let children = if fallback {
+            "\n  span \"provided\""
+        } else {
+            ""
+        };
+        let slot = if fallback {
+            "<span>provided</span>"
+        } else {
+            ""
+        };
+        for (body, root) in [
+            (
+                indent,
+                format!("$: let shown = name.upper\ninclude panel.crepus{props}{children}\n"),
+            ),
+            (
+                jsx,
+                format!(
+                    r#"<let name="shown" value={{name.upper}}/><include src="panel.crepus"{props}>{slot}</include>"#
+                ),
+            ),
+        ] {
+            std::fs::write(dir.join("panel.crepus"), body).unwrap();
+            std::fs::write(&path, root).unwrap();
+            let error = lower_for_frame_at(&path, &data).unwrap_err();
+            assert!(
+                matches!(&error, LowerError::Unsupported(message)
+                if message.contains("panel.crepus") && message.contains(reason)),
+                "{body}: {error}"
+            );
+        }
+    }
+    // The live path must still reject declarations too.
     std::fs::write(&path, "include label.crepus\n").unwrap();
     let label = lower_for_frame_at(&path, &data);
     std::fs::remove_dir_all(dir).unwrap();
     assert!(matches!(editor, Err(LowerError::Unsupported(reason)) if reason.contains("include")));
     assert!(matches!(nested, Err(LowerError::Unsupported(reason)) if reason.contains("input")));
     assert!(matches!(label, Err(LowerError::Unsupported(reason)) if reason.contains("included")));
+}
+
+#[test]
+fn nested_include_errors_name_the_failing_file() {
+    let dir = std::env::temp_dir().join(format!("inuit-nested-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let root = dir.join("main.crepus");
+    std::fs::write(&root, "$: let title = name\ninclude a.crepus\n").unwrap();
+    std::fs::write(dir.join("a.crepus"), "include b.crepus\n").unwrap();
+    std::fs::write(dir.join("b.crepus"), "include c.crepus\n").unwrap();
+    let error = || {
+        lower_for_frame_at(&root, &json!({}))
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(error().contains("c.crepus"));
+    let malformed = "<div></span>";
+    std::fs::write(dir.join("c.crepus"), malformed).unwrap();
+    let parser = crepuscularity_core::parser::parse_template(malformed).unwrap_err();
+    let message = error();
+    assert!(
+        message.contains(&format!("c.crepus: {parser}")),
+        "{message}"
+    );
+    std::fs::write(dir.join("c.crepus"), "include a.crepus\n").unwrap();
+    let message = error();
+    for part in ["circle", "a.crepus", "b.crepus", "c.crepus"] {
+        assert!(message.contains(part), "{message}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -143,6 +243,17 @@ fn display_includes_keep_caller_slots_separate_from_component_props() {
     std::fs::write(dir.join("parts/62.crepus"), "span \"end\"\n").unwrap();
     let depth = lower_for_frame_at(&path, &json!({})).unwrap_err();
     assert!(depth.to_string().contains("deeper than 64"));
+    // Both orders exceed the limit, even if the shorter route cached the suffix first.
+    for (first, second) in [("panel", "1"), ("1", "panel")] {
+        std::fs::write(&path, format!("$: let title = name.upper\ninclude parts/{first}.crepus\ninclude parts/{second}.crepus\n")).unwrap();
+        let depth = lower_for_frame_at(&path, &json!({})).unwrap_err();
+        assert!(depth.to_string().contains("deeper than 64"));
+    }
+    std::fs::write(
+        &path,
+        "$: let title = name.upper\ninclude parts/panel.crepus\n",
+    )
+    .unwrap();
     std::fs::write(dir.join("parts/61.crepus"), "span \"end\"\n").unwrap();
     assert_eq!(texts(&lower_for_frame_at(&path, &json!({"name":"ok"})).unwrap()), ["end"]);
     std::fs::remove_dir_all(dir).unwrap();
