@@ -2779,14 +2779,19 @@ mod live {
                 };
                 let clamped = self.pointer.clamp(&frame, &self.context["inuit"]["scroll"]);
                 let mut changed = false;
+                // An edit can move or remove its own control. Read the identity
+                // while the anchor still indexes the previous layout.
+                let editor = if !remap && self.handlers.is_some() && self.fields.focused_path().is_some() {
+                    self.fields.anchor().and_then(|a| self.readers.id(a.node, 0)).map(KeyboardTarget::Row)
+                } else { None };
                 let ids = if same_controls { &self.readers } else { self.readers.frame(&self.context, &frame, published) };
                 if let Some(program) = &mut self.handlers { program.bind(&frame.screen, Some(ids))?; }
                 let resolve = std::mem::take(&mut remap);
-                if self.autofocus || (resolve && self.fields.focused_path().is_some()) {
+                if self.autofocus || editor.is_some() || (resolve && self.fields.focused_path().is_some()) {
                     let field = if self.autofocus {
                         frame.screen.nodes.iter().position(|node| Fields::editable(&frame, node))
                     } else {
-                        self.keyboard_target.as_ref().and_then(|key| key.resolve(&frame, ids, &self.fields))
+                        editor.as_ref().or(self.keyboard_target.as_ref()).and_then(|key| key.resolve(&frame, ids, &self.fields))
                             .map(|(index, _)| index).filter(|&i| Fields::editable(&frame, &frame.screen.nodes[i]))
                     };
                     if let Some(index) = field {
@@ -2964,6 +2969,10 @@ mod live {
                             }
                             edited = true;
                             changed = true;
+                            // Resolve a declared editor again before the next keystroke.
+                            if self.handlers.is_some() && self.fields.anchor().is_some_and(|a| ids.id(a.node, 0).is_some()) {
+                                break;
+                            }
                         }
                     }
                 }

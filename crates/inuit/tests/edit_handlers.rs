@@ -160,6 +160,11 @@ fn deferred_relayout() {
         assert_eq!(frame.screen.nodes[3].text, "x");
     }).unwrap();
     dispatch(&mut moved);
+    let next = [Input::Text("y".into())];
+    moved.show(&next, 160., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.nodes[3].text, "xy");
+    }).unwrap();
+    dispatch(&mut moved);
 
     let mut twins = screen(r#"div
   if {draft}
@@ -175,6 +180,10 @@ fn deferred_relayout() {
         assert_eq!(frame.screen.nodes[4].text, "x");
     }).unwrap();
     dispatch(&mut twins);
+    twins.show(&next, 160., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.nodes[3].text, "xy");
+    }).unwrap();
+    dispatch(&mut twins);
 
     let mut replaced = screen(r#"div
   if {draft}
@@ -187,6 +196,32 @@ fn deferred_relayout() {
         assert_eq!(frame.screen.nodes[2].bind, "other");
     }).unwrap();
     assert!(tickets.borrow().is_empty() && calls.borrow().is_empty());
+    replaced.show(&next, 160., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.nodes[2].text, "second");
+    }).unwrap();
+    assert!(replaced.field().is_none());
+    assert!(tickets.borrow().is_empty() && calls.borrow().is_empty());
+
+    for together in [false, true] {
+        let mut removed = screen(r#"div
+  if {!draft}
+    input #title bind=draft @input="preview" @change="save"
+  input #title bind=draft @input="save" @change="preview""#);
+        removed.show(&[], 160., 96., 1., &mut |frame| {
+            assert_eq!(frame.screen.nodes[2].path, frame.screen.nodes[3].path);
+        }).unwrap();
+        if !together {
+            removed.show(&edit, 160., 96., 1., &mut |_| {}).unwrap();
+            assert!(removed.field().is_none());
+        }
+        let batch = [Input::Text("x".into()), Input::Text("y".into())];
+        removed.show(if together { &batch[..] } else { &next[..] }, 160., 96., 1., &mut |frame| {
+            assert_eq!(frame.screen.nodes.len(), 3);
+            assert_eq!(frame.screen.nodes[2].text, "x");
+        }).unwrap();
+        assert!(removed.field().is_none());
+        assert!(tickets.borrow().is_empty() && calls.borrow().is_empty());
+    }
 
     let mut failed = screen(r#"div
   if {draft}

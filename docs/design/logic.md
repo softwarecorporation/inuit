@@ -129,7 +129,9 @@ opaque ticket. Each action in one batch has its own single-use ticket.
 For edits inside `show`, the final layout issues tickets only for a matching
 control identity, field path, model binding and resolved event. Two fields can
 share a path and binding without sharing callbacks. A hint inserted before the field
-can move it without losing its callbacks. Edits between frames issue
+can move it without losing its callbacks. Before the next keystroke, the editor
+follows that control or loses focus if it disappeared, even within one batch.
+Edits between frames issue
 tickets as soon as the editor confirms them.
 Call `screen.dispatch(ticket)` before the next layout, including an
 internal relayout. A failed layout or cached redraw
