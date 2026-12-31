@@ -497,6 +497,9 @@ fn list_metadata_reaches_host_and_guest_without_adding_focus_stops() {
             assert_eq!(entry["invalid"], invalid);
             let reader = &live.accessibility()[i];
             assert_eq!(entry["path"], reader.path);
+            let role = ["list", "listitem"][i];
+            assert_eq!(entry["role"], role);
+            assert_eq!(reader.semantics.role, role);
             assert!(reader.semantics.required);
             assert_eq!(reader.semantics.invalid, invalid);
         }
@@ -510,7 +513,7 @@ fn list_metadata_reaches_host_and_guest_without_adding_focus_stops() {
                 name.as_bytes()
             );
         }
-        for (record, role, invalid) in [(list, "list", true), (item, "listItem", bad)] {
+        for (record, role, invalid) in [(list, "list", true), (item, "listitem", bad)] {
             assert_eq!(
                 text(&req, &out, record.role_offset, record.role_len),
                 role.as_bytes()
