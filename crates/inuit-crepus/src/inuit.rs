@@ -1197,7 +1197,7 @@ fn bind_props(props: &[&Prop], nodes: Vec<Node>, scope: &Scope<'_>) -> Result<Ve
 
 fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, LowerError> {
     match node {
-        Node::RawText(expr) => Ok(Node::Text(vec![bind_text(props, expr)?])),
+        Node::RawText(expr) => Ok(Node::RawText(scope.forward(props, &expr, None)?)),
         Node::Text(parts) => Ok(Node::Text(
             parts
                 .into_iter()
