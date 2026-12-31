@@ -460,7 +460,7 @@ impl Lower {
                     let implicit = raw_attribute(child, "value").is_none();
                     if let Some(parts) = control_label(child)? {
                         live.push((index, "labelParts", parts));
-                        if implicit && !tabs { live.push((index, "valueFromLabel", Value::Bool(true))); }
+                        if implicit { live.push((index, "valueFromLabel", Value::Bool(true))); }
                         if !tabs { child.children.clear(); }
                     }
                     if tabs {
@@ -1154,7 +1154,9 @@ fn control_label(element: &Element) -> Result<Option<Value>, LowerError> {
         Node::RawText(expr) => Some(vec![TextPart::Expr(expr.clone())]),
         _ => None,
     }) else { return Ok(None) };
-    if !parts.iter().any(|part| matches!(part, TextPart::Expr(expr) if reads_context(expr))) {
+    // Native lowering sees the panel separately, so it cannot recover even a literal tab caption.
+    if !matches!(element.tag.as_str(), "tab" | "page")
+        && !parts.iter().any(|part| matches!(part, TextPart::Expr(expr) if reads_context(expr))) {
         return Ok(None);
     }
     let mut label = Vec::new();

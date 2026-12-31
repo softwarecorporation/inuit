@@ -166,6 +166,23 @@ const PAGES: &[(&str, &str)] = &[
 ];
 
 #[test]
+fn tab_keys_follow_their_child_captions() {
+    let ir = inuit_crepus::lower_for_inuit(r#"tabs bind=page
+  tab
+    "{first}"
+    div "First screen"
+  page
+    "{second}"
+    div "Second screen""#).unwrap();
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let data = br#"{"first":"Photos","second":"Files","page":"files"}"#;
+    let frame = host.frame(ir.as_bytes(), data, 320., 144., 1.).unwrap();
+    assert_eq!(inuit::tap_line(&frame, 240., 16., serde_json::Value::Null)["key"], "files");
+    let panels: Vec<_> = frame.screen.nodes.iter().map(|n| n.text).filter(|t| t.ends_with(" screen")).collect();
+    assert_eq!(panels, ["Second screen"]);
+}
+
+#[test]
 fn tabs_draw_only_the_active_panel_and_default_to_the_first() {
     let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
     let ir = inuit_crepus::lower_for_inuit(TABS).unwrap();
@@ -175,9 +192,17 @@ fn tabs_draw_only_the_active_panel_and_default_to_the_first() {
     let lower = inuit_crepus::lower_for_inuit;
     assert_eq!(lower("tabs\n  tab value={(\"a\")} label=\"A\"").unwrap(), lower("tabs\n  tab value=\"a\" label=\"A\"").unwrap());
     assert!(lower("tabs\n  tab value={7} label=\"A\"").unwrap_err().to_string().contains("value"));
-    let caption = lower(PAGES[6].0).unwrap();
-    let frame = host.frame(caption.as_bytes(), PAGES[6].1.as_bytes(), 320., 144., 1.).unwrap();
-    assert!(frame.screen.nodes.iter().any(|node| node.key == "a" && node.name == "Albums"));
+    for (source, header) in [
+        (PAGES[6].0, "Albums"),
+        ("tabs bind=page\n  tab value=\"a\"\n    \"Albums\"", "Albums"),
+        ("tabs bind=page\n  page value=\"a\" label=\"Library\"\n    \"Albums\"", "Library"),
+    ] {
+        let caption = lower(source).unwrap();
+        let frame = host.frame(caption.as_bytes(), PAGES[6].1.as_bytes(), 320., 144., 1.).unwrap();
+        let tab = frame.screen.nodes.iter().find(|node| node.key == "a").unwrap();
+        assert_eq!(tab.name, header);
+        assert!(frame.screen.nodes.iter().any(|node| node.text == "Albums"));
+    }
     let implicit = lower("tabs bind=page\n  tab label={caption}").unwrap();
     let frame = host.frame(implicit.as_bytes(), br#"{"caption":"Photo Albums"}"#, 320., 144., 1.).unwrap();
     assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["key"], "photo_albums");
