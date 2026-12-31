@@ -295,6 +295,8 @@ The user must focus the field again after it returns or becomes enabled.
   input as an edit box with its value. A more specific role can identify a
   switch, a checkbox or a number picker. The view reports invalid fields and,
   from Android 11, marks required fields in their state description.
+  The active picker option or tab reports `Selected` in its state description
+  on Android 11 and newer. Earlier versions append it to the spoken name.
   In touch exploration the finger hovers over a child to hear it, and a double
   tap presses the child that has the accessibility focus. Pressing activates
   the control of the last drawing with the child's reader key; a control that is

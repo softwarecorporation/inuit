@@ -812,6 +812,9 @@ impl<'a> Lower<'a, '_> {
                 "picker" | "tabs" => {
                     self.direct = false;
                     let bind = node.field("bind").and_then(Json::str).unwrap_or("");
+                    if !bind.is_empty() && !is_path_through(bind) {
+                        return Err(unsupported_expression(at, bind));
+                    }
                     let selected = self.lookup(bind, scope).ok().and_then(Model::str);
                     let event = node.field("onChange").and_then(Json::str).unwrap_or(self.address(bind, scope, scratch)?);
                     let field = if source == "tabs" { "tabs" } else { "options" };
@@ -833,6 +836,12 @@ impl<'a> Lower<'a, '_> {
                     }
                     let disabled = self.nodes.as_slice()[at as usize].disabled;
                     if source == "tabs" {
+                        let mut temporary = scratch.temporary();
+                        let keys = temporary.init_with(choices.len(), |i| choices[i].0)?;
+                        keys.sort_unstable();
+                        if keys.windows(2).any(|pair| pair[0] == pair[1]) {
+                            return Err(ReadError::BadField { at, field: "unique tab values" });
+                        }
                         let active = choices.iter().position(|tab| Some(tab.0) == selected).unwrap_or(0);
                         let value = choices.get(active).map(|tab| tab.0);
                         let buttons = choice_buttons(choices, value, event, disabled, scratch)?;
@@ -1070,14 +1079,15 @@ impl<'a> Lower<'a, '_> {
                 if node.field("kind").and_then(Json::str) == Some("tabs") {
                     out.axis = Axis::Column;
                     out.align = Align::Stretch;
+                    if !spoken.is_empty() && semantics.role.is_empty() { semantics.role = "group"; }
                 } else if node.field("kind").and_then(Json::str) == Some("picker") {
                     out.axis = Axis::Row;
                     out.align = Align::Stretch;
-                    semantics.role = "radiogroup";
+                    if semantics.role.is_empty() { semantics.role = "radiogroup"; }
                 } else if node.field("kind").and_then(Json::str) == Some("progress") {
                     out.axis = Axis::Column;
                     out.align = Align::Stretch;
-                    semantics.role = "progressbar";
+                    if semantics.role.is_empty() { semantics.role = "progressbar"; }
                     semantics.min = "0";
                     out.name = if node.field("labelParts").is_some() {
                         self.label(node, None, scope, at, scratch)?
@@ -1596,6 +1606,7 @@ impl<'a> Lower<'a, '_> {
         if node.field("label").is_some_and(|label| label.str().is_none()) {
             return Err(ReadError::BadField { at, field: "label" });
         }
+        let value = value.clamp(0.0, max);
         semantics.value = self.value_text(Model::Num(value), scratch)?;
         semantics.max = self.value_text(Model::Num(max), scratch)?;
         progress_children(value, max, self.nodes.as_slice()[at as usize].name, scratch)
@@ -2496,7 +2507,8 @@ fn choice_buttons<'a>(options: &[(&'a str, &'a str, &'a str)], selected: Option<
     let buttons = scratch.filled(options.len(), Json::Null)?;
     let field = |key, value| json::Field { key, value };
     for (button, &(value, label, icon)) in buttons.iter_mut().zip(options) {
-        let (background, ink) = match (disabled, selected == Some(value)) {
+        let active = selected == Some(value);
+        let (background, ink) = match (disabled, active) {
             (true, true) => ("#cbd5e1", "#475569"),
             (true, false) => ("#f1f5f9", "#64748b"),
             (false, true) => ("#1d4ed8", "#ffffff"),
@@ -2508,7 +2520,7 @@ fn choice_buttons<'a>(options: &[(&'a str, &'a str, &'a str)], selected: Option<
             field("backgroundColor", Str(background)), field("foregroundColor", Str(ink)),
         ])?);
         *button = Obj(scratch.put_slice(&[field("kind", Str("button")), field("label", Str(label)),
-            field("icon", Str(icon)),
+            field("icon", Str(icon)), field("value", Str(if active { "Selected" } else { "" })),
             field("style", style), field("onClick", Str(event)), field("disabled", Bool(disabled))])?);
     }
     Ok(buttons)
@@ -2518,16 +2530,19 @@ fn choice_buttons<'a>(options: &[(&'a str, &'a str, &'a str)], selected: Option<
 // available width, including when a phone rotates or a parent adds padding.
 fn progress_children<'a>(value: f64, max: f64, label: &'a str, scratch: &mut Scratch<'a>) -> Result<&'a [Json<'a>], ReadError> {
     use Json::{Arr, Num, Obj, Str};
-    let share = (value / max).clamp(0.0, 1.0);
+    let share = value / max;
     let field = |key, value| json::Field { key, value };
     let mut parts = [Json::Null; 2];
-    for (part, (grow, color)) in parts.iter_mut().zip([(share, "#2563eb"), (1.0 - share, "#dbe3ef")]) {
+    for (part, (grow, color)) in parts.iter_mut().zip([(share, "#2563eb"), (1.0 - share, "transparent")]) {
         let style = Obj(scratch.put_slice(&[field("flexGrow", Num(grow)), field("width", Num(0.0)),
             field("height", Num(8.0)), field("backgroundColor", Str(color))])?);
         *part = Obj(scratch.put_slice(&[field("kind", Str("stack")), field("axis", Str("column")), field("style", style)])?);
     }
     let parts = Arr(scratch.put_slice(&parts)?);
-    let track = Obj(scratch.put_slice(&[field("kind", Str("stack")), field("axis", Str("row")), field("children", parts)])?);
+    // A fractional fill edge must blend with the track, not the page underneath.
+    let style = Obj(scratch.put_slice(&[field("backgroundColor", Str("#dbe3ef"))])?);
+    let track = Obj(scratch.put_slice(&[field("kind", Str("stack")), field("axis", Str("row")),
+        field("style", style), field("children", parts)])?);
     if label.is_empty() { return Ok(scratch.put_slice(&[track])?); }
     let style = Obj(scratch.put_slice(&[field("fontSize", Num(14.0)), field("lineHeight", Num(22.0))])?);
     let text = Obj(scratch.put_slice(&[field("kind", Str("text")), field("content", Str(label)), field("style", style)])?);
@@ -3780,10 +3795,33 @@ mod tests {
     }
 
     #[test]
-    fn an_input_with_a_bad_index_is_refused() {
-        let ir = br#"{"version":7,"root":[{"kind":"input","bind":"query[bad]"}]}"#;
-        let result = read_view_ir(ir, Some(br#"{"query":"files"}"#), 1.0, &mut Scratch::new(arena(16384)));
-        assert_eq!(result, Err(unsupported_expression(1, "query[bad]")));
+    fn controls_with_a_bad_index_are_refused() {
+        for kind in ["input", "picker", "tabs"] {
+            let ir = format!(r#"{{"version":7,"root":[{{"kind":"{kind}","bind":"query[bad]","options":[],"tabs":[]}}]}}"#);
+            let result = read_view_ir(ir.as_bytes(), Some(br#"{"query":"files"}"#), 1., &mut Scratch::new(arena(16384)));
+            assert_eq!(result, Err(unsupported_expression(1, "query[bad]")), "{kind}");
+        }
+    }
+
+    #[test]
+    fn tab_values_must_be_distinct_after_binding() {
+        let ir = r#"{"version":7,"root":[{"kind":"tabs","bind":"page","tabs":[
+            {"value":"files","label":"Documents"},{"value":"{key}","label":"Photos"}
+        ]}]}"#;
+        let good = read(ir, r#"{"key":"photos"}"#, 1.);
+        assert!(good.nodes.iter().any(|n| n.key == "photos"));
+        let result = read_view_ir(ir.as_bytes(), Some(br#"{"key":"files"}"#), 1., &mut Scratch::new(arena(64 * 1024)));
+        assert_eq!(result, Err(ReadError::BadField { at: 1, field: "unique tab values" }));
+    }
+
+    #[test]
+    fn progress_reports_the_clamped_fill() {
+        let ir = r#"{"version":7,"root":[{"kind":"progress","value":"{amount + 5}","max":80}]}"#;
+        for (data, expected) in [(r#"{"amount":-7}"#, "0"), (r#"{"amount":78}"#, "80")] {
+            let screen = read(ir, data, 1.);
+            let bar = screen.nodes[1].semantics.unwrap();
+            assert_eq!((bar.value, bar.max), (expected, "80"));
+        }
     }
 
     #[test]

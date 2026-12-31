@@ -214,7 +214,7 @@ impl Kept {
     /// an array with one object for each button, input and text, in reading
     /// order, with `path`, `role` as [`inuit::role_name`] spells it, `name`,
     /// `rect` in points from the top left, `focused`, `disabled`, `pressed` and
-    /// `value`: the text of an input, or null.
+    /// `value`: the text of an input, the state of a button, or null.
     ///
     /// A text inside a button or an input is left out: the name of the control
     /// joins the text inside it, and a child of its own would take the touch
@@ -228,6 +228,9 @@ impl Kept {
             .enumerate()
             .filter(|(at, control)| !matches!(control.role, Role::Text | Role::Image) || !belongs(all, *at))
             .map(|(index, control)| {
+                let value = control.value.as_deref().or_else(|| {
+                    (control.role == Role::Button && !control.semantics.value.is_empty()).then_some(control.semantics.value.as_str())
+                });
                 serde_json::json!({
                     "path": control.path,
                     "readerKey": self.frames.reader_key(index),
@@ -240,7 +243,7 @@ impl Kept {
                     "focused": control.focused,
                     "disabled": control.disabled,
                     "pressed": control.pressed,
-                    "value": control.value,
+                    "value": value,
                 })
             })
             .collect();
@@ -639,6 +642,22 @@ mod tests {
         assert_eq!(list[1]["semanticRole"], "spinbutton");
         assert_eq!(list[1]["invalid"], true);
         assert_eq!(list[1]["required"], true);
+    }
+
+    #[test]
+    fn talkback_reports_the_selected_option_without_changing_its_name() {
+        let mut window = ANativeWindow::default();
+        let ir = br#"{"version":7,"root":[{"kind":"picker","bind":"mode","options":[
+            {"value":"auto","label":"Automatic"},{"value":"manual","label":"Manual"}
+        ]}]}"#;
+        let mut screen = crate::capi::attach(&raw mut window, 1., ir, Some(&crate::tests::fonts()), |event| panic!("{event}")).unwrap();
+        for (data, expected) in [(r#"{"mode":"manual"}"#, "Manual"), (r#"{"mode":"auto"}"#, "Automatic")] {
+            screen.set_data(data.as_bytes()).unwrap();
+            assert!(screen.frame());
+            let list: Vec<serde_json::Value> = serde_json::from_str(&screen.controls()).unwrap();
+            let selected: Vec<_> = list.iter().filter(|c| c["value"] == "Selected").map(|c| c["name"].as_str().unwrap()).collect();
+            assert_eq!(selected, [expected]);
+        }
     }
 
     /// A screen reader reads the controls of the last drawing, and presses a

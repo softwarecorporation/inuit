@@ -108,10 +108,13 @@ width, stays empty below zero and fills at or above `max`. The default value
 is zero and the default maximum is 100. A maximum must be positive.
 Use `progress value={amount + 5} max={total}` for live numbers. Each frame
 reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
-The progress bar reports the same numbers to screen readers. A missing
-path uses the default for that field.
-An indented `"{caption}"` below the bar supplies a live label. Numeric
-constants such as `{(25)}` are evaluated when the template is read.
+Screen readers get the value clamped between zero and `max`. A missing path
+uses the default for that field. An indented `"{caption}"` supplies a live
+label. A bar accepts text only as a child. Numeric constants such as `{(25)}`
+are evaluated when the template is read.
+`progress :value=30` and `progress value=30` draw the same bar. Progress,
+pickers and tabs accept `aria-label` and read sizes such as `w-[{width}px]`
+and `h-[{height}px]` from each frame.
 See [the Crepus example](../examples/controls/progress.crepus).
 
 ## Picker
@@ -125,6 +128,8 @@ picker bind=mode
 With `{"mode":"stalwart"}` the second segment is selected. Crepus derives
 `stalwart` from the label when there is no `value`. An empty picker has no
 buttons. A disabled picker still displays the selection but sends no events.
+The selected option or tab exposes `Selected` as its accessibility value,
+including when an unknown tab key opens the first panel.
 A tap reports the option value as `key` and the `@change` handler (by default
 the binding path) as `event`. Set the bound string to that key in the next
 frame to change the selection. See [the example](../examples/controls/picker.crepus).
@@ -148,6 +153,8 @@ tabs bind=page
 Set `page` to `files` to show the Files panel. A missing or unknown value
 opens the first panel. With no tabs there are no choices or panels. As with
 a picker, the caller handles the reported key and updates the binding.
+Tab keys must be distinct after the frame resolves the bindings. Both pickers
+and tabs require a plain binding path such as `views[0].page`.
 `disabled=true` prevents tab changes. The [example](../examples/controls/tabs.crepus)
 keeps the platform icon name in View IR; Inuit draws the text label only.
 `tab value={tab_value} label={tab_label} icon={tab_icon}` reads all three

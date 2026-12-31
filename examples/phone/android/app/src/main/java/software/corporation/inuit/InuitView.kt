@@ -426,6 +426,9 @@ open class InuitView(context: Context, attrs: AttributeSet? = null) : SurfaceVie
             node.isEditable = !control.disabled
             node.isContentInvalid = control.invalid
             if (android.os.Build.VERSION.SDK_INT >= 30 && control.required) node.stateDescription = "Required"
+        } else if (control.role == "button" && control.value != null) {
+            if (android.os.Build.VERSION.SDK_INT >= 30) node.stateDescription = control.value
+            else node.contentDescription = "${control.name}, ${control.value}"
         }
         node.isAccessibilityFocused = number == focusedChild
         node.addAction(if (number == focusedChild) AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS else AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)

@@ -24,7 +24,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crepuscularity_core::ast::{BindingOrigin, Element, Node, TextPart};
+use crepuscularity_core::ast::{Binding, BindingOrigin, Element, Node, TextPart};
 use crepuscularity_core::context::{TemplateContext, TemplateValue};
 use crepuscularity_core::eval::{eval_expr, validate_expr};
 use crepuscularity_native::{render_nodes_to_ir, to_json, IR_VERSION};
@@ -426,9 +426,23 @@ impl Lower {
         match tag {
             "button" => self.button(element, &classes, &known),
             "progress" => {
-                control_properties(element, &["value", "max", "label"])?;
+                for child in &element.children {
+                    let name = match child {
+                        Node::Text(_) | Node::RawText(_) => continue,
+                        Node::Element(inner) => inner.tag.as_str(),
+                        Node::If(_) => "if",
+                        Node::For(_) => "for",
+                        Node::Match(_) => "match",
+                        Node::LetDecl(_) => "let",
+                        Node::Include(_) => "include",
+                        Node::Embed(_) => "embed",
+                        Node::RawHtml(_) => "raw HTML",
+                    };
+                    return Err(LowerError::Unsupported(format!("{name} inside progress")));
+                }
                 let mut control = element.clone();
-                let label = control_label(element)?;
+                control_properties(&mut control, &["value", "max", "label"])?;
+                let label = control_label(&control)?;
                 if label.is_some() { control.children.clear(); }
                 let mut live = Vec::new();
                 for name in ["value", "max", "label"] {
@@ -436,20 +450,15 @@ impl Lower {
                         live.push((name, expr));
                     }
                 }
-                let ir = render_nodes_to_ir(&[Node::Element(control)], &TemplateContext::new())
-                    .map_err(|error| LowerError::Template(error.to_string()))?;
-                let Some(control) = ir.root.first() else { return Ok(vec![]); };
-                let mut value = serde_json::to_value(control)
-                    .map_err(|error| LowerError::Template(error.to_string()))?;
-                if let Some(id) = &element.id { value["style"]["id"] = json!(id); }
+                let Some(mut value) = render_control(control, &known)? else { return Ok(vec![]); };
                 for (name, expr) in live { value[name] = json!(expr); }
                 if let Some(parts) = label { value["labelParts"] = parts; }
                 Ok(vec![value])
             }
             "picker" | "tabs" => {
                 let tabs = tag == "tabs";
-                control_properties(element, if tabs { &["bind", "disabled"] } else { &["bind", "disabled", "multiple"] })?;
                 let mut control = element.clone();
+                control_properties(&mut control, if tabs { &["bind", "disabled"] } else { &["bind", "disabled", "multiple"] })?;
                 control.bindings.retain(|b| !b.matches_prop("disabled"));
                 let mut live = Vec::new();
                 let mut panels = Vec::new();
@@ -477,12 +486,7 @@ impl Lower {
                         }
                     }
                 }
-                let ir = render_nodes_to_ir(&[Node::Element(control)], &TemplateContext::new())
-                    .map_err(|error| LowerError::Template(error.to_string()))?;
-                let Some(control) = ir.root.first() else { return Ok(vec![]); };
-                let mut value = serde_json::to_value(control)
-                    .map_err(|error| LowerError::Template(error.to_string()))?;
-                if let Some(id) = &element.id { value["style"]["id"] = json!(id); }
+                let Some(mut value) = render_control(control, &known)? else { return Ok(vec![]); };
                 let field = if tabs { "tabs" } else { "options" };
                 for (index, name, expr) in live { value[field][index][name] = expr; }
                 for (index, children) in panels.into_iter().enumerate() {
@@ -1171,16 +1175,45 @@ fn control_label(element: &Element) -> Result<Option<Value>, LowerError> {
     Ok(Some(Value::Array(label)))
 }
 
-fn control_properties(element: &Element, allowed: &[&str]) -> Result<(), LowerError> {
+fn render_control(mut control: Element, known: &Value) -> Result<Option<Value>, LowerError> {
+    let id = control.id.take();
+    control.classes.retain(|class| bound_size(class).is_none());
+    let ir = render_nodes_to_ir(&[Node::Element(control)], &TemplateContext::new())
+        .map_err(|error| LowerError::Template(error.to_string()))?;
+    let Some(node) = ir.root.first() else { return Ok(None); };
+    let mut value = serde_json::to_value(node).map_err(|error| LowerError::Template(error.to_string()))?;
+    if let Some(id) = id { value["style"]["id"] = Value::String(id); }
+    for field in ["widthBind", "heightBind"] {
+        if let Some(path) = known["style"].get(field) { value["style"][field] = path.clone(); }
+    }
+    Ok(Some(value))
+}
+
+fn control_properties(element: &mut Element, allowed: &[&str]) -> Result<(), LowerError> {
+    // Native reads properties only from bindings. Normalize the indented
+    // parser's :name=value classes before checking duplicates or evaluating.
+    element.classes.retain(|class| {
+        let Some((prop, raw)) = colon_attribute(class) else { return true };
+        let value = raw.strip_prefix('{').and_then(|s| s.strip_suffix('}')).unwrap_or(raw);
+        element.bindings.push(Binding { origin: BindingOrigin::Expression, prop: prop.into(), value: value.into() });
+        false
+    });
+    let common: &[&str] = if matches!(element.tag.as_str(), "progress" | "picker" | "tabs") {
+        &["aria-label", "ariaLabel", "role", "required", "aria-invalid", "ariaInvalid", "invalid"]
+    } else { &[] };
     let mut seen = std::collections::HashSet::new();
-    for binding in &element.bindings {
-        let Some(name) = allowed.iter().find(|name| binding.matches_prop(name)) else {
+    for binding in &mut element.bindings {
+        if binding.prop.starts_with(':') { binding.prop.remove(0); }
+        let Some(&name) = allowed.iter().chain(common).find(|name| binding.matches_prop(name)) else {
             return Err(LowerError::Unsupported(format!("unknown {} property {}", element.tag, binding.prop)));
         };
+        let name = match name { "ariaLabel" => "aria-label", "ariaInvalid" | "invalid" => "aria-invalid", _ => name };
         if !seen.insert(name) {
             return Err(LowerError::Unsupported(format!("duplicate {} property {name}", element.tag)));
         }
     }
+    // The original element supplies these through accessibility() for each frame.
+    element.bindings.retain(|binding| !common.iter().any(|name| binding.matches_prop(name)));
     Ok(())
 }
 
@@ -1548,6 +1581,17 @@ mod tests {
 
     fn tree() -> Value {
         serde_json::from_str(&lower_for_inuit(COMPANION).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_progress_caption_does_not_hide_an_unsupported_child() {
+        for source in [
+            "progress value=30\n  \"{caption}\"\n  picker bind=mode",
+            "<progress value={30} label=\"Transfer\"><picker bind=\"mode\" /></progress>",
+        ] {
+            let error = lower_for_inuit(source).unwrap_err();
+            assert!(error.to_string().contains("picker inside progress"), "{error}");
+        }
     }
 
     #[test]
