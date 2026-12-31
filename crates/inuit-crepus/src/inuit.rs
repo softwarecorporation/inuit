@@ -351,6 +351,8 @@ impl Lower {
                 // Let Crepus name the tabs, but lower panel contents here so
                 // bindings survive until the frame supplies its context.
                 let mut control = element.clone();
+                // Inuit resolves disabled against the live model. Native rejects it.
+                if tag != "progress" { control.bindings.retain(|b| !b.matches_prop("disabled")); }
                 let mut panels = Vec::new();
                 if tag == "tabs" {
                     for child in &mut control.children {
