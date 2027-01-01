@@ -1647,8 +1647,10 @@ it needs.
    Metal, software and the guest use the same boxes. A `picker` reads its
    bound string, option values and labels at frame time. Its buttons split
    the available width equally, regardless of label length.
-   For a live label without an explicit value, `valueFromLabel` tells the
-   reader to derive the key after resolving the label. The program
+   Without an explicit value, `valueFromLabel` tells the reader to derive
+   the key after resolving the label. The picker-only draft called this
+   internal field `deriveValue`. Regenerate that draft's IR from the template
+   before replaying it with the tabs reader. The program
    owns the selection. A `tabs` node uses the same buttons above the active
    panel. Each button keeps the resolved icon name in its semantics and
    the active one reports `Selected`. Resolved picker and tab keys must be

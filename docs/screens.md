@@ -144,8 +144,9 @@ reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
 Screen readers get the value clamped between zero and `max`. A missing or null
 path uses the default for that field. Finite numeric strings work as numbers.
 Other live arithmetic fails at lowering. Width and height size the whole
-control. The track itself is 8 points high. A local `progress.crepus` or
-`picker.crepus` component takes precedence over the corresponding built-in tag.
+control. The track itself is 8 points high. A local `progress.crepus`,
+`picker.crepus` or `tabs.crepus` takes precedence over the corresponding
+built-in tag. Inside that file, the same tag refers to the built-in control.
 An indented `"{caption}"` supplies a live label. With `label="{caption}"`,
 a missing path leaves the label empty.
 A present value must be a string, and the binding must be a path.
@@ -215,6 +216,8 @@ set to `Files` give `files`. A nonblank caption with no ASCII letters or
 digits uses `#` and its original zero-based position, even if earlier tabs
 are missing. Bound option and tab values must resolve to strings. A number
 or boolean causes the frame to fail.
+Write options and tabs as direct elements. Both Inuit and native Crepus
+ignore control flow directly inside a picker or tabs container.
 
 ## Pictures
 

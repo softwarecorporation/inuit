@@ -438,6 +438,7 @@ fn short_picker_reports_overflow_and_matches_visible_pixels() {
 }
 
 const TABS: &str = include_str!("../../../examples/controls/tabs.crepus");
+const HANDLED: &str = "tabs @change=\"choose\"\n  tab :value=\"manual\" label=\"設定\"";
 const LOCALIZED: &str = "tabs bind=page\n  tab value={pending} label=\"Wait\"\n    div \"Wait\"\n  tab label=\"設定\"\n    div \"Setup\"\n  tab label=\"一般\"\n    div \"Main\"";
 const LOADING: &str = "tabs bind=page\n  tab value={a.id} label={a.name}\n    div \"One\"\n  tab value={b.id} label={b.name}\n    div \"Two\"";
 const PAGES: &[(&str, &str)] = &[
@@ -457,7 +458,18 @@ const PAGES: &[(&str, &str)] = &[
     (LOADING, "{}"),
     (LOADING, r#"{"page":"","b":{"id":"b","name":"B"}}"#),
     ("tabs\n  tab label=\"A\"", "{}"),
+    (HANDLED, "{}"),
 ];
+
+#[test]
+fn tab_handler_without_a_binding_receives_the_explicit_key() {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let ir = inuit_crepus::lower_for_inuit(HANDLED).unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 320., 144., 1.).unwrap();
+    let tap = inuit::tap_line(&frame, 40., 16., Value::Null);
+    assert_eq!(tap["event"], "choose");
+    assert_eq!(tap["key"], "manual");
+}
 
 #[test]
 fn tabs_keep_original_panels_when_keys_are_missing() {
@@ -471,7 +483,9 @@ fn tabs_keep_original_panels_when_keys_are_missing() {
     let ir = inuit_crepus::lower_for_inuit(LOCALIZED).unwrap();
     for (data, panel) in [(r#"{"page":""}"#, "Setup"), (r##"{"page":"#2"}"##, "Main")] {
         let frame = host.frame(ir.as_bytes(), data.as_bytes(), 320., 144., 1.).unwrap();
-        assert!(frame.screen.nodes.iter().any(|n| n.text == panel));
+        let visible: Vec<_> = frame.screen.nodes.iter().map(|n| n.text)
+            .filter(|text| matches!(*text, "Wait" | "Setup" | "Main")).collect();
+        assert_eq!(visible, [panel]);
         for (x, key) in [(40., "#1"), (240., "#2")] {
             assert_eq!(inuit::tap_line(&frame, x, 16., Value::Null)["key"], key);
         }

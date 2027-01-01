@@ -149,7 +149,15 @@ fn progress_accepts_literal_props_and_keeps_live_sizes() {
     std::fs::write(dir.join("picker.crepus"), "span\n  \"{caption}\"").unwrap();
     std::fs::write(&file, r#"picker caption="Override""#).unwrap();
     let picker = lower_for_inuit_at(&file);
+    std::fs::write(dir.join("tabs.crepus"), "span\n  \"{caption}\"").unwrap();
+    std::fs::write(&file, r#"tabs caption="Override""#).unwrap();
+    let tabs = lower_for_inuit_at(&file);
+    std::fs::write(dir.join("tabs.crepus"), "tabs bind=page\n  tab label=\"A\"").unwrap();
+    std::fs::write(&file, "tabs").unwrap();
+    let wrapped = lower_for_inuit_at(&file);
     std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(tabs.unwrap(), lower_for_inuit("span\n  \"Override\"").unwrap());
+    assert_eq!(wrapped.unwrap(), lower_for_inuit("tabs bind=page\n  tab label=\"A\"").unwrap());
     assert_eq!(picker.unwrap(), lower_for_inuit("span\n  \"Override\"").unwrap());
     assert_eq!(custom.unwrap(), lower_for_inuit("span\n  \"Override\"").unwrap());
     assert_eq!(actual.unwrap(), lower_for_inuit(r#"progress value=3 max=10 label="Transfer""#).unwrap());

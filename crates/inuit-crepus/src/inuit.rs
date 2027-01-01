@@ -408,7 +408,7 @@ impl Lower {
             .dir
             .as_deref()
             .is_some_and(|dir| overrides_native(dir, original))
-            && !(matches!(original, "progress" | "picker")
+            && !(matches!(original, "progress" | "picker" | "tabs")
                 && self.open.last().is_some_and(|(file, _)| file.ends_with(format!("{original}.crepus"))))
         {
             return self.component_tag(original, element);
@@ -1031,7 +1031,7 @@ impl Lower {
 }
 
 fn overrides_native(dir: &Path, tag: &str) -> bool {
-    matches!(tag, "motion" | "pre" | "ul" | "li" | "progress" | "picker") && dir.join(format!("{tag}.crepus")).is_file()
+    matches!(tag, "motion" | "pre" | "ul" | "li" | "progress" | "picker" | "tabs") && dir.join(format!("{tag}.crepus")).is_file()
 }
 
 fn native_element(tag: &str) -> bool {
