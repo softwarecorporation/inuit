@@ -1,3 +1,5 @@
+inuit/controls/picker.crepus | match
+inuit/controls/progress.crepus | match
 inuit/includes/circle-a.crepus | native: render error: maximum include depth (64) exceeded; possible circular include involving 'circle-b.crepus'; Inuit: include cycle
 inuit/includes/circle-b.crepus | native: render error: maximum include depth (64) exceeded; possible circular include involving 'circle-a.crepus'; Inuit: include cycle
 inuit/includes/circle-self.crepus | native: render error: maximum include depth (64) exceeded; possible circular include involving 'circle-self.crepus'; Inuit: include cycle
@@ -48,8 +50,8 @@ crepus/examples/advanced/benchmarks/crepus-web/index.crepus | match
 crepus/examples/advanced/benchmarks/crepus-webext/views/ui.crepus | node 1 has a kind Inuit does not draw: `+++`
 crepus/examples/advanced/counter/counter.crepus | screen/#0/#2: (align, justify) (Center, Center) vs (Center, Start)
 crepus/examples/advanced/embedded-stm32/ui.crepus | match
-crepus/examples/advanced/lvgl-pro-mode/ui.crepus | node 5 has a kind Inuit does not draw: `progress`
-crepus/examples/advanced/lvgl-stm32/ui.crepus | node 5 has a kind Inuit does not draw: `progress`
+crepus/examples/advanced/lvgl-pro-mode/ui.crepus | match
+crepus/examples/advanced/lvgl-stm32/ui.crepus | match
 crepus/examples/advanced/mobile-app/views/main.crepus | node 3 has a kind Inuit does not draw: `tabs`
 crepus/examples/advanced/moon-site/templates/page.crepus | screen/#0/#3: axis "column" vs "row"
 crepus/examples/advanced/render/email.crepus | match
@@ -62,12 +64,12 @@ crepus/examples/advanced/ssr-demo/templates/time.crepus | match
 crepus/examples/advanced/todo-web/todo.crepus | match
 crepus/examples/advanced/weather-web/weather.crepus | match
 crepus/examples/embedded-dashboard/ui.crepus | match
-crepus/examples/native-shells/views/all-components.crepus | node 7 has a kind Inuit does not draw: `picker`
+crepus/examples/native-shells/views/all-components.crepus | node 12 has a kind Inuit does not draw: `toggle`
 crepus/examples/native-shells/views/main.crepus | match
 crepus/examples/quicknote/views/ui.crepus | native: render error: unsupported View IR button type "submit"; only ordinary buttons are supported; Inuit: Inuit does not lower a `an element inside a span` yet
 crepus/examples/showcase/components/card.crepus | match
 crepus/examples/showcase/components-demo.crepus | Inuit does not lower a `let count = 2 + 3` yet
-crepus/examples/showcase/controls.crepus | node 14 has a kind Inuit does not draw: `picker`
+crepus/examples/showcase/controls.crepus | node 21 has a kind Inuit does not draw: `toggle`
 crepus/examples/showcase/full-range.crepus | native: parse error: unexpected text after control-flow expression; Inuit: template: parse error: unexpected text after control-flow expression
 crepus/examples/showcase/jsx-demo.crepus | screen/#0/#6/#1/#2/#0: kind "stack" vs "text"
 crepus/examples/showcase/layout.crepus | match
