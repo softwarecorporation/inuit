@@ -1645,8 +1645,8 @@ it needs.
    track behind the blue fill. A fractional edge blends with the track.
    The reader tree reports the same clamped value and maximum as the drawing.
    Metal, software and the guest use the same boxes. A `picker` reads its
-   bound string, option values and labels at frame time. Its buttons share
-   the space left after sizing their labels.
+   bound string, option values and labels at frame time. Its buttons split
+   the available width equally, regardless of label length.
    For a live label without an explicit value, `valueFromLabel` tells the
    reader to derive the key after resolving the label. The program
    owns the selection. A `tabs` node uses the same buttons above the active

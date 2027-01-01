@@ -307,6 +307,8 @@ const PICKERS: &[(&str, &str)] = &[
     (PICKER, r#"{"mode":"unknown"}"#),
     ("picker bind=mode\n  span \"{mode_label}\"", r#"{"mode":"dynamic","mode_label":"Dynamic"}"#),
     ("picker bind=mode\n  span \"Dynamic\"", r#"{"mode":"dynamic"}"#),
+    ("picker bind=mode\n  span \"{one}\"\n  span \"{two}\"", r#"{"mode":"","two":""}"#),
+    ("picker bind=mode\n  option value={code} \"Pending\"\n  span \"日本語\"\n  span \"!!!\"", r#"{"mode":""}"#),
 ];
 
 #[test]
@@ -357,6 +359,38 @@ fn picker_selection_follows_the_model_and_taps_name_the_option() {
     let bad = br#"{"version":7,"root":[{"kind":"picker","options":7}]}"#;
     let error = host.frame(bad, b"{}", 320., 64., 1.).err().unwrap();
     assert!(error.to_string().contains("options"));
+}
+
+#[test]
+fn picker_omits_unresolved_keys_and_keeps_original_positions() {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let lower = inuit_crepus::lower_for_inuit;
+    let ir = lower("picker bind=mode\n  span \"{one}\"\n  span \"{two}\"").unwrap();
+    for (data, selected, count) in [
+        (r#"{"mode":"","one":""}"#, false, 0),
+        (r#"{"mode":"blue","one":"Blue"}"#, true, 1),
+        (r#"{"mode":"blue","two":"Green"}"#, false, 1),
+    ] {
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 320., 80., 1.).unwrap();
+        let buttons: Vec<_> = frame.screen.nodes.iter().filter(|n| n.kind == inuit_core::Kind::Button).collect();
+        assert_eq!(buttons.len(), count);
+        assert_eq!(buttons.iter().any(|n| n.pressed), selected);
+        assert!(buttons.iter().all(|n| !n.key.is_empty()));
+    }
+    let ir = lower("picker bind=mode\n  option value={code} \"Pending\"\n  span \"日本語\"\n  span \"!!!\"").unwrap();
+    let frame = host.frame(ir.as_bytes(), br#"{"mode":""}"#, 320., 80., 1.).unwrap();
+    assert!(!frame.screen.nodes.iter().any(|n| n.pressed));
+    for (x, key) in [(40., "#1"), (240., "#2")] {
+        assert_eq!(inuit::tap_line(&frame, x, 16., serde_json::Value::Null)["key"], key);
+    }
+}
+
+#[test]
+fn picker_rejects_unsupported_expressions_at_lowering() {
+    for option in ["option value={code + 1} \"A\"", "option label={a + b}", "span \"{a * 2}\""] {
+        let error = inuit_crepus::lower_for_inuit(&format!("picker bind=mode\n  {option}")).unwrap_err();
+        assert!(error.to_string().contains("expression"), "{error}");
+    }
 }
 
 #[test]

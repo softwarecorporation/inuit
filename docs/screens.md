@@ -178,6 +178,10 @@ Instead of `label`, indent `"{mode_label}"` under the option. Option values
 must be strings: `value={("a")}` is equivalent to `value="a"`.
 With no explicit value, a live caption of `Fast I/O` gives `fast_i_o`.
 Supply a value when the key should stay the same as the caption changes.
+If a nonblank label produces no ASCII letters or digits, its key is the
+original zero-based position, such as `#1`. A blank implicit label or an
+unresolved or blank explicit value leaves the option out of that frame.
+An empty or stale selection checks no button.
 
 ## Tabs
 

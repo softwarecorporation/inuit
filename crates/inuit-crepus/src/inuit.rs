@@ -536,9 +536,10 @@ impl Lower {
                 }).enumerate() {
                     control_properties(child, &["value", "label", if tabs { "icon" } else { "selected" }])?;
                     let implicit = raw_attribute(child, "value").is_none();
+                    if !tabs && implicit { live.push((index, "valueFromLabel", Value::Bool(true))); }
                     if let Some(parts) = control_label(child)? {
                         live.push((index, "labelParts", parts));
-                        if implicit { live.push((index, "valueFromLabel", Value::Bool(true))); }
+                        if tabs && implicit { live.push((index, "valueFromLabel", Value::Bool(true))); }
                         if !tabs { child.children.clear(); }
                     }
                     if tabs {
@@ -551,7 +552,7 @@ impl Lower {
                     for name in ["value", "label", "icon"] {
                         if let Some(expr) = control_binding(child, name)? {
                             live.push((index, name, Value::String(expr)));
-                            if implicit && name == "label" { live.push((index, "valueFromLabel", Value::Bool(true))); }
+                            if tabs && implicit && name == "label" { live.push((index, "valueFromLabel", Value::Bool(true))); }
                         }
                     }
                 }
@@ -1223,18 +1224,16 @@ fn control_binding(element: &mut Element, name: &str) -> Result<Option<String>, 
     let numeric = element.tag == "progress" && matches!(name, "value" | "max");
     if let Some(expr) = expression(raw).filter(|expr| reads_context(expr)) {
         validate_expr(expr).map_err(|error| LowerError::Template(error.to_string()))?;
-        if element.tag == "progress" {
-            let supported = if numeric {
-                expr.split('+').map(str::trim).all(|term| match term.parse::<f64>() {
-                    Ok(n) => n.is_finite(),
-                    Err(_) => inuit_core::lower::is_path(term) && eval_literal(term).is_none(),
-                })
-            } else {
-                inuit_core::lower::is_path(expr)
-            };
-            if !supported {
-                return Err(LowerError::Unsupported(format!("progress {name} expression `{expr}`")));
-            }
+        let supported = if numeric {
+            expr.split('+').map(str::trim).all(|term| match term.parse::<f64>() {
+                Ok(n) => n.is_finite(),
+                Err(_) => inuit_core::lower::is_path(term) && eval_literal(term).is_none(),
+            })
+        } else {
+            inuit_core::lower::is_path(expr)
+        };
+        if !supported {
+            return Err(LowerError::Unsupported(format!("{} {name} expression `{expr}`", element.tag)));
         }
         let binding = format!("{{{expr}}}");
         element.bindings.retain(|b| !b.matches_prop(name));
@@ -1267,6 +1266,9 @@ fn control_label(element: &Element) -> Result<Option<Value>, LowerError> {
     }
     let mut label = Vec::new();
     for part in parts {
+        if let TextPart::Expr(expr) = &part && reads_context(expr) && !inuit_core::lower::is_path(expr.trim()) {
+            return Err(LowerError::Unsupported(format!("{} label expression `{expr}`", element.tag)));
+        }
         if let TextPart::Expr(expr) = &part && !reads_context(expr) {
             let value = eval_expr(expr, &TemplateContext::new()).map_err(|error| LowerError::Template(error.to_string()))?;
             label.push(text_part(&TextPart::Literal(crepuscularity_core::context::value_to_str(&value))));

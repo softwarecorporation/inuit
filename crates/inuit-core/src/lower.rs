@@ -851,7 +851,8 @@ impl<'a> Lower<'a, '_> {
                         return Err(ReadError::BadField { at, field: if source == "tabs" { "tabs array" } else { "options array" } });
                     };
                     let choices = scratch.filled(options.len(), ("", "", ""))?;
-                    for (choice, option) in choices.iter_mut().zip(options) {
+                    let mut count = 0;
+                    for (index, option) in options.iter().enumerate() {
                         let label = if option.field("labelParts").is_some() {
                             self.label(*option, None, scope, at, scratch)?
                         } else { self.choice_text(*option, "label", scope, at)? };
@@ -859,10 +860,16 @@ impl<'a> Lower<'a, '_> {
                             self.choice_text(*option, "icon", scope, at)?
                         } else { "" };
                         let value = if option.field("valueFromLabel").and_then(Json::bool) == Some(true) {
-                            option_value(label, scratch)?
+                            let key = option_value(label, scratch)?;
+                            if source == "picker" && key.is_empty() && !label.trim().is_empty() {
+                                unnamed(scratch, index as u32, None)?
+                            } else { key }
                         } else { self.choice_text(*option, "value", scope, at)? };
-                        *choice = (value, label, icon);
+                        if source == "picker" && value.trim().is_empty() { continue; }
+                        choices[count] = (value, label, icon);
+                        count += 1;
                     }
+                    let choices = &choices[..count];
                     let disabled = self.nodes.as_slice()[at as usize].disabled || (source == "picker" && event.trim().is_empty());
                     {
                         let mut temporary = scratch.temporary();
