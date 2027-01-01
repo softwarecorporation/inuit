@@ -136,6 +136,48 @@ div gap-2
 }
 
 #[test]
+fn progress_accepts_literal_props_and_keeps_live_sizes() {
+    let dir = std::env::temp_dir().join(format!("inuit-progress-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("Meter.crepus"), "progress value={value} max={limit} label={title}").unwrap();
+    let file = dir.join("screen.inui");
+    std::fs::write(&file, r#"include Meter.crepus value="3" limit="10" title="Transfer""#).unwrap();
+    let actual = lower_for_inuit_at(&file);
+    std::fs::write(dir.join("progress.crepus"), "span\n  \"{caption}\"").unwrap();
+    std::fs::write(&file, r#"progress caption="Override""#).unwrap();
+    let custom = lower_for_inuit_at(&file);
+    std::fs::write(dir.join("picker.crepus"), "span\n  \"{caption}\"").unwrap();
+    std::fs::write(&file, r#"picker caption="Override""#).unwrap();
+    let picker = lower_for_inuit_at(&file);
+    std::fs::write(dir.join("tabs.crepus"), "span\n  \"{caption}\"").unwrap();
+    std::fs::write(&file, r#"tabs caption="Override""#).unwrap();
+    let tabs = lower_for_inuit_at(&file);
+    std::fs::write(dir.join("tabs.crepus"), "tabs bind=page\n  tab label=\"A\"").unwrap();
+    std::fs::write(&file, "tabs").unwrap();
+    let wrapped = lower_for_inuit_at(&file);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(tabs.unwrap(), lower_for_inuit("span\n  \"Override\"").unwrap());
+    assert_eq!(wrapped.unwrap(), lower_for_inuit("tabs bind=page\n  tab label=\"A\"").unwrap());
+    assert_eq!(picker.unwrap(), lower_for_inuit("span\n  \"Override\"").unwrap());
+    assert_eq!(custom.unwrap(), lower_for_inuit("span\n  \"Override\"").unwrap());
+    assert_eq!(actual.unwrap(), lower_for_inuit(r#"progress value=3 max=10 label="Transfer""#).unwrap());
+
+    let ir = lower_for_inuit("progress w-[{width}px] h-[{height}px]").unwrap();
+    let tree: Value = serde_json::from_str(&ir).unwrap();
+    let style = &tree["root"][0]["style"];
+    assert_eq!(style["widthBind"], "width");
+    assert_eq!(style["heightBind"], "height");
+}
+
+#[test]
+fn progress_rejects_unsupported_live_expressions_before_drawing() {
+    for source in ["progress value={amount * 2}", "progress max={limit - 1}", "progress label={a + b}"] {
+        let error = lower_for_inuit(source).unwrap_err();
+        assert!(error.to_string().contains("progress"), "{error}");
+    }
+}
+
+#[test]
 fn list_named_components_receive_forwarded_paths_and_literals() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/list-components/screen.inui");
     let actual = lower_for_inuit_at(&file).unwrap();

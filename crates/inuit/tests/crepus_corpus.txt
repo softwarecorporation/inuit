@@ -1,3 +1,6 @@
+inuit/controls/picker.crepus | match
+inuit/controls/progress.crepus | match
+inuit/controls/tabs.crepus | match
 inuit/includes/circle-a.crepus | native: render error: maximum include depth (64) exceeded; possible circular include involving 'circle-b.crepus'; Inuit: include cycle
 inuit/includes/circle-b.crepus | native: render error: maximum include depth (64) exceeded; possible circular include involving 'circle-a.crepus'; Inuit: include cycle
 inuit/includes/circle-self.crepus | native: render error: maximum include depth (64) exceeded; possible circular include involving 'circle-self.crepus'; Inuit: include cycle
@@ -48,9 +51,12 @@ crepus/examples/advanced/benchmarks/crepus-web/index.crepus | match
 crepus/examples/advanced/benchmarks/crepus-webext/views/ui.crepus | node 1 has a kind Inuit does not draw: `+++`
 crepus/examples/advanced/counter/counter.crepus | screen/#0/#2: (align, justify) (Center, Center) vs (Center, Start)
 crepus/examples/advanced/embedded-stm32/ui.crepus | match
-crepus/examples/advanced/lvgl-pro-mode/ui.crepus | node 5 has a kind Inuit does not draw: `progress`
-crepus/examples/advanced/lvgl-stm32/ui.crepus | node 5 has a kind Inuit does not draw: `progress`
-crepus/examples/advanced/mobile-app/views/main.crepus | node 3 has a kind Inuit does not draw: `tabs`
+# Native labels center; authored children start left. See inuit-core/src/lower.rs:
+# a_button_lays_its_content_out_in_a_row_and_reads_where_the_template_puts_it
+crepus/examples/advanced/lvgl-pro-mode/ui.crepus | screen/dashboard/refresh: (align, justify) (Center, Center) vs (Center, Start)
+crepus/examples/advanced/lvgl-stm32/ui.crepus | screen/panel/ack: (align, justify) (Center, Center) vs (Center, Start)
+# Deliberate: the authored Add child starts left, unlike the centered native label.
+crepus/examples/advanced/mobile-app/views/main.crepus | matches except for tasks.add: native label vs authored Add child
 crepus/examples/advanced/moon-site/templates/page.crepus | screen/#0/#3: axis "column" vs "row"
 crepus/examples/advanced/render/email.crepus | match
 crepus/examples/advanced/render/report.crepus | match
@@ -62,18 +68,18 @@ crepus/examples/advanced/ssr-demo/templates/time.crepus | match
 crepus/examples/advanced/todo-web/todo.crepus | match
 crepus/examples/advanced/weather-web/weather.crepus | match
 crepus/examples/embedded-dashboard/ui.crepus | match
-crepus/examples/native-shells/views/all-components.crepus | node 7 has a kind Inuit does not draw: `picker`
+crepus/examples/native-shells/views/all-components.crepus | node 12 has a kind Inuit does not draw: `toggle`
 crepus/examples/native-shells/views/main.crepus | match
 crepus/examples/quicknote/views/ui.crepus | native: render error: unsupported View IR button type "submit"; only ordinary buttons are supported; Inuit: Inuit does not lower a `an element inside a span` yet
 crepus/examples/showcase/components/card.crepus | match
 crepus/examples/showcase/components-demo.crepus | Inuit does not lower a `let count = 2 + 3` yet
-crepus/examples/showcase/controls.crepus | node 14 has a kind Inuit does not draw: `picker`
+crepus/examples/showcase/controls.crepus | node 21 has a kind Inuit does not draw: `toggle`
 crepus/examples/showcase/full-range.crepus | native: parse error: unexpected text after control-flow expression; Inuit: template: parse error: unexpected text after control-flow expression
 crepus/examples/showcase/jsx-demo.crepus | screen/#0/#6/#1/#2/#0: kind "stack" vs "text"
 crepus/examples/showcase/layout.crepus | match
 crepus/examples/showcase/multi-target-demo.crepus | match
 crepus/examples/showcase/product-dashboard.crepus | screen/#0/#3/#1: (align, justify) (Center, Center) vs (Center, Start)
-crepus/examples/showcase/typography.crepus | node 10 has no readable `alignItems`
+crepus/examples/showcase/typography.crepus | node 11 has no readable `alignItems`
 crepus/examples/showcase/ui-demo.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: template: include gives the condition of an if a literal: `subtitle`
 crepus/examples/showcase/ui.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `declaration in a component library` yet
 crepus/examples/ui-library/examples/all-components.crepus | native: parse error: directive prop must have a key and value; Inuit: template: parse error: directive prop must have a key and value

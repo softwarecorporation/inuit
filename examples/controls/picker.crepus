@@ -1,0 +1,4 @@
+div flex flex-col
+  picker bind=mode
+    span value="matrix" "Matrix"
+    span "Stalwart"

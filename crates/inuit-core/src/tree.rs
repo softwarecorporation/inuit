@@ -443,7 +443,11 @@ pub struct Caret {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Semantics<'a> {
     pub(crate) explicit_name: bool,
+    /// A built-in progress control owns its caption even when its spoken name differs.
+    pub(crate) progress: bool,
     pub role: &'a str,
+    /// The tab's resolved platform icon name, independent of its visible label.
+    pub icon: &'a str,
     pub form_name: &'a str,
     pub input_type: &'a str,
     /// Resolved field events, in input then change order. Neither is a press.
@@ -634,9 +638,10 @@ impl<'a> Screen<'a> {
     /// controls need their own accessibility records.
     pub fn is_control_label(&self, node: &Node<'_>) -> bool {
         matches!(node.role, Role::Text | Role::Image)
-            && self
-                .node(node.parent)
-                .is_some_and(|parent| matches!(parent.role, Role::Button | Role::Input))
+            && self.node(node.parent).is_some_and(|parent| {
+                matches!(parent.role, Role::Button | Role::Input)
+                    || (node.role == Role::Text && parent.semantics.is_some_and(|s| s.progress))
+            })
             && !node.inline.iter().any(|run| run.link.is_some())
     }
 

@@ -24,9 +24,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crepuscularity_core::ast::{BindingOrigin, Element, Node, TextPart};
+use crepuscularity_core::ast::{Binding, BindingOrigin, Element, Node, TextPart};
 use crepuscularity_core::context::{TemplateContext, TemplateValue};
-use crepuscularity_core::eval::{eval_literal, validate_expr};
+use crepuscularity_core::eval::{eval_expr, eval_literal, validate_expr};
 use crepuscularity_native::{render_nodes_to_ir, to_json, IR_VERSION};
 use serde_json::{json, Value};
 
@@ -334,7 +334,7 @@ impl Lower {
         let mut choices = Vec::new();
         let mut child_choices = Vec::new();
         let styled_label = node["children"][0]["buttonLabel"] == true && raw_attribute(element, "label").is_some();
-        let wrapped = matches!(element.tag.as_str(), "motion" | "pre") && node["kind"] == "scroll";
+        let wrapped = matches!(element.tag.as_str(), "div" | "motion" | "pre") && node["kind"] == "scroll";
         for tier in 0..=5 {
             for &dark in modes {
                 let matches = |mode: Option<bool>| mode.is_none() || mode == dark;
@@ -352,7 +352,7 @@ impl Lower {
                 }
                 let Some(mut choice) = self.element(&variant)?.pop() else { continue };
                 // Adaptive presentation cannot insert or remove the content stack.
-                if matches!(tag, "motion" | "pre") && choice["kind"] != node["kind"] {
+                if matches!(tag, "div" | "motion" | "pre") && choice["kind"] != node["kind"] {
                     let axis = if choice["axis"] == "row" { "x" } else { "y" };
                     return Err(LowerError::Unsupported(format!(
                         "adaptive overflow on {tag}: if you move scrolling to the base element, \
@@ -408,6 +408,8 @@ impl Lower {
             .dir
             .as_deref()
             .is_some_and(|dir| overrides_native(dir, original))
+            && !(matches!(original, "progress" | "picker" | "tabs")
+                && self.open.last().is_some_and(|(file, _)| file.ends_with(format!("{original}.crepus"))))
         {
             return self.component_tag(original, element);
         }
@@ -451,11 +453,12 @@ impl Lower {
             known["style"][field] = json!(path);
         }
 
-        let wrapped = matches!(original, "pre" | "motion") && known["kind"] == "scroll";
+        let wrapped = matches!(original, "div" | "pre" | "motion") && known["kind"] == "scroll";
         if wrapped || matches!(original, "ul" | "li") {
             // Native wraps scrolling content in a stack, but lists own their children directly.
             let parent = if wrapped { &mut known["children"][0] } else { &mut known };
             parent["children"] = Value::Array(self.nodes(&element.children)?);
+            if original == "div" { self.disabled_state(element, &mut known); }
             if let Some(id) = &element.id {
                 known["style"]["id"] = json!(id);
             }
@@ -491,6 +494,96 @@ impl Lower {
 
         match tag {
             "button" => self.button(element, &classes, &known),
+            "progress" => {
+                for child in &element.children {
+                    let name = match child {
+                        Node::Text(_) | Node::RawText(_) => continue,
+                        Node::Element(inner) => inner.tag.as_str(),
+                        Node::If(_) => "if",
+                        Node::For(_) => "for",
+                        Node::Match(_) => "match",
+                        Node::LetDecl(_) => "let",
+                        Node::Include(_) => "include",
+                        Node::Embed(_) => "embed",
+                        Node::RawHtml(_) => "raw HTML",
+                    };
+                    return Err(LowerError::Unsupported(format!("{name} inside progress")));
+                }
+                let mut control = element.clone();
+                control_properties(&mut control, &["value", "max", "label"])?;
+                let label = control_label(&control)?;
+                if label.is_some() { control.children.clear(); }
+                let mut live = Vec::new();
+                for name in ["value", "max", "label"] {
+                    if let Some(expr) = control_binding(&mut control, name)? {
+                        live.push((name, expr));
+                    }
+                }
+                let Some(mut value) = render_control(control, &known)? else { return Ok(vec![]); };
+                for (name, expr) in live { value[name] = json!(expr); }
+                if let Some(parts) = label { value["labelParts"] = parts; }
+                Ok(vec![value])
+            }
+            "picker" | "tabs" => {
+                let tabs = tag == "tabs";
+                let mut control = element.clone();
+                control_properties(&mut control, if tabs { &["bind", "disabled"] } else { &["bind", "disabled", "multiple", "label"] })?;
+                control.bindings.retain(|b| !b.matches_prop("disabled") && !b.matches_prop("label"));
+                let mut live = Vec::new();
+                let mut panels = Vec::new();
+                for (index, child) in control.children.iter_mut().filter_map(|child| match child {
+                    Node::Element(item) => Some(item), _ => None,
+                }).enumerate() {
+                    control_properties(child, &["value", "label", if tabs { "icon" } else { "selected" }])?;
+                    let implicit = raw_attribute(child, "value").is_none();
+                    if implicit { live.push((index, "valueFromLabel", Value::Bool(true))); }
+                    if let Some(parts) = control_label(child)? {
+                        live.push((index, "labelParts", parts));
+                        if !tabs {
+                            // A live caption is not the whole option. Refuse a nested
+                            // control before the caption path drops the children.
+                            for nested in &child.children {
+                                let name = match nested {
+                                    Node::Text(_) | Node::RawText(_) => continue,
+                                    Node::Element(inner) => inner.tag.as_str(),
+                                    Node::If(_) => "if",
+                                    Node::For(_) => "for",
+                                    Node::Match(_) => "match",
+                                    Node::LetDecl(_) => "let",
+                                    Node::Include(_) => "include",
+                                    Node::Embed(_) => "embed",
+                                    Node::RawHtml(_) => "raw HTML",
+                                };
+                                return Err(LowerError::Unsupported(format!(
+                                    "{name} inside option"
+                                )));
+                            }
+                            child.children.clear();
+                        }
+                    }
+                    if tabs {
+                        if !matches!(child.tag.as_str(), "tab" | "page") {
+                            return Err(LowerError::Unsupported(format!("{} inside tabs", child.tag)));
+                        }
+                        panels.push(self.nodes(&child.children)?);
+                        child.children.clear();
+                    }
+                    for name in ["value", "label", "icon"] {
+                        if let Some(expr) = control_binding(child, name)? {
+                            live.push((index, name, Value::String(expr)));
+                        }
+                    }
+                }
+                let Some(mut value) = render_control(control, &known)? else { return Ok(vec![]); };
+                if let Some(label) = attribute(element, "label") { value["label"] = json!(label); }
+                let field = if tabs { "tabs" } else { "options" };
+                for (index, name, expr) in live { value[field][index][name] = expr; }
+                for (index, children) in panels.into_iter().enumerate() {
+                    value["tabs"][index]["children"] = Value::Array(children);
+                }
+                self.disabled_state(element, &mut value);
+                Ok(vec![value])
+            }
             "img" | "image" => {
                 // A picture names its file, or a binding that holds a file name or
                 // the pixels of the picture.
@@ -958,13 +1051,14 @@ impl Lower {
 }
 
 fn overrides_native(dir: &Path, tag: &str) -> bool {
-    matches!(tag, "motion" | "pre" | "ul" | "li") && dir.join(format!("{tag}.crepus")).is_file()
+    matches!(tag, "motion" | "pre" | "ul" | "li" | "progress" | "picker" | "tabs") && dir.join(format!("{tag}.crepus")).is_file()
 }
 
 fn native_element(tag: &str) -> bool {
     TEXT_TAGS.contains(&tag) || web::container(tag) || matches!(tag,
         "input" | "textfield" | "textinput" | "textarea" | "div" | "view" | "group" | "stack" |
         "hstack" | "vstack" | "zstack" | "section" | "list" | "ul" | "li" | "scroll" | "button" |
+        "progress" | "picker" | "tabs" |
         "img" | "image" | "hr" | "br" | "spacer" | "divider")
 }
 
@@ -973,6 +1067,7 @@ fn ignores_metadata(tag: &str, name: &str) -> bool {
     match name.trim_start_matches(':') {
         "alt" => !matches!(tag, "img" | "image"),
         "for" | "htmlFor" => tag != "label",
+        "value" | "max" if tag == "progress" => false,
         "name" | "formName" | "type" | "inputType" | "min" | "formMin" | "max" | "formMax"
         | "step" | "formStep" | "value" | "formValue" => !matches!(tag, "input" | "textfield" | "textinput" | "textarea"),
         "required" | "aria-invalid" | "ariaInvalid" | "invalid" => !native_element(tag) || matches!(tag, "spacer" | "divider"),
@@ -1119,6 +1214,133 @@ fn style_classes(element: &Element) -> impl Iterator<Item = &str> {
     element.classes.iter().map(String::as_str).filter(|class| colon_attribute(class).is_none())
 }
 
+// Crepus evaluates unknown names as null. Only fold expressions with no
+// identifiers outside quoted strings; otherwise the frame needs the source.
+fn reads_context(mut source: &str) -> bool {
+    while let Some(byte) = source.as_bytes().first().copied() {
+        if matches!(byte, b'\'' | b'"') {
+            let mut chars = source[1..].chars();
+            while let Some(c) = chars.next() {
+                if c == byte as char { break; }
+                if c == '\\' { chars.next(); }
+            }
+            source = chars.as_str();
+        } else if byte.is_ascii_alphanumeric() || byte == b'_' {
+            let end = source.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
+            let word = &source[..end];
+            if !byte.is_ascii_digit() && !matches!(word, "true" | "false" | "null" | "none" | "None" | "Null") {
+                return true;
+            }
+            source = &source[end..];
+        } else {
+            source = source.trim_start_matches(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '\'' | '"'));
+        }
+    }
+    false
+}
+
+fn control_binding(element: &mut Element, name: &str) -> Result<Option<String>, LowerError> {
+    let Some(raw) = raw_attribute(element, name) else { return Ok(None) };
+    let numeric = element.tag == "progress" && matches!(name, "value" | "max");
+    if let Some(expr) = expression(raw).filter(|expr| reads_context(expr)) {
+        validate_expr(expr).map_err(|error| LowerError::Template(error.to_string()))?;
+        let supported = if numeric {
+            expr.split('+').map(str::trim).all(|term| match term.parse::<f64>() {
+                Ok(n) => n.is_finite(),
+                Err(_) => inuit_core::lower::is_path(term) && eval_literal(term).is_none(),
+            })
+        } else {
+            inuit_core::lower::is_path(expr)
+        };
+        if !supported {
+            return Err(LowerError::Unsupported(format!("{} {name} expression `{expr}`", element.tag)));
+        }
+        let binding = format!("{{{expr}}}");
+        element.bindings.retain(|b| !b.matches_prop(name));
+        return Ok(Some(binding));
+    }
+    let value = eval_expr(raw, &TemplateContext::new()).map_err(|error| LowerError::Template(error.to_string()))?;
+    let valid = match value {
+        TemplateValue::Int(_) | TemplateValue::Float(_) => numeric,
+        TemplateValue::Str(s) => !numeric || s.parse::<f32>().is_ok_and(f32::is_finite),
+        _ => false,
+    };
+    if !valid {
+        let expected = if numeric { "a number" } else { "a string" };
+        return Err(LowerError::Template(format!("{} {name} must be {expected}", element.tag)));
+    }
+    Ok(None)
+}
+
+fn control_label(element: &Element) -> Result<Option<Value>, LowerError> {
+    if raw_attribute(element, "label").is_some() { return Ok(None); }
+    let Some(parts) = element.children.iter().find_map(|child| match child {
+        Node::Text(parts) => Some(parts.clone()),
+        Node::RawText(expr) => Some(vec![TextPart::Expr(expr.clone())]),
+        _ => None,
+    }) else { return Ok(None) };
+    // Native lowering sees the panel separately, so it cannot recover even a literal tab caption.
+    if !matches!(element.tag.as_str(), "tab" | "page")
+        && !parts.iter().any(|part| matches!(part, TextPart::Expr(expr) if reads_context(expr))) {
+        return Ok(None);
+    }
+    let mut label = Vec::new();
+    for part in parts {
+        if let TextPart::Expr(expr) = &part && reads_context(expr) && !inuit_core::lower::is_path(expr.trim()) {
+            return Err(LowerError::Unsupported(format!("{} label expression `{expr}`", element.tag)));
+        }
+        if let TextPart::Expr(expr) = &part && !reads_context(expr) {
+            let value = eval_expr(expr, &TemplateContext::new()).map_err(|error| LowerError::Template(error.to_string()))?;
+            label.push(text_part(&TextPart::Literal(crepuscularity_core::context::value_to_str(&value))));
+        } else {
+            label.push(text_part(&part));
+        }
+    }
+    Ok(Some(Value::Array(label)))
+}
+
+fn render_control(mut control: Element, known: &Value) -> Result<Option<Value>, LowerError> {
+    let id = control.id.take();
+    control.classes.retain(|class| bound_size(class).is_none());
+    let ir = render_nodes_to_ir(&[Node::Element(control)], &TemplateContext::new())
+        .map_err(|error| LowerError::Template(error.to_string()))?;
+    let Some(node) = ir.root.first() else { return Ok(None); };
+    let mut value = serde_json::to_value(node).map_err(|error| LowerError::Template(error.to_string()))?;
+    if let Some(id) = id { value["style"]["id"] = Value::String(id); }
+    for field in ["widthBind", "heightBind"] {
+        if let Some(path) = known["style"].get(field) { value["style"][field] = path.clone(); }
+    }
+    Ok(Some(value))
+}
+
+fn control_properties(element: &mut Element, allowed: &[&str]) -> Result<(), LowerError> {
+    // Native reads properties only from bindings. Normalize the indented
+    // parser's :name=value classes before checking duplicates or evaluating.
+    element.classes.retain(|class| {
+        let Some((prop, raw)) = colon_attribute(class) else { return true };
+        let value = raw.strip_prefix('{').and_then(|s| s.strip_suffix('}')).unwrap_or(raw);
+        element.bindings.push(Binding { origin: BindingOrigin::Expression, prop: prop.into(), value: value.into() });
+        false
+    });
+    let common: &[&str] = if matches!(element.tag.as_str(), "progress" | "picker" | "tabs") {
+        &["aria-label", "ariaLabel", "role", "required", "aria-invalid", "ariaInvalid", "invalid"]
+    } else { &[] };
+    let mut seen = std::collections::HashSet::new();
+    for binding in &mut element.bindings {
+        if binding.prop.starts_with(':') { binding.prop.remove(0); }
+        let Some(&name) = allowed.iter().chain(common).find(|name| binding.matches_prop(name)) else {
+            return Err(LowerError::Unsupported(format!("unknown {} property {}", element.tag, binding.prop)));
+        };
+        let name = match name { "ariaLabel" => "aria-label", "ariaInvalid" | "invalid" => "aria-invalid", _ => name };
+        if !seen.insert(name) {
+            return Err(LowerError::Unsupported(format!("duplicate {} property {name}", element.tag)));
+        }
+    }
+    // The original element supplies these through accessibility() for each frame.
+    element.bindings.retain(|binding| !common.iter().any(|name| binding.matches_prop(name)));
+    Ok(())
+}
+
 fn raw_attribute<'a>(element: &'a Element, name: &str) -> Option<&'a str> {
     element.bindings.iter().find(|b| b.matches_prop(name) || b.prop.strip_prefix(':') == Some(name)).map(|b| b.value.as_str())
         .or_else(|| element.classes.iter().find_map(|class| {
@@ -1244,6 +1466,8 @@ impl Scope<'_> {
         }
         matches!((tag, key.trim_start_matches(':')),
             (_, "aria-label" | "ariaLabel" | "role")
+            | ("progress", "value" | "max" | "label")
+            | ("picker", "label")
             | ("image" | "img", "src" | "href" | "alt")
             | ("a", "href") | ("section", "header") | ("button", "label")
             | ("input" | "textfield" | "textinput" | "textarea", "label" | "placeholder"))
@@ -1282,10 +1506,10 @@ impl Scope<'_> {
 /// of its bindings reads what the include gave it. Text and display attributes
 /// can take literals. Model paths and action holes cannot.
 fn bind_props(props: &[&Prop], nodes: Vec<Node>, scope: &Scope<'_>) -> Result<Vec<Node>, LowerError> {
-    nodes.into_iter().map(|node| bind_node(props, node, scope)).collect()
+    nodes.into_iter().map(|node| bind_node(props, node, scope, "")).collect()
 }
 
-fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, LowerError> {
+fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>, parent: &str) -> Result<Node, LowerError> {
     match node {
         Node::RawText(expr) => Ok(Node::RawText(scope.forward(props, &expr, None)?)),
         Node::Text(parts) => Ok(Node::Text(
@@ -1298,16 +1522,22 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
                 .collect::<Result<Vec<_>, _>>()?,
         )),
         Node::Element(mut element) => {
+            let tag = element.tag.as_str();
+            // A span's value is meaningful only when it names a picker option.
+            let control_prop = |key: &str| matches!((parent, tag, key.trim_start_matches(':')),
+                (_, "progress", "value" | "max" | "label")
+                | ("picker", "span" | "button" | "option", "value" | "label")
+                | ("tabs", "tab" | "page", "value" | "label" | "icon"));
             // A nested component can consume names such as `value` as ordinary props.
-            let reads = |name: &str| {
-                !ignores_metadata(&element.tag, name)
-                    || !native_element(&element.tag)
-                    || overrides_native(scope.dir, &element.tag)
+            let reads = |key: &str| {
+                control_prop(key) || !ignores_metadata(tag, key) || !native_element(tag)
+                    || overrides_native(scope.dir, tag)
             };
+            let forward = |path: &str, key: &str| scope.forward(props, path, (!control_prop(key)).then_some((tag, key)));
             for binding in &mut element.bindings {
                 if !reads(&binding.prop) { continue; }
                 if let Some(path) = expression(&binding.value) {
-                    binding.value = scope.forward(props, path, Some((&element.tag, &binding.prop)))?;
+                    binding.value = forward(path, &binding.prop)?;
                 } else if element.tag == "a" && binding.prop.trim_start_matches(':') == "href" {
                     rewrite_action(props, &mut binding.value)?;
                 }
@@ -1319,7 +1549,7 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
                     *class = format!("{axis}-[{{{path}}}px]");
                 } else if let Some((key, value)) = colon_attribute(class) && reads(key) {
                     if let Some(path) = expression(value) {
-                        let forwarded = scope.forward(props, path, Some((&element.tag, key)))?;
+                        let forwarded = forward(path, key)?;
                         *class = format!(":{key}={forwarded}");
                     } else if element.tag == "a" && key == "href" {
                         rewrite_action(props, class)?;
@@ -1339,7 +1569,8 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
             for handler in &mut element.event_handlers {
                 rewrite_action(props, &mut handler.handler)?;
             }
-            element.children = bind_props(props, element.children, scope)?;
+            element.children = element.children.into_iter().map(|child| bind_node(props, child, scope, tag))
+                .collect::<Result<_, _>>()?;
             Ok(Node::Element(element))
         }
         Node::Match(mut block) => {
@@ -1482,6 +1713,31 @@ mod tests {
 
     fn tree() -> Value {
         serde_json::from_str(&lower_for_inuit(COMPANION).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_picker_option_caption_does_not_hide_an_unsupported_child() {
+        for source in [
+            "picker bind=mode\n  option\n    \"{caption}\"\n    button @click=\"lost\"\n      \"Go\"",
+            "<picker bind=\"mode\"><option>{caption}<button @click=\"lost\">Go</button></option></picker>",
+        ] {
+            let error = lower_for_inuit(source).unwrap_err();
+            assert!(
+                error.to_string().contains("button inside option"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_progress_caption_does_not_hide_an_unsupported_child() {
+        for source in [
+            "progress value=30\n  \"{caption}\"\n  picker bind=mode",
+            "<progress value={30} label=\"Transfer\"><picker bind=\"mode\" /></progress>",
+        ] {
+            let error = lower_for_inuit(source).unwrap_err();
+            assert!(error.to_string().contains("picker inside progress"), "{error}");
+        }
     }
 
     #[test]
@@ -1781,8 +2037,8 @@ mod tests {
         let expand = |source: &str| {
             let nodes = crepuscularity_core::parser::parse_template(source).unwrap();
             let scope = Scope { source, dir: Path::new("."), slot: None };
-            let props = read_props(&[("caption".into(), "\"Snow\"".into())]);
-            let nodes = bind_props(&[&props[0]], nodes, &scope)?;
+            let props = read_props(&[("caption".into(), "\"Snow\"".into()), ("amount".into(), "\"62\"".into())]);
+            let nodes = bind_props(&[&props[0], &props[1]], nodes, &scope)?;
             assert!(props[0].used.get(), "{source}");
             lower_nodes(&nodes, None)
         };
@@ -1792,15 +2048,21 @@ mod tests {
             r#"input placeholder={caption} label={caption}"#,
             r#"<section header={caption}><span>Weather</span></section>"#,
             r#"<button aria-label={caption}>Go</button>"#,
+            "progress value={amount} max={amount} label={caption}",
+            "picker bind=mode\n  option value={amount} label={caption}\n  span value={caption} \"Snow\"",
+            "<picker bind=\"mode\"><button value={caption} label={caption} /></picker>",
+            "tabs bind=view\n  tab value={amount} label={caption} icon={caption}\n  page value={caption} label={caption}",
             r#"<a href={caption}>Read</a>"#,
             "a :href={caption}\n  \"Read\"",
         ] {
-            let inline = lower_for_inuit(&source.replace("{caption}", "\"Snow\"")).unwrap();
+            let inline = lower_for_inuit(&source.replace("{caption}", "\"Snow\"").replace("{amount}", "\"62\"")).unwrap();
             assert_eq!(expand(source).unwrap(), inline, "{source}");
         }
         for source in [
             "input bind={caption}",
             "input :bind={caption}",
+            "picker bind={caption}",
+            "tabs bind=view disabled={caption}",
             "<button disabled={caption}>Go</button>",
             r#"<a href="/read/{caption}">Read</a>"#,
         ] {

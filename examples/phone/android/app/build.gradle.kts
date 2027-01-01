@@ -51,4 +51,8 @@ tasks.named("preBuild") { dependsOn(screens) }
 
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
+    // The platform instrumentation runner provides the test classes on the device.
+    androidTestCompileOnly(files(androidComponents.sdkComponents.sdkDirectory.map {
+        it.file("platforms/android-${android.compileSdk}/optional/android.test.base.jar")
+    }))
 }

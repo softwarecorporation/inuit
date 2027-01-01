@@ -1,0 +1,2 @@
+div flex flex-col
+  progress value=62 max=100 label="Transfer"

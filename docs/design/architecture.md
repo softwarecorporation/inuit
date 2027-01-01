@@ -1604,7 +1604,11 @@ it needs.
    A template is made of parts: an `include` names a component in another
    file, found beside the file that includes it, and a tag that is not one of
    the tags of the format names a component in a file of the same name beside
-   the template. The attributes of the include or of the tag are the props of
+   the template. Three built-in tags follow the component rule too: `progress`,
+   `picker` and `tabs` name a component only when its same-named `.crepus`
+   file sits beside the file being lowered. Inside that component file, the
+   same tag names the built-in control so the component can wrap it.
+   The attributes of the include or of the tag are the props of
    the component: a literal becomes the text it fills, and a path is read
    where the include stands, which is inside its loop when it is in one.
    With `item={row}`, both `href="/read/{item.id}/{item.slug}"` and
@@ -1616,12 +1620,13 @@ it needs.
    row as `item={row}`, including into `:href` action holes. `role` and
    `aria-label` describe the expanded roots rather than naming props.
    A literal prop can fill a label, placeholder, section header, image source,
-   alternative text, role or whole link. A field's `bind`, a `disabled`
+   alternative text, role or whole link. It can supply progress numbers,
+   option and tab values and tab icons. A field's `bind`, a `disabled`
    condition and holes inside actions still require paths from the caller.
    A default `slot` keeps the caller's bindings even when the component
    declares a loop with the same name. Inuit rejects children without a slot,
    literals where a native attribute needs a path, and include cycles.
-   A prop used only in ignored metadata, such as `value` on a `span`, is
+   A prop used only in ignored metadata, such as `value` on a `span` outside a picker, is
    [unknown in both forms](../../crates/inuit-crepus/tests/components.rs).
    Lowering one file is
    `lower_for_inuit_at`; `lower_for_inuit` lowers a bare source and refuses an
@@ -1638,8 +1643,30 @@ it needs.
    refused in a text and in an input, and is never read as the bare name
    `query`. Whoever keeps the state of a field writes nothing through such a
    binding. It draws stacks, text, buttons, spacers, dividers, scrolling
-   boxes, lists, and an input with its value or its
-   placeholder, and a picture. It refuses any other kind of node by name.
+   boxes, lists, an input with its value or its placeholder, pictures and
+   progress bars. A `progress` node keeps numbers or braced paths and sums in
+   View IR. The reader turns it into an optional label and a row with a grey
+   track behind the blue fill. A fractional edge blends with the track.
+   The reader tree reports the same clamped value and maximum as the drawing.
+   Metal, software and the guest use the same boxes. A `picker` reads its
+   bound string, option values and labels at frame time. Its buttons split
+   the available width equally, regardless of label length.
+   Without an explicit value, `valueFromLabel` tells the reader to derive
+   the key after resolving the label. A live direct-text caption does not
+   hide the rest of the option: a nested control is refused before the caption
+   path drops the option's children. A caption that is only text still lowers.
+   The picker-only draft called this
+   internal field `deriveValue`. Regenerate that draft's IR from the template
+   before replaying it with the tabs reader. The program
+   owns the selection. A `tabs` node uses the same buttons above the active
+   panel. Each button keeps the resolved icon name in its semantics and
+   the active one reports `Selected`. Resolved picker and tab keys must be
+   unique. Both controls omit empty keys and use the original index for
+   nonblank captions that yield no ASCII key. Omitting a tab never moves
+   another tab to its panel. A picker exposes radio buttons with the selection as checked state.
+   View IR keeps every panel, but only the selected one contributes
+   layout, drawing records and hit targets. The reader refuses any other
+   kind of node by name.
    A binding that the data does not hold draws nothing for the node that
    reads it: an empty text, no rows from a loop, no picture. A bar is shown
    with data that changes shape, before its first search and after it. A

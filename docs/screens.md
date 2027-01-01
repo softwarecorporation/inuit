@@ -4,6 +4,8 @@
 
 Run the [companion example](../README.md#run-the-companion) from the repository
 root. In the commands below, `inuit` stands for `cargo run -p inuit --bin inuit --`.
+Pass the path to a JSON file with `--context`, for example
+`--context examples/companion/context.json`. The flag does not accept inline JSON.
 
 The [template](../examples/companion/CompanionScreen.inui) binds each button
 to one entry in the `items` array in [context.json](../examples/companion/context.json):
@@ -38,9 +40,11 @@ needs a constant value, not a live model path.
 A default `slot` keeps the caller's bindings. Loop variables shadow props
 with the same name. In the top-level file, `slot` names a sibling `slot.crepus`
 component if one exists. Otherwise the built-in `slot` takes no attributes
-and draws its fallback children in a stack. A scrolling `pre` or static
+and draws its fallback children in a stack. A scrolling `div`, `pre` or static
 `motion` keeps its content stack inside the scroll container, so a row can
-scroll vertically. Responsive direction, gap and alignment apply to that
+scroll vertically. In particular, `div overflow-y-auto` adds a scroll node
+and one level to its descendants' positional paths. Use explicit IDs for
+stable references. Responsive direction, gap and alignment apply to that
 inner stack. Inuit refuses animation and event handlers on `motion`.
 
 Live templates can compare numeric paths with each other or with signed
@@ -128,6 +132,101 @@ such as `[2 items]` or control characters other than newline and tab, use
 `lower_snapshot`. Live lowering uses a column and one nested `if` per literal
 arm. At most 21 literal arms fit. Enclosing elements and arm contents count
 toward the same 48-level View IR limit, so fewer may fit.
+
+## Progress
+
+Use `progress value=62 max=100 label="Transfer"` to show how much work has
+finished. The optional label sits above the bar. The bar uses the available
+width, stays empty below zero and fills at or above `max`. The default value
+is zero and the default maximum is 100. A maximum must be positive.
+Use `progress value={amount + 5} max={total}` for live numbers. Each frame
+reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
+Screen readers get the value clamped between zero and `max`. A missing or null
+path uses the default for that field. Finite numeric strings work as numbers.
+Other live arithmetic fails at lowering. Width and height size the whole
+control. The track itself is 8 points high.
+
+By design, a `progress.crepus`, `picker.crepus` or `tabs.crepus` beside the
+current template takes precedence over the corresponding built-in tag.
+Inside that component file, the same tag refers to the built-in control.
+Inuit refuses the screen if the component does not read every prop supplied
+at the call site or if the caller supplies children without a slot to take
+them. A slot cannot forward `tab` children into a wrapper's built-in `tabs`.
+For example, adding `tabs.crepus` beside a screen that uses `tabs bind=page`
+with `tab` children makes Inuit refuse that screen. Put the `tab` elements
+directly inside the component's built-in `tabs` instead.
+
+An indented `"{caption}"` supplies a live label. With `label="{caption}"`,
+a missing path leaves the label empty.
+A present value must be a string, and the binding must be a path.
+A bar accepts text only as a child. Numeric constants such as `{(25)}`
+are evaluated when the template is read.
+`progress :value=30` and `progress value=30` draw the same bar. Progress,
+pickers and tabs accept `aria-label` and read sizes such as `w-[{width}px]`
+and `h-[{height}px]` from each frame.
+See [the Crepus example](../examples/controls/progress.crepus).
+
+## Picker
+
+```crepus
+picker bind=mode
+  span value="matrix" "Matrix"
+  span "Stalwart"
+```
+
+With `{"mode":"stalwart"}` the second segment is selected. Crepus derives
+`stalwart` from the label when there is no `value`. An empty picker has no
+buttons. A disabled picker still displays the selection but sends no events.
+A picker without a binding or change handler disables its buttons. Each
+option needs a unique key. Use `label` or `aria-label` to name the group.
+The selected option or tab exposes `Selected` as its accessibility value,
+including when an unknown tab key opens the first panel.
+A tap reports the option value as `key` and the `@change` handler (by default
+the binding path) as `event`. Set the bound string to that key in the next
+frame to change the selection. See [the example](../examples/controls/picker.crepus).
+Use `option value={mode_value} label={mode_label}` to read both strings
+from the current frame. A tap reports the resolved value. `:value="manual"`
+sets the same key as `value="manual"`. The picker reads `w-[{width}px]`
+and `h-[{height}px]` from the current frame, too.
+Instead of `label`, indent `"{mode_label}"` under the option. Option values
+must be strings: `value={("a")}` is equivalent to `value="a"`.
+With no explicit value, a live caption of `Fast I/O` gives `fast_i_o`.
+Supply a value when the key should stay the same as the caption changes.
+If a nonblank label produces no ASCII letters or digits, its key is the
+original zero-based position, such as `#1`. A blank implicit label or an
+unresolved or blank explicit value leaves the option out of that frame.
+An empty or stale selection checks no button.
+
+## Tabs
+
+```crepus
+tabs bind=page
+  tab value="photos" label="Photos" icon="photo.on.rectangle"
+    div "Photos screen"
+  tab value="files" label="Files"
+    div "Files screen"
+```
+
+Set `page` to `files` to show the Files panel. A missing or unknown value
+opens the first available panel. A blank or unresolved key omits the tab
+and its panel for that frame. With no remaining tabs there are no choices
+or panels. As with a picker, the caller handles the reported key and updates
+the binding. Without a binding or `@change` handler, the buttons are disabled.
+Tab keys must be distinct after the frame resolves the bindings. Both pickers
+and tabs require a plain binding path such as `views[0].page`.
+`disabled=true` prevents tab changes. The [example](../examples/controls/tabs.crepus)
+keeps the platform icon name in View IR; Inuit draws the text label only.
+`tab value={tab_value} label={tab_label} icon={tab_icon}` reads all three
+strings from the frame before choosing the active panel.
+Without a `label` attribute, the first direct text child of a `tab` or `page`
+also names the tab. The text stays in the panel. If `value` is absent, the
+caption supplies the key: both `"Files"` and `"{caption}"` with `caption`
+set to `Files` give `files`. A nonblank caption with no ASCII letters or
+digits uses `#` and its original zero-based position, even if earlier tabs
+are missing. Bound option and tab values must resolve to strings. A number
+or boolean causes the frame to fail.
+Write options and tabs as direct elements. Both Inuit and native Crepus
+ignore control flow directly inside a picker or tabs container.
 
 ## Pictures
 
@@ -727,7 +826,7 @@ the wheel, or use the arrow keys. The host chooses the row and calls
 Use a width prefix to start a utility at a minimum viewport width in points.
 The boundary counts: `sm:` applies at 640 points on both 1× and 2× screens.
 
-For `motion` and `pre`, Inuit refuses `sm:overflow-x-auto` or `sm:overflow-y-auto`
+For `div`, `motion` and `pre`, Inuit refuses `sm:overflow-x-auto` or `sm:overflow-y-auto`
 on its own because a variant cannot add a scroll container to the element tree.
 Putting `overflow-x-auto` on the base element instead enables horizontal
 scrolling and clips both axes at every width, even below 640 points. Content

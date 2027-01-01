@@ -36,6 +36,9 @@ pub type Selection = ([i32; 2], Option<(usize, usize)>);
 fn belongs(all: &[inuit_window::Control], at: usize) -> bool {
     let text = &all[at];
     !text.semantics.label_for.is_empty()
+        || text.role == Role::Text && all[..at].last().is_some_and(|bar| {
+            bar.semantics.role == "progressbar" && text.path.strip_prefix(&bar.path) == Some("/#0")
+        })
         || all.iter().any(|other| matches!(other.role, Role::Button | Role::Input) && holds(other.rect, text.rect))
         || text.role == Role::Text && all.get(at + 1).is_some_and(|next| next.role == Role::Input && next.name == text.name)
 }
@@ -211,10 +214,11 @@ impl Kept {
     }
 
     /// What the last drawing holds for the screen reader, as a string of JSON:
-    /// an array with one object for each button, input and text, in reading
+    /// an array with one object for each control and text, in reading
     /// order, with `path`, `role` as [`inuit::role_name`] spells it, `name`,
     /// `rect` in points from the top left, `focused`, `disabled`, `pressed` and
-    /// `value`: the text of an input, or null.
+    /// `value`: the text of an input, the semantic value, or null. A progress
+    /// bar carries its clamped value and the limits `min` and `max`.
     ///
     /// A text inside a button or an input is left out: the name of the control
     /// joins the text inside it, and a child of its own would take the touch
@@ -228,11 +232,16 @@ impl Kept {
             .enumerate()
             .filter(|(at, control)| !matches!(control.role, Role::Text | Role::Image) || !belongs(all, *at))
             .map(|(index, control)| {
+                let value = control.value.as_deref().or_else(|| {
+                    (control.role != Role::Input && !control.semantics.value.is_empty()).then_some(control.semantics.value.as_str())
+                });
                 serde_json::json!({
                     "path": control.path,
                     "readerKey": self.frames.reader_key(index),
                     "role": inuit::role_name(control.role),
                     "semanticRole": control.semantics.role,
+                    "min": control.semantics.min,
+                    "max": control.semantics.max,
                     "required": control.semantics.required,
                     "invalid": control.semantics.invalid,
                     "name": control.name,
@@ -240,7 +249,7 @@ impl Kept {
                     "focused": control.focused,
                     "disabled": control.disabled,
                     "pressed": control.pressed,
-                    "value": control.value,
+                    "value": value,
                 })
             })
             .collect();
@@ -639,6 +648,42 @@ mod tests {
         assert_eq!(list[1]["semanticRole"], "spinbutton");
         assert_eq!(list[1]["invalid"], true);
         assert_eq!(list[1]["required"], true);
+    }
+
+    #[test]
+    fn talkback_reads_one_progress_bar_with_its_clamped_range() {
+        let mut window = ANativeWindow::default();
+        let ir = br#"{"version":7,"root":[{"kind":"progress","label":"Transfer","value":"{done}","max":"{total}"}]}"#;
+        let mut screen = crate::capi::attach(&raw mut window, 1., ir, Some(&crate::tests::fonts()), |event| panic!("{event}")).unwrap();
+        for (data, value, max) in [(r#"{"done":30,"total":80}"#, "30", "80"), (r#"{"done":10,"total":8}"#, "8", "8")] {
+            screen.set_data(data.as_bytes()).unwrap();
+            assert!(screen.frame());
+            let list: Vec<serde_json::Value> = serde_json::from_str(&screen.controls()).unwrap();
+            let bar = &list[0];
+            assert_eq!(bar["semanticRole"], "progressbar");
+            assert_eq!(bar["name"], "Transfer");
+            assert_eq!(bar["value"], value);
+            assert_eq!(bar["min"], "0");
+            assert_eq!(bar["max"], max);
+            assert!(!screen.activate(bar["readerKey"].as_str().unwrap()));
+            assert_eq!(list.len(), 1, "the caption is already the name of the bar");
+        }
+    }
+
+    #[test]
+    fn talkback_reports_the_selected_option_without_changing_its_name() {
+        let mut window = ANativeWindow::default();
+        let ir = br#"{"version":7,"root":[{"kind":"picker","bind":"mode","options":[
+            {"value":"auto","label":"Automatic"},{"value":"manual","label":"Manual"}
+        ]}]}"#;
+        let mut screen = crate::capi::attach(&raw mut window, 1., ir, Some(&crate::tests::fonts()), |event| panic!("{event}")).unwrap();
+        for (data, expected) in [(r#"{"mode":"manual"}"#, "Manual"), (r#"{"mode":"auto"}"#, "Automatic")] {
+            screen.set_data(data.as_bytes()).unwrap();
+            assert!(screen.frame());
+            let list: Vec<serde_json::Value> = serde_json::from_str(&screen.controls()).unwrap();
+            let selected: Vec<_> = list.iter().filter(|c| c["value"] == "Selected").map(|c| c["name"].as_str().unwrap()).collect();
+            assert_eq!(selected, [expected]);
+        }
     }
 
     /// A screen reader reads the controls of the last drawing, and presses a

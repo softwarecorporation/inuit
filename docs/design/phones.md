@@ -228,6 +228,20 @@ has the focus, whether it is disabled or pressed, and the text of an input. A
 new frame replaces them and their actions. The view on macOS answers the
 accessibility of AppKit with the same controls.
 
+On Android, TalkBack gets one read-only `ProgressBar` for a progress bar.
+Its name includes the caption unless `aria-label` replaces it. The view
+reports the range from zero to `max` and the current value within it.
+If Android cannot represent the range or would round a partial bar to empty
+or full, the view reports the fraction from zero to one instead.
+It also reports the amount and maximum in their original units, with up to
+15 significant digits. Android 11 and later get this as the state description.
+Earlier versions get it after the caption.
+
+Android also omits the first text child directly after a group with
+`role="progressbar"` at the path `/#0` relative to the group. For an
+authored `div` with that role, this can hide text the host and guest ABI
+keep. Those readers omit only a built-in progress bar's generated caption.
+
 A text inside a button or an input is not listed: the name of the control joins
 the text inside it, and an element of its own would take the touch from the
 control, where pressing it would do nothing. Outside a loop a control keeps its
@@ -295,6 +309,8 @@ The user must focus the field again after it returns or becomes enabled.
   input as an edit box with its value. A more specific role can identify a
   switch, a checkbox or a number picker. The view reports invalid fields and,
   from Android 11, marks required fields in their state description.
+  The active picker option or tab reports `Selected` in its state description
+  on Android 11 and newer. Earlier versions append it to the spoken name.
   In touch exploration the finger hovers over a child to hear it, and a double
   tap presses the child that has the accessibility focus. Pressing activates
   the control of the last drawing with the child's reader key; a control that is
