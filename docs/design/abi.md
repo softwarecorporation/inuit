@@ -493,7 +493,9 @@ plain container reports `group`, a scroll reports `list` and a button reports
 Buttons derive a missing name from their descendants. A label group with
 `htmlFor` and no name inherits a name only when its only child is a text node.
 It trims that name and ignores blank text. The linked control uses the group's
-name unless it has an explicit name. Other unnamed groups, lists
+name unless it has an explicit name. If blank text or two text children
+leave the group unnamed, the control keeps its own name, such as its
+label, placeholder or key. Other unnamed groups, lists
 and items keep an empty name.
 Decorative images and direct labels of buttons and inputs have no separate
 record unless the text contains an inline link. The guest ABI reports that

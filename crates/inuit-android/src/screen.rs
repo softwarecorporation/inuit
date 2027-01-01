@@ -35,9 +35,22 @@ pub type Selection = ([i32; 2], Option<(usize, usize)>);
 /// Omit content already spoken as the name of a control.
 fn belongs(all: &[inuit_window::Control], at: usize) -> bool {
     let text = &all[at];
-    !text.semantics.label_for.is_empty()
-        || all.iter().any(|other| matches!(other.role, Role::Button | Role::Input) && holds(other.rect, text.rect))
-        || text.role == Role::Text && all.get(at + 1).is_some_and(|next| next.role == Role::Input && next.name == text.name)
+    all.iter().any(|other| matches!(other.role, Role::Button | Role::Input) && holds(other.rect, text.rect))
+        || text.role == Role::Text && names_target(all, text)
+}
+
+/// Whether this text is the child of a label whose link names a button or an input.
+fn names_target(all: &[inuit_window::Control], text: &inuit_window::Control) -> bool {
+    let Some(parent) = text.path.rsplit_once('/').map(|(parent, _)| parent) else {
+        return false;
+    };
+    all.iter().any(|label| {
+        label.path == parent
+            && all.iter().any(|target| {
+                target.path == label.semantics.label_for
+                    && matches!(target.role, Role::Button | Role::Input)
+            })
+    })
 }
 
 /// Whether the rectangle `outer` holds the rectangle `inner`, with a point to
@@ -218,14 +231,16 @@ impl Kept {
     ///
     /// A text inside a button or an input is left out: the name of the control
     /// joins the text inside it, and a child of its own would take the touch
-    /// from the control, and pressing it would do nothing. A text that says
-    /// the same as the input after it is left out too: it is the label of that
-    /// field, which is read once, with the field.
+    /// from the control, and pressing it would do nothing. Omit any record
+    /// with a `label_for` link, regardless of role. Also omit a label's text
+    /// child when that link names a button or an input. The control already
+    /// carries the label, even when its own name differs.
     pub fn controls(&self) -> String {
         let all = self.frames.accessibility();
         let controls: Vec<serde_json::Value> = all
             .iter()
             .enumerate()
+            .filter(|(_, control)| control.semantics.label_for.is_empty())
             .filter(|(at, control)| !matches!(control.role, Role::Text | Role::Image) || !belongs(all, *at))
             .map(|(index, control)| {
                 serde_json::json!({
@@ -616,6 +631,47 @@ mod tests {
         assert!(screen.activate(c[1]["readerKey"].as_str().unwrap()));
         assert!(screen.frame());
         assert_eq!(lines.borrow().len(), 2);
+    }
+
+    #[test]
+    fn talkback_reads_a_padded_bound_label_once() {
+        let mut window = ANativeWindow::default();
+        let ir = br#"{"version":7,"root":[
+            {"kind":"stack","axis":"column","style":{"htmlFor":"qty"},"children":[
+                {"kind":"text","bind":"caption"}]},
+            {"kind":"input","bind":"count","style":{"id":"qty"}}
+        ]}"#;
+        let mut screen = crate::capi::attach(&raw mut window, 1., ir, Some(&crate::tests::fonts()), |event| panic!("{event}")).unwrap();
+        screen.set_data(br#"{"caption":" Qty "}"#).unwrap();
+        assert!(screen.frame());
+        let list: Vec<serde_json::Value> = serde_json::from_str(&screen.controls()).unwrap();
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0]["role"], "input");
+        assert_eq!(list[0]["name"], "Qty");
+    }
+
+    #[test]
+    fn talkback_reads_a_separated_bound_label_and_a_button_label_once() {
+        let mut window = ANativeWindow::default();
+        let ir = br#"{"version":7,"root":[
+            {"kind":"stack","axis":"column","style":{"htmlFor":"qty"},"children":[
+                {"kind":"text","bind":"caption"}]},
+            {"kind":"image","alt":"Fox","style":{"width":20,"height":20}},
+            {"kind":"input","bind":"count","style":{"id":"qty"}},
+            {"kind":"stack","axis":"column","style":{"htmlFor":"save"},"children":[
+                {"kind":"text","content":"Save"}]},
+            {"kind":"button","label":"Keep","onClick":"keep","style":{"id":"save"}}
+        ]}"#;
+        let mut screen = crate::capi::attach(&raw mut window, 1., ir, Some(&crate::tests::fonts()), |event| panic!("{event}")).unwrap();
+        screen.set_data(br#"{"caption":" Qty "}"#).unwrap();
+        assert!(screen.frame());
+        let list: Vec<serde_json::Value> = serde_json::from_str(&screen.controls()).unwrap();
+        assert_eq!(
+            list.iter()
+                .map(|c| (c["role"].as_str().unwrap(), c["name"].as_str().unwrap()))
+                .collect::<Vec<_>>(),
+            [("image", "Fox"), ("input", "Qty"), ("button", "Keep")]
+        );
     }
 
     #[test]

@@ -260,9 +260,12 @@ and events. Unless the edit changes a bound `id` or `key`, the host rechecks
 only invalidated names and retires ambiguous actions without rebuilding keys.
 
 Both views use the names the screen supplies, including the alternative text
-of an image and the label linked to a field. A linked label is read with the
-field even when another control stands between them. A field without a label
-can take its name from its placeholder. A disabled box disables its controls
+of an image and the label linked to a field. Both readers omit any record
+with a `label_for` link, regardless of its role. A label's text child can
+still have its own record. The readers omit that child when the label's
+link names a button or an input. The control already carries the label,
+even when its own name differs. A field without a label can take its name
+from its placeholder. A disabled box disables its controls
 for the screen reader too: they are read but cannot be activated.
 When a field disappears or a box around it becomes disabled, the next
 successful frame ends editing and drops marked text without committing it.
