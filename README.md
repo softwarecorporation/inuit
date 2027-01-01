@@ -7,12 +7,15 @@ a software renderer.
 An `.inui` file uses Crepus syntax. You can also pass a `.crepus` file directly.
 The CLI evaluates [scoped declarations](examples/template-expressions/) with
 the supplied context for display-only screens.
+The [live reader](docs/screens.md#live-declarations) can instead reuse a screen
+with scalar declarations as its data changes.
 The [React reader](docs/screens.md#react-input) renders a subset of `.jsx`
 without running JavaScript. [Groups](examples/react/groups.jsx) shows how
 to combine prop spreads with `React.Fragment` without adding a layout box.
 Use [adaptive classes](docs/screens.md#adaptive-classes) such as `sm:flex-row`
 and `dark:bg-black` to change a screen without replacing its controls.
 Use [match arms](docs/screens.md#match-a-live-value) to switch content when a field changes.
+In Rust, `ScreenFrames::new_with_handlers` checks [declared clicks and field edits](docs/design/logic.md#a-tap-calls-a-declared-function) before the first frame.
 The [companion screen](examples/companion/CompanionScreen.inui) gets its title
 and rows from a [JSON context](examples/companion/context.json).
 

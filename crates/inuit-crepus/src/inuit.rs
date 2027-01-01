@@ -25,7 +25,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crepuscularity_core::ast::{BindingOrigin, Element, Node, TextPart};
-use crepuscularity_core::context::TemplateContext;
+use crepuscularity_core::context::{TemplateContext, TemplateValue};
+use crepuscularity_core::eval::{eval_literal, validate_expr};
 use crepuscularity_native::{render_nodes_to_ir, to_json, IR_VERSION};
 use serde_json::{json, Value};
 
@@ -69,7 +70,7 @@ const MAX_INCLUDE_DEPTH: usize = 64;
 /// is refused by name.
 pub fn lower_for_inuit(source: &str) -> Result<String, LowerError> {
     let nodes = crepuscularity_core::parser::parse_template(source).map_err(|error| LowerError::Template(error.to_string()))?;
-    lower_nodes(&nodes, None)
+    lower_live(source, &nodes, None)
 }
 
 /// Lowers the `.inui` file at `path`, finding the files of its includes and
@@ -98,19 +99,36 @@ fn lower_file(path: &Path, data: Option<&Value>) -> Result<String, LowerError> {
         let scope = crate::template_context(data)?;
         return lower_nodes(&crate::snapshot::resolve(&nodes, &scope)?, None);
     }
-    lower_nodes(&nodes, Some((dir, file)))
+    lower_live(&source, &nodes, Some((dir, file)))
+}
+
+fn lower_live(source: &str, nodes: &[Node], file: Option<(PathBuf, PathBuf)>) -> Result<String, LowerError> {
+    // A component library is not one sibling list. Never let a default in
+    // one definition capture the name in another definition. Quoted lines
+    // starting with `---` are part of a text node, not section elements.
+    if source.contains("---") && has_declaration(nodes)
+        && !crepuscularity_core::parser::is_markup_mode(source, None)
+        && contains_node(nodes, |node| matches!(node, Node::Element(el) if el.tag == "---"))
+    {
+        return Err(LowerError::Unsupported("declaration in a component library".into()));
+    }
+    lower_nodes(nodes, file)
 }
 
 fn has_declaration(nodes: &[Node]) -> bool {
-    nodes.iter().any(|node| match node {
-        Node::LetDecl(_) => true,
-        Node::Element(element) => has_declaration(&element.children),
-        Node::For(block) => has_declaration(&block.body),
-        Node::If(block) => has_declaration(&block.then_children)
-            || block.else_children.as_deref().is_some_and(has_declaration),
-        Node::Match(block) => block.arms.iter().any(|arm| has_declaration(&arm.body)),
-        Node::Include(include) => has_declaration(&include.slot),
-        Node::Text(_) | Node::RawText(_) | Node::RawHtml(_) | Node::Embed(_) => false,
+    contains_node(nodes, |node| matches!(node, Node::LetDecl(_)))
+}
+
+fn contains_node(nodes: &[Node], test: fn(&Node) -> bool) -> bool {
+    let children = |nodes: &[Node]| contains_node(nodes, test);
+    nodes.iter().any(|node| test(node) || match node {
+        Node::Element(element) => children(&element.children),
+        Node::For(block) => children(&block.body),
+        Node::If(block) => children(&block.then_children)
+            || block.else_children.as_deref().is_some_and(children),
+        Node::Match(block) => block.arms.iter().any(|arm| children(&arm.body)),
+        Node::Include(include) => children(&include.slot),
+        Node::LetDecl(_) | Node::Text(_) | Node::RawText(_) | Node::RawHtml(_) | Node::Embed(_) => false,
     })
 }
 
@@ -120,8 +138,9 @@ pub(crate) fn lower_nodes(nodes: &[Node], file: Option<(PathBuf, PathBuf)>) -> R
         None => Lower { oracle: HashMap::new(), dir: None, open: Vec::new(), slot: None, has_match: false },
     };
     let root = lower.nodes(nodes)?;
-    if lower.has_match && !root.iter().all(|node| fits_guest(node, 2)) {
-        return Err(LowerError::Unsupported("match exceeds View IR depth 48".into()));
+    if (lower.has_match || has_declaration(nodes)) && !root.iter().all(|node| fits_guest(node, 2)) {
+        let construct = if lower.has_match { "match" } else { "declaration" };
+        return Err(LowerError::Unsupported(format!("{construct} exceeds View IR depth 48")));
     }
     Ok(json!({ "version": IR_VERSION, "producer": "inuit-crepus", "root": root }).to_string())
 }
@@ -153,12 +172,54 @@ struct Slot {
     used: bool,
 }
 
+fn live_path(path: &str, declaration: bool) -> bool {
+    path.split('.').enumerate().all(|(index, part)| {
+        part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && eval_literal(part).is_none()
+            && (index == 0 || (declaration && matches!(part, "upper" | "trim" | "len" | "length"))
+                || !matches!(part, "upper" | "lower" | "trim" | "len" | "length"
+                | "is_empty" | "empty" | "abs" | "floor" | "ceil" | "round"))
+    })
+}
+
 impl Lower {
     /// The tree nodes for a list of template nodes.
     fn nodes(&mut self, nodes: &[Node]) -> Result<Vec<Value>, LowerError> {
         let mut out = Vec::new();
+        // A declaration encloses only its following siblings. Build from the
+        // inside out without recursing once per declaration in the source.
+        let mut scopes = Vec::new();
         for node in nodes {
-            out.extend(self.node(node)?);
+            let Node::LetDecl(decl) = node else {
+                out.extend(self.node(node)?);
+                continue;
+            };
+            if scopes.len() == 22 {
+                return Err(LowerError::Unsupported("declaration exceeds View IR depth 48".into()));
+            }
+            let expr = decl.expr.trim();
+            validate_expr(expr).map_err(|error| LowerError::Template(error.to_string()))?;
+            if decl.name.contains('.') || !live_path(&decl.name, false) {
+                return Err(LowerError::Unsupported(format!("declaration name {}", decl.name)));
+            }
+            let mut local = json!({"kind":"let", "name":decl.name, "default":decl.is_default});
+            match eval_literal(expr) {
+                Some(TemplateValue::Str(s)) => local["literal"] = Value::String(s),
+                Some(TemplateValue::Bool(b)) => local["literal"] = Value::Bool(b),
+                Some(TemplateValue::Null) => local["literal"] = Value::Null,
+                None if live_path(expr, true) => local["bind"] = json!(expr),
+                _ => {
+                    let kind = if decl.is_default { "default" } else { "let" };
+                    return Err(LowerError::Unsupported(format!("{kind} {} = {expr}", decl.name)));
+                }
+            }
+            scopes.push((std::mem::take(&mut out), local));
+        }
+        while let Some((mut before, mut local)) = scopes.pop() {
+            local["children"] = Value::Array(out);
+            before.push(local);
+            out = before;
         }
         Ok(out)
     }
@@ -199,13 +260,7 @@ impl Lower {
                 let subject = block.expr.trim();
                 // Only paths through object fields. Crepus also interprets
                 // some property names as operations on strings and numbers.
-                if !subject.split('.').enumerate().all(|(index, part)| {
-                    part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                        && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                        && literal_text(part).is_none()
-                        && (index == 0 || !matches!(part, "upper" | "lower" | "trim" | "len" | "length"
-                            | "is_empty" | "empty" | "abs" | "floor" | "ceil" | "round"))
-                }) {
+                if !live_path(subject, false) {
                     return Err(LowerError::Unsupported(format!("match subject {subject}")));
                 }
                 // Every literal adds an if object and a child array. Stop before
@@ -245,7 +300,7 @@ impl Lower {
                 column["children"] = Value::Array(children);
                 Ok(vec![column])
             }
-            Node::LetDecl(_) => Err(LowerError::Unsupported("let".into())),
+            Node::LetDecl(_) => unreachable!("declarations enclose their following siblings"),
             Node::Include(include) => self.component(&include.path, &include.props, &include.slot),
             Node::Embed(embed) => {
                 let surface = embed.adapter.as_deref().unwrap_or("embedded island");
@@ -717,7 +772,8 @@ impl Lower {
     fn button(&mut self, element: &Element, classes: &str, known: &Value) -> Result<Vec<Value>, LowerError> {
         let mut children = self.nodes(&element.children)?;
         let mut literal_label = None;
-        if children.is_empty() {
+        // Declarations need validation, but without a following sibling they draw nothing.
+        if children.is_empty() || element.children.iter().all(|child| matches!(child, Node::LetDecl(_))) {
             let mut label = text_node(&[], known);
             // Only the reader knows whether the selected presentation is a mesh.
             label["buttonLabel"] = json!(true);
@@ -740,7 +796,8 @@ impl Lower {
                         || (authored.is_none() && (key.starts_with("padding") || key.starts_with("margin"))));
                 }
             }
-            children.push(label);
+            // The label belongs to the button's outer scope, before any local bindings.
+            children.insert(0, label);
         }
         let mut value = json!({ "kind": "button", "style": known["style"].clone(), "children": children });
         if let Some(text) = literal_label {

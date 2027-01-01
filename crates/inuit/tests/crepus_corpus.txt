@@ -34,8 +34,8 @@ inuit/template-content/html-jsx.crepus | native: render error: View IR does not 
 inuit/template-content/indent.crepus | match
 inuit/template-content/island.crepus | Inuit does not lower a `embed card.html needs a webview host surface` yet
 inuit/template-content/jsx.crepus | match
-inuit/template-expressions/indent.crepus | Inuit does not lower a `let` yet
-inuit/template-expressions/jsx.crepus | Inuit does not lower a `let` yet
+inuit/template-expressions/indent.crepus | Inuit does not lower a `let title = row.name.lower` yet
+inuit/template-expressions/jsx.crepus | Inuit does not lower a `let title = row.name.lower` yet
 inuit/template-handlers/indent.crepus | screen/#0/#1: (align, justify) (Center, Center) vs (Center, Start)
 inuit/template-handlers/jsx.crepus | screen/#0/#1: (align, justify) (Center, Center) vs (Center, Start)
 crepus/crates/crepuscularity-cli/templates/native/views/main.crepus | screen/#0/#3/#0: (align, justify) (Center, Center) vs (Center, Start)
@@ -66,7 +66,7 @@ crepus/examples/native-shells/views/all-components.crepus | node 7 has a kind In
 crepus/examples/native-shells/views/main.crepus | match
 crepus/examples/quicknote/views/ui.crepus | native: render error: unsupported View IR button type "submit"; only ordinary buttons are supported; Inuit: Inuit does not lower a `an element inside a span` yet
 crepus/examples/showcase/components/card.crepus | match
-crepus/examples/showcase/components-demo.crepus | Inuit does not lower a `let` yet
+crepus/examples/showcase/components-demo.crepus | Inuit does not lower a `let count = 2 + 3` yet
 crepus/examples/showcase/controls.crepus | node 14 has a kind Inuit does not draw: `picker`
 crepus/examples/showcase/full-range.crepus | native: parse error: unexpected text after control-flow expression; Inuit: template: parse error: unexpected text after control-flow expression
 crepus/examples/showcase/jsx-demo.crepus | screen/#0/#6/#1/#2/#0: kind "stack" vs "text"
@@ -75,15 +75,15 @@ crepus/examples/showcase/multi-target-demo.crepus | match
 crepus/examples/showcase/product-dashboard.crepus | screen/#0/#3/#1: (align, justify) (Center, Center) vs (Center, Start)
 crepus/examples/showcase/typography.crepus | node 10 has no readable `alignItems`
 crepus/examples/showcase/ui-demo.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: template: include gives the condition of an if a literal: `subtitle`
-crepus/examples/showcase/ui.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `let` yet
+crepus/examples/showcase/ui.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `declaration in a component library` yet
 crepus/examples/ui-library/examples/all-components.crepus | native: parse error: directive prop must have a key and value; Inuit: template: parse error: directive prop must have a key and value
 crepus/examples/ui-library/examples/dashboard.crepus | template: ui-library.crepus#Tabs: unknown prop `active`
 crepus/examples/ui-library/examples/file-browser.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `declaration in an included file` yet
 crepus/examples/ui-library/examples/gallery.crepus | screen/#0/#1/#0: missing stack
 crepus/examples/ui-library/examples/settings.crepus | native: render error: unsupported input type "range"; Inuit: Inuit does not lower a `declaration in an included file` yet
-crepus/examples/ui-library/examples/ui-library.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `let` yet
-crepus/examples/ui-library/transfer-progress.crepus | Inuit does not lower a `let` yet
-crepus/examples/ui-library/ui-library.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `let` yet
+crepus/examples/ui-library/examples/ui-library.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `declaration in a component library` yet
+crepus/examples/ui-library/transfer-progress.crepus | Inuit does not lower a `default value = 0` yet
+crepus/examples/ui-library/ui-library.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `declaration in a component library` yet
 crepus/examples/web-site/index.crepus | screen/#0/status: (align, justify) (Center, Center) vs (Center, Start)
 crepus/plugins/crepuscularity-flutter/test/fixtures/font-sizes.crepus | match
 crepus/plugins/crepuscularity-flutter/test/fixtures/main.crepus | match

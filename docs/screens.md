@@ -69,6 +69,37 @@ change while computed text stays frozen. Live files can include other live
 files, but included files cannot declare locals. Lower again when the data
 changes. Use `lower_for_inuit_at` to require a live template.
 
+## Live declarations
+
+`lower_for_inuit` and `lower_for_inuit_at` keep a read-only `let` or `default`
+in the document. Pass the same document with new data on each frame.
+
+```text
+$: default name = "Guest"
+$: let title = name.trim.upper
+match {title}
+  GUEST =>
+    span "Welcome"
+  _ =>
+    $: let label = title
+    span "Hello {label}"
+```
+
+In JSX use `<let-default name="name" value="Guest"/>` and
+`<let name="title" value={name.trim.upper}/>`. A declaration reads the old
+scope and changes only following siblings and their children. Each loop
+iteration and selected arm has its own scope. `default` fills an absent name,
+even when the fallback comes from another binding. An existing null, false
+or empty string counts as present. A missing path yields null.
+
+Use a string, boolean or null literal, or a dotted path to a scalar. Paths
+can use string `trim` and `upper`, and `len` or `length` on a string or list.
+String length counts Unicode characters. Numeric literals, arithmetic, calls,
+collection-valued locals and writing through a local are unsupported. Live
+lowering refuses declarations in included files and component libraries. Each
+declaration encloses the rest of its block in View IR and counts toward the
+depth limit. For other expressions use a display snapshot.
+
 ## Match a live value
 
 Both forms below read `row.kind` each time the data changes. The first matching
@@ -535,9 +566,12 @@ The [word movement test](../crates/inuit/tests/typing.rs) covers both directions
 ## Accessibility and control paths
 
 Give a button or input a spoken name with `label="Search files"`. A button
-without children centers the label unless you set its alignment. The label
-follows responsive text alignment, line limits and overflow. Padding and
-margins apply once, to the button. A mesh button keeps only the spoken name.
+with an empty body or only `let` and `default` declarations shows the label
+centered unless you set its alignment. A declaration inside the button cannot
+shadow a name in its `label` attribute. Inuit still checks the declaration's
+value on each frame, even on a mesh button. The label follows responsive text
+alignment, line limits and overflow. Padding and margins apply once, to the
+button. A mesh button keeps only the spoken name.
 Inuit trims outer whitespace each time
 it reads a bound label, but preserves it in ordinary text. `label="{name}"` displays the
 braces literally, while `label={name}` reads the current name. Without a
