@@ -125,7 +125,7 @@ fn scrolling_content_changes_layout_at_640_points() {
         tree::{Align, Axis, Justify},
     };
     let mut host = host();
-    for (tag, base, gap) in [("motion", "", 0.), ("pre", "flex-col gap-1", 4.)] {
+    for (tag, base, gap) in [("div", "", 0.), ("motion", "", 0.), ("pre", "flex-col gap-1", 4.)] {
         let source = format!(
             "{tag} overflow-y-auto {base} sm:flex-row sm:gap-3 sm:items-end sm:justify-center\n  span\n    \"First\"\n  span\n    \"Second\"\n"
         );

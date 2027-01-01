@@ -410,6 +410,7 @@ const PAGES: &[(&str, &str)] = &[
     ("tabs bind=page aria-label=\"Pages\" role=\"region\" aria-invalid={bad}\n  tab value=\"files\" label=\"Files\"",
         r#"{"page":"unknown","bad":true}"#),
     (TABS, r#"{"page":"unknown"}"#),
+    ("tabs bind=page\n  tab value=\"tasks\" label=\"Tasks\"\n    div overflow-y-auto h-[60px]\n      button @click=\"tasks.add\"\n        \"Add\"", "{}"),
 ];
 
 #[test]

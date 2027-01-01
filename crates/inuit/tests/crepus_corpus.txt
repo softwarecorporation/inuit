@@ -55,7 +55,8 @@ crepus/examples/advanced/embedded-stm32/ui.crepus | match
 # a_button_lays_its_content_out_in_a_row_and_reads_where_the_template_puts_it
 crepus/examples/advanced/lvgl-pro-mode/ui.crepus | screen/dashboard/refresh: (align, justify) (Center, Center) vs (Center, Start)
 crepus/examples/advanced/lvgl-stm32/ui.crepus | screen/panel/ack: (align, justify) (Center, Center) vs (Center, Start)
-crepus/examples/advanced/mobile-app/views/main.crepus | match
+# Deliberate: the authored Add child starts left, unlike the centered native label.
+crepus/examples/advanced/mobile-app/views/main.crepus | matches except for tasks.add: native label vs authored Add child
 crepus/examples/advanced/moon-site/templates/page.crepus | screen/#0/#3: axis "column" vs "row"
 crepus/examples/advanced/render/email.crepus | match
 crepus/examples/advanced/render/report.crepus | match
@@ -78,7 +79,7 @@ crepus/examples/showcase/jsx-demo.crepus | screen/#0/#6/#1/#2/#0: kind "stack" v
 crepus/examples/showcase/layout.crepus | match
 crepus/examples/showcase/multi-target-demo.crepus | match
 crepus/examples/showcase/product-dashboard.crepus | screen/#0/#3/#1: (align, justify) (Center, Center) vs (Center, Start)
-crepus/examples/showcase/typography.crepus | node 10 has no readable `alignItems`
+crepus/examples/showcase/typography.crepus | node 11 has no readable `alignItems`
 crepus/examples/showcase/ui-demo.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: template: include gives the condition of an if a literal: `subtitle`
 crepus/examples/showcase/ui.crepus | native: render error: View IR does not support control flow in metadata-only children of `<button>`; Inuit: Inuit does not lower a `declaration in a component library` yet
 crepus/examples/ui-library/examples/all-components.crepus | native: parse error: directive prop must have a key and value; Inuit: template: parse error: directive prop must have a key and value

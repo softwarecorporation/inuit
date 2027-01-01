@@ -61,7 +61,7 @@ fn unordered_lists_keep_native_rows_and_live_text() {
 
 #[test]
 fn breakpoint_only_scroll_wrappers_are_refused() {
-    for tag in ["motion", "pre"] {
+    for tag in ["div", "motion", "pre"] {
         for axis in ["x", "y"] {
             let source =
                 format!("{tag} flex-row h-[40px] sm:overflow-{axis}-auto\n  span\n    \"Body\"");

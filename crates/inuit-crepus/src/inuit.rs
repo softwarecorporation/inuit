@@ -334,7 +334,7 @@ impl Lower {
         let mut choices = Vec::new();
         let mut child_choices = Vec::new();
         let styled_label = node["children"][0]["buttonLabel"] == true && raw_attribute(element, "label").is_some();
-        let wrapped = matches!(element.tag.as_str(), "motion" | "pre") && node["kind"] == "scroll";
+        let wrapped = matches!(element.tag.as_str(), "div" | "motion" | "pre") && node["kind"] == "scroll";
         for tier in 0..=5 {
             for &dark in modes {
                 let matches = |mode: Option<bool>| mode.is_none() || mode == dark;
@@ -352,7 +352,7 @@ impl Lower {
                 }
                 let Some(mut choice) = self.element(&variant)?.pop() else { continue };
                 // Adaptive presentation cannot insert or remove the content stack.
-                if matches!(tag, "motion" | "pre") && choice["kind"] != node["kind"] {
+                if matches!(tag, "div" | "motion" | "pre") && choice["kind"] != node["kind"] {
                     let axis = if choice["axis"] == "row" { "x" } else { "y" };
                     return Err(LowerError::Unsupported(format!(
                         "adaptive overflow on {tag}: if you move scrolling to the base element, \
@@ -453,11 +453,12 @@ impl Lower {
             known["style"][field] = json!(path);
         }
 
-        let wrapped = matches!(original, "pre" | "motion") && known["kind"] == "scroll";
+        let wrapped = matches!(original, "div" | "pre" | "motion") && known["kind"] == "scroll";
         if wrapped || matches!(original, "ul" | "li") {
             // Native wraps scrolling content in a stack, but lists own their children directly.
             let parent = if wrapped { &mut known["children"][0] } else { &mut known };
             parent["children"] = Value::Array(self.nodes(&element.children)?);
+            if original == "div" { self.disabled_state(element, &mut known); }
             if let Some(id) = &element.id {
                 known["style"]["id"] = json!(id);
             }

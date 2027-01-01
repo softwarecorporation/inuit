@@ -287,8 +287,28 @@ fn render(host: &mut Host, path: &Path) -> Result<(), String> {
     if let Some(error) = inuit_error {
         return Err(error);
     }
-    let doc: Value = serde_json::from_slice(&native.stdout).unwrap();
-    compare(&frame?.screen, 0, doc["root"].as_array().unwrap())
+    let mut doc: Value = serde_json::from_slice(&native.stdout).unwrap();
+    let frame = frame?;
+    let result = compare(&frame.screen, 0, doc["root"].as_array().unwrap());
+    if path.ends_with("examples/advanced/mobile-app/views/main.crepus") {
+        assert_eq!(result.unwrap_err(), "screen/#0/#0/#0/#1/#0/#0/#1: different expanded control node");
+        // Native folds Add into the button. Replay only that label as the
+        // authored child and require equality of every resolved node again.
+        let header = "/root/0/children/0/children/0/tabs/0/children/0/children/0/children/0/children";
+        let add = doc.pointer_mut(header).unwrap()[1].as_object_mut().unwrap();
+        assert_eq!(add["kind"], "button");
+        assert_eq!(add["onClick"], "tasks.add");
+        assert_eq!(add.remove("label").unwrap(), "Add");
+        assert!(add.insert("children".into(), serde_json::json!([{"kind":"text","content":"Add"}])).is_none());
+        compare(&frame.screen, 0, doc["root"].as_array().unwrap())?;
+        let title = &mut doc.pointer_mut(header).unwrap()[0]["children"][0]["content"];
+        assert_eq!(title, "Tasks");
+        *title = "Wrong title".into();
+        let error = compare(&frame.screen, 0, doc["root"].as_array().unwrap()).unwrap_err();
+        assert_eq!(error, "screen/#0/#0/#0/#1/#0/#0/#0/#0: different expanded control node");
+        return Err("matches except for tasks.add: native label vs authored Add child".into());
+    }
+    result
 }
 
 fn templates(dir: &Path, paths: &mut Vec<PathBuf>) {
