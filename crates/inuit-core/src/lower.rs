@@ -1600,12 +1600,19 @@ impl<'a> Lower<'a, '_> {
                     if !is_path(term) { return Err(unsupported_expression(at, expr)); }
                     match self.lookup(term, scope) {
                         Ok(Model::Null) | Err(()) => return Ok(default),
+                        Ok(Model::Str(text)) if text.trim().is_empty() => return Ok(default),
                         Ok(Model::Str(text)) => text.trim().parse::<f64>().map_err(|_| bad)?,
                         Ok(value) => value.num().ok_or(bad)?,
                     }
                 };
             }
             if !sum.is_finite() { return Err(bad); }
+            // Remove addition noise only when a short decimal is within one
+            // relative epsilon. Keep small fractions and precise inputs intact.
+            if expr.contains('+') {
+                let rounded = libm::round(sum * 1e12) / 1e12;
+                if (rounded - sum).abs() <= f64::EPSILON * sum.abs() { return Ok(rounded); }
+            }
             Ok(sum)
         };
         let value = number("value", 0.0)?;
@@ -1614,6 +1621,7 @@ impl<'a> Lower<'a, '_> {
         if node.field("label").is_some_and(|label| label.str().is_none()) {
             return Err(ReadError::BadField { at, field: "label" });
         }
+        let value = value.clamp(0.0, max);
         semantics.value = self.value_text(Model::Num(value), scratch)?;
         semantics.max = self.value_text(Model::Num(max), scratch)?;
         semantics.progress = true;

@@ -475,9 +475,15 @@ fn progress_reports_the_drawn_numbers_and_one_label_to_all_readers() {
     ).unwrap();
     let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
     let mut scratch = vec![0; 128 * 1024];
+    let mut live = inuit::ScreenFrames::from_ir(
+        inuit::Host::new(FONT.to_vec(), 0).unwrap(), ir.as_bytes().to_vec(), b"{}",
+    ).unwrap();
     for (data, value, max) in [
         (r#"{"amount":25}"#, "30", "100"),
         (r#"{"amount":"7.5","total":"20"}"#, "12.5", "20"),
+        (r#"{"amount":5,"total":8}"#, "8", "8"),
+        (r#"{"amount":-6,"total":8}"#, "0", "8"),
+        (r#"{"amount":"","total":"  "}"#, "0", "100"),
         (r#"{"amount":null,"total":null}"#, "0", "100"),
         ("{}", "0", "100"),
     ] {
@@ -490,9 +496,7 @@ fn progress_reports_the_drawn_numbers_and_one_label_to_all_readers() {
         assert_eq!(entries[0]["role"], "progressbar");
         assert_eq!(entries.len(), 1);
 
-        let mut live = inuit::ScreenFrames::from_ir(
-            inuit::Host::new(FONT.to_vec(), 0).unwrap(), ir.as_bytes().to_vec(), data.as_bytes(),
-        ).unwrap();
+        live.handle().set_data(data.as_bytes()).unwrap();
         live.frame(320., 200., 2., &[], &mut |_| {}).unwrap();
         assert_eq!(live.accessibility().len(), 1);
         let bar = &live.accessibility()[0];
@@ -525,6 +529,25 @@ fn progress_owns_only_its_generated_caption_in_all_readers() {
          "children":[{"kind":"text","content":"Status"}]}
     ]}"#;
     check_readers(stack, [("progressbar", "Status"), ("text", "Status")]);
+}
+
+#[test]
+fn progress_sums_do_not_speak_binary_roundoff() {
+    let ir = inuit_crepus::lower_for_inuit("progress value={amount + 0.2}").unwrap();
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let frame = host.frame(ir.as_bytes(), br#"{"amount":0.1}"#, 320., 100., 1.).unwrap();
+    assert_eq!(inuit::tree_json(&frame)["accessibility"][0]["value"], "0.3");
+}
+
+#[test]
+fn progress_in_a_nonstretching_column_has_a_visible_track() {
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let ir = inuit_crepus::lower_for_inuit("div flex-col items-start w-[200px]\n  progress #bar value=50").unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 320., 100., 1.).unwrap();
+    let bar = frame.screen.find("bar").unwrap();
+    let track = frame.screen.node(bar).unwrap().first_child;
+    assert!(frame.layout.nodes[track as usize].rect.w > 0.);
+    assert!(inuit::software(&frame).chunks_exact(4).any(|p| p == [235, 99, 37, 255]));
 }
 
 #[test]
