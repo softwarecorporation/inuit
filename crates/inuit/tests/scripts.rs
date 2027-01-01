@@ -14,6 +14,13 @@ fn script(name: &str, steps: Value) -> (Vec<Value>, Option<Value>) {
 }
 
 fn render(name: &str, source: &str, data: &str, steps: Value) -> (Vec<Value>, Option<Value>) {
+    let (output, tree) = run_script(name, source, data, steps);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let lines = String::from_utf8(output.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    (lines, tree)
+}
+
+fn run_script(name: &str, source: &str, data: &str, steps: Value) -> (std::process::Output, Option<Value>) {
     let folder = std::env::temp_dir();
     let file = |part: &str| folder.join(format!("inuit-{}-{name}-{part}", std::process::id()));
     let (screen, context, script, after) = (file("screen.inui"), file("context.json"), file("script.json"), file("after.json"));
@@ -40,9 +47,7 @@ fn render(name: &str, source: &str, data: &str, steps: Value) -> (Vec<Value>, Op
     for path in [screen, context, script, after] {
         let _ = std::fs::remove_file(path);
     }
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let lines = String::from_utf8(output.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-    (lines, tree)
+    (output, tree)
 }
 
 /// The rectangle of the element a key names, in points, or its value when it
@@ -165,6 +170,10 @@ fn a_script_drops_focus_when_an_edit_removes_or_disables_the_input() {
         } else {
             assert_eq!(tree["accessibility"][0]["key"], "mirror");
         }
+        let steps = json!([{"key":"title", "type":"x"}, {"type":"y"}]);
+        let (output, _) = run_script(name, &source, r#"{"draft":""}"#, steps);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("a step that types names the field by its key"));
     }
 }
 

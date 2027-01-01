@@ -249,6 +249,35 @@ fn editing_keeps_the_caret_when_a_hint_moves_a_plain_input() {
 }
 
 #[test]
+fn tab_and_typing_in_one_frame_drop_twin_focus_after_the_edit() {
+    for (sibling, data, expected, count) in [
+        ("input #title bind=draft", r#"{"draft":"ab"}"#, "abx", 2),
+        ("if {!draft}\n    input #title bind=draft", r#"{"draft":""}"#, "x", 1),
+    ] {
+        let source = format!("div\n  input #title bind=draft\n  {sibling}");
+        let mut view = screen(&source, data.as_bytes());
+        view.show(&[Input::Key(Key::Tab), Input::Text("x".into())], 160., 96., 1., &mut |_| {}).unwrap();
+        assert!(view.field().is_none() && view.caret_rect().is_none());
+        assert_eq!(view.accessibility().len(), count);
+        assert!(view.accessibility().iter().all(|node| !node.focused && node.value.as_deref() == Some(expected)));
+    }
+}
+
+#[test]
+fn a_plain_twin_keeps_marked_text_until_confirmation() {
+    let mut view = screen("div\n  input #title bind=draft\n  input #title bind=draft", br#"{"draft":""}"#);
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    let mark = Input::Marked { text: "猫".into(), selected: 0..1 };
+    view.show(&[mark], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.accessibility()[0].focused);
+    assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+    view.show(&[Input::Unmarked], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.field().is_none() && view.caret_rect().is_none());
+    assert_eq!(view.accessibility().len(), 2);
+    assert!(view.accessibility().iter().all(|node| !node.focused && node.value.as_deref() == Some("猫")));
+}
+
+#[test]
 fn moving_the_live_caret_keeps_a_twin_focused_until_typing() {
     let mut view = screen("div\n  input #title bind=draft\n  input #title bind=draft", br#"{"draft":"ab"}"#);
     view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();

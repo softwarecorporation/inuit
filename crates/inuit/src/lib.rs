@@ -2755,6 +2755,7 @@ mod live {
                 hovered = true;
             }
             let mut correcting = false;
+            let mut batch_editor = None;
             'frame: loop {
                 #[cfg(test)]
                 FRAME_PASSES.set(FRAME_PASSES.get() + 1);
@@ -2793,7 +2794,7 @@ mod live {
                 let mut changed = false;
                 // An edit can move or remove its own control. Read the identity
                 // while the anchor still indexes the previous layout.
-                let editor = if self.fields.focused_path().is_some() {
+                let editor = if batch_editor.is_none() && self.fields.focused_path().is_some() {
                     self.fields
                         .anchor()
                         .and_then(|a| self.readers.editor(a.node))
@@ -2806,13 +2807,14 @@ mod live {
                 let resolve = std::mem::take(&mut remap);
                 // A plain input can move on an edit even without a data or viewport change.
                 let text_changed = self.fields.take_change();
-                let plain_editor = matches!(self.keyboard_target, Some(KeyboardTarget::Editor))
-                    || (text_changed && matches!(self.keyboard_target, Some(KeyboardTarget::Ambiguous)));
+                let target = batch_editor.as_ref().or(self.keyboard_target.as_ref());
+                let plain_editor = matches!(target, Some(KeyboardTarget::Editor))
+                    || (text_changed && matches!(target, Some(KeyboardTarget::Ambiguous)));
                 if self.autofocus || editor.is_some() || ((resolve || plain_editor) && self.fields.focused_path().is_some()) {
                     let field = if self.autofocus {
                         frame.screen.nodes.iter().position(|node| Fields::editable(&frame, node))
                     } else {
-                        editor.as_ref().or(self.keyboard_target.as_ref()).and_then(|key| key.resolve(&frame, ids, &self.fields))
+                        editor.as_ref().or(target).and_then(|key| key.resolve(&frame, ids, &self.fields))
                             .map(|(index, _)| index).filter(|&i| Fields::editable(&frame, &frame.screen.nodes[i]))
                     };
                     if let Some(redraw) = field.and_then(|index| {
@@ -2856,7 +2858,9 @@ mod live {
                     continue;
                 }
                 let mut control_rect = control_rect(&frame, ReaderTarget::Live);
+                let mut switched = false;
                 let mut before_focus_change = |fields: &mut Fields| {
+                    switched = true;
                     fields.bind_confirmed(&mut self.context);
                     // A replacement model can reuse the old path and binding.
                     // Its editor must not replace the one from the visible model.
@@ -3004,6 +3008,17 @@ mod live {
                     }
                 }
                 if changed {
+                    // Tab or a tap can select a different editor before this batch
+                    // publishes a keyboard target. Remember twins before typing
+                    // can remove one of them from the next layout.
+                    if switched {
+                        batch_editor = self.fields.anchor().filter(|a| self.fields.focused_path().is_some() && ids.id(a.node, 0).is_none())
+                            .map(|_| if KeyboardTarget::Editor.resolve(&frame, ids, &self.fields).is_some() {
+                                KeyboardTarget::Editor
+                            } else {
+                                KeyboardTarget::Ambiguous
+                            });
+                    }
                     continue;
                 }
                 if !hovered && self.pointer.hover(&frame, ids, scale)? {
