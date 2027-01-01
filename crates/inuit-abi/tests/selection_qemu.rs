@@ -71,18 +71,6 @@ fn string<'a>(bytes: &mut &'a [u8]) -> &'a str {
     std::str::from_utf8(bytes.split_off(..len).unwrap()).unwrap()
 }
 
-// Use child links, not path prefixes: generated text shares its button's path and has no key.
-fn descendant_name(nodes: &[inuit_core::Node<'_>], id: usize, name: &mut String) {
-    for child in nodes[id].children() {
-        let node = &nodes[child as usize];
-        if matches!(node.role, Role::Text | Role::Image) && !node.name.trim().is_empty() {
-            if !name.is_empty() { name.push(' '); }
-            name.push_str(node.name.trim());
-        }
-        descendant_name(nodes, child as usize, name);
-    }
-}
-
 fn check_controls(bytes: &mut &[u8], frame: &inuit::Frame<'_>, context: &str) {
     let tree = inuit::tree_json(frame);
     let nodes = frame.screen.nodes;
@@ -100,11 +88,10 @@ fn check_controls(bytes: &mut &[u8], frame: &inuit::Frame<'_>, context: &str) {
         assert_eq!(word(bytes), focused, "focus after {navigation}: {context}");
         assert_eq!(serde_json::from_str::<Value>(string(bytes)).unwrap(), inuit::command_line("enter").unwrap());
 
-        // The ABI folds a button's generated text into its name, not a separate record.
+        // Both readers fold generated labels into their controls. Only v1 omits noninteractive entries.
         let expected = entries.iter().filter_map(|entry| {
             let id = nodes.iter().position(|n| entry["key"] == n.key && entry["path"] == n.path).unwrap();
             let node = &nodes[id];
-            if matches!(nodes[node.parent as usize].role, Role::Button | Role::Input) { return None; }
             (v2 || matches!(node.role, Role::Button | Role::Input)).then_some((id, entry))
         });
         let count = word(bytes) as usize;
@@ -137,13 +124,7 @@ fn check_controls(bytes: &mut &[u8], frame: &inuit::Frame<'_>, context: &str) {
             let disabled = inuit_scene::disabled(&frame.screen, b.id);
             let interactive = matches!(node.role, Role::Button | Role::Input);
             assert_eq!(action, if interactive && !disabled { node.event } else { "" }, "{path}");
-            // Unlike tree_json, the ABI names an unnamed group from descendant text, then its key.
-            let mut name = entry["name"].as_str().unwrap().to_owned();
-            if name.is_empty() {
-                descendant_name(nodes, id, &mut name);
-                if name.is_empty() { name.push_str(node.key); }
-            }
-            assert_eq!(text(b.name_offset, b.name_len), name, "{path}");
+            assert_eq!(text(b.name_offset, b.name_len), entry["name"].as_str().unwrap(), "{path}");
             let points: [f32; 4] = serde_json::from_value(entry["rect"].clone()).unwrap();
             let visible = points[2] > 0. && points[3] > 0.;
             let pixels = if visible { points.map(|v| v * scale) } else { [0.; 4] };
