@@ -327,6 +327,21 @@ fn the_host_applies_marked_text_to_the_twin_selected_by_tab() {
 }
 
 #[test]
+fn marked_text_stays_in_the_selected_slot_when_a_twin_appears_before_the_input() {
+    let source = "div\n  if {draft}\n    input #title bind=draft\n  input #title bind=draft";
+    let mut view = screen(source, br#"{"draft":""}"#);
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.accessibility().len(), 1);
+    assert!(view.accessibility()[0].focused);
+    view.apply(&Input::Marked { text: "猫".into(), selected: 0..1 }).unwrap();
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.accessibility().len(), 2);
+    assert!(view.accessibility()[0].focused && !view.accessibility()[1].focused);
+    assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+    assert_eq!(view.field().unwrap().text, "猫");
+}
+
+#[test]
 fn the_host_can_cancel_marked_text_that_revealed_a_twin() {
     let source = "div\n  input #title bind=draft\n  if {draft}\n    input #title bind=draft";
     let mut view = screen(source, br#"{"draft":""}"#);
