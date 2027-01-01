@@ -2814,8 +2814,9 @@ mod live {
                     };
                     if let Some(index) = field {
                         changed = self.fields.sync(&frame, index, refocus, &mut published.editor);
-                        // Replaying an already consumed model would erase edits before retry.
-                        self.resync_editor = published.editor.is_some();
+                        // Only a pending model can need a retry. A focus switch also saves
+                        // the old editor, but replaying its model would erase later edits.
+                        self.resync_editor &= published.editor.is_some();
                     } else if self.fields.focused_path().is_some() {
                         // Drop preedit before handling this frame's input. A replacement
                         // model already owns its value; a resize needs our confirmed text.
