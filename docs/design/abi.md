@@ -490,11 +490,13 @@ with `required`, `aria-invalid` or `aria-label` use the role string `list` or
 `listitem` unless the author supplies a role. They add no keyboard stops.
 Only buttons derive a missing name from their children. Unnamed groups,
 lists and items keep an empty name.
-Decorative images and direct text or image labels of buttons and inputs have
-no separate record. Nested layouts can contain distinct titles and actionable
-controls, which keep their records. Text and images add no keyboard stops: `inuit_focus_next`
-still walks only controls. Use the visible bit and clipped device-pixel bounds
-to place the accessible elements for the current frame.
+Decorative images and direct labels of buttons and inputs have no separate
+record unless the text contains an inline link. The guest ABI reports that
+text as a text record. The host reader exposes each link with its own action.
+Nested titles and controls keep their records. Text and images add no keyboard
+stops to `inuit_focus_next`, which still walks only controls. Use the visible
+bit and clipped device-pixel bounds to place the accessible elements for the
+current frame.
 
 ## Keys and committed text
 

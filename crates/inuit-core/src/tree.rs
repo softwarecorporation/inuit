@@ -628,13 +628,14 @@ impl<'a> Screen<'a> {
         self.nodes.get(index as usize)
     }
 
-    /// A control owns its direct label. Nested layouts can contain separate
-    /// titles and controls that need their own accessibility records.
+    /// A control owns its direct label. Inline links and nested titles and
+    /// controls need their own accessibility records.
     pub fn is_control_label(&self, node: &Node<'_>) -> bool {
         matches!(node.role, Role::Text | Role::Image)
             && self
                 .node(node.parent)
                 .is_some_and(|parent| matches!(parent.role, Role::Button | Role::Input))
+            && !node.inline.iter().any(|run| run.link.is_some())
     }
 
     /// The first node whose key is `key`.
