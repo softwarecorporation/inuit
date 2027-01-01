@@ -170,6 +170,10 @@ Instead of `label`, indent `"{mode_label}"` under the option. Option values
 must be strings: `value={("a")}` is equivalent to `value="a"`.
 Omit `value` to derive the key from the current label each frame: `Fast Mode`
 becomes `fast_mode`. Supply a value to keep the key stable across label changes.
+If a nonblank label produces no ASCII letters or digits, its key is the
+original zero-based position, such as `#1`. A blank implicit label or an
+unresolved or blank explicit value leaves the option out of that frame.
+An empty or stale selection checks no button.
 Duplicate keys in the same picker are an error, including after binding.
 
 ## Pictures

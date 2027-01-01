@@ -1643,8 +1643,8 @@ it needs.
    View IR. The reader turns it into an optional label and a row whose two
    boxes share the width in proportion to completed and remaining work.
    Metal, software and the guest use the same boxes. A `picker` reads its
-   bound string, option values and labels at frame time. Its buttons share
-   the space left after sizing their labels.
+   bound string, option values and labels at frame time. Its buttons split
+   the available width equally, regardless of label length.
    Their keys identify the values, including when labels repeat. A live label
    without a value supplies its lowercase key each frame. The reader rejects
    duplicate keys and reports the selection as a checked radio button.

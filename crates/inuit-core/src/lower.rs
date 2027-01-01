@@ -847,7 +847,8 @@ impl<'a> Lower<'a, '_> {
                         return Err(ReadError::BadField { at, field: "options array" });
                     };
                     let choices = scratch.filled(options.len(), ("", ""))?;
-                    for (choice, option) in choices.iter_mut().zip(options) {
+                    let mut count = 0;
+                    for (index, option) in options.iter().enumerate() {
                         let label = if option.field("labelParts").is_some() {
                             self.label(*option, None, scope, at, scratch)?
                         } else { self.choice_text(*option, "label", scope, at)? };
@@ -862,10 +863,15 @@ impl<'a> Lower<'a, '_> {
                                     separator = false;
                                 } else { separator = !slug.as_slice().is_empty(); }
                             }
-                            core::str::from_utf8(slug.into_slice()).unwrap_or("")
+                            if slug.as_slice().is_empty() && !label.trim().is_empty() {
+                                unnamed(scratch, index as u32, None)?
+                            } else { core::str::from_utf8(slug.into_slice()).unwrap_or("") }
                         } else { self.choice_text(*option, "value", scope, at)? };
-                        *choice = (value, label);
+                        if value.trim().is_empty() { continue; }
+                        choices[count] = (value, label);
+                        count += 1;
                     }
+                    let choices = &choices[..count];
                     let keys = scratch.temporary().init_with(choices.len(), |i| choices[i].0)?;
                     keys.sort_unstable();
                     if keys.windows(2).any(|pair| pair[0] == pair[1]) {
