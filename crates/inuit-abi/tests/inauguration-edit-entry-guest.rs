@@ -7,9 +7,7 @@ mod edit_entry;
 mod guest;
 
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(6u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(6, 0);
     // Kind 6 starts with two zero report words and compares exactly `room` bytes.
     let count = edit_entry::for_each([0; 4], |case, (code, report, out)| {
         let edit_entry::Case { op, extend, caret, anchor, text, inserted, room, null, two_gigabytes } = case;

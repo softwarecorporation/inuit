@@ -34,9 +34,7 @@ mod guest;
 /// status, the place and length of the text or the size needed, the bytes
 /// handed out and the bytes of the arena afterwards.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(10u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(10, 0);
     let count = addresses::for_each(|case| {
         assert!(
             case.room <= addresses::MOST_ROOM && case.arena.len() == case.room,

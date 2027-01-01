@@ -188,6 +188,29 @@ fn mesh_pixels_and_taps_follow_the_nearest_face() {
 
 #[test]
 #[ignore = "requires the freestanding release library and QEMU"]
+fn missing_score_selects_the_same_pixels_as_the_host() {
+    let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+    let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
+    let ir = br##"{"version":7,"root":[{"kind":"if","condition":"score < -1",
+        "thenChildren":[{"kind":"stack","axis":"row","style":{"width":96,"height":32,"backgroundColor":"#ff0000"}}],
+        "elseChildren":[{"kind":"stack","axis":"row","style":{"width":96,"height":32,"backgroundColor":"#0000ff"}}]}]}"##;
+    let mut input = Vec::new();
+    let mut expected = Vec::new();
+    for (data, bgra) in [("{}", [0, 0, 255, 255]), (r#"{"score":-1}"#, [255, 0, 0, 255])] {
+        let frame = host.frame(ir, data.as_bytes(), 96., 32., 1.).unwrap();
+        let pixels = inuit::software(&frame);
+        assert!(pixels.chunks_exact(4).all(|pixel| pixel == bgra));
+        expected.extend(pixels);
+        input.extend_from_slice(ir);
+        input.push(0);
+        input.extend_from_slice(data.as_bytes());
+        input.push(0);
+    }
+    assert!(guest(font, &input, &[]) == expected, "score branch pixels differ");
+}
+
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
 fn dashed_masks_match_host_pixels() {
     let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
     let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();

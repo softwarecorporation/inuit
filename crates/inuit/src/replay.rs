@@ -8,18 +8,77 @@ pub(super) struct Replay {
     ir: Vec<u8>,
     context: Vec<u8>,
     viewport: (f32, f32, f32),
-    nodes: Vec<Node<'static>>,
-    strings: String,
-    names: Vec<[usize; 7]>,
-    classes: Vec<Range<usize>>,
-    inline: Vec<inuit_core::tree::Inline<'static>>,
-    ends: Vec<(usize, usize)>,
+    nodes: snapshot::Nodes,
     layout: Vec<LayoutNode<'static>>,
     glyphs: Vec<inuit_text::Placed>,
     cells: Vec<inuit_text::Cell>,
     runs: Vec<(Range<usize>, Range<usize>)>,
     order: Vec<u32>,
     records: Vec<DrawRecord>,
+}
+
+mod snapshot {
+    use super::*;
+
+    // Only lend nodes through `get`: their internal references live as long
+    // as these immutable heap buffers, not for the lifetime of the program.
+    pub(super) struct Nodes {
+        nodes: Vec<Node<'static>>,
+        _classes: Vec<Json<'static>>,
+        _inline: Vec<inuit_core::tree::Inline<'static>>,
+        _strings: String,
+    }
+
+    fn fields<'a>(n: &Node<'a>) -> [&'a str; 6] {
+        [n.text, n.name, n.bind, n.event, n.key, n.path]
+    }
+
+    impl Nodes {
+        pub(super) fn capture(source: &[Node<'_>]) -> Option<Self> {
+            let mut strings = String::new();
+            let mut inline = Vec::new();
+            let mut ranges = Vec::new();
+            for n in source {
+                for c in n.classes {
+                    let start = strings.len();
+                    strings.push_str(c.str()?);
+                    ranges.push(start..strings.len());
+                }
+                inline.extend(paint_runs(*n));
+            }
+            let start = strings.len();
+            for n in source {
+                for s in fields(n) { strings.push_str(s); }
+            }
+
+            // SAFETY: finish each allocation before lending it. Moving the
+            // String and Vec headers never moves their contents. Nothing can
+            // mutate or clone the owners, and borrowers drop before owners.
+            let text: &'static str = unsafe { &*(strings.as_str() as *const str) };
+            let classes: Vec<_> = ranges.into_iter().map(|r| Json::Str(&text[r])).collect();
+            // SAFETY: these two finished buffers have the same ownership and
+            // drop order as the text above. Only `get` exposes their slices.
+            let (mut tags, mut runs) = unsafe {
+                (&*(classes.as_slice() as *const [_]), &*(inline.as_slice() as *const [_]))
+            };
+            let mut rest = &text[start..];
+            let nodes = source.iter().map(|n| {
+                let [text, name, bind, event, key, path] = fields(n).map(|s| {
+                    let (value, next) = rest.split_at(s.len());
+                    rest = next;
+                    value
+                });
+                let (classes, next) = tags.split_at(n.classes.len());
+                tags = next;
+                let (inline, next) = runs.split_at(n.inline.len());
+                runs = next;
+                Node { text, name, bind, event, key, path, classes, inline, focused: n.focused, pressed: n.pressed, ..inputs(*n) }
+            }).collect();
+            Some(Self { nodes, _classes: classes, _inline: inline, _strings: strings })
+        }
+
+        pub(super) fn get(&self) -> &[Node<'_>] { &self.nodes }
+    }
 }
 
 // Consecutive labels often have the same local positions even when their
@@ -45,28 +104,7 @@ impl Replay {
             || frame.layout.nodes.iter().any(|n| !n.plain_cells.is_empty()) {
             return None;
         }
-        let mut strings = String::new();
-        let mut store = |s: &str| {
-            let start = strings.len();
-            strings.push_str(s);
-            start..strings.len()
-        };
-        let count = screen.nodes.len();
-        let mut nodes = Vec::with_capacity(count);
-        let mut names = Vec::with_capacity(count);
-        let mut classes = Vec::new();
-        let mut inline = Vec::new();
-        let mut ends = Vec::with_capacity(count);
-        for n in screen.nodes {
-            nodes.push(Node { focused: n.focused, pressed: n.pressed, ..inputs(*n) });
-            // The six strings are contiguous. Classes follow the last boundary.
-            let text = store(n.text);
-            names.push([text.start, text.end, store(n.name).end, store(n.bind).end,
-                store(n.event).end, store(n.key).end, store(n.path).end]);
-            for c in n.classes { classes.push(store(c.str()?)); }
-            inline.extend(paint_runs(*n));
-            ends.push((classes.len(), inline.len()));
-        }
+        let nodes = snapshot::Nodes::capture(screen.nodes)?;
         let mut glyphs = Vec::new();
         let mut cells = Vec::new();
         let mut runs = Vec::new();
@@ -77,28 +115,13 @@ impl Replay {
             });
             LayoutNode { text, plain_cells: &[], ..*n }
         }).collect();
-        Some(Self { ir: ir.to_vec(), context: context.to_vec(), viewport, nodes, strings, names, classes,
-            inline, ends, layout, glyphs, cells, runs, order: frame.layout.paint_indices.to_vec(), records: frame.records.to_vec() })
+        Some(Self { ir: ir.to_vec(), context: context.to_vec(), viewport, nodes,
+            layout, glyphs, cells, runs, order: frame.layout.paint_indices.to_vec(), records: frame.records.to_vec() })
     }
 
     pub(super) fn frame<'a>(&'a self, arena: &'a mut [u8], atlas: &'a Atlas<'_>) -> Result<Frame<'a>, FrameError> {
         let scratch = &mut Scratch::new(arena);
-        let classes = scratch.init_with(self.classes.len(), |i| Json::Str(&self.strings[self.classes[i].clone()]))?;
-        let mut start = (0, 0);
-        let nodes = scratch.put_slice_mut(&self.nodes)?;
-        for (i, node) in nodes.iter_mut().enumerate() {
-            let [text, name, bind, event, key, path, stop] = self.names[i];
-            node.text = &self.strings[text..name];
-            node.name = &self.strings[name..bind];
-            node.bind = &self.strings[bind..event];
-            node.event = &self.strings[event..key];
-            node.key = &self.strings[key..path];
-            node.path = &self.strings[path..stop];
-            let end = self.ends[i];
-            node.classes = &classes[start.0..end.0];
-            node.inline = &self.inline[start.1..end.1];
-            start = end;
-        }
+        let nodes = self.nodes.get();
         let mut runs = self.runs.iter();
         let laid = scratch.init_with(self.layout.len(), |i| {
             let n = self.layout[i];
@@ -144,12 +167,14 @@ mod tests {
         let (ir, data) = (IR.to_vec(), DATA.to_vec());
         warm.frame(&ir, &data, 200., 80., 2.).unwrap();
         let saved = warm.replay.as_ref().unwrap();
-        // Six adjacent strings need at most seven offsets per node.
-        assert!(std::mem::size_of_val(saved.names.as_slice()) <= 7 * size_of::<usize>() * saved.nodes.len());
+        let nodes = saved.nodes.get().as_ptr().addr();
         let records = saved.records.as_ptr();
         let (copy, context) = (ir.clone(), data.clone());
         drop((ir, data));
+        let mut warm = Box::new(warm);
+        assert!(warm.grow_room_for(HOST_ROOM + 1, HOST_ROOM * 2));
         let frame = warm.frame(&copy, &context, 200., 80., 2.).unwrap();
+        assert_eq!(frame.screen.nodes.as_ptr().addr(), nodes);
         assert_eq!(frame.records.as_ptr(), records);
         assert_eq!(frame.screen, expected.screen);
         assert_eq!(frame.layout, expected.layout);

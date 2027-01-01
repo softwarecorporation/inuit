@@ -468,6 +468,271 @@ fn mesh_controls_follow_visible_pixels_and_skip_a_fully_covered_object() {
 }
 
 #[test]
+fn list_metadata_reaches_host_and_guest_without_adding_focus_stops() {
+    use inuit_window::Frames;
+    let ir = inuit_crepus::lower_for_inuit(
+        "ul required=true aria-invalid=true\n  li required=true aria-invalid={bad}\n    span\n      \"Item\"",
+    ).unwrap();
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    for bad in [false, true] {
+        let data = format!(r#"{{"bad":{bad}}}"#);
+        let frame = host
+            .frame(ir.as_bytes(), data.as_bytes(), 320., 200., 2.)
+            .unwrap();
+        let tree = inuit::tree_json(&frame);
+        let mut live = inuit::ScreenFrames::from_ir(
+            inuit::Host::new(FONT.to_vec(), 0).unwrap(),
+            ir.as_bytes().to_vec(),
+            data.as_bytes(),
+        )
+        .unwrap();
+        live.frame(320., 200., 2., &[], &mut |_| {}).unwrap();
+        let mut req = request(&ir, &mut scratch);
+        req.context = data.as_ptr();
+        req.context_len = data.len() as u32;
+        for (i, invalid) in [true, bad].into_iter().enumerate() {
+            let entry = &tree["accessibility"][i];
+            assert_eq!(entry["required"], true);
+            assert_eq!(entry["invalid"], invalid);
+            let reader = &live.accessibility()[i];
+            assert_eq!(entry["path"], reader.path);
+            let role = ["list", "listitem"][i];
+            assert_eq!(entry["role"], role);
+            assert_eq!(reader.semantics.role, role);
+            assert!(reader.semantics.required);
+            assert_eq!(reader.semantics.invalid, invalid);
+        }
+        let (out, [list, item, _]) = accessibility::<3>(&req);
+        for (i, record) in [list.base, item.base].into_iter().enumerate() {
+            let name = &live.accessibility()[i].name;
+            assert!(name.is_empty());
+            assert_eq!(tree["accessibility"][i]["name"], name.as_str());
+            assert_eq!(
+                text(&req, &out, record.name_offset, record.name_len),
+                name.as_bytes()
+            );
+        }
+        for (record, role, invalid) in [(list, "list", true), (item, "listitem", bad)] {
+            assert_eq!(
+                text(&req, &out, record.role_offset, record.role_len),
+                role.as_bytes()
+            );
+            assert_ne!(record.base.flags & 16, 0);
+            assert_eq!(record.base.flags & 32 != 0, invalid);
+        }
+        assert_eq!(step(&req, 0, 0, 0), 0);
+    }
+}
+
+#[test]
+fn list_button_has_one_named_record_in_all_readers() {
+    let ir = inuit_crepus::lower_for_inuit(
+        "ul\n  li\n    button @click=\"save\"\n      span\n        \"Save\"",
+    )
+    .unwrap();
+    check_readers(&ir, [("button", "Save")]);
+}
+
+#[test]
+fn nested_titles_and_buttons_keep_their_own_reader_records() {
+    let ir = r#"{"version":7,"root":[
+        {"kind":"button","onClick":"open","style":{"ariaLabel":"Open"},"children":[
+            {"kind":"stack","axis":"column","children":[
+                {"kind":"text","content":"Details"},
+                {"kind":"button","onClick":"save","label":"Save"}
+            ]}
+        ]}
+    ]}"#;
+    check_readers(
+        ir,
+        [("button", "Open"), ("text", "Details"), ("button", "Save")],
+    );
+}
+
+fn check_readers<const N: usize>(ir: &str, expected: [(&str, &str); N]) {
+    use inuit_window::Frames;
+    let mut scratch = vec![0; 128 * 1024];
+    let req = request(ir, &mut scratch);
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let frame = host
+        .frame(ir.as_bytes(), CONTEXT, req.width, req.height, req.scale)
+        .unwrap();
+    let tree = inuit::tree_json(&frame);
+    let json: Vec<_> = tree["accessibility"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["role"].as_str().unwrap(), e["name"].as_str().unwrap()))
+        .collect();
+    let mut live = inuit::ScreenFrames::from_ir(
+        inuit::Host::new(FONT.to_vec(), 0).unwrap(),
+        ir.as_bytes().to_vec(),
+        CONTEXT,
+    )
+    .unwrap();
+    live.frame(req.width, req.height, req.scale, &[], &mut |_| {})
+        .unwrap();
+    let host: Vec<_> = live
+        .accessibility()
+        .iter()
+        .map(|entry| {
+            let role = match entry.semantics.role.as_str() {
+                "" => inuit::role_name(entry.role),
+                explicit => explicit,
+            };
+            (role, entry.name.as_str())
+        })
+        .collect();
+    let (out, records) = accessibility::<N>(&req);
+    let get = |offset, len| String::from_utf8(text(&req, &out, offset, len)).unwrap();
+    let guest = records.map(|r| {
+        let role = if r.role_len == 0 {
+            ["", "button", "input", "image", "text"][r.base.role as usize].to_owned()
+        } else {
+            get(r.role_offset, r.role_len)
+        };
+        (role, get(r.base.name_offset, r.base.name_len))
+    });
+    assert_eq!(host, expected);
+    assert_eq!(json, expected);
+    assert_eq!(guest, expected.map(|(r, n)| (r.to_owned(), n.to_owned())));
+}
+
+fn list_override(component: &str, case: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("inuit-{case}-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("li.crepus"), component).unwrap();
+    let file = dir.join("screen.inui");
+    std::fs::write(&file, "ul\n  li").unwrap();
+    let result = inuit_crepus::lower_for_inuit_at(&file);
+    std::fs::remove_dir_all(dir).unwrap();
+    result.unwrap()
+}
+
+#[test]
+fn unnamed_group_does_not_borrow_its_child_name() {
+    let ir = list_override("div role=group\n  span\n    \"Item\"", "group");
+    check_readers(&ir, [("group", ""), ("text", "Item")]);
+}
+
+#[test]
+fn list_override_keeps_button_role_in_all_readers() {
+    let ir = list_override(
+        "button aria-invalid=false @click=\"save\"\n  span\n    \"Save\"",
+        "save",
+    );
+    check_readers(&ir, [("button", "Save")]);
+}
+
+#[test]
+fn list_override_scroll_has_list_role_for_false_state() {
+    let ir = list_override("scroll aria-label=Choices aria-invalid=false", "scroll");
+    check_readers(&ir, [("list", "Choices")]);
+    let plain = list_override("scroll aria-invalid=false", "plain-scroll");
+    check_readers(&plain, [("list", "")]);
+    let explicit = list_override("scroll aria-invalid=false role=listbox", "listbox");
+    check_readers(&explicit, [("listbox", "")]);
+}
+
+#[test]
+fn list_override_div_has_group_role_for_false_state() {
+    let plain = list_override("div aria-invalid=false", "plain-div");
+    check_readers(&plain, [("group", "")]);
+    let ir = list_override("div aria-label=Choices aria-invalid=false", "div");
+    check_readers(&ir, [("group", "Choices")]);
+}
+
+#[test]
+fn plain_lists_leave_only_their_text_in_all_three_readers() {
+    use inuit_window::Frames;
+    let ir = inuit_crepus::lower_for_inuit("ul\n  li\n    span\n      \"Item\"").unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    let req = request(&ir, &mut scratch);
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let frame = host
+        .frame(ir.as_bytes(), CONTEXT, req.width, req.height, req.scale)
+        .unwrap();
+    let tree = inuit::tree_json(&frame);
+    assert!(
+        tree["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "listItem")
+    );
+    assert_eq!(tree["accessibility"].as_array().unwrap().len(), 1);
+    assert_eq!(tree["accessibility"][0]["name"], "Item");
+    let mut live = inuit::ScreenFrames::from_ir(
+        inuit::Host::new(FONT.to_vec(), 0).unwrap(),
+        ir.as_bytes().to_vec(),
+        CONTEXT,
+    )
+    .unwrap();
+    live.frame(req.width, req.height, req.scale, &[], &mut |_| {})
+        .unwrap();
+    assert_eq!(live.accessibility().len(), 1);
+    assert_eq!(live.accessibility()[0].name, "Item");
+    let (out, [item]) = accessibility::<1>(&req);
+    assert_eq!(
+        text(&req, &out, item.base.name_offset, item.base.name_len),
+        b"Item"
+    );
+}
+
+#[test]
+fn labelled_lists_export_implicit_roles_unless_overridden() {
+    use inuit_window::Frames;
+    let mut scratch = vec![0; 128 * 1024];
+    for (attrs, roles) in [
+        (("", ""), ["list", "listitem"]),
+        (("role=listbox", "role=option"), ["listbox", "option"]),
+    ] {
+        let ir = inuit_crepus::lower_for_inuit(&format!(
+            "ul aria-label=Choices {}\n  li aria-label=First {}",
+            attrs.0, attrs.1
+        ))
+        .unwrap();
+        let req = request(&ir, &mut scratch);
+        let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+        let frame = host
+            .frame(ir.as_bytes(), CONTEXT, req.width, req.height, req.scale)
+            .unwrap();
+        let tree = inuit::tree_json(&frame);
+        let mut live = inuit::ScreenFrames::from_ir(
+            inuit::Host::new(FONT.to_vec(), 0).unwrap(),
+            ir.as_bytes().to_vec(),
+            CONTEXT,
+        )
+        .unwrap();
+        live.frame(req.width, req.height, req.scale, &[], &mut |_| {})
+            .unwrap();
+        let (out, records) = accessibility::<2>(&req);
+        for (i, name) in ["Choices", "First"].into_iter().enumerate() {
+            let role = roles[i];
+            let record = &records[i];
+            let reader = &live.accessibility()[i];
+            let effective = match reader.semantics.role.as_str() {
+                "" => inuit::role_name(reader.role),
+                explicit => explicit,
+            };
+            assert_eq!(tree["accessibility"][i]["role"], role);
+            assert_eq!(tree["accessibility"][i]["name"], name);
+            assert_eq!(effective, role);
+            assert_eq!(reader.name, name);
+            assert_eq!(
+                text(&req, &out, record.base.name_offset, record.base.name_len),
+                name.as_bytes()
+            );
+            assert_eq!(
+                text(&req, &out, record.role_offset, record.role_len),
+                role.as_bytes()
+            );
+        }
+    }
+}
+
+#[test]
 fn accessibility_includes_labels_and_named_images_without_extra_focus_stops() {
     let ir = r#"{"version":7,"root":[
         {"kind":"text","content":"Quantity","style":{"htmlTag":"label","htmlFor":"qty"}},

@@ -1,6 +1,61 @@
 use inuit::{FrameError, Host};
 
 #[test]
+fn raw_text_has_the_same_tree_inline_in_a_file_and_in_a_section() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/crepus");
+    let mut host = Host::new(
+        include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(),
+        0,
+    )
+    .unwrap();
+    for width in [639., 640.] {
+        let mut draw = |file: &str| {
+            let ir = inuit_crepus::lower_for_inuit_at(&dir.join(file)).unwrap();
+            let frame = host.frame(ir.as_bytes(), b"{}", width, 40., 1.).unwrap();
+            (inuit::tree_json(&frame), inuit::software(&frame))
+        };
+        let inline = draw("raw.crepus");
+        for file in ["include.inui", "include-prop.inui", "section.inui"] {
+            let included = draw(file);
+            assert_eq!(included.0, inline.0, "{file} at {width}");
+            assert!(included.1 == inline.1, "{file} at {width}");
+        }
+    }
+}
+
+#[test]
+fn adaptive_raw_text_keeps_one_body_and_the_selected_axis() {
+    use inuit_core::{Kind, tree::Axis};
+    let mut host = Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
+    let ir = inuit_crepus::lower_for_inuit("span sm:flex-row dark:bg-[#112233]\n  {\"one body\"}\n").unwrap();
+    assert_eq!(ir.matches("one body").count(), 1);
+    for scale in [1., 2.] {
+        for (width, data, axis) in [
+            (639., r#"{"inuit":{"appearance":"dark"}}"#, Axis::Column),
+            (640., "{}", Axis::Row),
+        ] {
+            let frame = host.frame(ir.as_bytes(), data.as_bytes(), width, 40., scale).unwrap();
+            let nodes = frame.screen.nodes;
+            assert_eq!(nodes.len(), 3);
+            assert_eq!((nodes[1].kind, nodes[1].axis), (Kind::Stack, axis));
+            assert_eq!(nodes[2].text, "one body");
+            if width < 640. {
+                assert_eq!(nodes[1].style.background, Some(0x112233ff));
+            }
+        }
+        for attr in ["for", "htmlFor", ":for", ":htmlFor"] {
+            let source = format!("label {attr}=\"name\" sm:flex-row\n  {{\"Name\"}}\ninput #name bind=name\n");
+            let ir = inuit_crepus::lower_for_inuit(&source).unwrap();
+            let frame = host.frame(ir.as_bytes(), b"{}", 640., 80., scale).unwrap();
+            let nodes = frame.screen.nodes;
+            assert_eq!(nodes[1].axis, Axis::Row);
+            let target = nodes[1].semantics.unwrap().label_for;
+            assert_eq!(nodes[target as usize].key, "name");
+        }
+    }
+}
+
+#[test]
 fn adaptive_widths_are_inclusive_and_appearance_overrides_width() {
     let mut host = Host::new(include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(), 0).unwrap();
     let ir = inuit_crepus::lower_for_inuit(concat!(

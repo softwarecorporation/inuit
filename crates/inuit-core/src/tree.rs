@@ -446,6 +446,8 @@ pub struct Semantics<'a> {
     pub role: &'a str,
     pub form_name: &'a str,
     pub input_type: &'a str,
+    /// Resolved field events, in input then change order. Neither is a press.
+    pub edit_events: [&'a str; 2],
     pub value: &'a str,
     pub min: &'a str,
     pub max: &'a str,
@@ -624,6 +626,16 @@ impl<'a> Screen<'a> {
     /// The node at a position.
     pub fn node(&self, index: u32) -> Option<&Node<'a>> {
         self.nodes.get(index as usize)
+    }
+
+    /// A control owns its direct label. Inline links and nested titles and
+    /// controls need their own accessibility records.
+    pub fn is_control_label(&self, node: &Node<'_>) -> bool {
+        matches!(node.role, Role::Text | Role::Image)
+            && self
+                .node(node.parent)
+                .is_some_and(|parent| matches!(parent.role, Role::Button | Role::Input))
+            && !node.inline.iter().any(|run| run.link.is_some())
     }
 
     /// The first node whose key is `key`.
