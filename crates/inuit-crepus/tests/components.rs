@@ -136,6 +136,39 @@ div gap-2
 }
 
 #[test]
+fn list_named_components_receive_forwarded_paths_and_literals() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/list-components/screen.inui");
+    let actual = lower_for_inuit_at(&file).unwrap();
+    let expected = lower_for_inuit(
+        "span\n  \"{title}\"\nspan\n  \"{title}\"\nspan\n  \"Saved\"\nspan\n  \"Saved\"",
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn list_named_components_keep_the_role_of_the_button_they_render() {
+    let dir = std::env::temp_dir().join(format!("inuit-list-role-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let button = "button aria-invalid=true @click=\"save\"\n  span\n    \"Save\"";
+    for tag in ["ul", "li"] {
+        std::fs::write(dir.join(format!("{tag}.crepus")), button).unwrap();
+    }
+    let file = dir.join("screen.inui");
+    std::fs::write(&file, format!("{button}\nul\nli")).unwrap();
+    let result = lower_for_inuit_at(&file);
+    std::fs::remove_dir_all(dir).unwrap();
+    let tree: Value = serde_json::from_str(&result.unwrap()).unwrap();
+    let buttons = tree["root"].as_array().unwrap();
+    assert_eq!(buttons.len(), 3);
+    for node in buttons {
+        assert_eq!(node["kind"], "button");
+        assert_eq!(node["invalid"], true);
+        assert_eq!(node.get("role").unwrap_or(&node["kind"]), "button");
+    }
+}
+
+#[test]
 fn ignored_field_metadata_does_not_consume_a_component_prop() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/props");
     for file in ["tag.inui", "include.inui"] {

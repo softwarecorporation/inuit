@@ -470,6 +470,18 @@ impl Fields {
         self.apply_key(input, false)
     }
 
+    // Confirmed text changes produce a Change. For preedit, also distinguish
+    // replacements of equal length without copying the field on every key.
+    pub(super) fn edit_state(&self, input: &Input) -> impl PartialEq + use<> {
+        self.focused.as_ref().map(|field| {
+            let same_preedit = match (input, field.marked) {
+                (Input::Marked { text, .. }, Some((start, end))) => field.text[start..end] == **text,
+                _ => false,
+            };
+            (field.selection, field.marked, same_preedit)
+        })
+    }
+
     /// Skip separators, then cross one word in logical order. A command by
     /// itself can be a captured shortcut, so only a separate edit calls this.
     pub(crate) fn move_word(&mut self, to: Move, extend: bool) -> Option<Change> {

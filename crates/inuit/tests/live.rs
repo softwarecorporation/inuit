@@ -141,6 +141,160 @@ fn repeated_rows_do_not_recycle_reader_keys_between_documents() {
     }
 }
 
+fn editing_screen(source: &str, calls: Rc<RefCell<usize>>) -> ScreenFrames {
+    let program = Handlers::new(
+        &[HandlerBinding {
+            event: "preview",
+            export: "preview",
+            argument: None,
+        }],
+        vec![(
+            "preview",
+            Handler::Action(Box::new(move |_| *calls.borrow_mut() += 1)),
+        )],
+    )
+    .unwrap();
+    screen(source, br#"{"draft":""}"#)
+        .with_handlers(program)
+        .on_event(|line| panic!("unexpected {line}"))
+}
+
+#[test]
+fn editing_keeps_focus_when_the_accessible_name_changes() {
+    if inuit_inaug::handler().is_none() {
+        return;
+    }
+    let calls = Rc::new(RefCell::new(0));
+    let mut view = editing_screen(
+        r#"input #title bind=draft aria-label={draft} @input="preview""#,
+        calls.clone(),
+    );
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    let before = view.reader_key(0).into_owned();
+    for key in ["x", "y"] {
+        view.show(&[Input::Text(key.into())], 160., 96., 1., &mut |_| {})
+            .unwrap();
+    }
+    assert_ne!(view.reader_key(0), before);
+    assert_eq!(view.field().unwrap().text, "xy");
+    assert_eq!(calls.take(), 2);
+}
+
+#[test]
+fn editing_survives_pending_data_that_renames_and_moves_the_field() {
+    if inuit_inaug::handler().is_none() {
+        return;
+    }
+    let calls = Rc::new(RefCell::new(0));
+    let mut view = editing_screen(
+        r#"div
+  if {draft}
+    div #hint h-4
+  input #title bind=draft aria-label={draft} @input="preview""#,
+        calls.clone(),
+    );
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    view.handle().set_data(br#"{"draft":"a"}"#).unwrap();
+    view.show(&[Input::Text("x".into())], 180., 96., 1., &mut |_| {})
+        .unwrap();
+    assert_eq!(view.field().unwrap().text, "ax");
+    assert_eq!(calls.take(), 1);
+}
+
+#[test]
+fn editing_survives_a_rename_without_a_handler_program() {
+    let mut view = screen(
+        r#"input #title bind=draft aria-label={draft} @input="preview""#,
+        br#"{"draft":""}"#,
+    );
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    let before = view.reader_key(0).into_owned();
+    view.handle().set_data(br#"{"draft":"a"}"#).unwrap();
+    view.show(&[Input::Text("x".into())], 160., 96., 1., &mut |_| {})
+        .unwrap();
+    assert_eq!(view.field().unwrap().text, "ax");
+    assert_ne!(view.reader_key(0), before);
+}
+
+#[test]
+fn editing_does_not_follow_an_unkeyed_replacement_after_set_data() {
+    if inuit_inaug::handler().is_none() {
+        return;
+    }
+    let calls = Rc::new(RefCell::new(0));
+    let mut view = editing_screen(
+        r#"div
+  for row in {rows}
+    input bind=row.name @input="preview""#,
+        calls.clone(),
+    );
+    view.handle()
+        .set_data(br#"{"rows":[{"name":"first"}]}"#)
+        .unwrap();
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.field().unwrap().text, "first");
+    view.handle()
+        .set_data(br#"{"rows":[{"name":"second"}]}"#)
+        .unwrap();
+    view.show(&[Input::Text("x".into())], 160., 96., 1., &mut |_| {})
+        .unwrap();
+    assert!(view.field().is_none());
+    assert_eq!(calls.take(), 0);
+}
+
+#[test]
+fn editing_survives_an_empty_resolved_event() {
+    if inuit_inaug::handler().is_none() {
+        return;
+    }
+    let calls = Rc::new(RefCell::new(0));
+    let mut view = editing_screen(r#"input #title bind=draft @input="{draft}""#, calls.clone())
+        .on_event(|line| {
+            assert_eq!(
+                serde_json::from_str::<Value>(line).unwrap()["change"],
+                "preview"
+            );
+        });
+    view.handle().set_data(br#"{"draft":"preview"}"#).unwrap();
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    let edits = [
+        Input::Key(Key::SelectAll),
+        Input::Key(Key::Backspace),
+        Input::Text("preview".into()),
+    ];
+    view.show(&edits, 160., 96., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.field().unwrap().text, "preview");
+    assert_eq!(calls.take(), 1);
+}
+
+#[test]
+fn editing_drops_focus_when_an_identical_sibling_replaces_the_field() {
+    if inuit_inaug::handler().is_none() {
+        return;
+    }
+    let calls = Rc::new(RefCell::new(0));
+    let mut view = editing_screen(
+        r#"div
+  if {!draft}
+    input #title bind=draft aria-label={draft} @input="preview"
+  input #title bind=draft aria-label={draft} @input="preview""#,
+        calls.clone(),
+    );
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    view.show(
+        &[Input::Text("x".into()), Input::Text("y".into())],
+        160.,
+        96.,
+        1.,
+        &mut |frame| {
+            assert_eq!(frame.screen.nodes[2].text, "x");
+        },
+    )
+    .unwrap();
+    assert!(view.field().is_none());
+    assert_eq!(calls.take(), 1);
+}
+
 #[test]
 fn replacement_commits_handlers_and_document_together() {
     if inuit_inaug::handler().is_none() { return; }

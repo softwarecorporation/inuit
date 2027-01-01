@@ -15,7 +15,7 @@ fn raw_text_has_the_same_tree_inline_in_a_file_and_in_a_section() {
             (inuit::tree_json(&frame), inuit::software(&frame))
         };
         let inline = draw("raw.crepus");
-        for file in ["include.inui", "section.inui"] {
+        for file in ["include.inui", "include-prop.inui", "section.inui"] {
             let included = draw(file);
             assert_eq!(included.0, inline.0, "{file} at {width}");
             assert!(included.1 == inline.1, "{file} at {width}");
