@@ -139,10 +139,13 @@ position can now hold a different item.
 For a plain input outside a list with no edit events, the host uses its unique
 path and binding to keep the caret on the field when an edit moves it.
 Two inputs with the same path and binding can keep focus through Tab and caret
-movement. If marked text reveals a twin, the original input keeps the preview
-while it remains editable at the selected slot. Cancelling removes the preview;
-confirming keeps the text and drops focus. If focus moves both twins off the selected slot,
-a script drops focus. The live editor can still accept text, but its old
+movement. During composition, the editable input at the selected node index
+keeps the preview if its path and binding match. A newly revealed twin can
+occupy that slot. Cancelling removes the preview; confirming keeps the text
+and drops focus. A resize or data update requires a unique target again, so
+ambiguous twins lose focus and any unconfirmed text.
+If focus moves both twins off the selected slot, a script drops focus.
+The live editor can still accept text, but its old
 slot leaves it without a visible focus style or caret. For a published
 editor or one selected by autofocus, Tab or a direct tap in the same frame,
 the host keeps confirmed text and drops focus if the pair existed before or

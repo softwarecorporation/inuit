@@ -294,6 +294,39 @@ fn a_plain_twin_keeps_marked_text_until_confirmation() {
 }
 
 #[test]
+fn tab_and_marked_text_in_one_frame_select_the_second_twin() {
+    let mut view = screen("div\n  input #title bind=draft\n  input #title bind=draft", br#"{"draft":""}"#);
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.accessibility()[0].focused);
+    let mark = Input::Marked { text: "猫".into(), selected: 0..1 };
+    view.show(&[Input::Key(Key::Tab), mark], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(!view.accessibility()[0].focused && view.accessibility()[1].focused);
+    assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+    assert_eq!(view.field().unwrap().text, "猫");
+    view.show(&[Input::Unmarked], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.field().is_none() && view.caret_rect().is_none());
+    assert!(view.accessibility().iter().all(|node| !node.focused && node.value.as_deref() == Some("猫")));
+}
+
+#[test]
+fn the_host_applies_marked_text_to_the_twin_selected_by_tab() {
+    let mut view = screen("div\n  input #title bind=draft\n  input #title bind=draft", br#"{"draft":""}"#);
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    view.show(&[Input::Key(Key::Tab)], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.accessibility()[1].focused);
+    view.apply(&Input::Marked { text: "猫".into(), selected: 0..1 }).unwrap();
+    assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(!view.accessibility()[0].focused && view.accessibility()[1].focused);
+    assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+    assert_eq!(view.field().unwrap().text, "猫");
+    view.apply(&Input::Unmarked).unwrap();
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.field().is_none() && view.caret_rect().is_none());
+    assert!(view.accessibility().iter().all(|node| !node.focused && node.value.as_deref() == Some("猫")));
+}
+
+#[test]
 fn the_host_can_cancel_marked_text_that_revealed_a_twin() {
     let source = "div\n  input #title bind=draft\n  if {draft}\n    input #title bind=draft";
     let mut view = screen(source, br#"{"draft":""}"#);
