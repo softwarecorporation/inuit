@@ -18,6 +18,11 @@ list inset
         span "{item.label}"
 ```
 
+For an unordered list, use `ul` with `li` children. Each row keeps its
+own styling and live bindings. Inuit does not add bullet characters.
+Inuit refuses event handlers on `ul` and `li`. Put a button in a row
+to handle a click.
+
 Changing `item.label` changes what the button says. Changing `item.id`
 changes the event the program receives. Use `input #search bind=query` for
 an editable value, `textarea #notes bind=notes` for multiple lines, or
@@ -27,8 +32,16 @@ includes a script that types into the field.
 To reuse a component, put its `.crepus` file beside the template. Use
 `include` or a tag with the file's name. The [include examples](../examples/includes)
 show both forms passing a `key` prop to `tray-label`.
+Use `include library.crepus#Tray` to select a named section. Supplied props
+override that section's literal defaults. A class suffix such as `gap-{spacing}`
+needs a constant value, not a live model path.
 A default `slot` keeps the caller's bindings. Loop variables shadow props
-with the same name.
+with the same name. In the top-level file, `slot` names a sibling `slot.crepus`
+component if one exists. Otherwise the built-in `slot` takes no attributes
+and draws its fallback children in a stack. A scrolling `pre` or static
+`motion` keeps its content stack inside the scroll container, so a row can
+scroll vertically. Responsive direction, gap and alignment apply to that
+inner stack. Inuit refuses animation and event handlers on `motion`.
 
 Live templates can compare numeric paths with each other or with signed
 JSON numbers, as in `if {balance >= -0.25 && balance < 1.5e0}`.
@@ -41,8 +54,51 @@ Crepus literals even when the model has fields with those names.
 For display-only text and containers with static classes,
 `inuit_crepus::lower_snapshot(source, &data)`
 evaluates [scoped declarations and branches](../examples/template-expressions).
+Snapshots keep the direction of a `stack` and the container around a raw
+text expression, even after the expression becomes a literal. Inside a
+paragraph, a span around an expression keeps its inline style instead.
 Call it again when the data changes. It rejects controls, handlers, bindings,
 and includes.
+
+For Crepus templates, `inuit render`, `inuit window` and `inuit ir --for-inuit`
+call `inuit_crepus::lower_for_frame_at(path, &data)`. Plain `inuit ir` uses
+Crepuscularity's own lowering. The frame commands use live lowering unless a
+`let` or `default` declaration anywhere in the file requires a display
+snapshot. Snapshots reject includes because included controls could
+change while computed text stays frozen. Live files can include other live
+files, but included files cannot declare locals. Lower again when the data
+changes. Use `lower_for_inuit_at` to require a live template.
+
+## Live declarations
+
+`lower_for_inuit` and `lower_for_inuit_at` keep a read-only `let` or `default`
+in the document. Pass the same document with new data on each frame.
+
+```text
+$: default name = "Guest"
+$: let title = name.trim.upper
+match {title}
+  GUEST =>
+    span "Welcome"
+  _ =>
+    $: let label = title
+    span "Hello {label}"
+```
+
+In JSX use `<let-default name="name" value="Guest"/>` and
+`<let name="title" value={name.trim.upper}/>`. A declaration reads the old
+scope and changes only following siblings and their children. Each loop
+iteration and selected arm has its own scope. `default` fills an absent name,
+even when the fallback comes from another binding. An existing null, false
+or empty string counts as present. A missing path yields null.
+
+Use a string, boolean or null literal, or a dotted path to a scalar. Paths
+can use string `trim` and `upper`, and `len` or `length` on a string or list.
+String length counts Unicode characters. Numeric literals, arithmetic, calls,
+collection-valued locals and writing through a local are unsupported. Live
+lowering refuses declarations in included files and component libraries. Each
+declaration encloses the rest of its block in View IR and counts toward the
+depth limit. For other expressions use a display snapshot.
 
 ## Match a live value
 
@@ -272,6 +328,18 @@ The reader reports a line and column. Run `sh crates/inuit-crepus/tests/cli-reac
 to compare both trees and PNGs with the paired Crepus templates.
 
 ## Overlapping controls
+
+These examples assume start alignment and start justification.
+In a column, `-mt-4` moves the child and its following siblings up. A
+negative bottom margin moves only the following siblings up. In a row,
+the same rules apply to the left and right margins. A top margin in a
+row changes the child's vertical position without shifting siblings along
+the row.
+
+Where siblings overlap, the later one paints on top and receives taps.
+You can scroll to the far edge of an earlier, larger child through a
+wrapper unless the wrapper clips its content or scrolls independently.
+Crepus ignores negative padding classes and keeps the last valid padding.
 
 Give `zstack` a fixed width and height. Each child starts at the same padded
 corner. Use nonnegative `ml` and `mt` offsets to position it independently.
@@ -509,7 +577,16 @@ The [word movement test](../crates/inuit/tests/typing.rs) covers both directions
 
 ## Accessibility and control paths
 
-Give a button or input a spoken name with `label="Search files"`. Without a
+Give a button or input a spoken name with `label="Search files"`. A button
+with an empty body or only `let` and `default` declarations shows the label
+centered unless you set its alignment. A declaration inside the button cannot
+shadow a name in its `label` attribute. Inuit still checks the declaration's
+value on each frame, even on a mesh button. The label follows responsive text
+alignment, line limits and overflow. Padding and margins apply once, to the
+button. A mesh button keeps only the spoken name.
+Inuit trims outer whitespace each time
+it reads a bound label, but preserves it in ordinary text. `label="{name}"` displays the
+braces literally, while `label={name}` reads the current name. Without a
 label, Inuit joins the text inside a button in reading order or uses an
 input's placeholder. The key is the last fallback. The `accessibility` list
 in `--tree` and `--after-tree` reports names, paths, rectangles in points,
@@ -659,6 +736,13 @@ the wheel, or use the arrow keys. The host chooses the row and calls
 
 Use a width prefix to start a utility at a minimum viewport width in points.
 The boundary counts: `sm:` applies at 640 points on both 1× and 2× screens.
+
+For `motion` and `pre`, Inuit refuses `sm:overflow-x-auto` or `sm:overflow-y-auto`
+on its own because a variant cannot add a scroll container to the element tree.
+Putting `overflow-x-auto` on the base element instead enables horizontal
+scrolling and clips both axes at every width, even below 640 points. Content
+outside the vertical bounds stays out of reach. A variant such as `sm:flex-row`
+can still change the layout inside the scroll container.
 
 | Prefix | `sm:` | `md:` | `lg:` | `xl:` | `2xl:` |
 |---|---:|---:|---:|---:|---:|

@@ -18,6 +18,5 @@ inuit = { path = "../inuit" }
 inuit-anim = { path = "../inuit-anim" }
 inuit-crepus = { path = "../inuit-crepus" }
 inuit-inaug = { path = "../inuit-inaug", features = ["rust-way"] }
-inuit-scene = { path = "../inuit-scene" }
 inuit-window = { path = "../inuit-window" }
 serde_json.workspace = true

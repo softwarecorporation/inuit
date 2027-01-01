@@ -115,7 +115,7 @@ fn lower_file(file: &str, context: &serde_json::Value, for_inuit: bool) -> Resul
         let source = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
         lower(&source, context)
     } else if for_inuit {
-        inuit_crepus::lower_for_inuit_at(file.as_ref())
+        inuit_crepus::lower_for_frame_at(file.as_ref(), context)
     } else {
         let source = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
         inuit_crepus::lower(&source, context)

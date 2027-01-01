@@ -540,10 +540,10 @@ struct Turn<'a> {
     alone: bool,
 }
 
-/// One turn of a `forEach` loop: the name the loop gives its item, the item
-/// itself, and where the item lies in the context, as `rows[1]` does. Scopes
-/// nest, and an inner name hides an outer one of the same name.
+/// A loop item or a read-only declaration. Both shadow earlier names, but
+/// only a loop item supplies a row identity and a writable model address.
 struct Scope<'a, 'p> {
+    local: bool,
     name: &'a str,
     #[cfg(not(target_os = "none"))]
     items: &'a [(&'a str, usize)],
@@ -554,6 +554,10 @@ struct Scope<'a, 'p> {
 }
 
 impl<'a, 'p> Scope<'a, 'p> {
+    fn row(&self) -> Option<&Scope<'a, 'p>> {
+        if self.local { self.parent.and_then(Self::row) } else { Some(self) }
+    }
+
     /// The scope that gives `name` its meaning: the nearest one that has it.
     fn holding(&self, name: &str) -> Option<&Scope<'a, 'p>> {
         if self.name == name {
@@ -632,13 +636,38 @@ impl<'a> Lower<'a, '_> {
         if let Some(location) = &mut self.location { location[depth as usize] = index; }
         let kind = node.field("kind").and_then(Json::str).ok_or(ReadError::NoKind { at })?;
 
-        if kind == "if" {
+        if matches!(kind, "if" | "let") {
             self.fixed_row = false;
-            let condition = node.field("condition").and_then(Json::str).unwrap_or("");
-            let chosen = self.condition(condition, scope, at, scratch)?;
-            #[cfg(not(target_os = "none"))]
-            if !chosen && let Some(location) = &mut self.location { location[depth as usize] |= 1 << 31; }
-            let branches = if chosen { "thenChildren" } else { "elseChildren" };
+            let local;
+            let (branches, scope) = if kind == "let" {
+                // A changed context can supply a missing default or change
+                // which value a later declaration captures. Never rebind in place.
+                self.direct = false;
+                let name = node.field("name").and_then(Json::str).filter(|s| !s.is_empty())
+                    .ok_or(ReadError::BadField { at, field: "name" })?;
+                if node.field("default").and_then(Json::bool) == Some(true) && self.lookup(name, scope).is_ok() {
+                    ("children", scope)
+                } else {
+                    let value = match (node.field("literal"), node.field("bind").and_then(Json::str)) {
+                        (Some(Json::Str(s)), None) => Model::Str(s),
+                        (Some(Json::Bool(b)), None) => Model::Bool(b),
+                        (Some(Json::Null), None) => Model::Null,
+                        (None, Some(path)) => self.declaration(path, scope, at, scratch)?,
+                        _ => return Err(ReadError::BadField { at, field: "let" }),
+                    };
+                    local = Scope { local: true, name, value, path: "", enumerations: 0, parent: scope,
+                        #[cfg(not(target_os = "none"))]
+                        items: scope.map_or(&[], |s| s.items),
+                    };
+                    ("children", Some(&local))
+                }
+            } else {
+                let condition = node.field("condition").and_then(Json::str).unwrap_or("");
+                let chosen = self.condition(condition, scope, at, scratch)?;
+                #[cfg(not(target_os = "none"))]
+                if !chosen && let Some(location) = &mut self.location { location[depth as usize] |= 1 << 31; }
+                (if chosen { "thenChildren" } else { "elseChildren" }, scope)
+            };
             let children = node.field(branches).map(Json::arr).unwrap_or(&[]);
             // A conditional leaves its children where it stood. Each takes the
             // name of a direct child at its place in the branch, and the only
@@ -656,7 +685,7 @@ impl<'a> Lower<'a, '_> {
                 let turn = if children.len() == 1 { turn } else { turn.map(|turn| Turn { alone: false, ..turn }) };
                 let direct = siblings.get(position).is_some_and(|sibling| {
                     position != index as usize
-                        && !matches!(sibling.field("kind").and_then(Json::str), Some("if" | "forEach"))
+                        && !matches!(sibling.field("kind").and_then(Json::str), Some("if" | "forEach" | "let"))
                         && id_of(*sibling).is_none()
                 });
                 let chosen = if alone {
@@ -708,10 +737,10 @@ impl<'a> Lower<'a, '_> {
             // keys then name the list by where it lies in the context, as
             // `groups[1].tags[0]` does, or by the item of the outer loop when
             // the list is the context's own.
-            let named = match (turn, scope) {
+            let named = match (turn, scope.and_then(Scope::row)) {
                 // A shared middle list has one model address but several
                 // visible copies. Carry its display name into the next loop.
-                (Some(turn), Some(outer)) if outer.parent.is_some() => {
+                (Some(turn), Some(outer)) if outer.parent.and_then(Scope::row).is_some() => {
                     let key = unnamed_through(scratch, 0, Some(Turn { alone: true, ..turn }))?;
                     match list.strip_prefix(outer.path) {
                         Some("") => key,
@@ -726,7 +755,7 @@ impl<'a> Lower<'a, '_> {
             // A conditional can expand into several keys. Let it choose its
             // own names even when it is the only child in the template.
             let only = match body { [child] => child.field("kind").and_then(Json::str), _ => None };
-            let reuse = only.is_some() && named == list && only != Some("if");
+            let reuse = only.is_some() && named == list && !matches!(only, Some("if" | "let"));
             // Inline pictures need the item's address even without a writable field.
             let needs_path = reuse || only != Some("text");
             let first = self.nodes.len();
@@ -742,7 +771,7 @@ impl<'a> Lower<'a, '_> {
                     let outer = scope.map_or(&[][..], |s| s.items);
                     scratch.init_with(outer.len() + 1, |i| if i == 0 { (list, position) } else { outer[i - 1] })?
                 } else { &[] };
-                let scope = Scope { name: item_name, value: *item, path, enumerations, parent: scope,
+                let scope = Scope { local: false, name: item_name, value: *item, path, enumerations, parent: scope,
                     #[cfg(not(target_os = "none"))]
                     items,
                 };
@@ -782,7 +811,7 @@ impl<'a> Lower<'a, '_> {
         };
 
         let id = id_of(node);
-        let key = match (id.or(named), turn, scope) {
+        let key = match (id.or(named), turn, scope.and_then(Scope::row)) {
             (Some(id), _, _) => Some(id),
             (None, None, _) => None,
             // A conditional may still yield one child. Its item address is
@@ -826,13 +855,16 @@ impl<'a> Lower<'a, '_> {
             let authored = !matches!(semantics, Semantics {
                 explicit_name: false, role: "", form_name: "", input_type: "", value: "",
                 min: "", max: "", step: "", required: false, invalid: false, html_for: "",
-                label_for: 0, labelled_by: 0,
+                label_for: 0, labelled_by: 0, edit_events: ["", ""],
             });
             #[cfg(not(target_os = "none"))]
             if let Some(location) = &self.location
-                && (entry.inline.iter().any(|run| run.link.is_some()) || (scope.is_some()
+                && (semantics.edit_events != ["", ""]
+                    // A declared handler can temporarily resolve to an empty event.
+                    || (kind == Kind::Input && ["onInput", "onChange"].iter().any(|key| node.field(key).and_then(Json::str).is_some()))
+                    || entry.inline.iter().any(|run| run.link.is_some()) || (scope.and_then(Scope::row).is_some()
                     && (matches!(role, Role::Button | Role::Input | Role::Text | Role::Image) || authored))) {
-                // Outside lists, repeated paragraph ids still need a template address.
+                // Even outside lists, links and edit handlers can share an id.
                 let template = scratch.put_slice(&location[1..=depth as usize])?;
                 let items = scope.map_or(&[][..], |scope| scope.items);
                 self.rows.push(scratch, Row { index: at as usize, template, items })?;
@@ -889,6 +921,12 @@ impl<'a> Lower<'a, '_> {
             (style_for("hover"), style_for("pressed"))
         };
         let (mut style, named) = self.style(base, [hover, focus, active], scope, at, kind, scratch)?;
+        // Inuit's fixed overlay uses the leading margins as offsets from its origin.
+        if (style.margin.left < 0.0 || style.margin.top < 0.0)
+            && self.nodes.as_slice().get(parent as usize).is_some_and(|node| node.style.overlay)
+        {
+            return Err(ReadError::BadField { at, field: "overlay offset" });
+        }
         // Clickable GPUI divs use button input without a native pressed fill.
         if pressed && active.is_none() && !(self.gpui && kind == Kind::Button) {
             style.background = Some(pressed_fill(base, hover));
@@ -1062,6 +1100,11 @@ impl<'a> Lower<'a, '_> {
             }
             Kind::Input => {
                 self.direct = false;
+                for (event, key) in semantics.edit_events.iter_mut().zip(["onInput", "onChange"]) {
+                    if let Some(handler) = node.field(key).and_then(Json::str) {
+                        *event = self.event(handler, scope, at, scratch)?;
+                    }
+                }
                 let placeholder = self.attribute(node, "placeholder", scope);
                 let label = self.attribute(node, "label", scope);
                 out.name = if label.is_empty() {
@@ -1128,11 +1171,15 @@ impl<'a> Lower<'a, '_> {
                 // A gap named for what the button holds, as `gap-3` is, keeps
                 // its content apart, as it does in a row.
                 out.spacing = self.spacing(visual, at)?.unwrap_or(0.0);
-                let content = node.field("children").map(Json::arr).is_some_and(|children| !children.is_empty());
-                if content {
-                    out.name = self.attribute(node, "label", scope);
+                let children = node.field("children").map(Json::arr).unwrap_or(&[]);
+                let generated = self.button_label(children);
+                if let Some(child) = generated && out.is_mesh_object() {
+                    out.name = self.text(child, &mut out, scope, at, scratch)?;
+                } else if !children.is_empty() {
+                    let label = self.attribute(node, "label", scope);
+                    out.name = if generated.is_some() { label.trim() } else { label };
                 }
-                if !content && visual.field("justifyContent").is_none() {
+                if (children.is_empty() || generated.is_some()) && visual.field("justifyContent").is_none() {
                     out.justify = Justify::Center;
                 }
                 if !disabled {
@@ -1237,6 +1284,14 @@ impl<'a> Lower<'a, '_> {
         }
     }
 
+    fn button_label(&self, children: &[Json<'a>]) -> Option<Json<'a>> {
+        match children {
+            [child, ..] if self.template && child.field("kind").and_then(Json::str) == Some("text")
+                && child.field("buttonLabel").and_then(Json::bool) == Some(true) => Some(*child),
+            _ => None,
+        }
+    }
+
     /// Lays the content of a button under it.
     ///
     /// Inuit's own lowering writes a button's content as its children. View IR
@@ -1251,16 +1306,11 @@ impl<'a> Lower<'a, '_> {
         scratch: &mut Scratch<'a>,
     ) -> Result<(), ReadError> {
         let children = node.field("children").map(Json::arr).unwrap_or(&[]);
-        // Crepus gives a childless button an empty text node with its classes.
-        // The label still names the object, but that node is not another face.
-        if self.template && let [child] = children
-            && child.field("kind").and_then(Json::str) == Some("text")
-            && child.field("content").and_then(Json::str) == Some("")
-            && self.nodes.as_slice().get(at as usize).is_some_and(Node::is_mesh_object) {
-            return Ok(());
-        }
         if !children.is_empty() {
-            for (index, child) in children.iter().enumerate() {
+            // An authored child must still reach mesh validation, even if its binding is empty.
+            let skip_label = self.button_label(children).is_some()
+                && self.nodes.as_slice().get(at as usize).is_some_and(Node::is_mesh_object);
+            for (index, child) in children.iter().enumerate().skip(usize::from(skip_label)) {
                 self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
             }
         } else {
@@ -1330,6 +1380,37 @@ impl<'a> Lower<'a, '_> {
         self.nodes.as_slice().get(parent as usize + 1..).is_some_and(|nodes| {
             nodes.iter().any(|node| node.parent == parent && node.key == key)
         })
+    }
+
+    /// Crepus properties depend on the receiver: `row.len` may be a field,
+    /// while `row.name.len` counts characters, not UTF-8 bytes.
+    fn declaration(
+        &self, path: &'a str, scope: Option<&Scope<'a, '_>>, at: u32, scratch: &mut Scratch<'a>,
+    ) -> Result<Model<'a>, ReadError> {
+        let mut parts = path.split('.');
+        let name = parts.next().unwrap_or_default();
+        if !is_path_through(path) { return Err(unsupported_expression(at, path)); }
+        let mut value = self.lookup(name, scope).unwrap_or(Model::Null);
+        for property in parts {
+            value = match (value, property) {
+                (Model::Obj(_), _) => value.field(property).unwrap_or(Model::Null),
+                (Model::Str(s), "trim") => Model::Str(s.trim()),
+                (Model::Str(s), "upper") => {
+                    let mut bytes = ScratchVec::with_capacity(scratch, s.len())?;
+                    for c in s.chars().flat_map(char::to_uppercase) {
+                        push(&mut bytes, c.encode_utf8(&mut [0; 4]), scratch)?;
+                    }
+                    Model::Str(core::str::from_utf8(bytes.into_slice()).map_err(|_| unsupported_expression(at, path))?)
+                }
+                (Model::Str(s), "len" | "length") => Model::Num(s.chars().count() as f64),
+                (Model::Arr(rows), "len" | "length") => Model::Num(rows.len() as f64),
+                _ => Model::Null,
+            };
+        }
+        match value {
+            Model::Obj(_) | Model::Arr(_) => Err(unsupported_expression(at, path)),
+            _ => Ok(value),
+        }
     }
 
     /// Check every term, even after a false one, so unsupported syntax is
@@ -1562,6 +1643,7 @@ impl<'a> Lower<'a, '_> {
         let (first, mut rest) = binding.split_once('.').map_or((binding, None), |(first, rest)| (first, Some(rest)));
         let (name, mut index) = split_index(first);
         let Some(item) = scope.holding(name) else { return Ok(binding) };
+        if item.local { return Err(unsupported_expression(self.nodes.len() as u32, binding)); }
         // Each enumerate() wraps the original value in [position, value].
         // Neither the pair nor its generated position is writable.
         let mut pairs = item.enumerations;
@@ -1687,10 +1769,15 @@ impl<'a> Lower<'a, '_> {
         if matches!(value, Model::Null) {
             self.warn_around(at, "binding `", bind, "` has no value, so an empty text is drawn", scratch)?;
         }
-        self.value_text(value, scratch)
+        let text = self.value_text(value, scratch)?;
+        if self.template && node.field("buttonLabel").and_then(Json::bool) == Some(true) {
+            self.direct = false;
+            return Ok(text.trim());
+        }
+        Ok(text)
     }
 
-    /// What a button or link reports when pressed, with each `{name}` replaced by
+    /// What a control reports, with each `{name}` replaced by
     /// the value it names.
     fn event(
         &mut self,
@@ -2076,6 +2163,9 @@ impl<'a> Lower<'a, '_> {
             let length = |this: &Self, value: Json<'a>| {
                 this.length(Some(value), at).map(|length| length.unwrap_or(0.0))
             };
+            // Margins offset the cursor and may pull the next child back.
+            let margin = || value.num().map(|n| n as f32 * self.scale)
+                .filter(|n| n.is_finite()).ok_or(ReadError::BadField { at, field: "margin" });
             let factor = |this: &Self, value: Json<'a>| this.factor(value, "a number", at);
             let color = |value: Json<'a>| {
                 value
@@ -2099,21 +2189,21 @@ impl<'a> Lower<'a, '_> {
                 b"paddingRight" => style.padding.right = length(self, value)?,
                 b"paddingBottom" => style.padding.bottom = length(self, value)?,
                 b"paddingLeft" => style.padding.left = length(self, value)?,
-                b"margin" => style.margin = Edges::all(length(self, value)?),
+                b"margin" => style.margin = Edges::all(margin()?),
                 b"marginHorizontal" => {
-                    let value = length(self, value)?;
+                    let value = margin()?;
                     style.margin.left = value;
                     style.margin.right = value;
                 }
                 b"marginVertical" => {
-                    let value = length(self, value)?;
+                    let value = margin()?;
                     style.margin.top = value;
                     style.margin.bottom = value;
                 }
-                b"marginTop" => style.margin.top = length(self, value)?,
-                b"marginRight" => style.margin.right = length(self, value)?,
-                b"marginBottom" => style.margin.bottom = length(self, value)?,
-                b"marginLeft" => style.margin.left = length(self, value)?,
+                b"marginTop" => style.margin.top = margin()?,
+                b"marginRight" => style.margin.right = margin()?,
+                b"marginBottom" => style.margin.bottom = margin()?,
+                b"marginLeft" => style.margin.left = margin()?,
                 b"width" => style.width = self.size(value, at)?,
                 b"height" => style.height = self.size(value, at)?,
                 b"widthBind" | b"heightBind" => {
@@ -3615,14 +3705,14 @@ mod tests {
     #[test]
     fn refused_calls_keep_the_node_and_whole_condition() {
         for condition in ["!line.unknown()", "line.is_empty(1)", "off && missing.bad()", "count.is_empty()",
-                          "count <= missing", "count < 1 < 2", "count >=", "off && count <> 2",
+                          "count <= rows", "count < 1 < 2", "count >=", "off && count <> 2",
                           "count == 1.2.3", "count < -1e", "count > 1e400", "off && count == 1.",
                           r#"9007199254740993 == "9007199254740992""#, r#""x" != -9007199254740992"#,
                           r#"1e-7 == "0.0000001""#, r#"count == "0""#,
                           r#"off && count == "abc"#, r#"count == "x" junk"#, r#"count > "1""#,
                           r#"count == "\u0030""#, r#"count != "x" == "y""#, r#"count == "x" &&"#] {
             let ir = format!(r#"{{"version":7,"root":[{{"kind":"text"}},{{"kind":"if","condition":{condition:?}}}]}}"#);
-            let result = read_view_ir(ir.as_bytes(), Some(br#"{"count":0}"#), 1.0, &mut Scratch::new(arena(65536)));
+            let result = read_view_ir(ir.as_bytes(), Some(br#"{"count":0,"rows":[]}"#), 1.0, &mut Scratch::new(arena(65536)));
             assert_eq!(result, Err(unsupported_expression(2, condition)));
         }
     }

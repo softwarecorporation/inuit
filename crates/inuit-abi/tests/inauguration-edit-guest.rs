@@ -20,10 +20,8 @@ const INSERTIONS: &[&str] = &[
 ];
 
 fn cases(kind: u32) -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(kind.to_le_bytes());
     let mut count = 0u32;
-    bytes.extend(count.to_le_bytes());
+    let mut bytes = guest::header(kind, count);
 
     let texts = (0..=17).map(|len| &"abcdefghijklmnopqr"[..len]).chain([
         "é",

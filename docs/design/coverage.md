@@ -588,12 +588,12 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L377
 | <a id="F22"></a>F22 · Dotted and indexed data paths | [S](../../crates/inuit-core/src/lower.rs#L1515-L1546) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
 | <a id="F23"></a>F23 · Literal and bound text parts | [S](../../crates/inuit-core/src/lower.rs#L1658-L1667) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/tests/edit.rs#L667-L675) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/hello_world.rs#L17-L31) | ? | ? | ? | ? | ? |
 | <a id="F24"></a>F24 · `@click` event strings with interpolation | [S](../../crates/inuit-core/src/lower.rs#L1577-L1610) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/on_key_tests.rs#L16-L20) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/uniform_list.rs#L22-L34) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
-| <a id="F25"></a>F25 · `@input` and `@change` retain names and arguments in IR; edits remain generic | [P](../../crates/inuit-crepus/tests/handlers.rs) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/tests/edit.rs#L675-L687) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/view_example/example_editor.rs#L59-L106) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
-| <a id="F26"></a>F26 · Rust and native Inauguration hosts check declared click names, argument counts and single-use tickets; the compiler does not check native callback signatures | [P](logic.md#a-tap-calls-a-declared-function) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L165) | ? |
+| <a id="F25"></a>F25 · `@input` and `@change` retain names and arguments in IR; the Rust host dispatches declared edits on confirmation | [P](../../crates/inuit/tests/edit_handlers.rs) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/tests/edit.rs#L675-L687) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/view_example/example_editor.rs#L59-L106) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L141) | ? |
+| <a id="F26"></a>F26 · Rust and native Inauguration windows share name, argument count and single-use ticket checks for clicks and edits. The compiler does not check native callback signatures | [P](logic.md#a-tap-calls-a-declared-function) | ? | ? | ? | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L165) | ? |
 | <a id="F27"></a>F27 · `if` and `else` on a path or its negation | [S](../../crates/inuit-core/src/lower.rs#L605-L611) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/tests/secure_text.rs#L40-L56) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/a11y.rs#L169-L188) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
 | <a id="F28"></a>F28 · `for` over arrays with nested item scopes for display | [S](../../crates/inuit-core/src/lower.rs#L655-L706) | [P](https://github.com/anomalyco/rune/blob/2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac/crates/rune/src/runtime/tests/scroll_children.rs#L87-L101) | ? | [P](https://github.com/zed-industries/gpui/blob/a923622dad256b17ee2b95f64d7d847f510754cd/crates/gpui/examples/a11y.rs#L207-L224) | ? | ? | ? | [P](../research/vercel-native.md?plain=1#L154) | ? |
 | <a id="F29"></a>F29 · `match` in [display snapshots](../../crates/inuit-crepus/tests/expressions.rs) and [live paths with literal or wildcard arms](../screens.md#match-a-live-value) | [P](../../crates/inuit/tests/condition_methods.rs) | ? | ? | ? | ? | ? | ? | ? | ? |
-| <a id="F30"></a>F30 · Scoped `let` and `default` in display snapshots only | [P](../../crates/inuit-crepus/tests/expressions.rs) | ? | ? | ? | ? | ? | ? | ? | ? |
+| <a id="F30"></a>F30 · Scoped `let` and `default` in [snapshots](../../crates/inuit-crepus/tests/expressions.rs) and [live scalar declarations](../screens.md#live-declarations), including match arms | [P](../../crates/inuit/tests/live_declarations.rs) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F31"></a>F31 · [Crepus expressions in snapshots](../../crates/inuit-crepus/tests/expressions.rs); equality, numeric ordering, conjunction, negation and selected methods in live frames | [P](../../crates/inuit-core/src/lower.rs#L1252-L1344) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F46"></a>F46 · Quoted bindings such as `disabled="{busy}"` | [S](../../crates/inuit-crepus/src/inuit.rs#L903-L917) | ? | ? | ? | ? | ? | ? | ? | ? |
 | <a id="F47"></a>F47 · Method condition `if {line.is_empty()}` inside a loop | [S](../../crates/inuit/tests/condition_methods.rs#L23-L39) | ? | ? | ? | ? | ? | ? | ? | ? |
@@ -603,12 +603,19 @@ The macOS host [tries Apple Color Emoji once](../../crates/inuit/src/lib.rs#L377
 | [F28](#F28) · `for` over arrays with nested item scopes for display | [S](../../crates/inuit-core/src/lower.rs#L655-L706) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L300) | ? | ? | ? |
 | [F31](#F31) · [Crepus expressions in snapshots](../../crates/inuit-crepus/tests/expressions.rs); equality, numeric ordering, conjunction, negation and selected methods in live frames | [P](../../crates/inuit-core/src/lower.rs#L1252-L1344) | ? | ? | [P](../research/supporting-crates-toolkits.md?plain=1#L298) | ? | ? | ? |
 
+The [live declaration tests](../../crates/inuit/tests/condition_methods.rs)
+compare `trim`, `upper` and character counts with the pinned evaluator and
+check iteration scope, shadowing and refusals. A bare match pattern still
+means literal text. Bind the subject explicitly inside the selected arm.
+
 Live [F31](#F31) comparisons accept double-quoted strings on either side of
 `==` and `!=`, as in `ready && state == "a&&b"`. Use UTF-8 directly or the
 escapes `\"`, `\\`, `\n` and `\t` shared by Crepus and JSON. Single quotes,
 raw control characters, other escapes and string ordering remain outside the
 live subset. A quoted operand compares against strings and Boolean text;
-missing or null becomes empty. Two bare paths keep typed equality. Live
+missing or null becomes empty. Two bare paths keep typed equality. In numeric
+ordering, a missing path or null sorts before every number, including negative
+numbers, and two such operands compare equal. Live
 [comparisons](../../crates/inuit/tests/condition_methods.rs) and
 [button labels and actions](../../crates/inuit/tests/live.rs) preserve signed
 and unsigned 64-bit integers written without a fraction or exponent. Other

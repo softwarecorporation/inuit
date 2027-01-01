@@ -86,18 +86,12 @@ pub struct FocusReport {
 
 // Siblings occupy consecutive slots. Climb the parent links instead of
 // keeping a stack of ancestors on the guest's stack or in scratch.
-fn subtree<'a>(
-    screen: &'a Screen<'_>,
-    root: u32,
-    prune_controls: bool,
-) -> impl Iterator<Item = (u32, &'a Node<'a>)> {
+fn subtree<'a>(screen: &'a Screen<'_>, root: u32) -> impl Iterator<Item = (u32, &'a Node<'a>)> {
     let nodes = screen.nodes;
     core::iter::successors(
         nodes.get(root as usize).map(|n| (root, n)),
         move |&(mut id, node)| {
-            if !(prune_controls && matches!(node.role, Role::Button | Role::Input))
-                && let Some(first) = node.children().next()
-            {
+            if let Some(first) = node.children().next() {
                 return Some((first, nodes.get(first as usize)?));
             }
             while id != root {
@@ -199,11 +193,15 @@ fn controls<'a>(
     scope: u32,
     accessibility: bool,
 ) -> impl Iterator<Item = (u32, &'a Node<'a>)> {
-    subtree(screen, scope, accessibility).filter(move |(_, node)| {
+    subtree(screen, scope).filter(move |(_, node)| {
+        if screen.is_control_label(node) {
+            return false;
+        }
         match node.role {
             Role::Button | Role::Input => true,
             Role::Text => accessibility,
             Role::Image => accessibility && !node.name.trim().is_empty(),
+            Role::List | Role::ListItem => accessibility && node.semantics.is_some(),
             Role::Group => accessibility && node.semantics.is_some_and(|s| !s.html_for.is_empty() || !s.role.is_empty()),
             _ => false,
         }
@@ -240,12 +238,12 @@ fn write_name(
     node: &Node<'_>,
     scratch: &mut Scratch<'_>,
 ) -> Result<(), Full> {
-    if !node.name.is_empty() {
+    if !node.name.is_empty() || node.role != Role::Button {
         scratch.put_str(node.name)?;
         return Ok(());
     }
     let start = scratch.used();
-    for (_, child) in subtree(screen, id, false) {
+    for (_, child) in subtree(screen, id) {
         if matches!(child.role, Role::Text | Role::Image) && !child.name.trim().is_empty() {
             if scratch.used() != start {
                 scratch.put_str(" ")?;
@@ -348,7 +346,11 @@ fn export(
             record.base.flags |= (s.required as u32) << 4 | (s.invalid as u32) << 5;
             record.label_for = s.label_for;
             record.labelled_by = s.labelled_by;
-            (record.role_offset, record.role_len) = put(s.role)?;
+            let role = match (s.role, node.role) {
+                ("", Role::List | Role::ListItem) => inuit_layout::role_name(node.role),
+                _ => s.role,
+            };
+            (record.role_offset, record.role_len) = put(role)?;
             (record.form_name_offset, record.form_name_len) = put(s.form_name)?;
             (record.input_type_offset, record.input_type_len) = put(s.input_type)?;
             (record.min_offset, record.min_len) = put(s.min)?;

@@ -8,6 +8,34 @@ const INDENT: &str = include_str!("../../../examples/inline/links.inui");
 const MARKUP: &str = include_str!("../../../examples/inline/links-html.inui");
 
 #[test]
+fn a_link_inside_a_button_keeps_its_own_reader_action() {
+    let ir = inuit_crepus::lower_for_inuit(
+        r#"<button onClick="open"><span>Open</span><a href="/help">Help</a></button>"#,
+    ).unwrap();
+    let mut host = Host::new(FONT.to_vec(), 0).unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 300., 80., 1.).unwrap();
+    let tree = tree_json(&frame);
+    let rows = tree["accessibility"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0]["role"], "button");
+    assert_eq!(rows[1]["role"], "link");
+    assert_eq!(rows[1]["name"], "Help");
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let mut app = ScreenFrames::from_ir(host, ir.into_bytes(), b"{}").unwrap()
+        .on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()["event"].clone()));
+    app.show(&[], 300., 80., 1., &mut |_| {}).unwrap();
+    assert_eq!(app.accessibility().len(), 2);
+    let link = &app.accessibility()[1];
+    assert_eq!(link.semantics.role, "link");
+    assert_eq!(link.path, rows[1]["path"]);
+    (link.activate)();
+    app.show(&[], 300., 80., 1., &mut |_| {}).unwrap();
+    assert_eq!(events.take(), ["/help"]);
+}
+
+#[test]
 fn an_equal_length_sibling_cannot_take_the_focused_links_place() {
     let ir = br#"{"version":7,"root":[{"kind":"text","parts":[
         {"kind":"expr","value":"a","link":"x","onClick":"edit"},

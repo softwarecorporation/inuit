@@ -1213,22 +1213,30 @@ fn layout_from<'a>(
         fixed_row: None,
         warnings: &mut warnings, text, measuring: false, memo, previous };
     placer.place(0, Constraint::Fixed(width), Constraint::Fixed(height), 0.0, 0.0, None, scratch)?;
-    drop(placer);
     let paint_indices = if tree_order(screen.nodes) {
         let indices = scratch.filled(count, 0u32)?;
         let visits = paint_order(screen.nodes, true).filter(|&(_, leaving)| !leaving);
         for (slot, (index, _)) in indices.iter_mut().zip(visits) {
             *slot = index as u32;
+            if let Some(node) = screen.nodes.get(index)
+                && matches!(node.kind, Kind::Scroll | Kind::List)
+            {
+                placer.include_overlaps(index, node);
+            }
         }
         indices
     } else { &mut [][..] };
+    drop(placer);
     Ok(Layout { nodes, paint_indices, warnings: warnings.into_slice(), width, height })
 }
 
-/// Siblings are stored together. Groups and overlays must finish each
-/// sibling's descendants before starting the next sibling.
+/// Siblings are stored together. Groups, overlays and negative margins
+/// must finish each sibling's descendants before starting the next sibling.
 pub fn tree_order(nodes: &[Node<'_>]) -> bool {
-    nodes.iter().any(|n| n.style.overlay || n.style.isolated())
+    nodes.iter().any(|n| {
+        let m = n.style.margin;
+        n.style.overlay || n.style.isolated() || m.left < 0. || m.right < 0. || m.top < 0. || m.bottom < 0.
+    })
 }
 
 /// Visit nodes in draw order, reporting an exit only for isolated groups.
@@ -2513,6 +2521,83 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         offset
     }
 
+    // A negative margin can pull the cursor back past an earlier edge. Use
+    // placed boxes so the visible edge includes final gaps and alignment,
+    // without increasing the wrapper's flow size or moving its next sibling.
+    fn overlap_end(&self, node: &Node<'_>, axis: Axis) -> f32 {
+        let mut direct = f32::NEG_INFINITY;
+        let mut nested = f32::NEG_INFINITY;
+        let mut overlap = false;
+        for i in node.children() {
+            let Some(child) = self.node(i) else { continue };
+            let Some(laid) = self.nodes.get(i as usize) else { continue };
+            let m = child.style.margin;
+            let (before, after, end) = match axis {
+                Axis::Row => (m.left, m.right, laid.rect.right()),
+                Axis::Column => (m.top, m.bottom, laid.rect.bottom()),
+            };
+            overlap |= before < 0. || after < 0.;
+            direct = direct.max(end + after.max(0.));
+            // A nested viewport or an explicit clip owns its own overflow.
+            if !child.style.clip && child.child_count != 0 {
+                nested = nested.max(self.overlap_end(child, axis));
+            }
+        }
+        if overlap { direct.max(nested) } else { nested }
+    }
+
+    fn include_overlaps(&mut self, index: usize, node: &Node<'_>) {
+        let Some(port) = self.nodes.get(index) else { return };
+        let end = self.overlap_end(node, node.axis);
+        if end == f32::NEG_INFINITY { return; }
+        let pad = inset(&node.style);
+        let (start, room) = match node.axis {
+            Axis::Row => (port.rect.x + pad.left, port.rect.w - pad.horizontal()),
+            Axis::Column => (port.rect.y + pad.top, port.rect.h - pad.vertical()),
+        };
+        let room = room.max(0.);
+        let (old, clip) = (port.scroll, port.clip);
+        let extent = end - start + old;
+        if extent <= room + port.scroll_max { return; }
+        let delta = old - self.place_scroll(index as u32, extent, room, node.scroll);
+        if delta == 0. { return; }
+        let shift = if node.axis == Axis::Row { (delta, 0.) } else { (0., delta) };
+        for i in node.children() {
+            if let Some(entry) = self.memo.get_mut(i as usize) {
+                entry.offset.0 += shift.0;
+                entry.offset.1 += shift.1;
+            }
+            self.shift_scrolled(i, shift, clip);
+        }
+    }
+
+    fn shift_scrolled(&mut self, index: u32, (dx, dy): (f32, f32), clip: Option<Rect>) {
+        let Some(node) = self.node(index) else { return };
+        let Some(laid) = self.nodes.get_mut(index as usize) else { return };
+        if let Some(entry) = self.memo.get_mut(index as usize) {
+            entry.reused = false;
+            if let Some(placement) = &mut entry.placement { placement.2 = clip; }
+        }
+        laid.rect.x += dx;
+        laid.rect.y += dy;
+        if laid.text.is_some() {
+            laid.text_origin.0 += dx;
+            laid.text_origin.1 += dy;
+        }
+        if let Some(caret) = &mut laid.caret {
+            caret.x += dx;
+            caret.anchor_x += dx;
+            caret.top += dy;
+            caret.bottom += dy;
+            caret.marked = caret.marked.map(|(from, to)| (from + dx, to + dx));
+        }
+        let clip = if node.style.clip { clipped_through(clip, laid.rect) } else { clip };
+        laid.clip = clip;
+        for child in node.children() {
+            self.shift_scrolled(child, (dx, dy), clip);
+        }
+    }
+
     /// Lays out a stack and everything inside it.
     // Share temporaries with place instead of retaining two frames per level.
     #[cfg_attr(target_os = "none", inline(always))]
@@ -2796,6 +2881,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
         let mut fixed_heights = true;
         let mut used = 0.0f32;
         let mut cross_content = 0.0f32;
+        let main_edges = |m: Edges| if row { (m.left, m.right) } else { (m.top, m.bottom) };
         for (position, child) in plan.iter_mut().enumerate() {
             let Some(child_node) = self.node(child.index) else { continue };
             let cross = child.cross;
@@ -2892,7 +2978,7 @@ impl<'p, 'a, T: TextMeasurer> Placer<'p, 'a, T> {
             let Some(child_node) = self.node(child.index) else { continue };
             let size = sizes[position];
             let margins = child_node.style.margin;
-            let (before, after) = if row { (margins.left, margins.right) } else { (margins.top, margins.bottom) };
+            let (before, after) = main_edges(margins);
             let (above, below) = if row { (margins.top, margins.bottom) } else { (margins.left, margins.right) };
             let align = child_node.style.align_self.unwrap_or(node.align);
             let offered = child.cross;
@@ -3194,7 +3280,7 @@ pub fn role_name(role: Role) -> &'static str {
         Role::Text => "text",
         Role::Button => "button",
         Role::List => "list",
-        Role::ListItem => "listItem",
+        Role::ListItem => "listitem",
         Role::Input => "input",
         Role::Image => "image",
     }

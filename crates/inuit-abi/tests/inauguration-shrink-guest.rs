@@ -28,9 +28,7 @@ const EVERY: usize = 40;
 
 /// The cases of kind 24 for the harness: every call, with what the Rust gives.
 fn cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(24u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(24, 0);
     let mut count = 0u32;
     shrink::for_each(EVERY, |case| {
         let (expected, left) = shrink::answer(&case);
@@ -55,9 +53,7 @@ fn cases() -> Vec<u8> {
 
 /// Kind 35 has the shrink record format, with maxima and unused room instead.
 fn grow_cases() -> Vec<u8> {
-    let mut bytes = b"INUITCG1".to_vec();
-    bytes.extend(35u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
+    let mut bytes = guest::header(35, 0);
     let count = grow::for_each(|case| {
         let (expected, left) = grow::answer(&case);
         bytes.extend((case.children.len() as u64).to_le_bytes());

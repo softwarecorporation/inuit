@@ -782,9 +782,11 @@ mod tests {
         let mut live = Live::new(host, view, window, scene).unwrap();
         let frame = |live: &mut Live<Panel>| live.frame(320., 60., 1., &[], &mut |_| {}).unwrap();
         frame(&mut live);
-        let sibling = &live.accessibility()[5];
+        let [_, child, _, sibling] = live.accessibility() else {
+            panic!("expected parent, child, nested leaf and sibling");
+        };
         let (path, x) = (sibling.path.clone(), sibling.rect[0]);
-        let stale = live.accessibility()[2].activate.clone();
+        let stale = child.activate.clone();
         for mode in [1, 2, 3, 0] {
             live.view.0.borrow_mut().mode = mode;
             live.refresh().unwrap();
@@ -800,21 +802,13 @@ mod tests {
             if mode == 0 {
                 assert_eq!(
                     names,
-                    [
-                        "Parent Child Leaf",
-                        "Parent",
-                        "Child Leaf",
-                        "Child",
-                        "Leaf",
-                        "Sibling",
-                        "Sibling"
-                    ]
+                    ["Parent Child Leaf", "Child Leaf", "Leaf", "Sibling"]
                 );
-                (controls[2].activate)();
+                (controls[1].activate)();
             } else {
-                assert_eq!(names, ["Parent", "Parent", "Sibling", "Sibling"]);
+                assert_eq!(names, ["Parent", "Sibling"]);
             }
-            let sibling = &controls[controls.len() - 2];
+            let sibling = controls.last().unwrap();
             assert_eq!(sibling.path, path);
             if mode == 2 {
                 assert!(sibling.rect[0] < x);
