@@ -539,7 +539,27 @@ impl Lower {
                     if implicit { live.push((index, "valueFromLabel", Value::Bool(true))); }
                     if let Some(parts) = control_label(child)? {
                         live.push((index, "labelParts", parts));
-                        if !tabs { child.children.clear(); }
+                        if !tabs {
+                            // A live caption is not the whole option. Refuse a nested
+                            // control before the caption path drops the children.
+                            for nested in &child.children {
+                                let name = match nested {
+                                    Node::Text(_) | Node::RawText(_) => continue,
+                                    Node::Element(inner) => inner.tag.as_str(),
+                                    Node::If(_) => "if",
+                                    Node::For(_) => "for",
+                                    Node::Match(_) => "match",
+                                    Node::LetDecl(_) => "let",
+                                    Node::Include(_) => "include",
+                                    Node::Embed(_) => "embed",
+                                    Node::RawHtml(_) => "raw HTML",
+                                };
+                                return Err(LowerError::Unsupported(format!(
+                                    "{name} inside option"
+                                )));
+                            }
+                            child.children.clear();
+                        }
                     }
                     if tabs {
                         if !matches!(child.tag.as_str(), "tab" | "page") {
@@ -1691,6 +1711,20 @@ mod tests {
 
     fn tree() -> Value {
         serde_json::from_str(&lower_for_inuit(COMPANION).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_picker_option_caption_does_not_hide_an_unsupported_child() {
+        for source in [
+            "picker bind=mode\n  option\n    \"{caption}\"\n    button @click=\"lost\"\n      \"Go\"",
+            "<picker bind=\"mode\"><option>{caption}<button @click=\"lost\">Go</button></option></picker>",
+        ] {
+            let error = lower_for_inuit(source).unwrap_err();
+            assert!(
+                error.to_string().contains("button inside option"),
+                "{error}"
+            );
+        }
     }
 
     #[test]

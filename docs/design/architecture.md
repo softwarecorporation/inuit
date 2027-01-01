@@ -1652,7 +1652,10 @@ it needs.
    bound string, option values and labels at frame time. Its buttons split
    the available width equally, regardless of label length.
    Without an explicit value, `valueFromLabel` tells the reader to derive
-   the key after resolving the label. The picker-only draft called this
+   the key after resolving the label. A live direct-text caption does not
+   hide the rest of the option: a nested control is refused before the caption
+   path drops the option's children. A caption that is only text still lowers.
+   The picker-only draft called this
    internal field `deriveValue`. Regenerate that draft's IR from the template
    before replaying it with the tabs reader. The program
    owns the selection. A `tabs` node uses the same buttons above the active
