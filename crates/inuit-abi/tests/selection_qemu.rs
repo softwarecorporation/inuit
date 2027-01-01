@@ -5,6 +5,85 @@ use std::{env, fs, io::Write, path::Path, process::{Command, Stdio}};
 #[path = "../../inuit-text/tests/common/subset.rs"]
 mod subset;
 
+const FACE: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+
+// selection.c reads pairs of NUL-terminated View IR and context documents.
+fn control_cases(cases: &[(&str, &str)]) -> (Vec<u8>, Vec<u8>) {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let mut input = Vec::new();
+    let mut expected = Vec::new();
+    for &(template, context) in cases {
+        let ir = inuit_crepus::lower_for_inuit(template).unwrap();
+        let frame = host.frame(ir.as_bytes(), context.as_bytes(), 96., 32., 1.).unwrap();
+        expected.extend(inuit::software(&frame));
+        for document in [ir.as_str(), context] {
+            input.extend_from_slice(document.as_bytes());
+            input.push(0);
+        }
+    }
+    (input, expected)
+}
+
+const PROGRESS: &[(&str, &str)] = &[
+    (include_str!("../../../examples/controls/progress.crepus"), "{}"),
+    ("progress value=0 max=8", "{}"),
+    ("<progress value={3} max={8} />", "{}"),
+    ("progress value=10 max=8", "{}"),
+    ("progress value={amount + 5}", r#"{"amount":25}"#),
+    ("progress value=30", "{}"),
+    ("progress value={amount} max={total}", r#"{"amount":3,"total":8}"#),
+    ("progress value=30\n  \"{caption}\"", r#"{"caption":"Transfer"}"#),
+    ("progress value=30 label=\"Transfer\"", "{}"),
+    ("progress value=3 max=10", "{}"),
+    ("progress value=-1", "{}"),
+    ("progress value=30 w-[{width}px] h-[{height}px]", r#"{"width":60,"height":20}"#),
+    ("progress value=30 w-[60px] h-[20px]", "{}"),
+    ("progress value={amount} max={total}", r#"{"amount":"30","total":null}"#),
+    ("progress value={amount}", r#"{"amount":null}"#),
+];
+
+#[test]
+fn progress_fills_only_its_share_of_the_track() {
+    let ir = inuit_crepus::lower_for_inuit(PROGRESS[0].0).unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&ir).unwrap();
+    let bar = &tree["root"][0]["children"][0];
+    assert_eq!(bar["kind"], "progress");
+    assert_eq!(bar["label"], "Transfer");
+    let (_, pixels) = control_cases(PROGRESS);
+    let frames: Vec<_> = pixels.chunks_exact(96 * 32 * 4).collect();
+    let row = |i: usize| &frames[i][3 * 96 * 4..4 * 96 * 4];
+    assert_ne!(row(1), row(3));
+    assert_eq!(&row(2)[..36 * 4], &row(3)[..36 * 4]);
+    assert_eq!(&row(2)[36 * 4..], &row(1)[36 * 4..]);
+    assert_eq!(row(4), row(5));
+    assert_eq!(row(6), row(2));
+    assert!(frames[7] == frames[8]);
+    assert!(frames[5] == frames[9]);
+    assert!(frames[1] == frames[10]);
+    assert!(frames[11] == frames[12]);
+    assert!(frames[11] != frames[5]);
+    assert!(frames[13] == frames[5]);
+    assert!(frames[14] == frames[1]);
+    let lower = inuit_crepus::lower_for_inuit;
+    assert_eq!(lower("progress value={(25)}").unwrap(), lower("progress value=25").unwrap());
+    assert!(lower("progress value=\"oops\"").unwrap_err().to_string().contains("value"));
+    assert!(inuit_crepus::lower_for_inuit("progress bogus=1").unwrap_err().to_string().contains("bogus"));
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let ir = inuit_crepus::lower_for_inuit(PROGRESS[4].0).unwrap();
+    let error = host.frame(ir.as_bytes(), br#"{"amount":false}"#, 96., 32., 1.).err().unwrap();
+    assert!(error.to_string().contains("value"));
+    for data in [r#"{"amount":"oops"}"#, r#"{"amount":"NaN"}"#] {
+        assert!(host.frame(ir.as_bytes(), data.as_bytes(), 96., 32., 1.).is_err());
+    }
+}
+
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
+fn progress_matches_the_host() {
+    let (input, pixels) = control_cases(PROGRESS);
+    assert!(guest(FACE, &input, &[]) == pixels, "progress pixels differ");
+}
+
 #[test]
 #[ignore = "requires the freestanding release library and QEMU"]
 fn mesh_pixels_and_taps_follow_the_nearest_face() {

@@ -468,6 +468,66 @@ fn mesh_controls_follow_visible_pixels_and_skip_a_fully_covered_object() {
 }
 
 #[test]
+fn progress_reports_the_drawn_numbers_and_one_label_to_all_readers() {
+    use inuit_window::Frames;
+    let ir = inuit_crepus::lower_for_inuit(
+        r#"progress value={amount + 5} max={total} label="Transfer""#,
+    ).unwrap();
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    for (data, value, max) in [
+        (r#"{"amount":25}"#, "30", "100"),
+        (r#"{"amount":"7.5","total":"20"}"#, "12.5", "20"),
+        (r#"{"amount":null,"total":null}"#, "0", "100"),
+        ("{}", "0", "100"),
+    ] {
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 320., 200., 2.).unwrap();
+        let tree = inuit::tree_json(&frame);
+        let entries = tree["accessibility"].as_array().unwrap();
+        assert_eq!(entries[0]["value"], value);
+        assert_eq!(entries[0]["max"], max);
+        assert_eq!(entries[0]["name"], "Transfer");
+        assert_eq!(entries[0]["role"], "progressbar");
+        assert_eq!(entries.len(), 1);
+
+        let mut live = inuit::ScreenFrames::from_ir(
+            inuit::Host::new(FONT.to_vec(), 0).unwrap(), ir.as_bytes().to_vec(), data.as_bytes(),
+        ).unwrap();
+        live.frame(320., 200., 2., &[], &mut |_| {}).unwrap();
+        assert_eq!(live.accessibility().len(), 1);
+        let bar = &live.accessibility()[0];
+        assert_eq!(bar.name, "Transfer");
+        assert_eq!(bar.semantics.role, "progressbar");
+        assert_eq!(bar.semantics.value, value);
+        assert_eq!(bar.semantics.max, max);
+
+        let mut req = request(&ir, &mut scratch);
+        req.context = data.as_ptr();
+        req.context_len = data.len() as u32;
+        let (out, [bar]) = accessibility::<1>(&req);
+        let get = |offset, len| text(&req, &out, offset, len);
+        assert_eq!(get(bar.base.name_offset, bar.base.name_len), b"Transfer");
+        assert_eq!(get(bar.role_offset, bar.role_len), b"progressbar");
+        assert_eq!(get(bar.value_offset, bar.value_len), value.as_bytes());
+        assert_eq!(get(bar.max_offset, bar.max_len), max.as_bytes());
+    }
+}
+
+#[test]
+fn progress_owns_only_its_generated_caption_in_all_readers() {
+    let bar = r#"{"version":7,"root":[
+        {"kind":"progress","value":1,"max":2,"label":"Transfer","style":{"ariaLabel":"Download"}}
+    ]}"#;
+    check_readers(bar, [("progressbar", "Download")]);
+
+    let stack = r#"{"version":7,"root":[
+        {"kind":"stack","axis":"column","style":{"role":"progressbar","ariaLabel":"Status"},
+         "children":[{"kind":"text","content":"Status"}]}
+    ]}"#;
+    check_readers(stack, [("progressbar", "Status"), ("text", "Status")]);
+}
+
+#[test]
 fn list_metadata_reaches_host_and_guest_without_adding_focus_stops() {
     use inuit_window::Frames;
     let ir = inuit_crepus::lower_for_inuit(

@@ -798,7 +798,9 @@ impl<'a> Lower<'a, '_> {
             return Ok(());
         }
 
+        let progress = kind == "progress";
         let (kind, role) = match kind.as_bytes() {
+            b"progress" => (Kind::Stack, Role::Group),
             b"stack" => (Kind::Stack, Role::Group),
             // GPUI's invisible leaves still measure as text, but contribute
             // neither a reader row nor a name to an enclosing button.
@@ -839,11 +841,15 @@ impl<'a> Lower<'a, '_> {
             _ => &path[parent_path.len() + 1..],
         };
         let outer = self.inherited;
-        let Some((semantics, spoken)) = self.push_node(node, scope, parent, at, kind, role, key, path, scratch)? else {
+        let Some((mut semantics, spoken)) = self.push_node(node, scope, parent, at, kind, role, key, path, scratch)? else {
             return Ok(());
         };
         if matches!(kind, Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem) {
-            let children = node.field("children").map(Json::arr).unwrap_or(&[]);
+            let children = if progress {
+                self.progress(node, at, scope, &mut semantics, scratch)?
+            } else {
+                node.field("children").map(Json::arr).unwrap_or(&[])
+            };
             for (index, child) in children.iter().enumerate() {
                 self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
             }
@@ -857,7 +863,7 @@ impl<'a> Lower<'a, '_> {
             let authored = !matches!(semantics, Semantics {
                 explicit_name: false, role: "", form_name: "", input_type: "", value: "",
                 min: "", max: "", step: "", required: false, invalid: false, html_for: "",
-                label_for: 0, labelled_by: 0, edit_events: ["", ""],
+                label_for: 0, labelled_by: 0, edit_events: ["", ""], progress: false,
             });
             #[cfg(not(target_os = "none"))]
             if let Some(location) = &self.location
@@ -1030,8 +1036,10 @@ impl<'a> Lower<'a, '_> {
 
         let mut semantics = Semantics::default();
         let mut spoken = "";
+        let progress = node.field("kind").and_then(Json::str) == Some("progress");
         for field in base.fields().iter().chain(node.fields()) {
             let dest = match field.key {
+                "value" | "max" if progress => continue,
                 "ariaLabel" | "aria-label" => &mut spoken,
                 "role" => &mut semantics.role,
                 "formName" => &mut semantics.form_name,
@@ -1059,7 +1067,16 @@ impl<'a> Lower<'a, '_> {
         semantics.explicit_name = !spoken.is_empty() || !self.attribute(node, "label", scope).is_empty();
         match kind {
             Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem => {
-                if kind == Kind::Stack && visual.field("axis").and_then(Json::str) == Some("overlay") {
+                if progress {
+                    out.axis = Axis::Column;
+                    out.align = Align::Stretch;
+                    semantics.role = "progressbar";
+                    semantics.min = "0";
+                    out.name = if node.field("labelParts").is_some() {
+                        self.label(node, None, scope, at, scratch)?
+                    } else { self.attribute(node, "label", scope) };
+                    semantics.explicit_name |= !out.name.is_empty();
+                } else if kind == Kind::Stack && visual.field("axis").and_then(Json::str) == Some("overlay") {
                     if !matches!(style.width, Size::Points(_)) || !matches!(style.height, Size::Points(_)) {
                         return Err(ReadError::BadField { at, field: "overlay width and height" });
                     }
@@ -1572,6 +1589,43 @@ impl<'a> Lower<'a, '_> {
             });
         }
         Ok(value)
+    }
+
+    fn progress(&mut self, node: Json<'a>, at: u32, scope: Option<&Scope<'a, '_>>, semantics: &mut Semantics<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Json<'a>], ReadError> {
+        let mut number = |field: &'static str, default: f64| {
+            let bad = ReadError::BadField { at, field };
+            let expr = match node.field(field) {
+                Some(Json::Num(n)) => return Ok(n),
+                Some(Json::Str(text)) => text.strip_prefix('{').and_then(|s| s.strip_suffix('}')).ok_or(bad)?,
+                _ => return Err(bad),
+            };
+            self.direct = false;
+            let mut sum = 0.0;
+            for term in expr.split('+').map(str::trim) {
+                sum += if let Ok(n) = term.parse::<f64>() {
+                    n
+                } else {
+                    if !is_path(term) { return Err(unsupported_expression(at, expr)); }
+                    match self.lookup(term, scope) {
+                        Ok(Model::Null) | Err(()) => return Ok(default),
+                        Ok(Model::Str(text)) => text.trim().parse::<f64>().map_err(|_| bad)?,
+                        Ok(value) => value.num().ok_or(bad)?,
+                    }
+                };
+            }
+            if !sum.is_finite() { return Err(bad); }
+            Ok(sum)
+        };
+        let value = number("value", 0.0)?;
+        let max = number("max", 100.0)?;
+        if max <= 0.0 { return Err(ReadError::BadField { at, field: "positive max" }); }
+        if node.field("label").is_some_and(|label| label.str().is_none()) {
+            return Err(ReadError::BadField { at, field: "label" });
+        }
+        semantics.value = self.value_text(Model::Num(value), scratch)?;
+        semantics.max = self.value_text(Model::Num(max), scratch)?;
+        semantics.progress = true;
+        progress_children(value, max, self.nodes.as_slice()[at as usize].name, scratch)
     }
 
     fn attribute(&mut self, node: Json<'a>, field: &str, scope: Option<&Scope<'a, '_>>) -> &'a str {
@@ -2435,6 +2489,26 @@ pub fn border_width(size: &str) -> Option<f32> {
         }
     };
     Some(points)
+}
+
+// Resolve the fraction before layout, but let the row distribute the actual
+// available width, including when a phone rotates or a parent adds padding.
+fn progress_children<'a>(value: f64, max: f64, label: &'a str, scratch: &mut Scratch<'a>) -> Result<&'a [Json<'a>], ReadError> {
+    use Json::{Arr, Num, Obj, Str};
+    let share = (value / max).clamp(0.0, 1.0);
+    let field = |key, value| json::Field { key, value };
+    let mut parts = [Json::Null; 2];
+    for (part, (grow, color)) in parts.iter_mut().zip([(share, "#2563eb"), (1.0 - share, "#dbe3ef")]) {
+        let style = Obj(scratch.put_slice(&[field("flexGrow", Num(grow)), field("width", Num(0.0)),
+            field("height", Num(8.0)), field("backgroundColor", Str(color))])?);
+        *part = Obj(scratch.put_slice(&[field("kind", Str("stack")), field("axis", Str("column")), field("style", style)])?);
+    }
+    let parts = Arr(scratch.put_slice(&parts)?);
+    let track = Obj(scratch.put_slice(&[field("kind", Str("stack")), field("axis", Str("row")), field("children", parts)])?);
+    if label.is_empty() { return Ok(scratch.put_slice(&[track])?); }
+    let style = Obj(scratch.put_slice(&[field("fontSize", Num(14.0)), field("lineHeight", Num(22.0))])?);
+    let text = Obj(scratch.put_slice(&[field("kind", Str("text")), field("content", Str(label)), field("style", style)])?);
+    Ok(scratch.put_slice(&[text, track])?)
 }
 
 /// A colour written as `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` or

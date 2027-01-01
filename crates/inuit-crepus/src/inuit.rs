@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use crepuscularity_core::ast::{BindingOrigin, Element, Node, TextPart};
 use crepuscularity_core::context::{TemplateContext, TemplateValue};
-use crepuscularity_core::eval::{eval_literal, validate_expr};
+use crepuscularity_core::eval::{eval_expr, eval_literal, validate_expr};
 use crepuscularity_native::{render_nodes_to_ir, to_json, IR_VERSION};
 use serde_json::{json, Value};
 
@@ -408,6 +408,7 @@ impl Lower {
             .dir
             .as_deref()
             .is_some_and(|dir| overrides_native(dir, original))
+            && !(original == "progress" && self.open.last().is_some_and(|(file, _)| file.ends_with("progress.crepus")))
         {
             return self.component_tag(original, element);
         }
@@ -491,6 +492,31 @@ impl Lower {
 
         match tag {
             "button" => self.button(element, &classes, &known),
+            "progress" => {
+                control_properties(element, &["value", "max", "label"])?;
+                let mut control = element.clone();
+                control.classes.retain(|class| bound_size(class).is_none());
+                let label = control_label(element)?;
+                if label.is_some() { control.children.clear(); }
+                let mut live = Vec::new();
+                for name in ["value", "max", "label"] {
+                    if let Some(expr) = control_binding(&mut control, name)? {
+                        live.push((name, expr));
+                    }
+                }
+                let ir = render_nodes_to_ir(&[Node::Element(control)], &TemplateContext::new())
+                    .map_err(|error| LowerError::Template(error.to_string()))?;
+                let Some(control) = ir.root.first() else { return Ok(vec![]); };
+                let mut value = serde_json::to_value(control)
+                    .map_err(|error| LowerError::Template(error.to_string()))?;
+                if let Some(id) = &element.id { value["style"]["id"] = json!(id); }
+                for key in ["widthBind", "heightBind"] {
+                    if let Some(path) = known["style"].get(key) { value["style"][key] = path.clone(); }
+                }
+                for (name, expr) in live { value[name] = json!(expr); }
+                if let Some(parts) = label { value["labelParts"] = parts; }
+                Ok(vec![value])
+            }
             "img" | "image" => {
                 // A picture names its file, or a binding that holds a file name or
                 // the pixels of the picture.
@@ -958,14 +984,14 @@ impl Lower {
 }
 
 fn overrides_native(dir: &Path, tag: &str) -> bool {
-    matches!(tag, "motion" | "pre" | "ul" | "li") && dir.join(format!("{tag}.crepus")).is_file()
+    matches!(tag, "motion" | "pre" | "ul" | "li" | "progress") && dir.join(format!("{tag}.crepus")).is_file()
 }
 
 fn native_element(tag: &str) -> bool {
     TEXT_TAGS.contains(&tag) || web::container(tag) || matches!(tag,
         "input" | "textfield" | "textinput" | "textarea" | "div" | "view" | "group" | "stack" |
         "hstack" | "vstack" | "zstack" | "section" | "list" | "ul" | "li" | "scroll" | "button" |
-        "img" | "image" | "hr" | "br" | "spacer" | "divider")
+        "img" | "image" | "hr" | "br" | "spacer" | "divider" | "progress")
 }
 
 // Prop binding and metadata emission must agree on what the native element reads.
@@ -973,6 +999,7 @@ fn ignores_metadata(tag: &str, name: &str) -> bool {
     match name.trim_start_matches(':') {
         "alt" => !matches!(tag, "img" | "image"),
         "for" | "htmlFor" => tag != "label",
+        "value" | "max" if tag == "progress" => false,
         "name" | "formName" | "type" | "inputType" | "min" | "formMin" | "max" | "formMax"
         | "step" | "formStep" | "value" | "formValue" => !matches!(tag, "input" | "textfield" | "textinput" | "textarea"),
         "required" | "aria-invalid" | "ariaInvalid" | "invalid" => !native_element(tag) || matches!(tag, "spacer" | "divider"),
@@ -1119,6 +1146,101 @@ fn style_classes(element: &Element) -> impl Iterator<Item = &str> {
     element.classes.iter().map(String::as_str).filter(|class| colon_attribute(class).is_none())
 }
 
+// Crepus evaluates unknown names as null. Only fold expressions with no
+// identifiers outside quoted strings; otherwise the frame needs the source.
+fn reads_context(mut source: &str) -> bool {
+    while let Some(byte) = source.as_bytes().first().copied() {
+        if matches!(byte, b'\'' | b'"') {
+            let mut chars = source[1..].chars();
+            while let Some(c) = chars.next() {
+                if c == byte as char { break; }
+                if c == '\\' { chars.next(); }
+            }
+            source = chars.as_str();
+        } else if byte.is_ascii_alphanumeric() || byte == b'_' {
+            let end = source.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
+            let word = &source[..end];
+            if !byte.is_ascii_digit() && !matches!(word, "true" | "false" | "null" | "none" | "None" | "Null") {
+                return true;
+            }
+            source = &source[end..];
+        } else {
+            source = source.trim_start_matches(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '\'' | '"'));
+        }
+    }
+    false
+}
+
+fn control_binding(element: &mut Element, name: &str) -> Result<Option<String>, LowerError> {
+    let Some(raw) = raw_attribute(element, name) else { return Ok(None) };
+    let numeric = element.tag == "progress" && matches!(name, "value" | "max");
+    if let Some(expr) = expression(raw).filter(|expr| reads_context(expr)) {
+        validate_expr(expr).map_err(|error| LowerError::Template(error.to_string()))?;
+        if element.tag == "progress" {
+            let supported = if numeric {
+                expr.split('+').map(str::trim).all(|term| match term.parse::<f64>() {
+                    Ok(n) => n.is_finite(),
+                    Err(_) => inuit_core::lower::is_path(term) && eval_literal(term).is_none(),
+                })
+            } else {
+                inuit_core::lower::is_path(expr)
+            };
+            if !supported {
+                return Err(LowerError::Unsupported(format!("progress {name} expression `{expr}`")));
+            }
+        }
+        let binding = format!("{{{expr}}}");
+        element.bindings.retain(|b| !b.matches_prop(name));
+        return Ok(Some(binding));
+    }
+    let value = eval_expr(raw, &TemplateContext::new()).map_err(|error| LowerError::Template(error.to_string()))?;
+    let valid = match value {
+        TemplateValue::Int(_) | TemplateValue::Float(_) => numeric,
+        TemplateValue::Str(s) => !numeric || s.parse::<f32>().is_ok_and(f32::is_finite),
+        _ => false,
+    };
+    if !valid {
+        let expected = if numeric { "a number" } else { "a string" };
+        return Err(LowerError::Template(format!("{} {name} must be {expected}", element.tag)));
+    }
+    Ok(None)
+}
+
+fn control_label(element: &Element) -> Result<Option<Value>, LowerError> {
+    if raw_attribute(element, "label").is_some() { return Ok(None); }
+    let Some(parts) = element.children.iter().find_map(|child| match child {
+        Node::Text(parts) => Some(parts.clone()),
+        Node::RawText(expr) => Some(vec![TextPart::Expr(expr.clone())]),
+        _ => None,
+    }) else { return Ok(None) };
+    if !parts.iter().any(|part| matches!(part, TextPart::Expr(expr) if reads_context(expr))) {
+        return Ok(None);
+    }
+    let mut label = Vec::new();
+    for part in parts {
+        if let TextPart::Expr(expr) = &part && !reads_context(expr) {
+            let value = eval_expr(expr, &TemplateContext::new()).map_err(|error| LowerError::Template(error.to_string()))?;
+            label.push(text_part(&TextPart::Literal(crepuscularity_core::context::value_to_str(&value))));
+        } else {
+            label.push(text_part(&part));
+        }
+    }
+    Ok(Some(Value::Array(label)))
+}
+
+fn control_properties(element: &Element, allowed: &[&str]) -> Result<(), LowerError> {
+    let mut seen = std::collections::HashSet::new();
+    for binding in &element.bindings {
+        let Some(name) = allowed.iter().find(|name| binding.matches_prop(name)) else {
+            return Err(LowerError::Unsupported(format!("unknown {} property {}", element.tag, binding.prop)));
+        };
+        if !seen.insert(name) {
+            return Err(LowerError::Unsupported(format!("duplicate {} property {name}", element.tag)));
+        }
+    }
+    Ok(())
+}
+
 fn raw_attribute<'a>(element: &'a Element, name: &str) -> Option<&'a str> {
     element.bindings.iter().find(|b| b.matches_prop(name) || b.prop.strip_prefix(':') == Some(name)).map(|b| b.value.as_str())
         .or_else(|| element.classes.iter().find_map(|class| {
@@ -1244,6 +1366,7 @@ impl Scope<'_> {
         }
         matches!((tag, key.trim_start_matches(':')),
             (_, "aria-label" | "ariaLabel" | "role")
+            | ("progress", "value" | "max" | "label")
             | ("image" | "img", "src" | "href" | "alt")
             | ("a", "href") | ("section", "header") | ("button", "label")
             | ("input" | "textfield" | "textinput" | "textarea", "label" | "placeholder"))
