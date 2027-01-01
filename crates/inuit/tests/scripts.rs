@@ -89,7 +89,7 @@ fn script_focus_cannot_keep_moving_its_own_input() {
 #[test]
 fn live_focus_cannot_keep_moving_its_own_input() {
     use inuit::{Host, ScreenFrames};
-    use inuit_window::Input;
+    use inuit_window::{Frames, Input};
     let (done, result) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
