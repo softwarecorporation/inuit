@@ -52,6 +52,61 @@ fn element<'a>(tree: &'a Value, key: &str) -> &'a Value {
 }
 
 #[test]
+fn script_focus_cannot_keep_moving_its_own_input() {
+    use std::time::{Duration, Instant};
+    let folder = std::env::temp_dir();
+    let file = |part: &str| folder.join(format!("inuit-{}-cycle-{part}", std::process::id()));
+    let (screen, context, script, after) = (file("screen.inui"), file("context.json"), file("script.json"), file("after.json"));
+    std::fs::write(&context, r#"{"draft":""}"#).unwrap();
+    std::fs::write(&script, r#"[{"key":"title","type":"x"}]"#).unwrap();
+    for order in [1, 2] {
+        let source = format!("div\n  if {{inuit.focusNode == {order}}}\n    div #hint h-4\n  input #title bind=draft");
+        std::fs::write(&screen, source).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_inuit"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"))
+            .arg("render").arg(&screen).arg("--context").arg(&context)
+            .args(["--font", "fonts/Geist-Regular.ttf", "--script"]).arg(&script)
+            .arg("--after-tree").arg(&after).spawn().unwrap();
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > Duration::from_secs(5) {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("script timed out for focusNode == {order}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(child.wait().unwrap().success());
+        let tree: Value = serde_json::from_slice(&std::fs::read(&after).unwrap()).unwrap();
+        assert_eq!(element(&tree, "title")["text"], "x");
+        assert_eq!(tree["accessibility"][0]["focused"], order == 1);
+    }
+    for path in [screen, context, script, after] {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[test]
+fn live_focus_cannot_keep_moving_its_own_input() {
+    use inuit::{Host, ScreenFrames};
+    use inuit_window::Input;
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let source = "div\n  if {draft && inuit.focusNode == 2}\n    div #hint h-4\n  input #title bind=draft";
+        let mut view = ScreenFrames::new(Host::new(font.to_vec(), 0).unwrap(), source, br#"{"draft":""}"#).unwrap();
+        view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+        assert!(view.accessibility()[0].focused);
+        view.show(&[Input::Text("x".into())], 160., 96., 1., &mut |_| {}).unwrap();
+        let title = &view.accessibility()[0];
+        assert_eq!(title.value.as_deref(), Some("x"));
+        assert!(!title.focused && view.field().is_none());
+        done.send(()).unwrap();
+    });
+    result.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+}
+
+#[test]
 fn a_script_follows_the_caret_when_a_hint_appears_and_disappears() {
     let source = "div\n  if {draft}\n    div #hint h-4\n  input #title bind=draft";
     let mut steps = vec![json!({"key":"title", "type":"x"})];
