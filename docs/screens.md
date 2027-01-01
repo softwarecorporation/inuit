@@ -175,7 +175,9 @@ A tap reports the option value as `key` and the `@change` handler (by default
 the binding path) as `event`. Set the bound string to that key in the next
 frame to change the selection. See [the example](../examples/controls/picker.crepus).
 Use `option value={mode_value} label={mode_label}` to read both strings
-from the current frame. A tap reports the resolved value.
+from the current frame. A tap reports the resolved value. `:value="manual"`
+sets the same key as `value="manual"`. The picker reads `w-[{width}px]`
+and `h-[{height}px]` from the current frame, too.
 Instead of `label`, indent `"{mode_label}"` under the option. Option values
 must be strings: `value={("a")}` is equivalent to `value="a"`.
 With no explicit value, a live caption of `Fast I/O` gives `fast_i_o`.

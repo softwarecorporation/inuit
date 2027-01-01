@@ -225,6 +225,10 @@ fn control_names_reach_the_accessibility_tree() {
 #[test]
 fn colon_control_values_match_ordinary_bindings() {
     let lower = inuit_crepus::lower_for_inuit;
+    let ir = lower("picker bind=mode\n  option :value=\"manual\" \"Automatic\"").unwrap();
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 320., 64., 1.).unwrap();
+    assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["key"], "manual");
     for source in [
         "progress :value=30 :max=80",
         "progress :value={amount}",
@@ -309,6 +313,8 @@ const PICKERS: &[(&str, &str)] = &[
     ("picker bind=mode\n  span \"Dynamic\"", r#"{"mode":"dynamic"}"#),
     ("picker bind=mode\n  span \"{one}\"\n  span \"{two}\"", r#"{"mode":"","two":""}"#),
     ("picker bind=mode\n  option value={code} \"Pending\"\n  span \"日本語\"\n  span \"!!!\"", r#"{"mode":""}"#),
+    ("picker bind=mode w-[{width}px] h-[{height}px]\n  option :value=\"manual\" \"Auto\"",
+        r#"{"mode":"manual","width":80,"height":48}"#),
 ];
 
 #[test]
