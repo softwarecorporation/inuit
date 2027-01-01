@@ -249,6 +249,18 @@ fn editing_keeps_the_caret_when_a_hint_moves_a_plain_input() {
 }
 
 #[test]
+fn moving_the_live_caret_keeps_a_twin_focused_until_typing() {
+    let mut view = screen("div\n  input #title bind=draft\n  input #title bind=draft", br#"{"draft":"ab"}"#);
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    let left = Input::Key(Key::Move { to: inuit_core::edit::Move::Backward, extend: false });
+    view.show(&[left], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.accessibility()[0].focused);
+    view.show(&[Input::Text("x".into())], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.field().is_none());
+    assert!(view.accessibility().iter().all(|node| !node.focused && node.value.as_deref() == Some("axb")));
+}
+
+#[test]
 fn editing_drops_ambiguous_plain_inputs_instead_of_following_a_twin() {
     for sibling in ["input #title bind=draft", "if {draft}\n    input #title bind=draft"] {
         let source = format!("div\n  if {{draft}}\n    div #hint h-4\n  input #title bind=draft\n  {sibling}");

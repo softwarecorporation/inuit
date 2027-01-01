@@ -273,6 +273,7 @@ fn render(args: &[String]) -> Result<(), String> {
                         let change = inuit::replay(&frame, &mut fields, &step).map_err(|message| format!("{path}: {message}"))?;
                         changed = true;
                         if let Some(change) = change {
+                            fields.prepare_script_edit(&frame, &mut context);
                             println!("{}", inuit::change_line(&change, &inuit::new_id()?));
                         }
                     } else {

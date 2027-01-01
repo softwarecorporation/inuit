@@ -58,6 +58,8 @@ struct Focused {
     /// The text as it was last reported in a change, which the text of a
     /// composition is not part of until it is confirmed.
     confirmed: String,
+    /// A selection move needs a redraw but does not invalidate a twin's focus.
+    pending_change: bool,
     /// The confirmed text when a model update first failed before sync.
     before_retry: Option<Box<str>>,
     selection: Selection,
@@ -282,15 +284,38 @@ impl Fields {
         context
     }
 
-    /// Resolve the script's editor after an edit changes the tree. Redraw if
-    /// the caret moved to a different node or the field lost focus.
-    pub fn sync_script_editor(&mut self, frame: &Frame<'_>, context: &mut Value, correcting: bool) -> bool {
-        let Some(field) = &self.focused else { return false };
+    pub(super) fn take_change(&mut self) -> bool {
+        self.focused.as_mut().is_some_and(|field| std::mem::take(&mut field.pending_change))
+    }
+
+    /// A twin may disappear on the next frame, leaving a unique but wrong target.
+    pub fn prepare_script_edit(&mut self, frame: &Frame<'_>, context: &mut Value) {
+        if self.unique_script_editor(frame).is_none() {
+            self.bind_confirmed(context);
+            self.restore_ring(None);
+        }
+    }
+
+    fn unique_script_editor(&self, frame: &Frame<'_>) -> Option<usize> {
+        let field = self.focused.as_ref()?;
         let mut matches = frame.screen.nodes.iter().enumerate().filter(|(_, node)| {
             node.kind == Kind::Input && node.path == field.path && node.bind == field.bind
         });
-        if let Some((index, node)) = matches.next()
-            && matches.next().is_none() && Self::editable(frame, node)
+        let (index, node) = matches.next()?;
+        (matches.next().is_none() && Self::editable(frame, node)).then_some(index)
+    }
+
+    /// Resolve the script's editor after an edit changes the tree. Redraw if
+    /// the caret moved to a different node or the field lost focus.
+    pub fn sync_script_editor(&mut self, frame: &Frame<'_>, context: &mut Value, correcting: bool) -> bool {
+        let changed = self.take_change();
+        let Some(field) = &self.focused else { return false };
+        if !changed && !correcting && frame.screen.nodes.get(field.location.node).is_some_and(|node| {
+            Self::editable(frame, node) && node.path == field.path && node.bind == field.bind
+        }) {
+            return false;
+        }
+        if let Some(index) = self.unique_script_editor(frame)
             && let Some(redraw) = self.sync(frame, index, false, correcting, &mut None)
         {
             return redraw;
@@ -456,6 +481,7 @@ impl Fields {
                     bind: input.bind.to_string(),
                     selection: Selection::at(text.len()),
                     confirmed: text.clone(),
+                    pending_change: false,
                     before_retry: None,
                     text,
                     arrows: ArrowOrder::Check,
@@ -805,6 +831,7 @@ impl Focused {
         self.marked = None;
         (self.text != self.confirmed).then(|| {
             self.confirmed.clone_from(&self.text);
+            self.pending_change = true;
             Change { key: self.key.clone(), path: self.path.clone(), value: self.text.clone() }
         })
     }

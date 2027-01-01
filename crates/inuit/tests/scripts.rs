@@ -118,8 +118,53 @@ fn a_script_follows_the_caret_when_a_hint_appears_and_disappears() {
         assert_eq!(title["text"], expected);
         assert_eq!(tree["accessibility"][0]["key"], "title");
         assert_eq!(tree["accessibility"][0]["focused"], true);
-        assert!(title["caret"]["rect"].is_array());
+        let [x, y, w, h]: [f64; 4] = serde_json::from_value(title["rect"].clone()).unwrap();
+        let [cx, cy, cw, ch]: [f64; 4] = serde_json::from_value(title["caret"]["rect"].clone()).unwrap();
+        assert!(cx >= x && cy >= y && cx + cw <= x + w && cy + ch <= y + h, "{title}");
         steps.push(json!({"press":"backspace"}));
+    }
+}
+
+#[test]
+fn tab_accepts_text_before_a_twin_disappears() {
+    let source = "div\n  if {!draft}\n    input #title bind=draft\n  input #title bind=draft";
+    let (_, tree) = render("twin-tab", source, r#"{"draft":""}"#, json!([{"press":"tab"}]));
+    let tree = tree.unwrap();
+    assert_eq!(tree["accessibility"][0]["focused"], true);
+    assert_eq!(tree["accessibility"][1]["focused"], false);
+    let (lines, tree) = render("twin-edit", source, r#"{"draft":""}"#, json!([{"press":"tab"}, {"type":"x"}]));
+    let tree = tree.unwrap();
+    assert_eq!(lines.last().unwrap()["change"], "x");
+    assert_eq!(tree["accessibility"].as_array().unwrap().len(), 1);
+    assert_eq!(tree["accessibility"][0]["focused"], false);
+    assert_eq!(element(&tree, "title")["text"], "x");
+}
+
+#[test]
+fn moving_the_caret_keeps_a_twin_focused_until_typing() {
+    let source = "div\n  input #title bind=draft\n  input #title bind=draft";
+    let data = r#"{"draft":"ab"}"#;
+    let left = json!({"key":"title", "press":"left"});
+    let (_, tree) = render("twin-left", source, data, json!([left]));
+    assert_eq!(tree.unwrap()["accessibility"][0]["focused"], true);
+    let (lines, tree) = render("twin-insert", source, data, json!([left, {"type":"x"}]));
+    assert_eq!(lines.last().unwrap()["change"], "axb");
+    assert!(tree.unwrap()["accessibility"].as_array().unwrap().iter().all(|node| node["focused"] == false));
+}
+
+#[test]
+fn a_script_drops_focus_when_an_edit_removes_or_disables_the_input() {
+    for (name, input) in [("missing", "if {!draft}\n    input #title bind=draft"), ("disabled", "input #title bind=draft disabled={draft}")] {
+        let source = format!("div\n  {input}\n  input #mirror bind=draft");
+        let (_, tree) = render(name, &source, r#"{"draft":""}"#, json!([{"key":"title", "type":"x"}]));
+        let tree = tree.unwrap();
+        assert_eq!(element(&tree, "mirror")["text"], "x");
+        assert!(tree["accessibility"].as_array().unwrap().iter().all(|node| node["focused"] == false));
+        if name == "disabled" {
+            assert_eq!(tree["accessibility"][0]["disabled"], true);
+        } else {
+            assert_eq!(tree["accessibility"][0]["key"], "mirror");
+        }
     }
 }
 

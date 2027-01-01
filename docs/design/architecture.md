@@ -938,8 +938,10 @@ disabled or ambiguous target loses focus. `inuit.focusNode` selects the stop
 in reading order so only that node takes the focus style and caret.
 After a script edits a field, the host looks up its path and binding again
 before drawing the caret. A following step can omit the field key even if
-the edit inserted or removed a sibling. If two plain inputs share both the
-path and binding, an edit keeps the confirmed text but drops focus.
+the edit inserted or removed a sibling. Tab and caret movement keep the
+selected input focused even when two plain inputs share a path and binding.
+If they share both before or after a text edit, the script and live screen
+keep the confirmed text but drop focus, even if one twin disappeared.
 Both renderers correct the caret once per edit. If a condition on
 `inuit.focusNode` moves the field again during that correction, they keep
 the confirmed text and drop focus instead of redrawing indefinitely.

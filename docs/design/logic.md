@@ -138,6 +138,10 @@ event name. A data update retires focus in unkeyed rows because the same
 position can now hold a different item.
 For a plain input outside a list with no edit events, the host uses its unique
 path and binding to keep the caret on the field when an edit moves it.
+Tab and caret movement can select one of two inputs with the same path and
+binding. If the pair exists before or after a text edit, the host keeps the
+confirmed text and drops focus. It also drops focus if correcting the caret
+once changes `inuit.focusNode` and moves the input again.
 Input that leaves text, composition and selection unchanged needs no additional
 layout pass. Edits between frames issue tickets as soon as the editor confirms them.
 Call `screen.dispatch(ticket)` before the next layout, including an
