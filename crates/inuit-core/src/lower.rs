@@ -918,7 +918,7 @@ impl<'a> Lower<'a, '_> {
             let authored = !matches!(semantics, Semantics {
                 explicit_name: false, role: "", icon: "", form_name: "", input_type: "", value: "",
                 min: "", max: "", step: "", required: false, invalid: false, html_for: "",
-                label_for: 0, labelled_by: 0, edit_events: ["", ""],
+                label_for: 0, labelled_by: 0, edit_events: ["", ""], progress: false,
             });
             #[cfg(not(target_os = "none"))]
             if let Some(location) = &self.location
@@ -1696,6 +1696,7 @@ impl<'a> Lower<'a, '_> {
         let value = value.clamp(0.0, max);
         semantics.value = self.value_text(Model::Num(value), scratch)?;
         semantics.max = self.value_text(Model::Num(max), scratch)?;
+        semantics.progress = true;
         progress_children(value, max, self.nodes.as_slice()[at as usize].name, scratch)
     }
 

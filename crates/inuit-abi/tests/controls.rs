@@ -559,6 +559,20 @@ fn progress_reports_the_drawn_numbers_and_one_label_to_all_readers() {
 }
 
 #[test]
+fn progress_owns_only_its_generated_caption_in_all_readers() {
+    let bar = r#"{"version":7,"root":[
+        {"kind":"progress","value":1,"max":2,"label":"Transfer","style":{"ariaLabel":"Download"}}
+    ]}"#;
+    check_readers(bar, [("progressbar", "Download")]);
+
+    let stack = r#"{"version":7,"root":[
+        {"kind":"stack","axis":"column","style":{"role":"progressbar","ariaLabel":"Status"},
+         "children":[{"kind":"text","content":"Status"}]}
+    ]}"#;
+    check_readers(stack, [("progressbar", "Status"), ("text", "Status")]);
+}
+
+#[test]
 fn list_metadata_reaches_host_and_guest_without_adding_focus_stops() {
     use inuit_window::Frames;
     let ir = inuit_crepus::lower_for_inuit(

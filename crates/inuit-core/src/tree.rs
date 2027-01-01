@@ -443,6 +443,8 @@ pub struct Caret {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Semantics<'a> {
     pub(crate) explicit_name: bool,
+    /// A built-in progress control owns its caption even when its spoken name differs.
+    pub(crate) progress: bool,
     pub role: &'a str,
     /// The tab's resolved platform icon name, independent of its visible label.
     pub icon: &'a str,
@@ -636,9 +638,7 @@ impl<'a> Screen<'a> {
         matches!(node.role, Role::Text | Role::Image)
             && self.node(node.parent).is_some_and(|parent| {
                 matches!(parent.role, Role::Button | Role::Input)
-                    || (node.role == Role::Text
-                        && parent.semantics.is_some_and(|s| s.role == "progressbar")
-                        && node.text == parent.name)
+                    || (node.role == Role::Text && parent.semantics.is_some_and(|s| s.progress))
             })
             && !node.inline.iter().any(|run| run.link.is_some())
     }
