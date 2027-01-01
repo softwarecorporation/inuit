@@ -296,6 +296,29 @@ fn deferred_relayout() {
             expected = Some(actual);
         }
     }
+    for way in [Way::Rust, Way::Inauguration] {
+        choose(way);
+        let mut view = screen(renamed);
+        view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+        let before = keys(&view);
+        view.handle().set_data(br#"{"draft":"a"}"#).unwrap();
+        let input = if way == Way::Rust {
+            Input::Text("x".into())
+        } else {
+            Input::Replace {
+                range: 0..1,
+                text: guest_insert("a", "x").0,
+            }
+        };
+        view.show(&[input], 160., 96., 1., &mut |frame| {
+            assert_eq!(frame.screen.find("title"), Some(3));
+            assert_eq!(frame.screen.nodes[3].text, "ax");
+        })
+        .unwrap();
+        assert_ne!(before, keys(&view));
+        assert_eq!(view.field().unwrap().text, "ax");
+        dispatch(&mut view);
+    }
     choose(Way::Built);
 
     let mut failed = screen(r#"div

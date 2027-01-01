@@ -2789,7 +2789,7 @@ mod live {
                 // An edit can move or remove its own control. Read the identity
                 // while the anchor still indexes the previous layout.
                 let editor =
-                    if !remap && self.handlers.is_some() && self.fields.focused_path().is_some() {
+                    if self.handlers.is_some() && self.fields.focused_path().is_some() {
                         self.fields
                             .anchor()
                             .and_then(|a| self.readers.editor(a.node))

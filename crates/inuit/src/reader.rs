@@ -266,7 +266,12 @@ impl Readers {
     }
 
     pub fn editor(&self, index: usize) -> Option<EditorKey> {
-        let row = &self.last.get(*self.first.get(index)?)?.identity;
+        let entry = self.last.get(*self.first.get(index)?)?;
+        let row = &entry.identity;
+        // A position alone cannot identify the same item across set_data.
+        if !inuit_inaug::reader_keep(self.changed, row.items.len(), entry.keyed) {
+            return None;
+        }
         Some(EditorKey {
             template: row.template.clone(),
             items: row.items.clone(),

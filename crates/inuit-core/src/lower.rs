@@ -853,7 +853,10 @@ impl<'a> Lower<'a, '_> {
             });
             #[cfg(not(target_os = "none"))]
             if let Some(location) = &self.location
-                && (semantics.edit_events != ["", ""] || entry.inline.iter().any(|run| run.link.is_some()) || (scope.and_then(Scope::row).is_some()
+                && (semantics.edit_events != ["", ""]
+                    // A declared handler can temporarily resolve to an empty event.
+                    || (kind == Kind::Input && ["onInput", "onChange"].iter().any(|key| node.field(key).and_then(Json::str).is_some()))
+                    || entry.inline.iter().any(|run| run.link.is_some()) || (scope.and_then(Scope::row).is_some()
                     && (matches!(role, Role::Button | Role::Input | Role::Text | Role::Image) || authored))) {
                 // Even outside lists, links and edit handlers can share an id.
                 let template = scratch.put_slice(&location[1..=depth as usize])?;

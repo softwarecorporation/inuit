@@ -181,6 +181,78 @@ fn editing_keeps_focus_when_the_accessible_name_changes() {
 }
 
 #[test]
+fn editing_survives_pending_data_that_renames_and_moves_the_field() {
+    if inuit_inaug::handler().is_none() {
+        return;
+    }
+    let calls = Rc::new(RefCell::new(0));
+    let mut view = editing_screen(
+        r#"div
+  if {draft}
+    div #hint h-4
+  input #title bind=draft aria-label={draft} @input="preview""#,
+        calls.clone(),
+    );
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    view.handle().set_data(br#"{"draft":"a"}"#).unwrap();
+    view.show(&[Input::Text("x".into())], 180., 96., 1., &mut |_| {})
+        .unwrap();
+    assert_eq!(view.field().unwrap().text, "ax");
+    assert_eq!(calls.take(), 1);
+}
+
+#[test]
+fn editing_does_not_follow_an_unkeyed_replacement_after_set_data() {
+    if inuit_inaug::handler().is_none() {
+        return;
+    }
+    let calls = Rc::new(RefCell::new(0));
+    let mut view = editing_screen(
+        r#"div
+  for row in {rows}
+    input bind=row.name @input="preview""#,
+        calls.clone(),
+    );
+    view.handle()
+        .set_data(br#"{"rows":[{"name":"first"}]}"#)
+        .unwrap();
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.field().unwrap().text, "first");
+    view.handle()
+        .set_data(br#"{"rows":[{"name":"second"}]}"#)
+        .unwrap();
+    view.show(&[Input::Text("x".into())], 160., 96., 1., &mut |_| {})
+        .unwrap();
+    assert!(view.field().is_none());
+    assert_eq!(calls.take(), 0);
+}
+
+#[test]
+fn editing_survives_an_empty_resolved_event() {
+    if inuit_inaug::handler().is_none() {
+        return;
+    }
+    let calls = Rc::new(RefCell::new(0));
+    let mut view = editing_screen(r#"input #title bind=draft @input="{draft}""#, calls.clone())
+        .on_event(|line| {
+            assert_eq!(
+                serde_json::from_str::<Value>(line).unwrap()["change"],
+                "preview"
+            );
+        });
+    view.handle().set_data(br#"{"draft":"preview"}"#).unwrap();
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    let edits = [
+        Input::Key(Key::SelectAll),
+        Input::Key(Key::Backspace),
+        Input::Text("preview".into()),
+    ];
+    view.show(&edits, 160., 96., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.field().unwrap().text, "preview");
+    assert_eq!(calls.take(), 1);
+}
+
+#[test]
 fn editing_drops_focus_when_an_identical_sibling_replaces_the_field() {
     if inuit_inaug::handler().is_none() {
         return;

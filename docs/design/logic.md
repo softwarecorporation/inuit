@@ -133,6 +133,9 @@ can move it without losing its callbacks. Before the next keystroke, the editor
 follows that control or loses focus if it disappeared, even within one batch.
 Changing the field's accessible name retires saved reader actions. The editor
 and its deferred callbacks still follow the same template and list item.
+The editor keeps focus across a resize, a data update or a temporarily empty
+event name. A data update retires focus in unkeyed rows because the same
+position can now hold a different item.
 Input that leaves text, composition and selection unchanged needs no additional
 layout pass. Edits between frames issue tickets as soon as the editor confirms them.
 Call `screen.dispatch(ticket)` before the next layout, including an
