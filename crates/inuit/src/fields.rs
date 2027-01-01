@@ -221,14 +221,15 @@ impl Fields {
 
     pub(super) fn save_departure(&mut self, saved: &mut Option<Box<SavedEditor>>) {
         let Some(field) = self.focused.take() else { return };
+        let ring = self.keyboard.take();
         // A batch can visit the published editor more than once. Keep its
         // latest departure, never the editor visited between two departures.
         match saved {
             Some(old) if old.0.location == field.location && old.0.path == field.path && old.0.bind == field.bind => {
-                **old = SavedEditor(field, self.keyboard.take());
+                **old = SavedEditor(field, ring);
             }
             Some(_) => {}
-            None => *saved = Some(Box::new(SavedEditor(field, self.keyboard.take()))),
+            None => *saved = Some(Box::new(SavedEditor(field, ring))),
         }
     }
 
