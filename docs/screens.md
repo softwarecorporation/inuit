@@ -140,9 +140,12 @@ is zero and the default maximum is 100. A maximum must be positive.
 Use `progress value={amount + 5} max={total}` for live numbers. Each frame
 reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
 Screen readers get the value clamped between zero and `max`. A missing or null
-path uses the default for that field. Numeric strings work as numbers.
-An indented `"{caption}"` supplies a live
-label. With `label="{caption}"`, a missing path leaves the label empty.
+path uses the default for that field. Finite numeric strings work as numbers.
+Other live arithmetic fails at lowering. Width and height size the whole
+control. The track itself is 8 points high. A local `progress.crepus` or
+`picker.crepus` component takes precedence over the corresponding built-in tag.
+An indented `"{caption}"` supplies a live label. With `label="{caption}"`,
+a missing path leaves the label empty.
 A present value must be a string, and the binding must be a path.
 A bar accepts text only as a child. Numeric constants such as `{(25)}`
 are evaluated when the template is read.
