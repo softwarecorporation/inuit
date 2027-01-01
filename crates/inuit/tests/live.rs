@@ -202,6 +202,34 @@ fn editing_survives_pending_data_that_renames_and_moves_the_field() {
 }
 
 #[test]
+fn editing_keeps_the_caret_when_a_hint_moves_a_plain_input() {
+    let mut view = screen(
+        r#"div
+  if {draft}
+    div #hint h-4
+  input #title bind=draft"#,
+        br#"{"draft":""}"#,
+    );
+    view.show(&[], 160., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.find("title"), Some(2));
+        assert!(frame.screen.nodes[2].focused);
+    })
+    .unwrap();
+    view.show(&[Input::Text("x".into())], 160., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.find("title"), Some(3));
+        let title = &frame.screen.nodes[3];
+        assert_eq!(title.text, "x");
+        assert!(title.focused);
+        assert!(title.caret.is_some());
+    })
+    .unwrap();
+    assert!(view.caret_rect().is_some());
+    view.show(&[], 180., 96., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.field().unwrap().text, "x");
+    assert!(view.caret_rect().is_some());
+}
+
+#[test]
 fn editing_survives_a_rename_without_a_handler_program() {
     let mut view = screen(
         r#"input #title bind=draft aria-label={draft} @input="preview""#,

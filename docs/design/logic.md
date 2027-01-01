@@ -136,6 +136,8 @@ and its deferred callbacks still follow the same template and list item.
 The editor keeps focus across a resize, a data update or a temporarily empty
 event name. A data update retires focus in unkeyed rows because the same
 position can now hold a different item.
+For a plain input outside a list with no edit events, the host uses its unique
+path and binding to keep the caret on the field when an edit moves it.
 Input that leaves text, composition and selection unchanged needs no additional
 layout pass. Edits between frames issue tickets as soon as the editor confirms them.
 Call `screen.dispatch(ticket)` before the next layout, including an

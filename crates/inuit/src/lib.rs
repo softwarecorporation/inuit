@@ -2803,7 +2803,9 @@ mod live {
                 let ids = if same_controls { &self.readers } else { self.readers.frame(&self.context, &frame, published) };
                 if let Some(program) = &mut self.handlers { program.bind(&frame.screen, Some(ids))?; }
                 let resolve = std::mem::take(&mut remap);
-                if self.autofocus || editor.is_some() || (resolve && self.fields.focused_path().is_some()) {
+                // A plain input can move on an edit even without a data or viewport change.
+                let plain_editor = matches!(self.keyboard_target, Some(KeyboardTarget::Editor));
+                if self.autofocus || editor.is_some() || ((resolve || plain_editor) && self.fields.focused_path().is_some()) {
                     let field = if self.autofocus {
                         frame.screen.nodes.iter().position(|node| Fields::editable(&frame, node))
                     } else {
@@ -2812,8 +2814,9 @@ mod live {
                     };
                     if let Some(index) = field {
                         changed = self.fields.sync(&frame, index, refocus, &mut published.editor);
-                        // Replaying an already consumed model would erase edits before retry.
-                        self.resync_editor = published.editor.is_some();
+                        // Only a pending model can need a retry. A focus switch also saves
+                        // the old editor, but replaying its model would erase later edits.
+                        self.resync_editor &= published.editor.is_some();
                     } else if self.fields.focused_path().is_some() {
                         // Drop preedit before handling this frame's input. A replacement
                         // model already owns its value; a resize needs our confirmed text.
