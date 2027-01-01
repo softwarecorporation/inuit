@@ -694,12 +694,9 @@ impl Lower {
     /// for a stack with the same classes, which is what they mean there.
     fn button(&mut self, element: &Element, classes: &str, known: &Value) -> Result<Vec<Value>, LowerError> {
         let mut children = self.nodes(&element.children)?;
-        // Declarations need validation, but without a following sibling they draw nothing.
-        if element.children.iter().all(|child| matches!(child, Node::LetDecl(_))) {
-            children.clear();
-        }
         let mut literal_label = None;
-        if children.is_empty() {
+        // Declarations need validation, but without a following sibling they draw nothing.
+        if children.is_empty() || element.children.iter().all(|child| matches!(child, Node::LetDecl(_))) {
             let mut label = text_node(&[], known);
             // Only the reader knows whether the selected presentation is a mesh.
             label["buttonLabel"] = json!(true);
@@ -722,7 +719,8 @@ impl Lower {
                         || (authored.is_none() && (key.starts_with("padding") || key.starts_with("margin"))));
                 }
             }
-            children.push(label);
+            // The label belongs to the button's outer scope, before any local bindings.
+            children.insert(0, label);
         }
         let mut value = json!({ "kind": "button", "style": known["style"].clone(), "children": children });
         if let Some(text) = literal_label {

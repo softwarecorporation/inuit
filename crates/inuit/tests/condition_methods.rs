@@ -57,6 +57,12 @@ fn declarations_alone_do_not_hide_a_button_label() {
     assert_texts(&lower_for_inuit(bound).unwrap(), br#"{"title":"Save"}"#, &["Save"]);
     let invalid = source.replace("\"x\"", "count + 1");
     assert!(lower_for_inuit(&invalid).unwrap_err().to_string().contains("count + 1"));
+    let live = lower_for_inuit(&source.replace("\"x\"", "name")).unwrap();
+    assert_texts(&live, br#"{"name":"Alice"}"#, &["Open"]);
+    let mut arena = [0; 64 * 1024];
+    let result = read_view_ir(live.as_bytes(), Some(br#"{"name":[]}"#), 1., &mut Scratch::new(&mut arena));
+    let error = result.expect_err("the button must validate the unused declaration");
+    assert!(error.to_string().contains("name"), "{error}");
 }
 
 #[test]
@@ -122,6 +128,11 @@ fn responsive_mesh_keeps_only_the_generated_name() {
         assert_eq!(button.name, "Port");
         assert_eq!(button.children().len(), usize::from(width < 640.));
     }
+    let local = lower_for_inuit(&format!("{source}\n    $: let unused = name")).unwrap();
+    let frame = host.frame(local.as_bytes(), br#"{"name":"A"}"#, 640., 240., 1.).unwrap();
+    let button = frame.screen.nodes.iter().find(|n| n.kind == Kind::Button).unwrap();
+    assert_eq!((button.name, button.children().len()), ("Port", 0));
+    assert!(host.frame(local.as_bytes(), br#"{"name":[]}"#, 640., 240., 1.).is_err());
     let explicit = lower_for_inuit(&format!("{source}\n    span\n      \"{{name}}\"")).unwrap();
     assert!(host.frame(explicit.as_bytes(), br#"{"name":"Port"}"#, 640., 240., 1.).is_err());
 }

@@ -555,9 +555,10 @@ The [word movement test](../crates/inuit/tests/typing.rs) covers both directions
 Give a button or input a spoken name with `label="Search files"`. A button
 with an empty body or only `let` and `default` declarations shows the label
 centered unless you set its alignment. A declaration inside the button cannot
-shadow a name in its `label` attribute. The label follows responsive text
-alignment, line limits and overflow. Padding and
-margins apply once, to the button. A mesh button keeps only the spoken name.
+shadow a name in its `label` attribute. Inuit still checks the declaration's
+value on each frame, even on a mesh button. The label follows responsive text
+alignment, line limits and overflow. Padding and margins apply once, to the
+button. A mesh button keeps only the spoken name.
 Inuit trims outer whitespace each time
 it reads a bound label, but preserves it in ordinary text. `label="{name}"` displays the
 braces literally, while `label={name}` reads the current name. Without a

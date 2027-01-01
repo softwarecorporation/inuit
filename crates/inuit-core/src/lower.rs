@@ -1263,7 +1263,7 @@ impl<'a> Lower<'a, '_> {
 
     fn button_label(&self, children: &[Json<'a>]) -> Option<Json<'a>> {
         match children {
-            [child] if self.template && child.field("kind").and_then(Json::str) == Some("text")
+            [child, ..] if self.template && child.field("kind").and_then(Json::str) == Some("text")
                 && child.field("buttonLabel").and_then(Json::bool) == Some(true) => Some(*child),
             _ => None,
         }
@@ -1283,13 +1283,11 @@ impl<'a> Lower<'a, '_> {
         scratch: &mut Scratch<'a>,
     ) -> Result<(), ReadError> {
         let children = node.field("children").map(Json::arr).unwrap_or(&[]);
-        // An authored child must still reach mesh validation, even if its binding is empty.
-        if self.button_label(children).is_some()
-            && self.nodes.as_slice().get(at as usize).is_some_and(Node::is_mesh_object) {
-            return Ok(());
-        }
         if !children.is_empty() {
-            for (index, child) in children.iter().enumerate() {
+            // An authored child must still reach mesh validation, even if its binding is empty.
+            let skip_label = self.button_label(children).is_some()
+                && self.nodes.as_slice().get(at as usize).is_some_and(Node::is_mesh_object);
+            for (index, child) in children.iter().enumerate().skip(usize::from(skip_label)) {
                 self.node(*child, scope, at, depth + 1, index as u32, None, None, children, scratch)?;
             }
         } else {
