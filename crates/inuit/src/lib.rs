@@ -2788,15 +2788,14 @@ mod live {
                 let mut changed = false;
                 // An edit can move or remove its own control. Read the identity
                 // while the anchor still indexes the previous layout.
-                let editor =
-                    if self.handlers.is_some() && self.fields.focused_path().is_some() {
-                        self.fields
-                            .anchor()
-                            .and_then(|a| self.readers.editor(a.node))
-                            .map(KeyboardTarget::BoundEditor)
-                    } else {
-                        None
-                    };
+                let editor = if self.fields.focused_path().is_some() {
+                    self.fields
+                        .anchor()
+                        .and_then(|a| self.readers.editor(a.node))
+                        .map(KeyboardTarget::BoundEditor)
+                } else {
+                    None
+                };
                 let ids = if same_controls { &self.readers } else { self.readers.frame(&self.context, &frame, published) };
                 if let Some(program) = &mut self.handlers { program.bind(&frame.screen, Some(ids))?; }
                 let resolve = std::mem::take(&mut remap);

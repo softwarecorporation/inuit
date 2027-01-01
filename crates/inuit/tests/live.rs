@@ -202,6 +202,21 @@ fn editing_survives_pending_data_that_renames_and_moves_the_field() {
 }
 
 #[test]
+fn editing_survives_a_rename_without_a_handler_program() {
+    let mut view = screen(
+        r#"input #title bind=draft aria-label={draft} @input="preview""#,
+        br#"{"draft":""}"#,
+    );
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    let before = view.reader_key(0).into_owned();
+    view.handle().set_data(br#"{"draft":"a"}"#).unwrap();
+    view.show(&[Input::Text("x".into())], 160., 96., 1., &mut |_| {})
+        .unwrap();
+    assert_eq!(view.field().unwrap().text, "ax");
+    assert_ne!(view.reader_key(0), before);
+}
+
+#[test]
 fn editing_does_not_follow_an_unkeyed_replacement_after_set_data() {
     if inuit_inaug::handler().is_none() {
         return;
