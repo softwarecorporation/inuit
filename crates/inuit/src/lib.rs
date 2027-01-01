@@ -2810,6 +2810,7 @@ mod live {
                 let target = batch_editor.as_ref().or(self.keyboard_target.as_ref());
                 let plain_editor = matches!(target, Some(KeyboardTarget::Editor))
                     || (text_changed && matches!(target, Some(KeyboardTarget::Ambiguous)));
+                let mut switched = self.autofocus;
                 if self.autofocus || editor.is_some() || ((resolve || plain_editor) && self.fields.focused_path().is_some()) {
                     let field = if self.autofocus {
                         frame.screen.nodes.iter().position(|node| Fields::editable(&frame, node))
@@ -2858,7 +2859,6 @@ mod live {
                     continue;
                 }
                 let mut control_rect = control_rect(&frame, ReaderTarget::Live);
-                let mut switched = false;
                 let mut before_focus_change = |fields: &mut Fields| {
                     switched = true;
                     fields.bind_confirmed(&mut self.context);
@@ -3008,7 +3008,7 @@ mod live {
                     }
                 }
                 if changed {
-                    // Tab or a tap can select a different editor before this batch
+                    // Autofocus, Tab or a tap can select an editor before this batch
                     // publishes a keyboard target. Remember twins before typing
                     // can remove one of them from the next layout.
                     if switched {

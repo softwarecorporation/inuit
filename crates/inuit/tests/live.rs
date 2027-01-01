@@ -249,6 +249,15 @@ fn editing_keeps_the_caret_when_a_hint_moves_a_plain_input() {
 }
 
 #[test]
+fn typing_on_the_first_frame_drops_autofocused_twin_focus() {
+    let mut view = screen("div\n  input #title bind=draft\n  input #title bind=draft", br#"{"draft":"ab"}"#);
+    view.show(&[Input::Text("x".into())], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.field().is_none() && view.caret_rect().is_none());
+    assert_eq!(view.accessibility().len(), 2);
+    assert!(view.accessibility().iter().all(|node| !node.focused && node.value.as_deref() == Some("abx")));
+}
+
+#[test]
 fn tab_and_typing_in_one_frame_drop_twin_focus_after_the_edit() {
     for (sibling, data, expected, count) in [
         ("input #title bind=draft", r#"{"draft":"ab"}"#, "abx", 2),

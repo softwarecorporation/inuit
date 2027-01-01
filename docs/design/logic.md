@@ -140,9 +140,12 @@ For a plain input outside a list with no edit events, the host uses its unique
 path and binding to keep the caret on the field when an edit moves it.
 Two inputs with the same path and binding can keep focus through Tab, caret
 movement and marked text. If focus moves both twins off the selected slot,
-a script drops focus; the live editor can still accept text. Confirming an
-edit keeps the text and drops focus if the pair existed before or after the
-edit, even when Tab and typing arrived together. The host also drops focus
+a script drops focus. The live editor can still accept text, but its old
+slot leaves it without a visible focus style or caret. For a published
+editor or one selected by autofocus, Tab or a direct tap in the same frame,
+the host keeps confirmed text and drops focus if the pair existed before or
+after the edit. A queued activation or a later edit in an editor without
+visible focus can bypass that check. The host also drops focus
 if correcting `inuit.focusNode` once moves the input again.
 Input that leaves text, composition and selection unchanged needs no additional
 layout pass. Edits between frames issue tickets as soon as the editor confirms them.

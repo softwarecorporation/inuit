@@ -941,9 +941,12 @@ before drawing the caret. A following step can omit the field key even if
 the edit inserted or removed a sibling. When two plain inputs share a path
 and binding, Tab and caret movement keep focus while the selected node stays
 in place. If focus itself moves both twins off the selected slot, a script
-drops focus rather than guessing which twin moved. A live screen can still
-accept text through its open editor. When either renderer confirms an edit,
-it keeps the text but drops focus if the pair existed before or after the edit.
+drops focus rather than guessing which twin moved. A live editor can still
+accept text, but the old slot shows neither a focus style nor a caret.
+Scripts keep confirmed text and drop focus if the pair existed before or
+after the edit. Live screens do this for a published editor or one selected
+by autofocus, Tab or a direct tap in the same frame. A queued activation or
+an editor left open without visible focus can miss that check.
 Both renderers correct the caret once per edit. If a condition on
 `inuit.focusNode` moves the field again during that correction, they keep
 the confirmed text and drop focus instead of redrawing indefinitely.
