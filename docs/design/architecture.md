@@ -936,6 +936,20 @@ editor writes to the new address. Outside a list the path and button event or
 input binding must identify one control before and after the change. A missing,
 disabled or ambiguous target loses focus. `inuit.focusNode` selects the stop
 in reading order so only that node takes the focus style and caret.
+After a script edits a field, the host looks up its path and binding again
+before drawing the caret. A following step can omit the field key even if
+the edit inserted or removed a sibling. When two plain inputs share a path
+and binding, Tab and caret movement keep focus while the selected node stays
+in place. If focus itself moves both twins off the selected slot, a script
+drops focus rather than guessing which twin moved. A live editor can still
+accept text, but the old slot shows neither a focus style nor a caret.
+Scripts keep confirmed text and drop focus if the pair existed before or
+after the edit. Live screens do this for a published editor or one selected
+by autofocus, Tab or a direct tap in the same frame. A queued activation or
+an editor left open without visible focus can miss that check.
+Both renderers correct the caret once per edit. If a condition on
+`inuit.focusNode` moves the field again during that correction, they keep
+the confirmed text and drop focus instead of redrawing indefinitely.
 The reader ignores surrounding whitespace when it builds the write address,
 just as it does when reading the value. This applies to [nested loops](../../crates/inuit/tests/editing.rs)
 and their fields. Each trailing `iter()` preserves item positions, so

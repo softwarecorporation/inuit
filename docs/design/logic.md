@@ -138,11 +138,31 @@ event name. A data update retires focus in unkeyed rows because the same
 position can now hold a different item.
 For a plain input outside a list with no edit events, the host uses its unique
 path and binding to keep the caret on the field when an edit moves it.
+In a script, `cmd+a` selects the focused input's text whether Tab or a step
+that names the input gave it focus.
+
+Two inputs with the same path and binding can keep focus through Tab and caret
+movement. If a caret move or composition reveals a twin at the selected node
+index, the editor adopts its single-line or multiline mode. The editable
+input at that slot keeps the preview if its path and binding match and the
+same input batch has no confirmed change. Cancelling removes the preview.
+Confirming keeps the text and drops focus if both inputs remain. A change
+of width or a data update requires a unique target again, so ambiguous
+twins lose focus and any unconfirmed text.
+
+If focus moves both twins off the selected slot, a script drops focus.
+The live editor can still accept text, but its old slot leaves it without
+a visible focus style or caret. For a published editor or one selected by
+autofocus, Tab or a direct tap in the same frame, the host keeps confirmed
+text and drops focus if the pair existed before or after the edit. A queued
+activation or a later edit in an editor without visible focus can bypass
+that check. The host also drops focus if correcting `inuit.focusNode` once
+moves the input again.
 Input that leaves text, composition and selection unchanged needs no additional
 layout pass. Edits between frames issue tickets as soon as the editor confirms them.
-Call `screen.dispatch(ticket)` before the next layout, including an
-internal relayout. A failed layout or cached redraw
-also retires the previous ticket. Use immediate dispatch in a native window.
+Call `screen.dispatch(ticket)` before the next layout, including an internal
+relayout. A failed layout or cached redraw also retires the previous ticket.
+Use immediate dispatch in a native window.
 
 `replace_ir` validates the new document's events before committing a change.
 On success it keeps the registered handlers, retires pending tickets and

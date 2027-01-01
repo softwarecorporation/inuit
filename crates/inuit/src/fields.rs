@@ -58,6 +58,8 @@ struct Focused {
     /// The text as it was last reported in a change, which the text of a
     /// composition is not part of until it is confirmed.
     confirmed: String,
+    /// A selection move needs a redraw but does not invalidate a twin's focus.
+    pending_change: bool,
     /// The confirmed text when a model update first failed before sync.
     before_retry: Option<Box<str>>,
     selection: Selection,
@@ -219,14 +221,15 @@ impl Fields {
 
     pub(super) fn save_departure(&mut self, saved: &mut Option<Box<SavedEditor>>) {
         let Some(field) = self.focused.take() else { return };
+        let ring = self.keyboard.take();
         // A batch can visit the published editor more than once. Keep its
         // latest departure, never the editor visited between two departures.
         match saved {
             Some(old) if old.0.location == field.location && old.0.path == field.path && old.0.bind == field.bind => {
-                **old = SavedEditor(field, self.keyboard.take());
+                **old = SavedEditor(field, ring);
             }
             Some(_) => {}
-            None => *saved = Some(Box::new(SavedEditor(field, self.keyboard.take()))),
+            None => *saved = Some(Box::new(SavedEditor(field, ring))),
         }
     }
 
@@ -282,6 +285,54 @@ impl Fields {
         context
     }
 
+    pub(super) fn take_change(&mut self) -> bool {
+        self.focused.as_mut().is_some_and(|field| std::mem::take(&mut field.pending_change))
+    }
+
+    pub(super) fn composing(&self) -> bool {
+        self.focused.as_ref().is_some_and(|field| field.marked.is_some())
+    }
+
+    pub(super) fn anchored_editor(&self, frame: &Frame<'_>) -> Option<usize> {
+        let field = self.focused.as_ref()?;
+        let index = field.location.node;
+        let node = frame.screen.nodes.get(index)?;
+        (Self::editable(frame, node) && node.path == field.path && node.bind == field.bind).then_some(index)
+    }
+
+    /// A twin may disappear on the next frame, leaving a unique but wrong target.
+    pub fn prepare_script_edit(&mut self, frame: &Frame<'_>, context: &mut Value) {
+        if self.unique_script_editor(frame).is_none() {
+            self.bind_confirmed(context);
+            self.restore_ring(None);
+        }
+    }
+
+    fn unique_script_editor(&self, frame: &Frame<'_>) -> Option<usize> {
+        let field = self.focused.as_ref()?;
+        let mut matches = frame.screen.nodes.iter().enumerate().filter(|(_, node)| {
+            node.kind == Kind::Input && node.path == field.path && node.bind == field.bind
+        });
+        let (index, node) = matches.next()?;
+        (matches.next().is_none() && Self::editable(frame, node)).then_some(index)
+    }
+
+    /// Resolve the script's editor after an edit changes the tree. Redraw if
+    /// the caret moved to a different node or the field lost focus.
+    pub fn sync_script_editor(&mut self, frame: &Frame<'_>, context: &mut Value, correcting: bool) -> bool {
+        let changed = self.take_change();
+        if self.focused.is_none() { return false; }
+        let target = if !changed && !correcting { self.anchored_editor(frame) } else { None };
+        if let Some(index) = target.or_else(|| self.unique_script_editor(frame))
+            && let Some(redraw) = self.sync(frame, index, false, correcting, &mut None)
+        {
+            return redraw;
+        }
+        self.bind_confirmed(context);
+        self.restore_ring(None);
+        true
+    }
+
     pub(super) fn binding(&self) -> Option<&str> {
         self.focused.as_ref().map(|f| f.bind.as_str())
     }
@@ -295,7 +346,9 @@ impl Fields {
 
     /// Only called after resolving the same control. A moved row gets a new
     /// binding address, but an echo of its confirmed value keeps its preedit.
-    pub(super) fn sync(&mut self, frame: &Frame<'_>, index: usize, replaced: bool, saved: &mut Option<Box<SavedEditor>>) -> bool {
+    /// If correcting focus itself moved the field again, there is no stable
+    /// target for this edit. Return None so the caller drops focus.
+    pub(super) fn sync(&mut self, frame: &Frame<'_>, index: usize, replaced: bool, correcting: bool, saved: &mut Option<Box<SavedEditor>>) -> Option<bool> {
         let node = &frame.screen.nodes[index];
         let location = frame.anchor(index, None);
         if let Some(field) = &mut self.focused {
@@ -304,19 +357,21 @@ impl Fields {
             if model.is_some_and(|text| field.confirmed != text && prior.as_deref() != Some(text)) {
                 *saved = self.focused.take().map(|old| Box::new(SavedEditor(old, self.keyboard.clone())));
             } else {
+                field.sync_line_mode(node.multiline);
                 let moved = field.location != location || field.path != node.path || field.bind != node.bind;
                 if moved {
+                    if correcting { return None; }
                     field.location = location;
                     node.key.clone_into(&mut field.key);
                     node.path.clone_into(&mut field.path);
                     node.bind.clone_into(&mut field.bind);
                     self.move_ring(Some((node.path, location)));
                 }
-                return moved || replaced;
+                return Some(moved || replaced);
             }
         }
         self.move_ring(Some((node.path, location)));
-        self.focus_node(frame, Some(location), |_| {})
+        Some(self.focus_node(frame, Some(location), |_| {}))
     }
 
     /// Gives the focus to the input a point of the screen is on, or takes it
@@ -390,15 +445,17 @@ impl Fields {
 
     pub(crate) fn reflow(&mut self, frame: &Frame<'_>) {
         let Some(field) = &mut self.focused else { return };
-        let Some(p) = &mut field.paragraph else { return };
         let i = field.location.node;
-        if frame.screen.nodes.get(i).is_none_or(|n| n.path != field.path) { return; }
+        let Some(node) = frame.screen.nodes.get(i) else { return };
+        if node.path != field.path || node.bind != field.bind || !Self::editable(frame, node) { return; }
+        // A caret move can reveal a twin without triggering a focus remap.
+        field.sync_line_mode(node.multiline);
+        let Some(p) = &mut field.paragraph else { return };
         let laid = &frame.layout.nodes[i];
         if let Some(text) = laid.text {
             p.dirty = false;
             p.line = text.height / text.lines.max(1) as f32;
             p.cells.clear();
-            let node = &frame.screen.nodes[i];
             p.mask = None;
             if !field.text.is_empty() && field.text == value(frame, node) {
                 if field.text != node.text { p.mask = Some(node.text.to_owned()); }
@@ -435,6 +492,7 @@ impl Fields {
                     bind: input.bind.to_string(),
                     selection: Selection::at(text.len()),
                     confirmed: text.clone(),
+                    pending_change: false,
                     before_retry: None,
                     text,
                     arrows: ArrowOrder::Check,
@@ -754,6 +812,12 @@ impl Fields {
 }
 
 impl Focused {
+    fn sync_line_mode(&mut self, multiline: bool) {
+        if self.paragraph.is_some() != multiline {
+            self.paragraph = multiline.then(Paragraph::default);
+        }
+    }
+
     // A commit can join neighbouring characters. Put a lone caret after the
     // join, or include the whole joined grapheme in a nonempty selection.
     fn select_whole_graphemes(&mut self) {
@@ -784,6 +848,7 @@ impl Focused {
         self.marked = None;
         (self.text != self.confirmed).then(|| {
             self.confirmed.clone_from(&self.text);
+            self.pending_change = true;
             Change { key: self.key.clone(), path: self.path.clone(), value: self.text.clone() }
         })
     }
@@ -962,8 +1027,9 @@ pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Op
         Some(key) => fields.focus_key(frame, key)?,
         // A step that names no field edits the input that has the focus of the keyboard.
         None => {
-            let path = fields.keyboard_focus().ok_or_else(|| format!("a step that types names the field by its key: {step}"))?;
-            let Some(anchor) = fields.anchor().filter(|a| frame.screen.nodes.get(a.node).is_some_and(|node| node.path == path && node.kind == Kind::Input)) else {
+            let Some(anchor) = fields.anchor().filter(|a| frame.screen.nodes.get(a.node).is_some_and(|node| {
+                node.kind == Kind::Input && Some(node.path) == fields.focused_path() && Some(node.bind) == fields.binding()
+            })) else {
                 return Err(format!("a step that types names the field by its key: {step}"));
             };
             fields.focus_node(frame, Some(anchor), |_| {})

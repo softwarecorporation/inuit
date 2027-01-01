@@ -255,7 +255,7 @@ fn render(args: &[String]) -> Result<(), String> {
                         && let Some(line) = presses.and_then(inuit::command_line) {
                         println!("{line}");
                         let select_all = matches!(line["key"].as_str(), Some("cmd+a" | "cmd+select-all"))
-                            && fields.keyboard_focus().is_some() && fields.keyboard_focus() == fields.focused_path();
+                            && fields.focused_path().is_some();
                         if !names_field && !select_all && !(multiline && matches!(presses, Some("left" | "right"))) {
                             continue;
                         }
@@ -273,6 +273,7 @@ fn render(args: &[String]) -> Result<(), String> {
                         let change = inuit::replay(&frame, &mut fields, &step).map_err(|message| format!("{path}: {message}"))?;
                         changed = true;
                         if let Some(change) = change {
+                            fields.prepare_script_edit(&frame, &mut context);
                             println!("{}", inuit::change_line(&change, &inuit::new_id()?));
                         }
                     } else {
@@ -283,9 +284,14 @@ fn render(args: &[String]) -> Result<(), String> {
             if changed {
                 // The next step is taken on the screen as it stands after this
                 // one, with the edit, the focus or the press in its context.
-                drop(frame);
-                bound = serde_json::to_vec(&fields.drawing_context(&context)).map_err(|e| e.to_string())?;
-                frame = host.frame(&ir, &bound, width, height, scale).map_err(|e| e.to_string())?;
+                let mut correcting = false;
+                loop {
+                    drop(frame);
+                    bound = serde_json::to_vec(&fields.drawing_context(&context)).map_err(|e| e.to_string())?;
+                    frame = host.frame(&ir, &bound, width, height, scale).map_err(|e| e.to_string())?;
+                    if !fields.sync_script_editor(&frame, &mut context, correcting) { break; }
+                    correcting = true;
+                }
                 redrawn = true;
             }
         }

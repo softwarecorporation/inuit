@@ -215,6 +215,7 @@ fn editing_keeps_the_caret_when_a_hint_moves_a_plain_input() {
         assert!(frame.screen.nodes[2].focused);
     })
     .unwrap();
+    let original = view.accessibility()[0].rect;
     view.show(&[Input::Text("x".into())], 160., 96., 1., &mut |frame| {
         assert_eq!(frame.screen.find("title"), Some(3));
         let title = &frame.screen.nodes[3];
@@ -223,10 +224,215 @@ fn editing_keeps_the_caret_when_a_hint_moves_a_plain_input() {
         assert!(title.caret.is_some());
     })
     .unwrap();
+    let title = &view.accessibility()[0];
+    assert!(title.focused);
+    assert_eq!(title.value.as_deref(), Some("x"));
+    assert!(title.rect[1] > original[1]);
     assert!(view.caret_rect().is_some());
     view.show(&[], 180., 96., 1., &mut |_| {}).unwrap();
     assert_eq!(view.field().unwrap().text, "x");
     assert!(view.caret_rect().is_some());
+    view.show(&[Input::Key(Key::Backspace)], 180., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.find("title"), Some(2));
+        let title = &frame.screen.nodes[2];
+        assert!(title.text.is_empty() && title.focused && title.caret.is_some());
+    })
+    .unwrap();
+    let mark = Input::Marked { text: "猫".into(), selected: 0..1 };
+    view.show(&[mark], 180., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.find("title"), Some(3));
+        let title = &frame.screen.nodes[3];
+        assert!(title.focused && title.caret.unwrap().marked.is_some());
+    })
+    .unwrap();
+    assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+}
+
+#[test]
+fn typing_on_the_first_frame_drops_autofocused_twin_focus() {
+    let mut view = screen("div\n  input #title bind=draft\n  input #title bind=draft", br#"{"draft":"ab"}"#);
+    view.show(&[Input::Text("x".into())], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.field().is_none() && view.caret_rect().is_none());
+    assert_eq!(view.accessibility().len(), 2);
+    assert!(view.accessibility().iter().all(|node| !node.focused && node.value.as_deref() == Some("abx")));
+}
+
+#[test]
+fn tab_and_typing_in_one_frame_drop_twin_focus_after_the_edit() {
+    for (sibling, data, expected, count) in [
+        ("input #title bind=draft", r#"{"draft":"ab"}"#, "abx", 2),
+        ("if {!draft}\n    input #title bind=draft", r#"{"draft":""}"#, "x", 1),
+    ] {
+        let source = format!("div\n  input #title bind=draft\n  {sibling}");
+        let mut view = screen(&source, data.as_bytes());
+        view.show(&[Input::Key(Key::Tab), Input::Text("x".into())], 160., 96., 1., &mut |_| {}).unwrap();
+        assert!(view.field().is_none() && view.caret_rect().is_none());
+        assert_eq!(view.accessibility().len(), count);
+        assert!(view.accessibility().iter().all(|node| !node.focused && node.value.as_deref() == Some(expected)));
+    }
+}
+
+#[test]
+fn a_plain_twin_keeps_marked_text_until_confirmation() {
+    for sibling in ["input #title bind=draft", "if {draft}\n    input #title bind=draft"] {
+        let source = format!("div\n  input #title bind=draft\n  {sibling}");
+        let mut view = screen(&source, br#"{"draft":""}"#);
+        if sibling.starts_with("input") {
+            view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+        }
+        let mark = Input::Marked { text: "猫".into(), selected: 0..1 };
+        view.show(&[mark], 160., 96., 1., &mut |_| {}).unwrap();
+        assert_eq!(view.accessibility().len(), 2, "{sibling}");
+        assert!(view.accessibility()[0].focused && !view.accessibility()[1].focused);
+        assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+        assert_eq!(view.field().unwrap().text, "猫");
+        view.show(&[Input::Unmarked], 160., 96., 1., &mut |_| {}).unwrap();
+        assert!(view.field().is_none() && view.caret_rect().is_none());
+        assert_eq!(view.accessibility().len(), 2);
+        assert!(view.accessibility().iter().all(|node| !node.focused && node.value.as_deref() == Some("猫")));
+    }
+}
+
+#[test]
+fn tab_and_marked_text_in_one_frame_select_the_second_twin() {
+    let mut view = screen("div\n  input #title bind=draft\n  input #title bind=draft", br#"{"draft":""}"#);
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.accessibility()[0].focused);
+    let mark = Input::Marked { text: "猫".into(), selected: 0..1 };
+    view.show(&[Input::Key(Key::Tab), mark], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(!view.accessibility()[0].focused && view.accessibility()[1].focused);
+    assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+    assert_eq!(view.field().unwrap().text, "猫");
+    view.show(&[Input::Unmarked], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.field().is_none() && view.caret_rect().is_none());
+    assert!(view.accessibility().iter().all(|node| !node.focused && node.value.as_deref() == Some("猫")));
+}
+
+#[test]
+fn the_host_applies_marked_text_to_the_twin_selected_by_tab() {
+    let mut view = screen("div\n  input #title bind=draft\n  input #title bind=draft", br#"{"draft":""}"#);
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    view.show(&[Input::Key(Key::Tab)], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.accessibility()[1].focused);
+    view.apply(&Input::Marked { text: "猫".into(), selected: 0..1 }).unwrap();
+    assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(!view.accessibility()[0].focused && view.accessibility()[1].focused);
+    assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+    assert_eq!(view.field().unwrap().text, "猫");
+    view.apply(&Input::Unmarked).unwrap();
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.field().is_none() && view.caret_rect().is_none());
+    assert!(view.accessibility().iter().all(|node| !node.focused && node.value.as_deref() == Some("猫")));
+}
+
+#[test]
+fn marked_text_stays_in_the_selected_slot_when_a_twin_appears_before_the_input() {
+    let source = "div\n  if {draft}\n    input #title bind=draft\n  input #title bind=draft";
+    let mut view = screen(source, br#"{"draft":""}"#);
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.accessibility().len(), 1);
+    assert!(view.accessibility()[0].focused);
+    view.apply(&Input::Marked { text: "猫".into(), selected: 0..1 }).unwrap();
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.accessibility().len(), 2);
+    assert!(view.accessibility()[0].focused && !view.accessibility()[1].focused);
+    let [_, top, _, height] = view.accessibility()[0].rect;
+    let (_, y, _, h) = view.caret_rect().unwrap();
+    assert!(y >= top && y + h <= top + height);
+    assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+    assert_eq!(view.field().unwrap().text, "猫");
+}
+
+#[test]
+fn enter_uses_the_line_mode_of_the_twin_revealed_by_composition() {
+    for (first, original, expected) in [("multiline", "", "\n"), ("", "multiline", "猫")] {
+        let source = format!("div\n  if {{draft}}\n    input #title bind=draft {first}\n  input #title bind=draft {original}");
+        let mut view = screen(&source, br#"{"draft":""}"#);
+        view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+        view.apply(&Input::Marked { text: "猫".into(), selected: 0..1 }).unwrap();
+        view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+        assert!(view.accessibility()[0].focused && !view.accessibility()[1].focused);
+        let [_, top, _, height] = view.accessibility()[0].rect;
+        let (_, y, _, h) = view.caret_rect().unwrap();
+        assert!(y >= top && y + h <= top + height);
+        assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+        view.apply(&Input::Key(Key::Enter)).unwrap();
+        let field = view.field().unwrap();
+        assert_eq!(field.text, expected, "{source}");
+        assert_eq!(field.marked, if first == "multiline" { None } else { Some((0, 1)) });
+    }
+}
+
+#[test]
+fn a_caret_move_can_reveal_a_multiline_twin_in_the_selected_slot() {
+    let source = "div\n  if {inuit.fields.title.caret == 1}\n    input #title bind=draft multiline\n  input #title bind=draft\n  input #title bind=draft";
+    let mut view = screen(source, br#"{"draft":"ab"}"#);
+    view.show(&[], 160., 144., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.accessibility().len(), 2);
+    assert_eq!(view.field().unwrap().caret, 2);
+    let left = Input::Key(Key::Move { to: inuit_core::edit::Move::Backward, extend: false });
+    view.show(&[left], 160., 144., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.accessibility().len(), 3);
+    assert!(view.accessibility()[0].focused);
+    view.apply(&Input::Key(Key::Enter)).unwrap();
+    assert_eq!(view.field().unwrap().text, "a\nb");
+}
+
+#[test]
+fn the_host_can_cancel_marked_text_that_revealed_a_twin() {
+    let source = "div\n  input #title bind=draft\n  if {draft}\n    input #title bind=draft";
+    let mut view = screen(source, br#"{"draft":""}"#);
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    view.apply(&Input::Marked { text: "猫".into(), selected: 0..1 }).unwrap();
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.accessibility().len(), 2);
+    assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+    view.apply(&Input::Text(String::new())).unwrap();
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.accessibility().len(), 1);
+    assert!(view.accessibility()[0].focused);
+    assert_eq!(view.field().unwrap().marked, None);
+    assert_eq!(view.field().unwrap().text, "");
+}
+
+#[test]
+fn marked_text_cannot_keep_a_removed_or_disabled_editor_open() {
+    for input in ["if {!draft}\n    input #title bind=draft", "input #title bind=draft disabled={draft}"] {
+        let mut view = screen(&format!("div\n  {input}"), br#"{"draft":""}"#);
+        let mark = Input::Marked { text: "猫".into(), selected: 0..1 };
+        view.show(&[mark], 160., 96., 1., &mut |_| {}).unwrap();
+        assert!(view.field().is_none() && view.caret_rect().is_none());
+        assert_eq!(view.accessibility()[0].value.as_deref(), Some(""));
+        assert!(!view.accessibility()[0].focused);
+    }
+}
+
+#[test]
+fn moving_the_live_caret_keeps_a_twin_focused_until_typing() {
+    let mut view = screen("div\n  input #title bind=draft\n  input #title bind=draft", br#"{"draft":"ab"}"#);
+    view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+    let left = Input::Key(Key::Move { to: inuit_core::edit::Move::Backward, extend: false });
+    view.show(&[left], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.accessibility()[0].focused);
+    view.show(&[Input::Text("x".into())], 160., 96., 1., &mut |_| {}).unwrap();
+    assert!(view.field().is_none());
+    assert!(view.accessibility().iter().all(|node| !node.focused && node.value.as_deref() == Some("axb")));
+}
+
+#[test]
+fn editing_drops_ambiguous_plain_inputs_instead_of_following_a_twin() {
+    for sibling in ["input #title bind=draft", "if {draft}\n    input #title bind=draft"] {
+        let source = format!("div\n  if {{draft}}\n    div #hint h-4\n  input #title bind=draft\n  {sibling}");
+        let mut view = screen(&source, br#"{"draft":""}"#);
+        view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+        assert!(view.accessibility()[0].focused);
+        view.show(&[Input::Text("x".into())], 160., 96., 1., &mut |_| {})
+            .unwrap();
+        assert!(view.field().is_none() && view.caret_rect().is_none());
+        assert_eq!(view.accessibility().len(), 2);
+        assert!(view.accessibility().iter().all(|input| !input.focused && input.value.as_deref() == Some("x")));
+    }
 }
 
 #[test]
