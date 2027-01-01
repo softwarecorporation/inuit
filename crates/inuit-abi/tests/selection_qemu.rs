@@ -44,6 +44,40 @@ const PROGRESS: &[(&str, &str)] = &[
 ];
 
 #[test]
+fn control_sizes_follow_the_current_frame() {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    for tag in ["progress value=30", "picker bind=mode"] {
+        let ir = inuit_crepus::lower_for_inuit(&format!("{tag} #control w-[{{width}}px] h-[{{height}}px]")).unwrap();
+        for (width, height) in [(128, 72), (217, 90)] {
+            let data = serde_json::json!({"width":width, "height":height}).to_string();
+            let frame = host.frame(ir.as_bytes(), data.as_bytes(), 320., 144., 1.).unwrap();
+            let index = frame.screen.nodes.iter().position(|node| node.key == "control").unwrap();
+            let rect = frame.layout.nodes[index].rect;
+            assert_eq!((rect.w, rect.h), (width as f32, height as f32), "{tag}");
+        }
+    }
+}
+
+#[test]
+fn colon_control_values_match_ordinary_bindings() {
+    let lower = inuit_crepus::lower_for_inuit;
+    let ir = lower("picker bind=mode\n  option :value=\"manual\" \"Automatic\"").unwrap();
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 320., 64., 1.).unwrap();
+    assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["key"], "manual");
+    for source in [
+        "progress :value=30 :max=80",
+        "progress :value={amount}",
+        "picker bind=mode\n  option :value=\"manual\" \"Automatic\"",
+    ] {
+        assert_eq!(lower(source).unwrap(), lower(&source.replace(':', "")).unwrap(), "{source}");
+    }
+    for source in ["progress :value=1 :value=2", "progress value=1 :value=2"] {
+        assert!(lower(source).unwrap_err().to_string().contains("duplicate"));
+    }
+}
+
+#[test]
 fn progress_fills_only_its_share_of_the_track() {
     let ir = inuit_crepus::lower_for_inuit(PROGRESS[0].0).unwrap();
     let tree: serde_json::Value = serde_json::from_str(&ir).unwrap();
@@ -100,6 +134,8 @@ const PICKERS: &[(&str, &str)] = &[
     ("picker bind=mode\n  span \"Dynamic\"", r#"{"mode":"dynamic"}"#),
     ("picker bind=mode\n  span \"{one}\"\n  span \"{two}\"", r#"{"mode":"","two":""}"#),
     ("picker bind=mode\n  option value={code} \"Pending\"\n  span \"日本語\"\n  span \"!!!\"", r#"{"mode":""}"#),
+    ("picker bind=mode w-[{width}px] h-[{height}px]\n  option :value=\"manual\" \"Auto\"",
+        r#"{"mode":"manual","width":80,"height":48}"#),
 ];
 
 #[test]
