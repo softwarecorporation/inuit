@@ -337,8 +337,26 @@ fn marked_text_stays_in_the_selected_slot_when_a_twin_appears_before_the_input()
     view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
     assert_eq!(view.accessibility().len(), 2);
     assert!(view.accessibility()[0].focused && !view.accessibility()[1].focused);
+    let [_, top, _, height] = view.accessibility()[0].rect;
+    let (_, y, _, h) = view.caret_rect().unwrap();
+    assert!(y >= top && y + h <= top + height);
     assert_eq!(view.field().unwrap().marked, Some((0, 1)));
     assert_eq!(view.field().unwrap().text, "猫");
+}
+
+#[test]
+fn enter_uses_the_line_mode_of_the_twin_revealed_by_composition() {
+    for (first, original, expected) in [("multiline", "", "\n"), ("", "multiline", "猫")] {
+        let source = format!("div\n  if {{draft}}\n    input #title bind=draft {first}\n  input #title bind=draft {original}");
+        let mut view = screen(&source, br#"{"draft":""}"#);
+        view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+        view.apply(&Input::Marked { text: "猫".into(), selected: 0..1 }).unwrap();
+        view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+        assert!(view.accessibility()[0].focused && !view.accessibility()[1].focused);
+        assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+        view.apply(&Input::Key(Key::Enter)).unwrap();
+        assert_eq!(view.field().unwrap().text, expected, "{source}");
+    }
 }
 
 #[test]

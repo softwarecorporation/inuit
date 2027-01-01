@@ -358,6 +358,9 @@ impl Fields {
             if model.is_some_and(|text| field.confirmed != text && prior.as_deref() != Some(text)) {
                 *saved = self.focused.take().map(|old| Box::new(SavedEditor(old, self.keyboard.clone())));
             } else {
+                if field.paragraph.is_some() != node.multiline {
+                    field.paragraph = node.multiline.then(Paragraph::default);
+                }
                 let moved = field.location != location || field.path != node.path || field.bind != node.bind;
                 if moved {
                     if correcting { return None; }

@@ -141,11 +141,11 @@ path and binding to keep the caret on the field when an edit moves it.
 Two inputs with the same path and binding can keep focus through Tab and caret
 movement. During composition, the editable input at the selected node index
 keeps the preview if its path and binding match and the same input batch
-has no confirmed change. A newly revealed twin can occupy that slot.
-Cancelling removes the preview. Confirming keeps the text and drops focus
-if both inputs remain. A change of width or a data update requires a unique
-target again, so ambiguous twins lose focus and any unconfirmed text.
-
+has no confirmed change. If a newly revealed twin occupies that slot, the
+live editor adopts its single-line or multiline mode without clearing the
+preview. Cancelling removes the preview. Confirming keeps the text and drops
+focus if both inputs remain. A change of width or a data update requires a
+unique target again, so ambiguous twins lose focus and any unconfirmed text.
 If focus moves both twins off the selected slot, a script drops focus.
 The live editor can still accept text, but its old slot leaves it without
 a visible focus style or caret. For a published editor or one selected by
@@ -156,9 +156,9 @@ that check. The host also drops focus if correcting `inuit.focusNode` once
 moves the input again.
 Input that leaves text, composition and selection unchanged needs no additional
 layout pass. Edits between frames issue tickets as soon as the editor confirms them.
-Call `screen.dispatch(ticket)` before the next layout, including an
-internal relayout. A failed layout or cached redraw
-also retires the previous ticket. Use immediate dispatch in a native window.
+Call `screen.dispatch(ticket)` before the next layout, including an internal
+relayout. A failed layout or cached redraw also retires the previous ticket.
+Use immediate dispatch in a native window.
 
 `replace_ir` validates the new document's events before committing a change.
 On success it keeps the registered handlers, retires pending tickets and
