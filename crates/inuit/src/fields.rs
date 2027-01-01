@@ -284,15 +284,16 @@ impl Fields {
 
     /// Resolve the script's editor after an edit changes the tree. Redraw if
     /// the caret moved to a different node or the field lost focus.
-    pub fn sync_script_editor(&mut self, frame: &Frame<'_>, context: &mut Value) -> bool {
+    pub fn sync_script_editor(&mut self, frame: &Frame<'_>, context: &mut Value, correcting: bool) -> bool {
         let Some(field) = &self.focused else { return false };
         let mut matches = frame.screen.nodes.iter().enumerate().filter(|(_, node)| {
             node.kind == Kind::Input && node.path == field.path && node.bind == field.bind
         });
         if let Some((index, node)) = matches.next()
             && matches.next().is_none() && Self::editable(frame, node)
+            && let Some(redraw) = self.sync(frame, index, false, correcting, &mut None)
         {
-            return self.sync(frame, index, false, &mut None);
+            return redraw;
         }
         self.bind_confirmed(context);
         self.restore_ring(None);
@@ -312,7 +313,9 @@ impl Fields {
 
     /// Only called after resolving the same control. A moved row gets a new
     /// binding address, but an echo of its confirmed value keeps its preedit.
-    pub(super) fn sync(&mut self, frame: &Frame<'_>, index: usize, replaced: bool, saved: &mut Option<Box<SavedEditor>>) -> bool {
+    /// If correcting focus itself moved the field again, there is no stable
+    /// target for this edit. Return None so the caller drops focus.
+    pub(super) fn sync(&mut self, frame: &Frame<'_>, index: usize, replaced: bool, correcting: bool, saved: &mut Option<Box<SavedEditor>>) -> Option<bool> {
         let node = &frame.screen.nodes[index];
         let location = frame.anchor(index, None);
         if let Some(field) = &mut self.focused {
@@ -323,17 +326,18 @@ impl Fields {
             } else {
                 let moved = field.location != location || field.path != node.path || field.bind != node.bind;
                 if moved {
+                    if correcting { return None; }
                     field.location = location;
                     node.key.clone_into(&mut field.key);
                     node.path.clone_into(&mut field.path);
                     node.bind.clone_into(&mut field.bind);
                     self.move_ring(Some((node.path, location)));
                 }
-                return moved || replaced;
+                return Some(moved || replaced);
             }
         }
         self.move_ring(Some((node.path, location)));
-        self.focus_node(frame, Some(location), |_| {})
+        Some(self.focus_node(frame, Some(location), |_| {}))
     }
 
     /// Gives the focus to the input a point of the screen is on, or takes it

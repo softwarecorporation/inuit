@@ -283,11 +283,13 @@ fn render(args: &[String]) -> Result<(), String> {
             if changed {
                 // The next step is taken on the screen as it stands after this
                 // one, with the edit, the focus or the press in its context.
+                let mut correcting = false;
                 loop {
                     drop(frame);
                     bound = serde_json::to_vec(&fields.drawing_context(&context)).map_err(|e| e.to_string())?;
                     frame = host.frame(&ir, &bound, width, height, scale).map_err(|e| e.to_string())?;
-                    if !fields.sync_script_editor(&frame, &mut context) { break; }
+                    if !fields.sync_script_editor(&frame, &mut context, correcting) { break; }
+                    correcting = true;
                 }
                 redrawn = true;
             }

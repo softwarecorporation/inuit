@@ -2754,6 +2754,7 @@ mod live {
                 events.next();
                 hovered = true;
             }
+            let mut correcting = false;
             'frame: loop {
                 #[cfg(test)]
                 FRAME_PASSES.set(FRAME_PASSES.get() + 1);
@@ -2813,8 +2814,11 @@ mod live {
                         editor.as_ref().or(self.keyboard_target.as_ref()).and_then(|key| key.resolve(&frame, ids, &self.fields))
                             .map(|(index, _)| index).filter(|&i| Fields::editable(&frame, &frame.screen.nodes[i]))
                     };
-                    if let Some(index) = field {
-                        changed = self.fields.sync(&frame, index, refocus, &mut published.editor);
+                    if let Some(redraw) = field.and_then(|index| {
+                        self.fields.sync(&frame, index, refocus, correcting, &mut published.editor)
+                    }) {
+                        changed = redraw;
+                        correcting = redraw && !refocus && !self.autofocus;
                         // Only a pending model can need a retry. A focus switch also saves
                         // the old editor, but replaying its model would erase later edits.
                         self.resync_editor &= published.editor.is_some();
@@ -2823,6 +2827,7 @@ mod live {
                         // model already owns its value; a resize needs our confirmed text.
                         if !refocus { self.fields.bind_confirmed(&mut self.context); }
                         self.fields.save_departure(&mut published.editor);
+                        correcting = false;
                         refocus = false;
                         continue;
                     }
@@ -2988,6 +2993,7 @@ mod live {
                                 continue;
                             }
                             edited = true;
+                            correcting = false;
                             changed = true;
                             // Resolve a declared editor again before the next keystroke.
                             if self.handlers.is_some() && self.fields.anchor().is_some_and(|a| ids.id(a.node, 0).is_some()) {

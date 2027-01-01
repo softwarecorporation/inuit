@@ -940,6 +940,9 @@ After a script edits a field, the host looks up its path and binding again
 before drawing the caret. A following step can omit the field key even if
 the edit inserted or removed a sibling. If two plain inputs share both the
 path and binding, an edit keeps the confirmed text but drops focus.
+Both renderers correct the caret once per edit. If a condition on
+`inuit.focusNode` moves the field again during that correction, they keep
+the confirmed text and drop focus instead of redrawing indefinitely.
 The reader ignores surrounding whitespace when it builds the write address,
 just as it does when reading the value. This applies to [nested loops](../../crates/inuit/tests/editing.rs)
 and their fields. Each trailing `iter()` preserves item positions, so
