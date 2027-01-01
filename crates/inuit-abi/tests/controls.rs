@@ -615,7 +615,22 @@ fn raw_label_group_in_all_readers() {
     let ir =
         inuit_crepus::lower_for_inuit("label for=\"qty\"\n  {\"Quantity\"}\ninput #qty bind=count")
             .unwrap();
-    check_readers(&ir, [("group", ""), ("text", "Quantity"), ("input", "qty")]);
+    check_readers(
+        &ir,
+        [
+            ("group", "Quantity"),
+            ("text", "Quantity"),
+            ("input", "Quantity"),
+        ],
+    );
+}
+
+#[test]
+fn empty_list_labels_keep_unnamed_records_in_all_readers() {
+    let ir = inuit_crepus::lower_for_inuit("ul aria-label=\"\"\n  li aria-label=\"\"").unwrap();
+    check_readers(&ir, [("list", ""), ("listitem", "")]);
+    let group = list_override("div aria-label=\"\"", "empty-label");
+    check_readers(&group, [("group", "")]);
 }
 
 #[test]
