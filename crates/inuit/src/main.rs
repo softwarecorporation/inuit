@@ -255,7 +255,7 @@ fn render(args: &[String]) -> Result<(), String> {
                         && let Some(line) = presses.and_then(inuit::command_line) {
                         println!("{line}");
                         let select_all = matches!(line["key"].as_str(), Some("cmd+a" | "cmd+select-all"))
-                            && fields.keyboard_focus().is_some() && fields.keyboard_focus() == fields.focused_path();
+                            && fields.focused_path().is_some();
                         if !names_field && !select_all && !(multiline && matches!(presses, Some("left" | "right"))) {
                             continue;
                         }

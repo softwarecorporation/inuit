@@ -146,6 +146,15 @@ fn tab_accepts_text_before_a_twin_disappears() {
 }
 
 #[test]
+fn a_script_uses_the_line_mode_revealed_by_a_caret_move() {
+    let source = "div\n  if {inuit.fields.title.caret == 1}\n    input #title bind=draft multiline\n  input #title bind=draft\n  input #title bind=draft";
+    let steps = json!([{"key":"title", "press":"left"}, {"press":"enter"}]);
+    let (lines, tree) = render("twin-enter", source, r#"{"draft":"ab"}"#, steps);
+    assert_eq!(lines.last().unwrap()["change"], "a\nb");
+    assert_eq!(element(&tree.unwrap(), "title")["text"], "a\nb");
+}
+
+#[test]
 fn moving_the_caret_keeps_a_twin_focused_until_typing() {
     let source = "div\n  input #title bind=draft\n  input #title bind=draft";
     let data = r#"{"draft":"ab"}"#;
@@ -195,6 +204,17 @@ fn a_script_keeps_the_edit_of_a_field_when_it_moves_to_another() {
     );
     let changes: Vec<&str> = lines.iter().map(|line| line["change"].as_str().unwrap()).collect();
     assert_eq!(changes, ["one", "two"], "each edit is reported once, and moving back to the first field is no change: {lines:?}");
+}
+
+#[test]
+fn select_all_without_a_key_replaces_text_after_focus_by_key() {
+    let (lines, tree) = script(
+        "select-all-by-key",
+        json!([{ "key": "search", "type": "Seed" }, { "press": "cmd+a" }, { "type": "Z" }]),
+    );
+    assert_eq!(element(&tree.unwrap(), "search")["text"], "Z");
+    assert_eq!(lines[1], json!({ "type": "key", "key": "cmd+a", "physical": "cmd+a" }));
+    assert_eq!(lines[2]["change"], "Z");
 }
 
 #[test]

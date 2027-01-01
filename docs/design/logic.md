@@ -138,14 +138,18 @@ event name. A data update retires focus in unkeyed rows because the same
 position can now hold a different item.
 For a plain input outside a list with no edit events, the host uses its unique
 path and binding to keep the caret on the field when an edit moves it.
+In a script, `cmd+a` selects the focused input's text whether Tab or a step
+that names the input gave it focus.
+
 Two inputs with the same path and binding can keep focus through Tab and caret
-movement. During composition, the editable input at the selected node index
-keeps the preview if its path and binding match and the same input batch
-has no confirmed change. If a newly revealed twin occupies that slot, the
-live editor adopts its single-line or multiline mode without clearing the
-preview. Cancelling removes the preview. Confirming keeps the text and drops
-focus if both inputs remain. A change of width or a data update requires a
-unique target again, so ambiguous twins lose focus and any unconfirmed text.
+movement. If a caret move or composition reveals a twin at the selected node
+index, the editor adopts its single-line or multiline mode. The editable
+input at that slot keeps the preview if its path and binding match and the
+same input batch has no confirmed change. Cancelling removes the preview.
+Confirming keeps the text and drops focus if both inputs remain. A change
+of width or a data update requires a unique target again, so ambiguous
+twins lose focus and any unconfirmed text.
+
 If focus moves both twins off the selected slot, a script drops focus.
 The live editor can still accept text, but its old slot leaves it without
 a visible focus style or caret. For a published editor or one selected by

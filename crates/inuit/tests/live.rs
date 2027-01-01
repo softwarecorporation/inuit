@@ -353,10 +353,30 @@ fn enter_uses_the_line_mode_of_the_twin_revealed_by_composition() {
         view.apply(&Input::Marked { text: "猫".into(), selected: 0..1 }).unwrap();
         view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
         assert!(view.accessibility()[0].focused && !view.accessibility()[1].focused);
+        let [_, top, _, height] = view.accessibility()[0].rect;
+        let (_, y, _, h) = view.caret_rect().unwrap();
+        assert!(y >= top && y + h <= top + height);
         assert_eq!(view.field().unwrap().marked, Some((0, 1)));
         view.apply(&Input::Key(Key::Enter)).unwrap();
-        assert_eq!(view.field().unwrap().text, expected, "{source}");
+        let field = view.field().unwrap();
+        assert_eq!(field.text, expected, "{source}");
+        assert_eq!(field.marked, if first == "multiline" { None } else { Some((0, 1)) });
     }
+}
+
+#[test]
+fn a_caret_move_can_reveal_a_multiline_twin_in_the_selected_slot() {
+    let source = "div\n  if {inuit.fields.title.caret == 1}\n    input #title bind=draft multiline\n  input #title bind=draft\n  input #title bind=draft";
+    let mut view = screen(source, br#"{"draft":"ab"}"#);
+    view.show(&[], 160., 144., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.accessibility().len(), 2);
+    assert_eq!(view.field().unwrap().caret, 2);
+    let left = Input::Key(Key::Move { to: inuit_core::edit::Move::Backward, extend: false });
+    view.show(&[left], 160., 144., 1., &mut |_| {}).unwrap();
+    assert_eq!(view.accessibility().len(), 3);
+    assert!(view.accessibility()[0].focused);
+    view.apply(&Input::Key(Key::Enter)).unwrap();
+    assert_eq!(view.field().unwrap().text, "a\nb");
 }
 
 #[test]

@@ -321,10 +321,9 @@ impl Fields {
     /// the caret moved to a different node or the field lost focus.
     pub fn sync_script_editor(&mut self, frame: &Frame<'_>, context: &mut Value, correcting: bool) -> bool {
         let changed = self.take_change();
-        if self.focused.is_none() || (!changed && !correcting && self.anchored_editor(frame).is_some()) {
-            return false;
-        }
-        if let Some(index) = self.unique_script_editor(frame)
+        if self.focused.is_none() { return false; }
+        let target = if !changed && !correcting { self.anchored_editor(frame) } else { None };
+        if let Some(index) = target.or_else(|| self.unique_script_editor(frame))
             && let Some(redraw) = self.sync(frame, index, false, correcting, &mut None)
         {
             return redraw;
@@ -358,9 +357,7 @@ impl Fields {
             if model.is_some_and(|text| field.confirmed != text && prior.as_deref() != Some(text)) {
                 *saved = self.focused.take().map(|old| Box::new(SavedEditor(old, self.keyboard.clone())));
             } else {
-                if field.paragraph.is_some() != node.multiline {
-                    field.paragraph = node.multiline.then(Paragraph::default);
-                }
+                field.sync_line_mode(node.multiline);
                 let moved = field.location != location || field.path != node.path || field.bind != node.bind;
                 if moved {
                     if correcting { return None; }
@@ -448,15 +445,17 @@ impl Fields {
 
     pub(crate) fn reflow(&mut self, frame: &Frame<'_>) {
         let Some(field) = &mut self.focused else { return };
-        let Some(p) = &mut field.paragraph else { return };
         let i = field.location.node;
-        if frame.screen.nodes.get(i).is_none_or(|n| n.path != field.path) { return; }
+        let Some(node) = frame.screen.nodes.get(i) else { return };
+        if node.path != field.path || node.bind != field.bind || !Self::editable(frame, node) { return; }
+        // A caret move can reveal a twin without triggering a focus remap.
+        field.sync_line_mode(node.multiline);
+        let Some(p) = &mut field.paragraph else { return };
         let laid = &frame.layout.nodes[i];
         if let Some(text) = laid.text {
             p.dirty = false;
             p.line = text.height / text.lines.max(1) as f32;
             p.cells.clear();
-            let node = &frame.screen.nodes[i];
             p.mask = None;
             if !field.text.is_empty() && field.text == value(frame, node) {
                 if field.text != node.text { p.mask = Some(node.text.to_owned()); }
@@ -813,6 +812,12 @@ impl Fields {
 }
 
 impl Focused {
+    fn sync_line_mode(&mut self, multiline: bool) {
+        if self.paragraph.is_some() != multiline {
+            self.paragraph = multiline.then(Paragraph::default);
+        }
+    }
+
     // A commit can join neighbouring characters. Put a lone caret after the
     // join, or include the whole joined grapheme in a nonempty selection.
     fn select_whole_graphemes(&mut self) {
