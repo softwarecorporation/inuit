@@ -471,17 +471,30 @@ fn mesh_controls_follow_visible_pixels_and_skip_a_fully_covered_object() {
 fn progress_reports_the_drawn_numbers_and_one_label_to_all_readers() {
     use inuit_window::Frames;
     let ir = inuit_crepus::lower_for_inuit(
-        r#"progress value={amount + 5} max={total} label="Transfer""#,
-    ).unwrap();
+        r#"progress #transfer value={amount + 5} max={total} label="Transfer""#,
+    )
+    .unwrap();
     let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
     let mut scratch = vec![0; 128 * 1024];
+    let mut live = inuit::ScreenFrames::from_ir(
+        inuit::Host::new(FONT.to_vec(), 0).unwrap(),
+        ir.as_bytes().to_vec(),
+        b"{}",
+    )
+    .unwrap();
     for (data, value, max) in [
         (r#"{"amount":25}"#, "30", "100"),
         (r#"{"amount":"7.5","total":"20"}"#, "12.5", "20"),
+        (r#"{"amount":5,"total":8}"#, "8", "8"),
+        (r#"{"amount":3,"total":8}"#, "8", "8"),
+        (r#"{"amount":-6,"total":8}"#, "0", "8"),
+        (r#"{"amount":"","total":"  "}"#, "0", "100"),
         (r#"{"amount":null,"total":null}"#, "0", "100"),
         ("{}", "0", "100"),
     ] {
-        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 320., 200., 2.).unwrap();
+        let frame = host
+            .frame(ir.as_bytes(), data.as_bytes(), 320., 200., 2.)
+            .unwrap();
         let tree = inuit::tree_json(&frame);
         let entries = tree["accessibility"].as_array().unwrap();
         assert_eq!(entries[0]["value"], value);
@@ -489,10 +502,21 @@ fn progress_reports_the_drawn_numbers_and_one_label_to_all_readers() {
         assert_eq!(entries[0]["name"], "Transfer");
         assert_eq!(entries[0]["role"], "progressbar");
         assert_eq!(entries.len(), 1);
+        if value == "8" {
+            let bar = frame.screen.find("transfer").unwrap();
+            let track = frame.screen.node(bar).unwrap().children().last().unwrap();
+            let widths: Vec<_> = frame
+                .screen
+                .node(track)
+                .unwrap()
+                .children()
+                .map(|i| frame.layout.nodes[i as usize].rect.w)
+                .collect();
+            assert_eq!(widths, [frame.layout.nodes[track as usize].rect.w, 0.]);
+            assert!(widths[0] > 0.);
+        }
 
-        let mut live = inuit::ScreenFrames::from_ir(
-            inuit::Host::new(FONT.to_vec(), 0).unwrap(), ir.as_bytes().to_vec(), data.as_bytes(),
-        ).unwrap();
+        live.handle().set_data(data.as_bytes()).unwrap();
         live.frame(320., 200., 2., &[], &mut |_| {}).unwrap();
         assert_eq!(live.accessibility().len(), 1);
         let bar = &live.accessibility()[0];
@@ -511,6 +535,17 @@ fn progress_reports_the_drawn_numbers_and_one_label_to_all_readers() {
         assert_eq!(get(bar.value_offset, bar.value_len), value.as_bytes());
         assert_eq!(get(bar.max_offset, bar.max_len), max.as_bytes());
     }
+    for (data, field) in [
+        (r#"{"amount":1,"total":0}"#, "positive max"),
+        (r#"{"amount":1,"total":-1}"#, "positive max"),
+        (r#"{"amount":"--"}"#, "value"),
+    ] {
+        let error = host
+            .frame(ir.as_bytes(), data.as_bytes(), 320., 200., 2.)
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains(field), "{error}");
+    }
 }
 
 #[test]
@@ -525,6 +560,69 @@ fn progress_owns_only_its_generated_caption_in_all_readers() {
          "children":[{"kind":"text","content":"Status"}]}
     ]}"#;
     check_readers(stack, [("progressbar", "Status"), ("text", "Status")]);
+}
+
+#[test]
+fn progress_sums_do_not_speak_binary_roundoff() {
+    let ir = inuit_crepus::lower_for_inuit("progress value={done + queued} max=2000000").unwrap();
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    for (data, expected) in [
+        (r#"{"done":0.1,"queued":0.2}"#, "0.3"),
+        (
+            r#"{"done":880341.5211498069,"queued":0}"#,
+            "880341.5211498069",
+        ),
+        (r#"{"done":9000.1,"queued":0.2}"#, "9000.3"),
+        (r#"{"done":1000000.1,"queued":0.2}"#, "1000000.3"),
+    ] {
+        let frame = host
+            .frame(ir.as_bytes(), data.as_bytes(), 320., 100., 1.)
+            .unwrap();
+        assert_eq!(
+            inuit::tree_json(&frame)["accessibility"][0]["value"],
+            expected
+        );
+        let mut req = request(&ir, &mut scratch);
+        req.context = data.as_ptr();
+        req.context_len = data.len() as u32;
+        let (out, [bar]) = accessibility::<1>(&req);
+        assert_eq!(
+            text(&req, &out, bar.value_offset, bar.value_len),
+            expected.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn progress_in_a_nonstretching_column_has_a_visible_track() {
+    let host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let template = "div flex-col items-start w-[200px]\n  progress #bar value={amount}";
+    let mut live = inuit::ScreenFrames::new(host, template, b"{}").unwrap();
+    for (data, percent) in [
+        (r#"{"amount":50}"#, 50),
+        (r#"{"amount":" "}"#, 0),
+        (r#"{"amount":110}"#, 100),
+    ] {
+        live.handle().set_data(data.as_bytes()).unwrap();
+        let mut filled = None;
+        live.show(&[], 320., 100., 1., &mut |frame| {
+            let bar = frame.screen.find("bar").unwrap();
+            let track = frame.screen.node(bar).unwrap().first_child;
+            let rect = frame.layout.nodes[track as usize].rect;
+            assert!(rect.w > 0.);
+            let pixels = inuit::software(frame);
+            let blue = pixels
+                .chunks_exact(4)
+                .filter(|p| *p == [235, 99, 37, 255])
+                .count();
+            filled = Some((blue, (rect.w * rect.h) as usize * percent / 100));
+        })
+        .unwrap();
+        let (blue, expected) = filled.unwrap();
+        assert_eq!(blue, expected);
+        assert!(percent == 0 || blue > 1);
+    }
 }
 
 #[test]

@@ -1469,7 +1469,8 @@ impl<'a> Lower<'a, '_> {
                 // keep their typed equality and collections never equal a string.
                 let equal = match (a, b) {
                     (Model::Arr(_) | Model::Obj(_), _) | (_, Model::Arr(_) | Model::Obj(_)) => a == b,
-                    (Model::Num(_) | Model::Integer(..), _) | (_, Model::Num(_) | Model::Integer(..)) if quoted => {
+                    (Model::Num(_) | Model::Decimal { .. } | Model::Integer(..), _)
+                    | (_, Model::Num(_) | Model::Decimal { .. } | Model::Integer(..)) if quoted => {
                         return Err(unsupported_expression(at, condition));
                     }
                     _ if quoted => self.value_text(a, scratch)? == self.value_text(b, scratch)?,
@@ -1496,7 +1497,7 @@ impl<'a> Lower<'a, '_> {
                 let truth = match operand(name)? {
                     Model::Null => false,
                     Model::Bool(flag) => flag,
-                    Model::Num(number) => number != 0.0,
+                    Model::Num(number) | Model::Decimal { scanned: number, .. } => number != 0.0,
                     Model::Str(text) => !text.is_empty(),
                     Model::Arr(items) => !items.is_empty(),
                     Model::Integer(..) | Model::Obj(_) => true,
@@ -1573,7 +1574,11 @@ impl<'a> Lower<'a, '_> {
                     }
                     Model::Str(core::str::from_utf8(bytes.into_slice()).map_err(|_| refused())?)
                 }
-                ("to_string()", Some(v @ (Model::Str(_) | Model::Num(_) | Model::Integer(..) | Model::Bool(_)))) => {
+                (
+                    "to_string()",
+                    Some(v @ (Model::Str(_) | Model::Num(_) | Model::Decimal { .. }
+                        | Model::Integer(..) | Model::Bool(_))),
+                ) => {
                     Model::Str(self.value_text(v, scratch)?)
                 }
                 ("is_empty()" | "len()" | "iter()" | "enumerate()" | "lines()" | "to_lowercase()" | "to_string()", None) => continue,
@@ -1593,19 +1598,36 @@ impl<'a> Lower<'a, '_> {
             };
             self.direct = false;
             let mut sum = 0.0;
+            let mut added = false;
             for term in expr.split('+').map(str::trim) {
-                sum += if let Ok(n) = term.parse::<f64>() {
+                let operand = if let Ok(n) = term.parse::<f64>() {
                     n
                 } else {
                     if !is_path(term) { return Err(unsupported_expression(at, expr)); }
                     match self.lookup(term, scope) {
                         Ok(Model::Null) | Err(()) => return Ok(default),
+                        Ok(Model::Str(text)) if text.trim().is_empty() => return Ok(default),
                         Ok(Model::Str(text)) => text.trim().parse::<f64>().map_err(|_| bad)?,
+                        Ok(Model::Decimal { precise, .. }) => precise,
                         Ok(value) => value.num().ok_or(bad)?,
                     }
                 };
+                added |= sum != 0.0 && operand != 0.0;
+                sum += operand;
             }
             if !sum.is_finite() { return Err(bad); }
+            // Limit the candidate to 15 significant digits and 12 decimal
+            // places. A single value plus zero needs no rounding.
+            if added && sum.abs() < 1e15 {
+                let mut scale = 1e12;
+                while sum.abs() * scale >= 1e15 {
+                    scale /= 10.0;
+                }
+                let rounded = libm::round(sum * scale) / scale;
+                if (rounded - sum).abs() <= f64::EPSILON * sum.abs() {
+                    return Ok(rounded);
+                }
+            }
             Ok(sum)
         };
         let value = number("value", 0.0)?;
@@ -1614,6 +1636,7 @@ impl<'a> Lower<'a, '_> {
         if node.field("label").is_some_and(|label| label.str().is_none()) {
             return Err(ReadError::BadField { at, field: "label" });
         }
+        let value = value.clamp(0.0, max);
         semantics.value = self.value_text(Model::Num(value), scratch)?;
         semantics.max = self.value_text(Model::Num(max), scratch)?;
         semantics.progress = true;
@@ -1954,7 +1977,7 @@ impl<'a> Lower<'a, '_> {
             // Retained frames treat any text borrowed from the model as a
             // rebindable JSON string. Integer digits are not a string slot.
             Model::Integer(digits, _) => Ok(scratch.put_str(digits)?),
-            Model::Num(number) => {
+            Model::Num(number) | Model::Decimal { scanned: number, .. } => {
                 // Above 2^53 the shortest decimal can differ from the exact
                 // integer. Test the sign separately so -0 retains its minus.
                 let magnitude = number.abs();

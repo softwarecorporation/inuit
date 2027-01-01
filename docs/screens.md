@@ -134,12 +134,18 @@ toward the same 48-level View IR limit, so fewer may fit.
 Use `progress value=62 max=100 label="Transfer"` to show how much work has
 finished. The optional label sits above the bar. The bar uses the available
 width, stays empty below zero and fills at or above `max`. The default value
-is zero and the default maximum is 100. A maximum must be positive.
+is zero and the default maximum is 100. A zero or negative maximum causes
+the entire frame to fail, even when the current value is zero.
 Use `progress value={amount + 5} max={total}` for live numbers. Each frame
 reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
-Each path can hold a number or a finite numeric string. A missing or null
-term gives that field its default. Other live arithmetic fails at lowering.
-Screen readers get the same value and maximum as the bar and one label.
+Each path can hold a number or a finite numeric string. A missing, null or
+blank term gives the whole field its default. A nonblank string that is not
+a finite number, such as `"--"`, also causes the entire frame to fail.
+Other live arithmetic fails at lowering. To remove binary addition noise,
+Inuit snaps sums to a nearby decimal only within one relative machine
+epsilon, using at most 15 significant digits and 12 fractional places.
+Adding zero to a single value leaves its precision unchanged.
+Screen readers get one label and the value clamped between zero and `max`.
 Width and height size the whole control. The track itself is 8 points high.
 A local `progress.crepus` component takes precedence over the built-in tag.
 An indented `"{caption}"` below the bar supplies a live label. Numeric
