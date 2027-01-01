@@ -1009,10 +1009,12 @@ fn accessibility(element: &Element, node: &mut Value) {
             node["style"][key] = value;
         }
     }
-    // Keep an authored false state in the reader even when all flags are clear.
+    // A component can lower to a plain group. Keep its name or authored false state visible.
     if matches!(tag, "ul" | "li")
         && node.get("role").is_none()
-        && (node.get("invalid").is_some() || node["style"].get("required").is_some())
+        && (node.get("invalid").is_some()
+            || node["style"].get("required").is_some()
+            || node["style"].get("ariaLabel").is_some())
     {
         node["role"] = match node["kind"].as_str() {
             Some("stack" | "spacer" | "divider") => json!("group"),

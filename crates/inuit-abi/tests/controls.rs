@@ -551,12 +551,24 @@ fn nested_titles_and_buttons_keep_their_own_reader_records() {
 }
 
 fn check_readers<const N: usize>(ir: &str, expected: [(&str, &str); N]) {
+    check_readers_with_context(ir, CONTEXT, expected);
+}
+
+fn check_readers_with_context<const N: usize>(
+    ir: &str,
+    context: &[u8],
+    expected: [(&str, &str); N],
+) {
     use inuit_window::Frames;
     let mut scratch = vec![0; 128 * 1024];
-    let req = request(ir, &mut scratch);
+    let req = RenderRequest {
+        context: context.as_ptr(),
+        context_len: context.len() as u32,
+        ..request(ir, &mut scratch)
+    };
     let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
     let frame = host
-        .frame(ir.as_bytes(), CONTEXT, req.width, req.height, req.scale)
+        .frame(ir.as_bytes(), context, req.width, req.height, req.scale)
         .unwrap();
     let tree = inuit::tree_json(&frame);
     let json: Vec<_> = tree["accessibility"]
@@ -568,7 +580,7 @@ fn check_readers<const N: usize>(ir: &str, expected: [(&str, &str); N]) {
     let mut live = inuit::ScreenFrames::from_ir(
         inuit::Host::new(FONT.to_vec(), 0).unwrap(),
         ir.as_bytes().to_vec(),
-        CONTEXT,
+        context,
     )
     .unwrap();
     live.frame(req.width, req.height, req.scale, &[], &mut |_| {})
@@ -608,6 +620,120 @@ fn list_override(component: &str, case: &str) -> String {
     let result = inuit_crepus::lower_for_inuit_at(&file);
     std::fs::remove_dir_all(dir).unwrap();
     result.unwrap()
+}
+
+#[test]
+fn raw_label_group_in_all_readers() {
+    let ir =
+        inuit_crepus::lower_for_inuit("label for=\"qty\"\n  {\"Quantity\"}\ninput #qty bind=count")
+            .unwrap();
+    check_readers(
+        &ir,
+        [
+            ("group", "Quantity"),
+            ("text", "Quantity"),
+            ("input", "Quantity"),
+        ],
+    );
+}
+
+#[test]
+fn explicit_label_group_name_wins_over_child_text() {
+    let ir = inuit_crepus::lower_for_inuit(
+        "label for=\"qty\" aria-label=\"Amount\"\n  {\"Quantity\"}\ninput #qty bind=count",
+    )
+    .unwrap();
+    check_readers(
+        &ir,
+        [
+            ("group", "Amount"),
+            ("text", "Quantity"),
+            ("input", "Amount"),
+        ],
+    );
+}
+
+#[test]
+fn label_group_trims_bound_names_without_changing_the_text() {
+    let ir = inuit_crepus::lower_for_inuit("label for=\"qty\"\n  {caption}\ninput #qty bind=count")
+        .unwrap();
+    check_readers_with_context(
+        &ir,
+        br#"{"caption":" "}"#,
+        [("group", ""), ("text", " "), ("input", "qty")],
+    );
+    check_readers_with_context(
+        &ir,
+        br#"{"caption":" Qty "}"#,
+        [("group", "Qty"), ("text", " Qty "), ("input", "Qty")],
+    );
+}
+
+#[test]
+fn label_group_does_not_choose_between_two_text_children() {
+    let ir = r#"{"version":7,"root":[
+        {"kind":"stack","axis":"column","style":{"htmlFor":"qty"},"children":[
+            {"kind":"text","content":"Order"}, {"kind":"text","content":"Quantity"}
+        ]},
+        {"kind":"input","style":{"id":"qty"},"bind":"count"}
+    ]}"#;
+    check_readers(
+        ir,
+        [
+            ("group", ""),
+            ("text", "Order"),
+            ("text", "Quantity"),
+            ("input", "qty"),
+        ],
+    );
+}
+
+#[test]
+fn empty_list_labels_keep_unnamed_records_in_all_readers() {
+    let ir = inuit_crepus::lower_for_inuit("ul aria-label=\"\"\n  li aria-label=\"\"").unwrap();
+    check_readers(&ir, [("list", ""), ("listitem", "")]);
+    let group = list_override("div aria-label=\"\"", "empty-label");
+    check_readers(&group, [("group", "")]);
+}
+
+#[test]
+fn named_list_override_in_all_readers() {
+    let ir = list_override("div aria-label=Choices\n  span\n    \"Item\"", "named-div");
+    check_readers(&ir, [("group", "Choices"), ("text", "Item")]);
+}
+
+#[test]
+fn guest_keeps_inline_link_text_and_the_full_button_name() {
+    let ir = inuit_crepus::lower_for_inuit(
+        r#"<button onClick="open"><span>Open</span><a href="/help">Help</a></button>"#,
+    )
+    .unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    let req = request(&ir, &mut scratch);
+    let (out, [button, link]) = accessibility::<2>(&req);
+    let name = |r: ControlRecordV2| text(&req, &out, r.base.name_offset, r.base.name_len);
+    assert_eq!(
+        [button, link].map(|r| (r.base.role, r.role_len)),
+        [(1, 0), (4, 0)]
+    );
+    assert_eq!(name(button), b"Open Help");
+    assert_eq!(name(link), b"Help");
+}
+
+#[test]
+fn nested_list_buttons_in_all_readers() {
+    let ir = inuit_crepus::lower_for_inuit(
+        r#"ul
+  li
+    button @click="open"
+      span
+        "Open"
+      button @click="save"
+        span
+          "Save""#,
+    )
+    .unwrap();
+    check_readers(&ir, [("button", "Open Save"), ("button", "Save")]);
 }
 
 #[test]
@@ -663,6 +789,7 @@ fn plain_lists_leave_only_their_text_in_all_three_readers() {
     );
     assert_eq!(tree["accessibility"].as_array().unwrap().len(), 1);
     assert_eq!(tree["accessibility"][0]["name"], "Item");
+    assert_eq!(tree["accessibility"][0]["role"], "text");
     let mut live = inuit::ScreenFrames::from_ir(
         inuit::Host::new(FONT.to_vec(), 0).unwrap(),
         ir.as_bytes().to_vec(),
@@ -673,7 +800,10 @@ fn plain_lists_leave_only_their_text_in_all_three_readers() {
         .unwrap();
     assert_eq!(live.accessibility().len(), 1);
     assert_eq!(live.accessibility()[0].name, "Item");
+    assert_eq!(inuit::role_name(live.accessibility()[0].role), "text");
+    assert!(live.accessibility()[0].semantics.role.is_empty());
     let (out, [item]) = accessibility::<1>(&req);
+    assert_eq!((item.base.role, item.role_len), (4, 0));
     assert_eq!(
         text(&req, &out, item.base.name_offset, item.base.name_len),
         b"Item"

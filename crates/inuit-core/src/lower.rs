@@ -354,6 +354,14 @@ fn group_children<'a>(source: &mut [Node<'_>], scratch: &mut Scratch<'a>) -> Res
 fn link_labels<'a>(nodes: &mut [Node<'a>], scratch: &mut Scratch<'a>) -> Result<(), Full> {
     for i in 1..nodes.len() {
         let Some(label) = nodes[i].semantics.filter(|s| !s.html_for.is_empty()) else { continue };
+        // A raw expression keeps the label's wrapper around its text.
+        if nodes[i].role == Role::Group && nodes[i].name.is_empty() && nodes[i].child_count == 1 {
+            let child = &nodes[nodes[i].first_child as usize];
+            let name = child.name.trim();
+            if child.role == Role::Text && !name.is_empty() {
+                nodes[i].name = name;
+            }
+        }
         let key = label.html_for.strip_prefix('#').unwrap_or(label.html_for);
         let mut candidates = nodes.iter().enumerate().filter(|(_, n)| {
             matches!(n.role, Role::Input | Role::Button) && n.key == key
