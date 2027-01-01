@@ -432,6 +432,8 @@ fn short_picker_reports_overflow_and_matches_visible_pixels() {
 }
 
 const TABS: &str = include_str!("../../../examples/controls/tabs.crepus");
+const LOCALIZED: &str = "tabs bind=page\n  tab value={pending} label=\"Wait\"\n    div \"Wait\"\n  tab label=\"設定\"\n    div \"Setup\"\n  tab label=\"一般\"\n    div \"Main\"";
+const LOADING: &str = "tabs bind=page\n  tab value={a.id} label={a.name}\n    div \"One\"\n  tab value={b.id} label={b.name}\n    div \"Two\"";
 const PAGES: &[(&str, &str)] = &[
     (TABS, r#"{"page":"photos"}"#),
     (TABS, r#"{"page":"files"}"#),
@@ -445,7 +447,34 @@ const PAGES: &[(&str, &str)] = &[
         r#"{"page":"unknown","bad":true}"#),
     (TABS, r#"{"page":"unknown"}"#),
     ("tabs bind=page\n  tab value=\"tasks\" label=\"Tasks\"\n    div overflow-y-auto h-[60px]\n      button @click=\"tasks.add\"\n        \"Add\"", "{}"),
+    (LOCALIZED, r##"{"page":"#2"}"##),
+    (LOADING, "{}"),
+    (LOADING, r#"{"page":"","b":{"id":"b","name":"B"}}"#),
+    ("tabs\n  tab label=\"A\"", "{}"),
 ];
+
+#[test]
+fn tabs_keep_original_panels_when_keys_are_missing() {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let ir = inuit_crepus::lower_for_inuit(LOADING).unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 320., 144., 1.).unwrap();
+    assert!(!frame.screen.nodes.iter().any(|n| n.kind == inuit_core::Kind::Button || !n.text.is_empty()));
+    let frame = host.frame(ir.as_bytes(), br#"{"page":"","b":{"id":"b","name":"B"}}"#, 320., 144., 1.).unwrap();
+    assert!(frame.screen.nodes.iter().any(|n| n.text == "Two"));
+    assert!(!frame.screen.nodes.iter().any(|n| n.text == "One"));
+    let ir = inuit_crepus::lower_for_inuit(LOCALIZED).unwrap();
+    for (data, panel) in [(r#"{"page":""}"#, "Setup"), (r##"{"page":"#2"}"##, "Main")] {
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 320., 144., 1.).unwrap();
+        assert!(frame.screen.nodes.iter().any(|n| n.text == panel));
+        for (x, key) in [(40., "#1"), (240., "#2")] {
+            assert_eq!(inuit::tap_line(&frame, x, 16., Value::Null)["key"], key);
+        }
+    }
+    let ir = inuit_crepus::lower_for_inuit("tabs\n  tab label=\"A\"").unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 320., 144., 1.).unwrap();
+    assert!(frame.screen.nodes.iter().any(|n| n.kind == inuit_core::Kind::Button && n.disabled));
+    assert_eq!(inuit::tap_line(&frame, 40., 16., Value::Null)["hit"], false);
+}
 
 #[test]
 fn tab_keys_follow_their_child_captions() {

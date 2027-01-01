@@ -852,6 +852,7 @@ impl<'a> Lower<'a, '_> {
                     };
                     let choices = scratch.filled(options.len(), ("", "", ""))?;
                     let mut count = 0;
+                    let mut active_tab = None;
                     for (index, option) in options.iter().enumerate() {
                         let label = if option.field("labelParts").is_some() {
                             self.label(*option, None, scope, at, scratch)?
@@ -861,16 +862,19 @@ impl<'a> Lower<'a, '_> {
                         } else { "" };
                         let value = if option.field("valueFromLabel").and_then(Json::bool) == Some(true) {
                             let key = option_value(label, scratch)?;
-                            if source == "picker" && key.is_empty() && !label.trim().is_empty() {
+                            if key.is_empty() && !label.trim().is_empty() {
                                 unnamed(scratch, index as u32, None)?
                             } else { key }
                         } else { self.choice_text(*option, "value", scope, at)? };
-                        if source == "picker" && value.trim().is_empty() { continue; }
+                        if value.trim().is_empty() { continue; }
+                        if source == "tabs" && (count == 0 || selected == Some(value)) {
+                            active_tab = Some((value, *option));
+                        }
                         choices[count] = (value, label, icon);
                         count += 1;
                     }
                     let choices = &choices[..count];
-                    let disabled = self.nodes.as_slice()[at as usize].disabled || (source == "picker" && event.trim().is_empty());
+                    let disabled = self.nodes.as_slice()[at as usize].disabled || event.trim().is_empty();
                     {
                         let mut temporary = scratch.temporary();
                         let keys = temporary.init_with(choices.len(), |i| choices[i].0)?;
@@ -881,8 +885,7 @@ impl<'a> Lower<'a, '_> {
                         }
                     }
                     if source == "tabs" {
-                        let active = choices.iter().position(|tab| Some(tab.0) == selected).unwrap_or(0);
-                        let value = choices.get(active).map(|tab| tab.0);
+                        let value = active_tab.map(|(key, _)| key);
                         let buttons = choice_buttons(choices, value, event, disabled, "", scratch)?;
                         let header = Json::Obj(scratch.put_slice(&[
                             json::Field { key: "kind", value: Json::Str("stack") },
@@ -890,7 +893,7 @@ impl<'a> Lower<'a, '_> {
                             json::Field { key: "role", value: Json::Str("tablist") },
                             json::Field { key: "children", value: Json::Arr(buttons) },
                         ])?);
-                        let panel = match options.get(active).and_then(|tab| tab.field("children")) {
+                        let panel = match active_tab.and_then(|(_, tab)| tab.field("children")) {
                             Some(Json::Arr(panel)) => panel,
                             None => &[],
                             _ => return Err(ReadError::BadField { at, field: "tab children array" }),
@@ -1097,7 +1100,6 @@ impl<'a> Lower<'a, '_> {
                 "formName" => &mut semantics.form_name,
                 "inputType" => &mut semantics.input_type,
                 "formMin" | "min" => &mut semantics.min,
-                "value" | "max" if node.field("kind").and_then(Json::str) == Some("progress") => continue,
                 "formMax" | "max" => &mut semantics.max,
                 "formStep" | "step" => &mut semantics.step,
                 "formValue" | "value" => &mut semantics.value,

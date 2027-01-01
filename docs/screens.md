@@ -40,9 +40,11 @@ needs a constant value, not a live model path.
 A default `slot` keeps the caller's bindings. Loop variables shadow props
 with the same name. In the top-level file, `slot` names a sibling `slot.crepus`
 component if one exists. Otherwise the built-in `slot` takes no attributes
-and draws its fallback children in a stack. A scrolling `pre` or static
+and draws its fallback children in a stack. A scrolling `div`, `pre` or static
 `motion` keeps its content stack inside the scroll container, so a row can
-scroll vertically. Responsive direction, gap and alignment apply to that
+scroll vertically. In particular, `div overflow-y-auto` adds a scroll node
+and one level to its descendants' positional paths. Use explicit IDs for
+stable references. Responsive direction, gap and alignment apply to that
 inner stack. Inuit refuses animation and event handlers on `motion`.
 
 Live templates can compare numeric paths with each other or with signed
@@ -194,8 +196,10 @@ tabs bind=page
 ```
 
 Set `page` to `files` to show the Files panel. A missing or unknown value
-opens the first panel. With no tabs there are no choices or panels. As with
-a picker, the caller handles the reported key and updates the binding.
+opens the first available panel. A blank or unresolved key omits the tab
+and its panel for that frame. With no remaining tabs there are no choices
+or panels. As with a picker, the caller handles the reported key and updates
+the binding. Without a binding or `@change` handler, the buttons are disabled.
 Tab keys must be distinct after the frame resolves the bindings. Both pickers
 and tabs require a plain binding path such as `views[0].page`.
 `disabled=true` prevents tab changes. The [example](../examples/controls/tabs.crepus)
@@ -205,7 +209,10 @@ strings from the frame before choosing the active panel.
 Without a `label` attribute, the first direct text child of a `tab` or `page`
 also names the tab. The text stays in the panel. If `value` is absent, the
 caption supplies the key: both `"Files"` and `"{caption}"` with `caption`
-set to `Files` give `files`.
+set to `Files` give `files`. A nonblank caption with no ASCII letters or
+digits uses `#` and its original zero-based position, even if earlier tabs
+are missing. Bound option and tab values must resolve to strings. A number
+or boolean causes the frame to fail.
 
 ## Pictures
 

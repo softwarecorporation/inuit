@@ -536,10 +536,9 @@ impl Lower {
                 }).enumerate() {
                     control_properties(child, &["value", "label", if tabs { "icon" } else { "selected" }])?;
                     let implicit = raw_attribute(child, "value").is_none();
-                    if !tabs && implicit { live.push((index, "valueFromLabel", Value::Bool(true))); }
+                    if implicit { live.push((index, "valueFromLabel", Value::Bool(true))); }
                     if let Some(parts) = control_label(child)? {
                         live.push((index, "labelParts", parts));
-                        if tabs && implicit { live.push((index, "valueFromLabel", Value::Bool(true))); }
                         if !tabs { child.children.clear(); }
                     }
                     if tabs {
@@ -552,7 +551,6 @@ impl Lower {
                     for name in ["value", "label", "icon"] {
                         if let Some(expr) = control_binding(child, name)? {
                             live.push((index, name, Value::String(expr)));
-                            if tabs && implicit && name == "label" { live.push((index, "valueFromLabel", Value::Bool(true))); }
                         }
                     }
                 }

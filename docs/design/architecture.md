@@ -1652,7 +1652,9 @@ it needs.
    owns the selection. A `tabs` node uses the same buttons above the active
    panel. Each button keeps the resolved icon name in its semantics and
    the active one reports `Selected`. Resolved picker and tab keys must be
-   unique. A picker exposes radio buttons with the selection as checked state.
+   unique. Both controls omit empty keys and use the original index for
+   nonblank captions that yield no ASCII key. Omitting a tab never moves
+   another tab to its panel. A picker exposes radio buttons with the selection as checked state.
    View IR keeps every panel, but only the selected one contributes
    layout, drawing records and hit targets. The reader refuses any other
    kind of node by name.
