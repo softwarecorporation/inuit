@@ -1645,8 +1645,10 @@ it needs.
    Metal, software and the guest use the same boxes. A `picker` reads its
    bound string, option values and labels at frame time. Its buttons share
    the space left after sizing their labels.
-   Their keys identify the values, including when labels repeat. The program
-   owns the selection. The reader refuses any
+   Their keys identify the values, including when labels repeat. A live label
+   without a value supplies its lowercase key each frame. The reader rejects
+   duplicate keys and reports the selection as a checked radio button.
+   The program owns the selection. The reader refuses any
    other kind of node by name.
    A binding that the data does not hold draws nothing for the node that
    reads it: an empty text, no rows from a loop, no picture. A bar is shown

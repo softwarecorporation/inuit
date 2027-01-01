@@ -437,6 +437,8 @@ Each string starts at `scratch + text_offset + field_offset` and holds UTF-8
 without a terminator. A label takes precedence over the joined, trimmed text
 inside a button or the placeholder of an input. The key is the fallback.
 An action is the resolved event string. Disabled buttons expose no event.
+For a picker's radio buttons, flag 4 reports the selected option even when
+the picker is disabled. It does not track a pointer held over another option.
 
 For a [mesh button](../../crates/inuit-abi/tests/controls.rs), both control
 versions report the enclosing whole pixels the button wins after projection,

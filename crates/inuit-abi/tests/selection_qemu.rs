@@ -35,6 +35,12 @@ const PROGRESS: &[(&str, &str)] = &[
     ("progress value={amount} max={total}", r#"{"amount":3,"total":8}"#),
     ("progress value=30\n  \"{caption}\"", r#"{"caption":"Transfer"}"#),
     ("progress value=30 label=\"Transfer\"", "{}"),
+    ("progress value=3 max=10", "{}"),
+    ("progress value=-1", "{}"),
+    ("progress value=30 w-[{width}px] h-[{height}px]", r#"{"width":60,"height":20}"#),
+    ("progress value=30 w-[60px] h-[20px]", "{}"),
+    ("progress value={amount} max={total}", r#"{"amount":"30","total":null}"#),
+    ("progress value={amount}", r#"{"amount":null}"#),
 ];
 
 #[test]
@@ -53,6 +59,12 @@ fn progress_fills_only_its_share_of_the_track() {
     assert_eq!(row(4), row(5));
     assert_eq!(row(6), row(2));
     assert!(frames[7] == frames[8]);
+    assert!(frames[5] == frames[9]);
+    assert!(frames[1] == frames[10]);
+    assert!(frames[11] == frames[12]);
+    assert!(frames[11] != frames[5]);
+    assert!(frames[13] == frames[5]);
+    assert!(frames[14] == frames[1]);
     let lower = inuit_crepus::lower_for_inuit;
     assert_eq!(lower("progress value={(25)}").unwrap(), lower("progress value=25").unwrap());
     assert!(lower("progress value=\"oops\"").unwrap_err().to_string().contains("value"));
@@ -61,6 +73,9 @@ fn progress_fills_only_its_share_of_the_track() {
     let ir = inuit_crepus::lower_for_inuit(PROGRESS[4].0).unwrap();
     let error = host.frame(ir.as_bytes(), br#"{"amount":false}"#, 96., 32., 1.).err().unwrap();
     assert!(error.to_string().contains("value"));
+    for data in [r#"{"amount":"oops"}"#, r#"{"amount":"NaN"}"#] {
+        assert!(host.frame(ir.as_bytes(), data.as_bytes(), 96., 32., 1.).is_err());
+    }
 }
 
 #[test]
@@ -81,6 +96,8 @@ const PICKERS: &[(&str, &str)] = &[
     ("picker bind=mode\n  option value=\"dynamic-mode\" \"Dynamic\"", r#"{"mode":"dynamic-mode"}"#),
     ("picker bind=mode\n  option value={mode_value}\n    \"{mode_label}\"",
         r#"{"mode":"dynamic-mode","mode_value":"dynamic-mode","mode_label":"Dynamic"}"#),
+    ("picker bind=mode\n  span \"{mode_label}\"", r#"{"mode":"dynamic","mode_label":"Dynamic"}"#),
+    ("picker bind=mode\n  span \"Dynamic\"", r#"{"mode":"dynamic"}"#),
 ];
 
 #[test]
@@ -103,6 +120,7 @@ fn picker_selection_follows_the_model_and_taps_name_the_option() {
     assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["hit"], false);
     assert!(pixels[4 * size..5 * size] == pixels[5 * size..6 * size]);
     assert!(pixels[6 * size..7 * size] == pixels[5 * size..6 * size]);
+    assert!(pixels[7 * size..8 * size] == pixels[8 * size..9 * size]);
     let lower = inuit_crepus::lower_for_inuit;
     assert_eq!(lower("picker\n  option value={(\"a\")} \"A\"").unwrap(), lower("picker\n  option value=\"a\" \"A\"").unwrap());
     assert!(lower("picker\n  option value={7} \"A\"").unwrap_err().to_string().contains("value"));
@@ -113,6 +131,23 @@ fn picker_selection_follows_the_model_and_taps_name_the_option() {
     let bad = br#"{"version":7,"root":[{"kind":"picker","options":7}]}"#;
     let error = host.frame(bad, b"{}", 320., 64., 1.).err().unwrap();
     assert!(error.to_string().contains("options"));
+}
+
+#[test]
+fn picker_refuses_duplicate_keys_and_disables_inert_options() {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    for source in ["picker bind=mode\n  span \"A\"\n  span value=\"a\" \"Other\"",
+        "picker bind=mode\n  span \"A\"\n  span value={other} \"Other\""] {
+        let ir = inuit_crepus::lower_for_inuit(source).unwrap();
+        let error = host.frame(ir.as_bytes(), br#"{"other":"a"}"#, 320., 100., 1.).err().unwrap();
+        assert!(error.to_string().contains("duplicate picker value"), "{error}");
+    }
+    let ir = inuit_crepus::lower_for_inuit("picker label=\"Mode\"\n  span \"A\"").unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 320., 100., 1.).unwrap();
+    let tree = inuit::tree_json(&frame);
+    assert_eq!(tree["accessibility"][0]["name"], "Mode");
+    assert_eq!(tree["accessibility"][1]["disabled"], true);
+    assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["hit"], false);
 }
 
 #[test]

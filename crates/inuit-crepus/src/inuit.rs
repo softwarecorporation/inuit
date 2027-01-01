@@ -408,6 +408,8 @@ impl Lower {
             .dir
             .as_deref()
             .is_some_and(|dir| overrides_native(dir, original))
+            && !(matches!(original, "progress" | "picker")
+                && self.open.last().is_some_and(|(file, _)| file.ends_with(format!("{original}.crepus"))))
         {
             return self.component_tag(original, element);
         }
@@ -494,6 +496,7 @@ impl Lower {
             "progress" => {
                 control_properties(element, &["value", "max", "label"])?;
                 let mut control = element.clone();
+                control.classes.retain(|class| bound_size(class).is_none());
                 let label = control_label(element)?;
                 if label.is_some() { control.children.clear(); }
                 let mut live = Vec::new();
@@ -508,19 +511,24 @@ impl Lower {
                 let mut value = serde_json::to_value(control)
                     .map_err(|error| LowerError::Template(error.to_string()))?;
                 if let Some(id) = &element.id { value["style"]["id"] = json!(id); }
+                for key in ["widthBind", "heightBind"] {
+                    if let Some(path) = known["style"].get(key) { value["style"][key] = path.clone(); }
+                }
                 for (name, expr) in live { value[name] = json!(expr); }
                 if let Some(parts) = label { value["labelParts"] = parts; }
                 Ok(vec![value])
             }
             "picker" => {
-                control_properties(element, &["bind", "disabled", "multiple"])?;
+                control_properties(element, &["bind", "disabled", "multiple", "label", "aria-label", "ariaLabel", "role"])?;
                 let mut control = element.clone();
-                control.bindings.retain(|b| !b.matches_prop("disabled"));
+                control.bindings.retain(|b| b.matches_prop("bind") || b.matches_prop("multiple"));
                 let mut live = Vec::new();
                 for (index, child) in control.children.iter_mut().filter_map(|child| match child {
                     Node::Element(item) => Some(item), _ => None,
                 }).enumerate() {
                     control_properties(child, &["value", "label", "selected"])?;
+                    let implicit = raw_attribute(child, "value").is_none();
+                    let before = live.len();
                     if let Some(parts) = control_label(child)? {
                         live.push((index, "labelParts", parts));
                         child.children.clear();
@@ -530,6 +538,9 @@ impl Lower {
                             live.push((index, name, Value::String(expr)));
                         }
                     }
+                    if implicit && live.len() != before {
+                        live.push((index, "deriveValue", json!(true)));
+                    }
                 }
                 let ir = render_nodes_to_ir(&[Node::Element(control)], &TemplateContext::new())
                     .map_err(|error| LowerError::Template(error.to_string()))?;
@@ -538,6 +549,7 @@ impl Lower {
                     .map_err(|error| LowerError::Template(error.to_string()))?;
                 if let Some(id) = &element.id { value["style"]["id"] = json!(id); }
                 for (index, name, expr) in live { value["options"][index][name] = expr; }
+                if let Some(label) = attribute(element, "label") { value["label"] = json!(label); }
                 self.disabled_state(element, &mut value);
                 Ok(vec![value])
             }
@@ -1008,14 +1020,14 @@ impl Lower {
 }
 
 fn overrides_native(dir: &Path, tag: &str) -> bool {
-    matches!(tag, "motion" | "pre" | "ul" | "li") && dir.join(format!("{tag}.crepus")).is_file()
+    matches!(tag, "motion" | "pre" | "ul" | "li" | "progress" | "picker") && dir.join(format!("{tag}.crepus")).is_file()
 }
 
 fn native_element(tag: &str) -> bool {
     TEXT_TAGS.contains(&tag) || web::container(tag) || matches!(tag,
         "input" | "textfield" | "textinput" | "textarea" | "div" | "view" | "group" | "stack" |
         "hstack" | "vstack" | "zstack" | "section" | "list" | "ul" | "li" | "scroll" | "button" |
-        "img" | "image" | "hr" | "br" | "spacer" | "divider")
+        "img" | "image" | "hr" | "br" | "spacer" | "divider" | "progress" | "picker")
 }
 
 // Prop binding and metadata emission must agree on what the native element reads.
@@ -1023,6 +1035,7 @@ fn ignores_metadata(tag: &str, name: &str) -> bool {
     match name.trim_start_matches(':') {
         "alt" => !matches!(tag, "img" | "image"),
         "for" | "htmlFor" => tag != "label",
+        "value" | "max" if tag == "progress" => false,
         "name" | "formName" | "type" | "inputType" | "min" | "formMin" | "max" | "formMax"
         | "step" | "formStep" | "value" | "formValue" => !matches!(tag, "input" | "textfield" | "textinput" | "textarea"),
         "required" | "aria-invalid" | "ariaInvalid" | "invalid" => !native_element(tag) || matches!(tag, "spacer" | "divider"),
@@ -1197,6 +1210,19 @@ fn control_binding(element: &mut Element, name: &str) -> Result<Option<String>, 
     let numeric = element.tag == "progress" && matches!(name, "value" | "max");
     if let Some(expr) = expression(raw).filter(|expr| reads_context(expr)) {
         validate_expr(expr).map_err(|error| LowerError::Template(error.to_string()))?;
+        if element.tag == "progress" {
+            let supported = if numeric {
+                expr.split('+').map(str::trim).all(|term| match term.parse::<f64>() {
+                    Ok(n) => n.is_finite(),
+                    Err(_) => inuit_core::lower::is_path(term) && eval_literal(term).is_none(),
+                })
+            } else {
+                inuit_core::lower::is_path(expr)
+            };
+            if !supported {
+                return Err(LowerError::Unsupported(format!("progress {name} expression `{expr}`")));
+            }
+        }
         let binding = format!("{{{expr}}}");
         element.bindings.retain(|b| !b.matches_prop(name));
         return Ok(Some(binding));
@@ -1374,6 +1400,8 @@ impl Scope<'_> {
         }
         matches!((tag, key.trim_start_matches(':')),
             (_, "aria-label" | "ariaLabel" | "role")
+            | ("progress", "value" | "max" | "label")
+            | ("picker", "label")
             | ("image" | "img", "src" | "href" | "alt")
             | ("a", "href") | ("section", "header") | ("button", "label")
             | ("input" | "textfield" | "textinput" | "textarea", "label" | "placeholder"))

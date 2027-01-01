@@ -50,8 +50,10 @@ crepus/examples/advanced/benchmarks/crepus-web/index.crepus | match
 crepus/examples/advanced/benchmarks/crepus-webext/views/ui.crepus | node 1 has a kind Inuit does not draw: `+++`
 crepus/examples/advanced/counter/counter.crepus | screen/#0/#2: (align, justify) (Center, Center) vs (Center, Start)
 crepus/examples/advanced/embedded-stm32/ui.crepus | match
-crepus/examples/advanced/lvgl-pro-mode/ui.crepus | match
-crepus/examples/advanced/lvgl-stm32/ui.crepus | match
+# Native labels center; authored children start left. See inuit-core/src/lower.rs:
+# a_button_lays_its_content_out_in_a_row_and_reads_where_the_template_puts_it
+crepus/examples/advanced/lvgl-pro-mode/ui.crepus | screen/dashboard/refresh: (align, justify) (Center, Center) vs (Center, Start)
+crepus/examples/advanced/lvgl-stm32/ui.crepus | screen/panel/ack: (align, justify) (Center, Center) vs (Center, Start)
 crepus/examples/advanced/mobile-app/views/main.crepus | node 3 has a kind Inuit does not draw: `tabs`
 crepus/examples/advanced/moon-site/templates/page.crepus | screen/#0/#3: axis "column" vs "row"
 crepus/examples/advanced/render/email.crepus | match
