@@ -177,6 +177,12 @@ const PROGRESS: &[(&str, &str)] = &[
     ("progress value=30 aria-label=\"Transfer\" role=\"meter\" required aria-invalid={bad}", r#"{"bad":true}"#),
     ("progress value={amount} max=8", r#"{"amount":-2}"#),
     HALF_PROGRESS,
+    ("progress value=3 max=10", "{}"),
+    ("progress value=-1", "{}"),
+    ("progress value=30 w-[{width}px] h-[{height}px]", r#"{"width":60,"height":20}"#),
+    ("progress value=30 w-[60px] h-[20px]", "{}"),
+    ("progress value={amount} max={total}", r#"{"amount":"30","total":null}"#),
+    ("progress value={amount}", r#"{"amount":null}"#),
 ];
 
 #[test]
@@ -254,12 +260,21 @@ fn progress_fills_only_its_share_of_the_track() {
     assert_eq!(row(6), row(2));
     assert!(frames[7] == frames[8]);
     assert_eq!(row(10), row(1));
+    assert!(frames[5] == frames[12]);
+    assert!(frames[1] == frames[13]);
+    assert!(frames[14] == frames[15]);
+    assert!(frames[14] != frames[5]);
+    assert!(frames[16] == frames[5]);
+    assert!(frames[17] == frames[1]);
     assert_eq!(lower("progress value={(25)}").unwrap(), lower("progress value=25").unwrap());
     assert!(lower("progress value=\"oops\"").unwrap_err().to_string().contains("value"));
     assert!(inuit_crepus::lower_for_inuit("progress bogus=1").unwrap_err().to_string().contains("bogus"));
     let ir = inuit_crepus::lower_for_inuit(PROGRESS[4].0).unwrap();
     let error = host.frame(ir.as_bytes(), br#"{"amount":false}"#, 96., 32., 1.).err().unwrap();
     assert!(error.to_string().contains("value"));
+    for data in [r#"{"amount":"oops"}"#, r#"{"amount":"NaN"}"#] {
+        assert!(host.frame(ir.as_bytes(), data.as_bytes(), 96., 32., 1.).is_err());
+    }
     let ir = lower("progress value={amount + 5} max={total + 10}").unwrap();
     for (data, expected) in [(r#"{"amount":25,"total":70}"#, ("30", "80")), ("{}", ("0", "100"))] {
         let frame = host.frame(ir.as_bytes(), data.as_bytes(), 96., 32., 1.).unwrap();
@@ -290,6 +305,8 @@ const PICKERS: &[(&str, &str)] = &[
     ("picker bind=mode #choice aria-label=\"Mode\" role=\"listbox\" required\n  option value=\"manual\" \"Manual\"",
         r#"{"mode":"manual","inuit":{"pressPath":"screen/choice/manual"}}"#),
     (PICKER, r#"{"mode":"unknown"}"#),
+    ("picker bind=mode\n  span \"{mode_label}\"", r#"{"mode":"dynamic","mode_label":"Dynamic"}"#),
+    ("picker bind=mode\n  span \"Dynamic\"", r#"{"mode":"dynamic"}"#),
 ];
 
 #[test]
@@ -321,6 +338,7 @@ fn picker_selection_follows_the_model_and_taps_name_the_option() {
     assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["hit"], false);
     assert!(pixels[4 * size..5 * size] == pixels[5 * size..6 * size]);
     assert!(pixels[6 * size..7 * size] == pixels[5 * size..6 * size]);
+    assert!(pixels[10 * size..11 * size] == pixels[11 * size..12 * size]);
     let lower = inuit_crepus::lower_for_inuit;
     assert_eq!(lower("picker\n  option value={(\"a\")} \"A\"").unwrap(), lower("picker\n  option value=\"a\" \"A\"").unwrap());
     assert!(lower("picker\n  option value={7} \"A\"").unwrap_err().to_string().contains("value"));
@@ -339,6 +357,23 @@ fn picker_selection_follows_the_model_and_taps_name_the_option() {
     let bad = br#"{"version":7,"root":[{"kind":"picker","options":7}]}"#;
     let error = host.frame(bad, b"{}", 320., 64., 1.).err().unwrap();
     assert!(error.to_string().contains("options"));
+}
+
+#[test]
+fn picker_refuses_duplicate_keys_and_disables_inert_options() {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    for source in ["picker bind=mode\n  span \"A\"\n  span value=\"a\" \"Other\"",
+        "picker bind=mode\n  span \"A\"\n  span value={other} \"Other\""] {
+        let ir = inuit_crepus::lower_for_inuit(source).unwrap();
+        let error = host.frame(ir.as_bytes(), br#"{"other":"a"}"#, 320., 100., 1.).err().unwrap();
+        assert!(error.to_string().contains("duplicate picker value"), "{error}");
+    }
+    let ir = inuit_crepus::lower_for_inuit("picker label=\"Mode\"\n  span \"A\"").unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 320., 100., 1.).unwrap();
+    let tree = inuit::tree_json(&frame);
+    assert_eq!(tree["accessibility"][0]["name"], "Mode");
+    assert_eq!(tree["accessibility"][1]["disabled"], true);
+    assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["hit"], false);
 }
 
 #[test]

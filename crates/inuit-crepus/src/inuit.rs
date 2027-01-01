@@ -408,6 +408,8 @@ impl Lower {
             .dir
             .as_deref()
             .is_some_and(|dir| overrides_native(dir, original))
+            && !(matches!(original, "progress" | "picker")
+                && self.open.last().is_some_and(|(file, _)| file.ends_with(format!("{original}.crepus"))))
         {
             return self.component_tag(original, element);
         }
@@ -524,8 +526,8 @@ impl Lower {
             "picker" | "tabs" => {
                 let tabs = tag == "tabs";
                 let mut control = element.clone();
-                control_properties(&mut control, if tabs { &["bind", "disabled"] } else { &["bind", "disabled", "multiple"] })?;
-                control.bindings.retain(|b| !b.matches_prop("disabled"));
+                control_properties(&mut control, if tabs { &["bind", "disabled"] } else { &["bind", "disabled", "multiple", "label"] })?;
+                control.bindings.retain(|b| !b.matches_prop("disabled") && !b.matches_prop("label"));
                 let mut live = Vec::new();
                 let mut panels = Vec::new();
                 for (index, child) in control.children.iter_mut().filter_map(|child| match child {
@@ -553,6 +555,7 @@ impl Lower {
                     }
                 }
                 let Some(mut value) = render_control(control, &known)? else { return Ok(vec![]); };
+                if let Some(label) = attribute(element, "label") { value["label"] = json!(label); }
                 let field = if tabs { "tabs" } else { "options" };
                 for (index, name, expr) in live { value[field][index][name] = expr; }
                 for (index, children) in panels.into_iter().enumerate() {
@@ -1028,7 +1031,7 @@ impl Lower {
 }
 
 fn overrides_native(dir: &Path, tag: &str) -> bool {
-    matches!(tag, "motion" | "pre" | "ul" | "li") && dir.join(format!("{tag}.crepus")).is_file()
+    matches!(tag, "motion" | "pre" | "ul" | "li" | "progress" | "picker") && dir.join(format!("{tag}.crepus")).is_file()
 }
 
 fn native_element(tag: &str) -> bool {
@@ -1044,6 +1047,7 @@ fn ignores_metadata(tag: &str, name: &str) -> bool {
     match name.trim_start_matches(':') {
         "alt" => !matches!(tag, "img" | "image"),
         "for" | "htmlFor" => tag != "label",
+        "value" | "max" if tag == "progress" => false,
         "name" | "formName" | "type" | "inputType" | "min" | "formMin" | "max" | "formMax"
         | "step" | "formStep" | "value" | "formValue" => !matches!(tag, "input" | "textfield" | "textinput" | "textarea"),
         "required" | "aria-invalid" | "ariaInvalid" | "invalid" => !native_element(tag) || matches!(tag, "spacer" | "divider"),
@@ -1218,6 +1222,19 @@ fn control_binding(element: &mut Element, name: &str) -> Result<Option<String>, 
     let numeric = element.tag == "progress" && matches!(name, "value" | "max");
     if let Some(expr) = expression(raw).filter(|expr| reads_context(expr)) {
         validate_expr(expr).map_err(|error| LowerError::Template(error.to_string()))?;
+        if element.tag == "progress" {
+            let supported = if numeric {
+                expr.split('+').map(str::trim).all(|term| match term.parse::<f64>() {
+                    Ok(n) => n.is_finite(),
+                    Err(_) => inuit_core::lower::is_path(term) && eval_literal(term).is_none(),
+                })
+            } else {
+                inuit_core::lower::is_path(expr)
+            };
+            if !supported {
+                return Err(LowerError::Unsupported(format!("progress {name} expression `{expr}`")));
+            }
+        }
         let binding = format!("{{{expr}}}");
         element.bindings.retain(|b| !b.matches_prop(name));
         return Ok(Some(binding));
@@ -1426,6 +1443,8 @@ impl Scope<'_> {
         }
         matches!((tag, key.trim_start_matches(':')),
             (_, "aria-label" | "ariaLabel" | "role")
+            | ("progress", "value" | "max" | "label")
+            | ("picker", "label")
             | ("image" | "img", "src" | "href" | "alt")
             | ("a", "href") | ("section", "header") | ("button", "label")
             | ("input" | "textfield" | "textinput" | "textarea", "label" | "placeholder"))

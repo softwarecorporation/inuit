@@ -1651,7 +1651,8 @@ it needs.
    reader to derive the key after resolving the label. The program
    owns the selection. A `tabs` node uses the same buttons above the active
    panel. Each button keeps the resolved icon name in its semantics and
-   the active one reports `Selected`. Resolved tab keys must be unique.
+   the active one reports `Selected`. Resolved picker and tab keys must be
+   unique. A picker exposes radio buttons with the selection as checked state.
    View IR keeps every panel, but only the selected one contributes
    layout, drawing records and hit targets. The reader refuses any other
    kind of node by name.

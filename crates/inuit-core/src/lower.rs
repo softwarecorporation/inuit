@@ -863,17 +863,20 @@ impl<'a> Lower<'a, '_> {
                         } else { self.choice_text(*option, "value", scope, at)? };
                         *choice = (value, label, icon);
                     }
-                    let disabled = self.nodes.as_slice()[at as usize].disabled;
-                    if source == "tabs" {
+                    let disabled = self.nodes.as_slice()[at as usize].disabled || (source == "picker" && event.trim().is_empty());
+                    {
                         let mut temporary = scratch.temporary();
                         let keys = temporary.init_with(choices.len(), |i| choices[i].0)?;
                         keys.sort_unstable();
                         if keys.windows(2).any(|pair| pair[0] == pair[1]) {
-                            return Err(ReadError::BadField { at, field: "unique tab values" });
+                            let field = if source == "tabs" { "unique tab values" } else { "duplicate picker value" };
+                            return Err(ReadError::BadField { at, field });
                         }
+                    }
+                    if source == "tabs" {
                         let active = choices.iter().position(|tab| Some(tab.0) == selected).unwrap_or(0);
                         let value = choices.get(active).map(|tab| tab.0);
-                        let buttons = choice_buttons(choices, value, event, disabled, scratch)?;
+                        let buttons = choice_buttons(choices, value, event, disabled, "", scratch)?;
                         let header = Json::Obj(scratch.put_slice(&[
                             json::Field { key: "kind", value: Json::Str("stack") },
                             json::Field { key: "axis", value: Json::Str("row") },
@@ -887,7 +890,7 @@ impl<'a> Lower<'a, '_> {
                         };
                         &*scratch.init_with(panel.len() + 1, |i| if i == 0 { header } else { panel[i - 1] })?
                     } else {
-                        choice_buttons(choices, selected, event, disabled, scratch)?
+                        choice_buttons(choices, selected, event, disabled, "radio", scratch)?
                     }
                 }
                 _ => node.field("children").map(Json::arr).unwrap_or(&[]),
@@ -1078,8 +1081,10 @@ impl<'a> Lower<'a, '_> {
 
         let mut semantics = Semantics::default();
         let mut spoken = "";
+        let progress = node.field("kind").and_then(Json::str) == Some("progress");
         for field in base.fields().iter().chain(node.fields()) {
             let dest = match field.key {
+                "value" | "max" if progress => continue,
                 "ariaLabel" | "aria-label" => &mut spoken,
                 "role" => &mut semantics.role,
                 "formName" => &mut semantics.form_name,
@@ -1116,7 +1121,8 @@ impl<'a> Lower<'a, '_> {
                     out.axis = Axis::Row;
                     out.align = Align::Stretch;
                     if semantics.role.is_empty() { semantics.role = "radiogroup"; }
-                } else if node.field("kind").and_then(Json::str) == Some("progress") {
+                    out.name = self.attribute(node, "label", scope);
+                } else if progress {
                     out.axis = Axis::Column;
                     out.align = Align::Stretch;
                     if semantics.role.is_empty() { semantics.role = "progressbar"; }
@@ -1219,6 +1225,9 @@ impl<'a> Lower<'a, '_> {
             }
             Kind::Button => {
                 semantics.icon = node.field("icon").and_then(Json::str).unwrap_or("");
+                if semantics.role == "radio" && let Some(checked) = node.field("checked").and_then(Json::bool) {
+                    out.pressed = checked;
+                }
                 // A button lays its content out in a row, as a flex button does,
                 // and the template's classes say where the content sits. View IR
                 // from Crepuscularity gives a button a label in place of
@@ -1660,8 +1669,9 @@ impl<'a> Lower<'a, '_> {
                 } else {
                     if !is_path(term) { return Err(unsupported_expression(at, expr)); }
                     match self.lookup(term, scope) {
+                        Ok(Model::Null) | Err(()) => return Ok(default),
+                        Ok(Model::Str(text)) => text.trim().parse::<f64>().map_err(|_| bad)?,
                         Ok(value) => value.num().ok_or(bad)?,
-                        Err(()) => return Ok(default),
                     }
                 };
             }
@@ -2571,7 +2581,7 @@ fn option_value<'a>(label: &str, scratch: &mut Scratch<'a>) -> Result<&'a str, F
     Ok(core::str::from_utf8(bytes.into_slice()).unwrap_or(""))
 }
 
-fn choice_buttons<'a>(options: &[(&'a str, &'a str, &'a str)], selected: Option<&str>, event: &'a str, disabled: bool,
+fn choice_buttons<'a>(options: &[(&'a str, &'a str, &'a str)], selected: Option<&str>, event: &'a str, disabled: bool, role: &'a str,
     scratch: &mut Scratch<'a>) -> Result<&'a [Json<'a>], ReadError> {
     use Json::{Bool, Num, Obj, Str};
     let buttons = scratch.filled(options.len(), Json::Null)?;
@@ -2591,6 +2601,7 @@ fn choice_buttons<'a>(options: &[(&'a str, &'a str, &'a str)], selected: Option<
         ])?);
         *button = Obj(scratch.put_slice(&[field("kind", Str("button")), field("label", Str(label)),
             field("icon", Str(icon)), field("value", Str(if active { "Selected" } else { "" })),
+            field("role", Str(role)), field("checked", Bool(active)),
             field("style", style), field("onClick", Str(event)), field("disabled", Bool(disabled))])?);
     }
     Ok(buttons)

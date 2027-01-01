@@ -468,6 +468,97 @@ fn mesh_controls_follow_visible_pixels_and_skip_a_fully_covered_object() {
 }
 
 #[test]
+fn picker_readers_follow_resolved_keys_and_checked_state() {
+    use inuit_window::Frames;
+    let ir = inuit_crepus::lower_for_inuit(r#"picker bind=mode aria-label={title}
+  span "{first}"
+  option label={second}"#).unwrap();
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 256 * 1024];
+    for (data, keys, selected) in [
+        (r#"{"title":"Mode","first":"Dynamic","second":"Manual","mode":"dynamic"}"#, ["dynamic", "manual"], 0),
+        (r#"{"title":"Mode","first":"Slow","second":"Fast / Mode!","mode":"fast_mode"}"#, ["slow", "fast_mode"], 1),
+    ] {
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 320., 200., 2.).unwrap();
+        let tree = inuit::tree_json(&frame);
+        let entries = tree["accessibility"].as_array().unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0]["name"], "Mode");
+        assert_eq!(entries[0]["role"], "radiogroup");
+        let mut live = inuit::ScreenFrames::from_ir(
+            inuit::Host::new(FONT.to_vec(), 0).unwrap(), ir.as_bytes().to_vec(), data.as_bytes(),
+        ).unwrap();
+        live.frame(320., 200., 2., &[], &mut |_| {}).unwrap();
+        assert_eq!(live.accessibility()[0].name, "Mode");
+        let mut req = request(&ir, &mut scratch);
+        req.context = data.as_ptr();
+        req.context_len = data.len() as u32;
+        let (out, [group, first, second]) = accessibility::<3>(&req);
+        assert_eq!(text(&req, &out, group.base.name_offset, group.base.name_len), b"Mode");
+        for (i, record) in [first, second].into_iter().enumerate() {
+            let base = record.base;
+            assert_eq!(text(&req, &out, base.key_offset, base.key_len), keys[i].as_bytes());
+            let tap = inuit::tap_line(&frame, base.x + base.w / 2., base.y + base.h / 2., serde_json::Value::Null);
+            assert_eq!(tap["key"], keys[i]);
+            assert_eq!(tap["event"], "mode");
+            assert_eq!(entries[i + 1]["role"], "radio");
+            assert_eq!(entries[i + 1]["pressed"], i == selected);
+            let option = &live.accessibility()[i + 1];
+            assert_eq!(option.semantics.role, "radio");
+            assert_eq!(option.pressed, i == selected);
+            assert_eq!(text(&req, &out, record.role_offset, record.role_len), b"radio");
+            assert_eq!(record.base.flags & 4 != 0, i == selected);
+        }
+    }
+}
+
+#[test]
+fn progress_reports_the_drawn_numbers_and_one_label_to_all_readers() {
+    use inuit_window::Frames;
+    let ir = inuit_crepus::lower_for_inuit(
+        r#"progress value={amount + 5} max={total} label="Transfer""#,
+    ).unwrap();
+    let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    for (data, value, max) in [
+        (r#"{"amount":25}"#, "30", "100"),
+        (r#"{"amount":"7.5","total":"20"}"#, "12.5", "20"),
+        (r#"{"amount":null,"total":null}"#, "0", "100"),
+        ("{}", "0", "100"),
+    ] {
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 320., 200., 2.).unwrap();
+        let tree = inuit::tree_json(&frame);
+        let entries = tree["accessibility"].as_array().unwrap();
+        assert_eq!(entries[0]["value"], value);
+        assert_eq!(entries[0]["max"], max);
+        assert_eq!(entries[0]["name"], "Transfer");
+        assert_eq!(entries[0]["role"], "progressbar");
+        assert_eq!(entries.len(), 1);
+
+        let mut live = inuit::ScreenFrames::from_ir(
+            inuit::Host::new(FONT.to_vec(), 0).unwrap(), ir.as_bytes().to_vec(), data.as_bytes(),
+        ).unwrap();
+        live.frame(320., 200., 2., &[], &mut |_| {}).unwrap();
+        assert_eq!(live.accessibility().len(), 1);
+        let bar = &live.accessibility()[0];
+        assert_eq!(bar.name, "Transfer");
+        assert_eq!(bar.semantics.role, "progressbar");
+        assert_eq!(bar.semantics.value, value);
+        assert_eq!(bar.semantics.max, max);
+
+        let mut req = request(&ir, &mut scratch);
+        req.context = data.as_ptr();
+        req.context_len = data.len() as u32;
+        let (out, [bar]) = accessibility::<1>(&req);
+        let get = |offset, len| text(&req, &out, offset, len);
+        assert_eq!(get(bar.base.name_offset, bar.base.name_len), b"Transfer");
+        assert_eq!(get(bar.role_offset, bar.role_len), b"progressbar");
+        assert_eq!(get(bar.value_offset, bar.value_len), value.as_bytes());
+        assert_eq!(get(bar.max_offset, bar.max_len), max.as_bytes());
+    }
+}
+
+#[test]
 fn list_metadata_reaches_host_and_guest_without_adding_focus_stops() {
     use inuit_window::Frames;
     let ir = inuit_crepus::lower_for_inuit(

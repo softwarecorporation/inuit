@@ -139,8 +139,9 @@ width, stays empty below zero and fills at or above `max`. The default value
 is zero and the default maximum is 100. A maximum must be positive.
 Use `progress value={amount + 5} max={total}` for live numbers. Each frame
 reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
-Screen readers get the value clamped between zero and `max`. A missing path
-uses the default for that field. An indented `"{caption}"` supplies a live
+Screen readers get the value clamped between zero and `max`. A missing or null
+path uses the default for that field. Numeric strings work as numbers.
+An indented `"{caption}"` supplies a live
 label. With `label="{caption}"`, a missing path leaves the label empty.
 A present value must be a string, and the binding must be a path.
 A bar accepts text only as a child. Numeric constants such as `{(25)}`
@@ -161,6 +162,8 @@ picker bind=mode
 With `{"mode":"stalwart"}` the second segment is selected. Crepus derives
 `stalwart` from the label when there is no `value`. An empty picker has no
 buttons. A disabled picker still displays the selection but sends no events.
+A picker without a binding or change handler disables its buttons. Each
+option needs a unique key. Use `label` or `aria-label` to name the group.
 The selected option or tab exposes `Selected` as its accessibility value,
 including when an unknown tab key opens the first panel.
 A tap reports the option value as `key` and the `@change` handler (by default
