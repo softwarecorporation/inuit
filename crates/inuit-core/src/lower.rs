@@ -833,12 +833,12 @@ impl<'a> Lower<'a, '_> {
             _ => &path[parent_path.len() + 1..],
         };
         let outer = self.inherited;
-        let Some((semantics, spoken)) = self.push_node(node, scope, parent, at, kind, role, key, path, scratch)? else {
+        let Some((mut semantics, spoken)) = self.push_node(node, scope, parent, at, kind, role, key, path, scratch)? else {
             return Ok(());
         };
         if matches!(kind, Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem) {
             let children = if progress {
-                self.progress(node, at, scope, scratch)?
+                self.progress(node, at, scope, &mut semantics, scratch)?
             } else {
                 node.field("children").map(Json::arr).unwrap_or(&[])
             };
@@ -1028,8 +1028,10 @@ impl<'a> Lower<'a, '_> {
 
         let mut semantics = Semantics::default();
         let mut spoken = "";
+        let progress = node.field("kind").and_then(Json::str) == Some("progress");
         for field in base.fields().iter().chain(node.fields()) {
             let dest = match field.key {
+                "value" | "max" if progress => continue,
                 "ariaLabel" | "aria-label" => &mut spoken,
                 "role" => &mut semantics.role,
                 "formName" => &mut semantics.form_name,
@@ -1057,7 +1059,7 @@ impl<'a> Lower<'a, '_> {
         semantics.explicit_name = !spoken.is_empty() || !self.attribute(node, "label", scope).is_empty();
         match kind {
             Kind::Stack | Kind::Scroll | Kind::List | Kind::ListItem => {
-                if node.field("kind").and_then(Json::str) == Some("progress") {
+                if progress {
                     out.axis = Axis::Column;
                     out.align = Align::Stretch;
                     semantics.role = "progressbar";
@@ -1581,7 +1583,7 @@ impl<'a> Lower<'a, '_> {
         Ok(value)
     }
 
-    fn progress(&mut self, node: Json<'a>, at: u32, scope: Option<&Scope<'a, '_>>, scratch: &mut Scratch<'a>) -> Result<&'a [Json<'a>], ReadError> {
+    fn progress(&mut self, node: Json<'a>, at: u32, scope: Option<&Scope<'a, '_>>, semantics: &mut Semantics<'a>, scratch: &mut Scratch<'a>) -> Result<&'a [Json<'a>], ReadError> {
         let mut number = |field: &'static str, default: f64| {
             let bad = ReadError::BadField { at, field };
             let expr = match node.field(field) {
@@ -1597,8 +1599,9 @@ impl<'a> Lower<'a, '_> {
                 } else {
                     if !is_path(term) { return Err(unsupported_expression(at, expr)); }
                     match self.lookup(term, scope) {
+                        Ok(Model::Null) | Err(()) => return Ok(default),
+                        Ok(Model::Str(text)) => text.trim().parse::<f64>().map_err(|_| bad)?,
                         Ok(value) => value.num().ok_or(bad)?,
-                        Err(()) => return Ok(default),
                     }
                 };
             }
@@ -1611,6 +1614,8 @@ impl<'a> Lower<'a, '_> {
         if node.field("label").is_some_and(|label| label.str().is_none()) {
             return Err(ReadError::BadField { at, field: "label" });
         }
+        semantics.value = self.value_text(Model::Num(value), scratch)?;
+        semantics.max = self.value_text(Model::Num(max), scratch)?;
         progress_children(value, max, self.nodes.as_slice()[at as usize].name, scratch)
     }
 

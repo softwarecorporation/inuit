@@ -34,6 +34,12 @@ const PROGRESS: &[(&str, &str)] = &[
     ("progress value={amount} max={total}", r#"{"amount":3,"total":8}"#),
     ("progress value=30\n  \"{caption}\"", r#"{"caption":"Transfer"}"#),
     ("progress value=30 label=\"Transfer\"", "{}"),
+    ("progress value=3 max=10", "{}"),
+    ("progress value=-1", "{}"),
+    ("progress value=30 w-[{width}px] h-[{height}px]", r#"{"width":60,"height":20}"#),
+    ("progress value=30 w-[60px] h-[20px]", "{}"),
+    ("progress value={amount} max={total}", r#"{"amount":"30","total":null}"#),
+    ("progress value={amount}", r#"{"amount":null}"#),
 ];
 
 #[test]
@@ -52,6 +58,12 @@ fn progress_fills_only_its_share_of_the_track() {
     assert_eq!(row(4), row(5));
     assert_eq!(row(6), row(2));
     assert!(frames[7] == frames[8]);
+    assert!(frames[5] == frames[9]);
+    assert!(frames[1] == frames[10]);
+    assert!(frames[11] == frames[12]);
+    assert!(frames[11] != frames[5]);
+    assert!(frames[13] == frames[5]);
+    assert!(frames[14] == frames[1]);
     let lower = inuit_crepus::lower_for_inuit;
     assert_eq!(lower("progress value={(25)}").unwrap(), lower("progress value=25").unwrap());
     assert!(lower("progress value=\"oops\"").unwrap_err().to_string().contains("value"));
@@ -60,6 +72,9 @@ fn progress_fills_only_its_share_of_the_track() {
     let ir = inuit_crepus::lower_for_inuit(PROGRESS[4].0).unwrap();
     let error = host.frame(ir.as_bytes(), br#"{"amount":false}"#, 96., 32., 1.).err().unwrap();
     assert!(error.to_string().contains("value"));
+    for data in [r#"{"amount":"oops"}"#, r#"{"amount":"NaN"}"#] {
+        assert!(host.frame(ir.as_bytes(), data.as_bytes(), 96., 32., 1.).is_err());
+    }
 }
 
 #[test]

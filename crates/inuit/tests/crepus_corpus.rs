@@ -393,6 +393,20 @@ fn list_spacing_uses_resolved_defaults_and_rejects_spacing_only_changes() {
 }
 
 #[test]
+fn missing_cpu_expands_like_literal_zero() {
+    let mut host = Host::new(
+        include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(),
+        0,
+    )
+    .unwrap();
+    let bound = inuit_crepus::lower_for_inuit("progress #cpu value={cpu}").unwrap();
+    let literal = inuit_crepus::lower_for_inuit("progress #cpu value=0").unwrap();
+    let native: Value = serde_json::from_str(&literal).unwrap();
+    let frame = host.frame(bound.as_bytes(), b"{}", 320., 180., 1.).unwrap();
+    compare(&frame.screen, 0, native["root"].as_array().unwrap()).unwrap();
+}
+
+#[test]
 fn expanded_controls_reject_changed_values() {
     let mut host = Host::new(
         include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(),

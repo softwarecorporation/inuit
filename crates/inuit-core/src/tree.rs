@@ -632,9 +632,12 @@ impl<'a> Screen<'a> {
     /// controls need their own accessibility records.
     pub fn is_control_label(&self, node: &Node<'_>) -> bool {
         matches!(node.role, Role::Text | Role::Image)
-            && self
-                .node(node.parent)
-                .is_some_and(|parent| matches!(parent.role, Role::Button | Role::Input))
+            && self.node(node.parent).is_some_and(|parent| {
+                matches!(parent.role, Role::Button | Role::Input)
+                    || (node.role == Role::Text
+                        && parent.semantics.is_some_and(|s| s.role == "progressbar")
+                        && node.text == parent.name)
+            })
             && !node.inline.iter().any(|run| run.link.is_some())
     }
 

@@ -137,6 +137,11 @@ width, stays empty below zero and fills at or above `max`. The default value
 is zero and the default maximum is 100. A maximum must be positive.
 Use `progress value={amount + 5} max={total}` for live numbers. Each frame
 reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
+Each path can hold a number or a finite numeric string. A missing or null
+term gives that field its default. Other live arithmetic fails at lowering.
+Screen readers get the same value and maximum as the bar and one label.
+Width and height size the whole control. The track itself is 8 points high.
+A local `progress.crepus` component takes precedence over the built-in tag.
 An indented `"{caption}"` below the bar supplies a live label. Numeric
 constants such as `{(25)}` are evaluated when the template is read.
 See [the Crepus example](../examples/controls/progress.crepus).

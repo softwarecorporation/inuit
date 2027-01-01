@@ -8,5 +8,6 @@ license.workspace = true
 [dependencies]
 crepuscularity-core.workspace = true
 crepuscularity-native.workspace = true
+inuit-core = { path = "../inuit-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
