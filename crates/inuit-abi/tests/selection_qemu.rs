@@ -5,6 +5,243 @@ use std::{env, fs, io::Write, path::Path, process::{Command, Stdio}};
 #[path = "../../inuit-text/tests/common/subset.rs"]
 mod subset;
 
+const FACE: &[u8] = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+
+// selection.c reads pairs of NUL-terminated View IR and context documents.
+fn control_cases(cases: &[(&str, &str)]) -> (Vec<u8>, Vec<u8>) {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let mut input = Vec::new();
+    let mut expected = Vec::new();
+    for &(template, context) in cases {
+        let ir = inuit_crepus::lower_for_inuit(template).unwrap();
+        let frame = host.frame(ir.as_bytes(), context.as_bytes(), 96., 120., 1.).unwrap();
+        assert!(frame.warnings().is_empty(), "{template}: {:?}", frame.warnings());
+        expected.extend(inuit::software(&frame));
+        for document in [ir.as_str(), context] {
+            input.extend_from_slice(document.as_bytes());
+            input.push(0);
+        }
+    }
+    (input, expected)
+}
+
+const PROGRESS: &[(&str, &str)] = &[
+    (include_str!("../../../examples/controls/progress.crepus"), "{}"),
+    ("progress value=0 max=8", "{}"),
+    ("<progress value={3} max={8} />", "{}"),
+    ("progress value=10 max=8", "{}"),
+    ("progress value={amount + 5}", r#"{"amount":25}"#),
+    ("progress value=30", "{}"),
+    ("progress value={amount} max={total}", r#"{"amount":3,"total":8}"#),
+    ("progress value=30\n  \"{caption}\"", r#"{"caption":"Transfer"}"#),
+    ("progress value=30 label=\"Transfer\"", "{}"),
+    ("progress value=3 max=10", "{}"),
+    ("progress value=-1", "{}"),
+    ("progress value=30 w-[{width}px] h-[{height}px]", r#"{"width":60,"height":20}"#),
+    ("progress value=30 w-[60px] h-[20px]", "{}"),
+    ("progress value={amount} max={total}", r#"{"amount":"30","total":null}"#),
+    ("progress value={amount}", r#"{"amount":null}"#),
+];
+
+#[test]
+fn control_sizes_follow_the_current_frame() {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    for tag in ["progress value=30", "picker bind=mode"] {
+        let ir = inuit_crepus::lower_for_inuit(&format!("{tag} #control w-[{{width}}px] h-[{{height}}px]")).unwrap();
+        for (width, height) in [(128, 72), (217, 90)] {
+            let data = serde_json::json!({"width":width, "height":height}).to_string();
+            let frame = host.frame(ir.as_bytes(), data.as_bytes(), 320., 144., 1.).unwrap();
+            let index = frame.screen.nodes.iter().position(|node| node.key == "control").unwrap();
+            let rect = frame.layout.nodes[index].rect;
+            assert_eq!((rect.w, rect.h), (width as f32, height as f32), "{tag}");
+        }
+    }
+}
+
+#[test]
+fn colon_control_values_match_ordinary_bindings() {
+    let lower = inuit_crepus::lower_for_inuit;
+    let ir = lower("picker bind=mode\n  option :value=\"manual\" \"Automatic\"").unwrap();
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 320., 64., 1.).unwrap();
+    assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["key"], "manual");
+    for source in [
+        "progress :value=30 :max=80",
+        "progress :value={amount}",
+        "picker bind=mode\n  option :value=\"manual\" \"Automatic\"",
+    ] {
+        assert_eq!(lower(source).unwrap(), lower(&source.replace(':', "")).unwrap(), "{source}");
+    }
+    for source in ["progress :value=1 :value=2", "progress value=1 :value=2"] {
+        assert!(lower(source).unwrap_err().to_string().contains("duplicate"));
+    }
+}
+
+#[test]
+fn progress_fills_only_its_share_of_the_track() {
+    let ir = inuit_crepus::lower_for_inuit(PROGRESS[0].0).unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&ir).unwrap();
+    let bar = &tree["root"][0]["children"][0];
+    assert_eq!(bar["kind"], "progress");
+    assert_eq!(bar["label"], "Transfer");
+    let (_, pixels) = control_cases(PROGRESS);
+    let frames: Vec<_> = pixels.chunks_exact(96 * 120 * 4).collect();
+    let row = |i: usize| &frames[i][3 * 96 * 4..4 * 96 * 4];
+    assert_ne!(row(1), row(3));
+    assert_eq!(&row(2)[..36 * 4], &row(3)[..36 * 4]);
+    assert_eq!(&row(2)[36 * 4..], &row(1)[36 * 4..]);
+    assert_eq!(row(4), row(5));
+    assert_eq!(row(6), row(2));
+    assert!(frames[7] == frames[8]);
+    assert!(frames[5] == frames[9]);
+    assert!(frames[1] == frames[10]);
+    assert!(frames[11] == frames[12]);
+    assert!(frames[11] != frames[5]);
+    assert!(frames[13] == frames[5]);
+    assert!(frames[14] == frames[1]);
+    let lower = inuit_crepus::lower_for_inuit;
+    assert_eq!(lower("progress value={(25)}").unwrap(), lower("progress value=25").unwrap());
+    assert!(lower("progress value=\"oops\"").unwrap_err().to_string().contains("value"));
+    assert!(inuit_crepus::lower_for_inuit("progress bogus=1").unwrap_err().to_string().contains("bogus"));
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let ir = inuit_crepus::lower_for_inuit(PROGRESS[4].0).unwrap();
+    let error = host.frame(ir.as_bytes(), br#"{"amount":false}"#, 96., 32., 1.).err().unwrap();
+    assert!(error.to_string().contains("value"));
+    for data in [r#"{"amount":"oops"}"#, r#"{"amount":"NaN"}"#] {
+        assert!(host.frame(ir.as_bytes(), data.as_bytes(), 96., 32., 1.).is_err());
+    }
+}
+
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
+fn progress_matches_the_host() {
+    let (input, pixels) = control_cases(PROGRESS);
+    assert!(guest(FACE, &input, &["--controls"]) == pixels, "progress pixels differ");
+}
+
+const PICKER: &str = include_str!("../../../examples/controls/picker.crepus");
+const PICKERS: &[(&str, &str)] = &[
+    (PICKER, r#"{"mode":"matrix"}"#),
+    (PICKER, r#"{"mode":"stalwart"}"#),
+    ("picker bind=mode", "{}"),
+    ("<picker bind=\"mode\" disabled={true}><option value=\"a\">Automatic</option></picker>", "{}"),
+    ("picker bind=mode\n  option value={mode_value} label={mode_label}",
+        r#"{"mode":"dynamic-mode","mode_value":"dynamic-mode","mode_label":"Dynamic"}"#),
+    ("picker bind=mode\n  option value=\"dynamic-mode\" \"Dynamic\"", r#"{"mode":"dynamic-mode"}"#),
+    ("picker bind=mode\n  option value={mode_value}\n    \"{mode_label}\"",
+        r#"{"mode":"dynamic-mode","mode_value":"dynamic-mode","mode_label":"Dynamic"}"#),
+    ("picker bind=mode\n  span \"{mode_label}\"", r#"{"mode":"dynamic","mode_label":"Dynamic"}"#),
+    ("picker bind=mode\n  span \"Dynamic\"", r#"{"mode":"dynamic"}"#),
+    ("picker bind=mode\n  span \"{one}\"\n  span \"{two}\"", r#"{"mode":"","two":""}"#),
+    ("picker bind=mode\n  option value={code} \"Pending\"\n  span \"日本語\"\n  span \"!!!\"", r#"{"mode":""}"#),
+    ("picker bind=mode w-[{width}px] h-[{height}px]\n  option :value=\"manual\" \"Auto\"",
+        r#"{"mode":"manual","width":80,"height":48}"#),
+];
+
+#[test]
+fn picker_selection_follows_the_model_and_taps_name_the_option() {
+    let (_, pixels) = control_cases(PICKERS);
+    let size = 96 * 120 * 4;
+    assert_ne!(pixels[..size], pixels[size..2 * size]);
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let ir = inuit_crepus::lower_for_inuit(PICKER).unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&ir).unwrap();
+    let picker = &tree["root"][0]["children"][0];
+    assert_eq!(picker["kind"], "picker");
+    assert_eq!(picker["options"][1]["value"], "stalwart");
+    let frame = host.frame(ir.as_bytes(), PICKERS[0].1.as_bytes(), 320., 64., 1.).unwrap();
+    let tap = inuit::tap_line(&frame, 240., 16., serde_json::Value::Null);
+    assert_eq!(tap["event"], "mode");
+    assert_eq!(tap["key"], "stalwart");
+    let ir = inuit_crepus::lower_for_inuit(PICKERS[3].0).unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 320., 64., 1.).unwrap();
+    assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["hit"], false);
+    assert!(pixels[4 * size..5 * size] == pixels[5 * size..6 * size]);
+    assert!(pixels[6 * size..7 * size] == pixels[5 * size..6 * size]);
+    assert!(pixels[7 * size..8 * size] == pixels[8 * size..9 * size]);
+    let lower = inuit_crepus::lower_for_inuit;
+    assert_eq!(lower("picker\n  option value={(\"a\")} \"A\"").unwrap(), lower("picker\n  option value=\"a\" \"A\"").unwrap());
+    assert!(lower("picker\n  option value={7} \"A\"").unwrap_err().to_string().contains("value"));
+    let ir = inuit_crepus::lower_for_inuit(PICKERS[4].0).unwrap();
+    let frame = host.frame(ir.as_bytes(), PICKERS[4].1.as_bytes(), 320., 64., 1.).unwrap();
+    assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["key"], "dynamic-mode");
+    assert!(inuit_crepus::lower_for_inuit("picker bogus=1").unwrap_err().to_string().contains("bogus"));
+    let bad = br#"{"version":7,"root":[{"kind":"picker","options":7}]}"#;
+    let error = host.frame(bad, b"{}", 320., 64., 1.).err().unwrap();
+    assert!(error.to_string().contains("options"));
+}
+
+#[test]
+fn picker_omits_unresolved_keys_and_keeps_original_positions() {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let lower = inuit_crepus::lower_for_inuit;
+    let ir = lower("picker bind=mode\n  span \"{one}\"\n  span \"{two}\"").unwrap();
+    for (data, selected, count) in [
+        (r#"{"mode":"","one":""}"#, false, 0),
+        (r#"{"mode":"blue","one":"Blue"}"#, true, 1),
+        (r#"{"mode":"blue","two":"Green"}"#, false, 1),
+    ] {
+        let frame = host.frame(ir.as_bytes(), data.as_bytes(), 320., 80., 1.).unwrap();
+        let buttons: Vec<_> = frame.screen.nodes.iter().filter(|n| n.kind == inuit_core::Kind::Button).collect();
+        assert_eq!(buttons.len(), count);
+        assert_eq!(buttons.iter().any(|n| n.pressed), selected);
+        assert!(buttons.iter().all(|n| !n.key.is_empty()));
+    }
+    let ir = lower("picker bind=mode\n  option value={code} \"Pending\"\n  span \"日本語\"\n  span \"!!!\"").unwrap();
+    let frame = host.frame(ir.as_bytes(), br#"{"mode":""}"#, 320., 80., 1.).unwrap();
+    assert!(!frame.screen.nodes.iter().any(|n| n.pressed));
+    for (x, key) in [(40., "#1"), (240., "#2")] {
+        assert_eq!(inuit::tap_line(&frame, x, 16., serde_json::Value::Null)["key"], key);
+    }
+}
+
+#[test]
+fn picker_rejects_unsupported_expressions_at_lowering() {
+    for option in ["option value={code + 1} \"A\"", "option label={a + b}", "span \"{a * 2}\""] {
+        let error = inuit_crepus::lower_for_inuit(&format!("picker bind=mode\n  {option}")).unwrap_err();
+        assert!(error.to_string().contains("expression"), "{error}");
+    }
+}
+
+#[test]
+fn picker_refuses_duplicate_keys_and_disables_inert_options() {
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    for source in ["picker bind=mode\n  span \"A\"\n  span value=\"a\" \"Other\"",
+        "picker bind=mode\n  span \"A\"\n  span value={other} \"Other\""] {
+        let ir = inuit_crepus::lower_for_inuit(source).unwrap();
+        let error = host.frame(ir.as_bytes(), br#"{"other":"a"}"#, 320., 100., 1.).err().unwrap();
+        assert!(error.to_string().contains("duplicate picker value"), "{error}");
+    }
+    let ir = inuit_crepus::lower_for_inuit("picker label=\"Mode\"\n  span \"A\"").unwrap();
+    let frame = host.frame(ir.as_bytes(), b"{}", 320., 100., 1.).unwrap();
+    let tree = inuit::tree_json(&frame);
+    assert_eq!(tree["accessibility"][0]["name"], "Mode");
+    assert_eq!(tree["accessibility"][1]["disabled"], true);
+    assert_eq!(inuit::tap_line(&frame, 40., 16., serde_json::Value::Null)["hit"], false);
+}
+
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
+fn picker_matches_the_host() {
+    let (input, pixels) = control_cases(PICKERS);
+    assert!(guest(FACE, &input, &["--controls"]) == pixels, "picker pixels differ");
+}
+
+#[test]
+#[ignore = "requires the freestanding release library and QEMU"]
+fn short_picker_reports_overflow_and_matches_visible_pixels() {
+    let (template, context) = PICKERS[0];
+    let ir = inuit_crepus::lower_for_inuit(template).unwrap();
+    let mut host = inuit::Host::new(FACE.to_vec(), 0).unwrap();
+    let frame = host.frame(ir.as_bytes(), context.as_bytes(), 96., 32., 1.).unwrap();
+    assert!(frame.layout.warnings.iter().any(|w| w.kind == inuit_layout::WarningKind::Overflows));
+    let input = [ir.as_bytes(), b"\0", context.as_bytes(), b"\0"].concat();
+    let output = guest(FACE, &input, &["--short-controls"]);
+    let (count, pixels) = output.split_at(4);
+    assert_eq!(u32::from_le_bytes(count.try_into().unwrap()) as usize, frame.warnings().len());
+    assert!(pixels == inuit::software(&frame), "short picker pixels differ");
+}
+
 #[test]
 #[ignore = "requires the freestanding release library and QEMU"]
 fn mesh_pixels_and_taps_follow_the_nearest_face() {

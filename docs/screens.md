@@ -129,6 +129,55 @@ such as `[2 items]` or control characters other than newline and tab, use
 arm. At most 21 literal arms fit. Enclosing elements and arm contents count
 toward the same 48-level View IR limit, so fewer may fit.
 
+## Progress
+
+Use `progress value=62 max=100 label="Transfer"` to show how much work has
+finished. The optional label sits above the bar. The bar uses the available
+width, stays empty below zero and fills at or above `max`. The default value
+is zero and the default maximum is 100. A maximum must be positive.
+Use `progress value={amount + 5} max={total}` for live numbers. Each frame
+reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
+Each path can hold a number or a finite numeric string. A missing or null
+term gives that field its default. Other live arithmetic fails at lowering.
+Screen readers get the same value and maximum as the bar and one label.
+Width and height size the whole control. The track itself is 8 points high.
+A local `progress.crepus` component takes precedence over the built-in tag.
+An indented `"{caption}"` below the bar supplies a live label. Numeric
+constants such as `{(25)}` are evaluated when the template is read.
+See [the Crepus example](../examples/controls/progress.crepus).
+
+## Picker
+
+```crepus
+picker bind=mode
+  span value="matrix" "Matrix"
+  span "Stalwart"
+```
+
+With `{"mode":"stalwart"}` the second segment is selected. Crepus derives
+`stalwart` from the label when there is no `value`. An empty picker has no
+buttons. A disabled picker still displays the selection but sends no events.
+Inuit keeps `disabled` in its own output. Standard View IR 7 cannot carry it.
+Without a binding or `@change`, the options are disabled. Name the group with
+`aria-label` or `label`. Readers report each option as a radio button, with
+the selected option checked. A local `picker.crepus` overrides the built-in tag.
+A tap reports the option value as `key` and the `@change` handler (by default
+the binding path) as `event`. Set the bound string to that key in the next
+frame to change the selection. See [the example](../examples/controls/picker.crepus).
+Use `option value={mode_value} label={mode_label}` to read both strings
+from the current frame. A tap reports the resolved value. `:value="manual"`
+sets the same key as `value="manual"`. The picker reads `w-[{width}px]`
+and `h-[{height}px]` from the current frame, too.
+Instead of `label`, indent `"{mode_label}"` under the option. Option values
+must be strings: `value={("a")}` is equivalent to `value="a"`.
+Omit `value` to derive the key from the current label each frame: `Fast Mode`
+becomes `fast_mode`. Supply a value to keep the key stable across label changes.
+If a nonblank label produces no ASCII letters or digits, its key is the
+original zero-based position, such as `#1`. A blank implicit label or an
+unresolved or blank explicit value leaves the option out of that frame.
+An empty or stale selection checks no button.
+Duplicate keys in the same picker are an error, including after binding.
+
 ## Pictures
 
 Use `image href="noon.svg"` for a local file or `image href={photo}` for a

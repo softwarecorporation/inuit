@@ -51,7 +51,12 @@ fn visible<'a>(nodes: &'a [Value], out: &mut Vec<&'a Value>) -> Result<(), Strin
 
 // Return the selected native nodes so the View IR reader can resolve inherited
 // styles without re-evaluating native control flow with Inuit's evaluator.
-fn structure(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<Vec<Value>, String> {
+fn structure(
+    screen: &Screen<'_>,
+    parent: u32,
+    expected: &[Value],
+    controls: &mut Vec<u32>,
+) -> Result<Vec<Value>, String> {
     let parent = screen.node(parent).unwrap();
     let mut children = parent.children();
     let mut siblings = Vec::new();
@@ -88,6 +93,13 @@ fn structure(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<Vec
                 "parts":[{"kind":"literal", "value":text["content"], "style":text["style"]}]}));
             continue;
         }
+        // The reader expands these controls into stacks. Keep the native IR
+        // intact and compare the full subtrees after both have expanded.
+        if matches!(kind, "progress" | "picker") {
+            controls.push(index);
+            selected.push(element.clone());
+            continue;
+        }
         check("kind", kind, kind_name(node.kind))?;
         match node.kind {
             Kind::Stack | Kind::Scroll | Kind::Divider => {
@@ -111,7 +123,7 @@ fn structure(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<Vec
             Kind::Button => {
                 // Inuit lays out the native button label as a text child.
                 let label = serde_json::json!({"kind":"text", "content":element["label"]});
-                structure(screen, index, &[label])?;
+                structure(screen, index, &[label], controls)?;
                 selected.push(element.clone());
                 continue;
             }
@@ -122,6 +134,7 @@ fn structure(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<Vec
             screen,
             index,
             element["children"].as_array().map_or(&[], Vec::as_slice),
+            controls,
         )?;
         let mut value = element.clone();
         if node.kind == Kind::Text {
@@ -141,7 +154,8 @@ fn structure(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<Vec
 }
 
 fn compare(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<(), String> {
-    let root = structure(screen, parent, expected)?;
+    let mut controls = Vec::new();
+    let root = structure(screen, parent, expected, &mut controls)?;
     // Use Crepus defaults on both sides. Bare IR defaults to no flex shrink.
     let ir = serde_json::to_vec(&serde_json::json!({
         "version":7, "producer":"inuit-crepus", "root":root
@@ -164,6 +178,14 @@ fn compare(screen: &Screen<'_>, parent: u32, expected: &[Value]) -> Result<(), S
             native.nodes.len(),
             screen.nodes.len()
         ));
+    }
+    while let Some(index) = controls.pop() {
+        let want = native.node(index).unwrap();
+        let got = screen.node(index).unwrap();
+        if want != got {
+            return Err(format!("{}: different expanded control node", got.path));
+        }
+        controls.extend(want.children());
     }
     // Link keys and paths are local to each lowering. Structure checks href.
     let appearance = |run: &inuit_core::tree::Inline<'_>| {
@@ -367,6 +389,43 @@ fn list_spacing_uses_resolved_defaults_and_rejects_spacing_only_changes() {
         root[0]["children"][0]["spacing"] = item.into();
         let error = compare(&screen, 0, root).unwrap_err();
         assert!(error.contains("spacing"), "{error}");
+    }
+}
+
+#[test]
+fn missing_cpu_expands_like_literal_zero() {
+    let mut host = Host::new(
+        include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(),
+        0,
+    )
+    .unwrap();
+    let bound = inuit_crepus::lower_for_inuit("progress #cpu value={cpu}").unwrap();
+    let literal = inuit_crepus::lower_for_inuit("progress #cpu value=0").unwrap();
+    let native: Value = serde_json::from_str(&literal).unwrap();
+    let frame = host.frame(bound.as_bytes(), b"{}", 320., 180., 1.).unwrap();
+    compare(&frame.screen, 0, native["root"].as_array().unwrap()).unwrap();
+}
+
+#[test]
+fn expanded_controls_reject_changed_values() {
+    let mut host = Host::new(
+        include_bytes!("../../../examples/fonts/Geist-Regular.ttf").to_vec(),
+        0,
+    )
+    .unwrap();
+    let ir = br#"{"version":7,"producer":"inuit-crepus","root":[
+        {"kind":"progress","value":62,"max":100},
+        {"kind":"picker","bind":"mode","options":[{"value":"a","label":"A"}]}
+    ]}"#;
+    let frame = host.frame(ir, b"{}", 320., 180., 1.).unwrap();
+    let native: Value = serde_json::from_slice(ir).unwrap();
+    let root = native["root"].as_array().unwrap();
+    compare(&frame.screen, 0, root).unwrap();
+    for (path, value) in [("/0/value", 63.into()), ("/1/options/0/value", "b".into())] {
+        let mut changed = native["root"].clone();
+        *changed.pointer_mut(path).unwrap() = value;
+        let err = compare(&frame.screen, 0, changed.as_array().unwrap()).unwrap_err();
+        assert!(err.contains("different expanded control node"), "{err}");
     }
 }
 

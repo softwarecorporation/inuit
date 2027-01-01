@@ -1638,8 +1638,18 @@ it needs.
    refused in a text and in an input, and is never read as the bare name
    `query`. Whoever keeps the state of a field writes nothing through such a
    binding. It draws stacks, text, buttons, spacers, dividers, scrolling
-   boxes, lists, and an input with its value or its
-   placeholder, and a picture. It refuses any other kind of node by name.
+   boxes, lists, an input with its value or its placeholder, pictures and
+   progress bars. A `progress` node keeps numbers or braced paths and sums in
+   View IR. The reader turns it into an optional label and a row whose two
+   boxes share the width in proportion to completed and remaining work.
+   Metal, software and the guest use the same boxes. A `picker` reads its
+   bound string, option values and labels at frame time. Its buttons split
+   the available width equally, regardless of label length.
+   Their keys identify the values, including when labels repeat. A live label
+   without a value supplies its lowercase key each frame. The reader rejects
+   duplicate keys and reports the selection as a checked radio button.
+   The program owns the selection. The reader refuses any
+   other kind of node by name.
    A binding that the data does not hold draws nothing for the node that
    reads it: an empty text, no rows from a loop, no picture. A bar is shown
    with data that changes shape, before its first search and after it. A
