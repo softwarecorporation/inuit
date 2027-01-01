@@ -3280,7 +3280,7 @@ pub fn role_name(role: Role) -> &'static str {
         Role::Text => "text",
         Role::Button => "button",
         Role::List => "list",
-        Role::ListItem => "listItem",
+        Role::ListItem => "listitem",
         Role::Input => "input",
         Role::Image => "image",
     }

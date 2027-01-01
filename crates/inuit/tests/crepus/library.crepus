@@ -1,0 +1,11 @@
+--- Title
+span sm:flex-row
+  {caption}
+--- Rows
+include library.crepus#Title caption={heading}
+ul
+  for row in {rows}
+    li
+      button w-[120px] h-[32px] bg-[#335577] @click="choose:{row.id}"
+        span
+          "{row.name}"

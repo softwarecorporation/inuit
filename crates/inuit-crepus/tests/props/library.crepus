@@ -1,0 +1,15 @@
++++
+[Tray.defaults]
+spacing = 2
+title = "Saved"
++++
+--- Other
+div
+  "Wrong section"
+--- Heading
+span
+  "{heading}"
+--- Tray
+div gap-{spacing}
+  include library.crepus#Heading heading={title}
+  slot

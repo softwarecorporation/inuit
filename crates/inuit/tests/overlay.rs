@@ -119,6 +119,50 @@ fn crepus_signed_margins_move_the_child_and_the_following_sibling() {
 }
 
 #[test]
+fn scrolling_content_changes_layout_at_640_points() {
+    use inuit_core::{
+        Kind,
+        tree::{Align, Axis, Justify},
+    };
+    let mut host = host();
+    for (tag, base, gap) in [("motion", "", 0.), ("pre", "flex-col gap-1", 4.)] {
+        let source = format!(
+            "{tag} overflow-y-auto {base} sm:flex-row sm:gap-3 sm:items-end sm:justify-center\n  span\n    \"First\"\n  span\n    \"Second\"\n"
+        );
+        let ir = inuit_crepus::lower_for_inuit(&source).unwrap();
+        for scale in [1., 2.] {
+            for width in [639., 640., 639.] {
+                let frame = host
+                    .frame(ir.as_bytes(), b"{}", width, 120., scale)
+                    .unwrap();
+                let screen = &frame.screen;
+                let scroll = screen.node(1).unwrap();
+                assert_eq!(
+                    (scroll.kind, scroll.axis, scroll.child_count),
+                    (Kind::Scroll, Axis::Column, 1)
+                );
+                let stack = screen.node(scroll.first_child).unwrap();
+                let layout = if width >= 640. {
+                    (Axis::Row, 12. * scale, Align::End, Justify::Center)
+                } else {
+                    (Axis::Column, gap * scale, Align::Stretch, Justify::Start)
+                };
+                assert_eq!(
+                    (stack.axis, stack.spacing, stack.align, stack.justify),
+                    layout,
+                    "{tag} {width}@{scale}"
+                );
+                let texts: Vec<_> = stack
+                    .children()
+                    .map(|i| screen.node(i).unwrap().text)
+                    .collect();
+                assert_eq!(texts, ["First", "Second"]);
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires CREPUS_ROOT pointing to Crepuscularity v0.16.5"]
 fn showcase_subtitle_uses_the_native_gap_and_signed_margin() {
     let path = std::path::PathBuf::from(std::env::var_os("CREPUS_ROOT").unwrap())

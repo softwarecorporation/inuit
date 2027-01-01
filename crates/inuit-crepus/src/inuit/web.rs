@@ -4,14 +4,14 @@ use super::{Element, LowerError, Node, TextPart, Value, attribute, json, raw_att
 pub(super) fn container(tag: &str) -> bool {
     matches!(
         tag,
-        "body" | "main" | "header" | "footer" | "article" | "aside" | "nav" | "form"
+        "body" | "main" | "header" | "footer" | "article" | "aside" | "nav" | "form" | "pre"
     )
 }
 
 pub(super) fn validate(element: &Element, inline: bool) -> Result<(), LowerError> {
     let tag = element.tag.as_str();
     let field = matches!(tag, "input" | "textarea");
-    if !container(tag) && !field && !matches!(tag, "a" | "br" | "hr" | "label") {
+    if !container(tag) && !field && !matches!(tag, "a" | "br" | "hr" | "label" | "ul" | "li") {
         return Ok(());
     }
     if matches!(tag, "br" | "hr" | "input") && !element.children.is_empty() {

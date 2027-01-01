@@ -134,7 +134,7 @@ fn contains_node(nodes: &[Node], test: fn(&Node) -> bool) -> bool {
 
 pub(crate) fn lower_nodes(nodes: &[Node], file: Option<(PathBuf, PathBuf)>) -> Result<String, LowerError> {
     let mut lower = match file {
-        Some((dir, file)) => Lower { oracle: HashMap::new(), dir: Some(dir), open: vec![file], slot: None, has_match: false },
+        Some((dir, file)) => Lower { oracle: HashMap::new(), dir: Some(dir), open: vec![(file, None)], slot: None, has_match: false },
         None => Lower { oracle: HashMap::new(), dir: None, open: Vec::new(), slot: None, has_match: false },
     };
     let root = lower.nodes(nodes)?;
@@ -162,9 +162,8 @@ struct Lower {
     /// was given a file. An include and the file of a tag of its own are
     /// found beside it.
     dir: Option<PathBuf>,
-    /// The files being lowered, from the template down, so that a circle of
-    /// includes is seen before it is lowered twice.
-    open: Vec<PathBuf>,
+    /// Different sections of one library can include one another.
+    open: Vec<(PathBuf, Option<String>)>,
     slot: Option<Slot>,
 }
 
@@ -317,46 +316,68 @@ impl Lower {
     fn adaptive(&mut self, element: &Element, node: &mut Value) -> Result<(), LowerError> {
         let mut rules: Vec<_> = style_classes(element).filter_map(adaptive_class).collect();
         rules.sort_by_key(|&(tier, dark, _)| (dark.is_some(), tier));
+        // A text tag can be a stack because of its raw child. The presentation
+        // has no children from which to recover that distinction.
+        let tag = if node["kind"] == "stack" && TEXT_TAGS.contains(&element.tag.as_str()) {
+            "div"
+        } else { &element.tag };
         let mut variant = Element {
-            tag: element.tag.clone(), id: element.id.clone(), bindings: element.bindings.clone(),
+            tag: tag.into(), id: element.id.clone(), bindings: element.bindings.clone(),
             classes: element.classes.iter().filter(|c| adaptive_class(c).is_none()).cloned().collect(),
             conditional_classes: vec![], event_handlers: vec![], animations: vec![],
             children: if element.tag == "textarea" { element.children.clone() } else { vec![] },
         };
-        let base = variant.classes.len();
+        let base = variant.classes.clone();
         let modes: &[Option<bool>] = if rules.iter().any(|r| r.1.is_some()) {
             &[Some(false), Some(true)]
         } else { &[None] };
         let mut choices = Vec::new();
+        let mut child_choices = Vec::new();
         let styled_label = node["children"][0]["buttonLabel"] == true && raw_attribute(element, "label").is_some();
-        let mut label_choices = Vec::new();
+        let wrapped = matches!(element.tag.as_str(), "motion" | "pre") && node["kind"] == "scroll";
         for tier in 0..=5 {
             for &dark in modes {
                 let matches = |mode: Option<bool>| mode.is_none() || mode == dark;
                 if !rules.iter().any(|&(min, mode, _)| min == tier && matches(mode)) { continue; }
-                variant.classes.truncate(base);
+                variant.classes.clone_from(&base);
                 for &(min, mode, class) in &rules {
-                    if min <= tier && matches(mode) { variant.classes.push(class.to_owned()); }
+                    if min > tier || !matches(mode) { continue; }
+                    // Native takes the first gap and prefers flex-col over flex-row.
+                    if wrapped && matches!(class, "flex-row" | "flex-col") {
+                        variant.classes.retain(|c| !matches!(c.as_str(), "flex-row" | "flex-col"));
+                    }
+                    let gap = |c: &str| c.strip_prefix("gap-").is_some_and(|n| n.parse::<u32>().is_ok());
+                    if wrapped && gap(class) { variant.classes.retain(|c| !gap(c)); }
+                    variant.classes.push(class.to_owned());
                 }
                 let Some(mut choice) = self.element(&variant)?.pop() else { continue };
+                // Adaptive presentation cannot insert or remove the content stack.
+                if matches!(tag, "motion" | "pre") && choice["kind"] != node["kind"] {
+                    let axis = if choice["axis"] == "row" { "x" } else { "y" };
+                    return Err(LowerError::Unsupported(format!(
+                        "adaptive overflow on {tag}: if you move scrolling to the base element, \
+                         e.g. `{tag} overflow-{axis}-auto`, this changes behavior: the container clips both axes at every width"
+                    )));
+                }
                 accessibility(element, &mut choice);
-                if styled_label {
-                    // The variant's generated child already has just the text presentation.
-                    let mut label = json!({ "tier": tier, "style": choice["children"][0]["style"] });
-                    if let Some(dark) = dark { label["dark"] = json!(dark); }
-                    label_choices.push(label);
+                let presentation = |mut value: Value| {
+                    if let Some(fields) = value.as_object_mut() {
+                        fields.retain(|k, _| matches!(k.as_str(), "style" | "axis" | "spacing" | "alignItems"
+                            | "justifyContent" | "disabledStyle" | "placeholderColor"));
+                    }
+                    value["tier"] = json!(tier);
+                    if let Some(dark) = dark { value["dark"] = json!(dark); }
+                    value
+                };
+                if styled_label || (wrapped && choice["children"][0]["kind"] == "stack") {
+                    // The variant's generated child already has just the text presentation for a label.
+                    child_choices.push(presentation(choice["children"][0].take()));
                 }
-                if let Some(fields) = choice.as_object_mut() {
-                    fields.retain(|k, _| matches!(k.as_str(), "style" | "axis" | "spacing" | "alignItems"
-                        | "justifyContent" | "disabledStyle" | "placeholderColor"));
-                }
-                choice["tier"] = json!(tier);
-                if let Some(dark) = dark { choice["dark"] = json!(dark); }
-                choices.push(choice);
+                choices.push(presentation(choice));
             }
         }
-        if styled_label {
-            node["children"][0]["adaptive"] = Value::Array(label_choices);
+        if !child_choices.is_empty() {
+            node["children"][0]["adaptive"] = Value::Array(child_choices);
         }
         node["adaptive"] = Value::Array(choices);
         Ok(())
@@ -365,7 +386,10 @@ impl Lower {
     /// The tree node for an element and everything inside it.
     fn element(&mut self, element: &Element) -> Result<Vec<Value>, LowerError> {
         let original = element.tag.as_str();
-        if original == "slot" && self.open.len() > 1 {
+        if original == "slot" {
+            if self.open.len() == 1 && self.is_component(original) {
+                return self.component_tag(original, element);
+            }
             if element.id.is_some() || !element.bindings.is_empty() || !element.classes.is_empty()
                 || !element.conditional_classes.is_empty() || !element.event_handlers.is_empty()
                 || !element.animations.is_empty()
@@ -376,10 +400,29 @@ impl Lower {
                 slot.used = true;
                 return Ok(slot.children.clone());
             }
-            return self.nodes(&element.children);
+            if self.open.len() > 1 {
+                return self.nodes(&element.children);
+            }
+        }
+        if self
+            .dir
+            .as_deref()
+            .is_some_and(|dir| overrides_native(dir, original))
+        {
+            return self.component_tag(original, element);
+        }
+        if original == "motion" && (!element.animations.is_empty() || !element.bindings.is_empty()
+            || !element.event_handlers.is_empty()) {
+            return Err(LowerError::Unsupported("motion behavior".into()));
         }
         web::validate(element, false)?;
-        let tag = if original == "stack" || web::container(original) { "div" } else { original };
+        // Crepus folds a single Text child into its parent, but leaves a raw
+        // expression inside the container. Links keep their own inline runs.
+        let raw = original != "a" && TEXT_TAGS.contains(&original)
+            && matches!(element.children.as_slice(), [Node::RawText(_)]);
+        let tag = if raw || matches!(original, "stack" | "motion" | "slot") || web::container(original) {
+            "div"
+        } else { original };
         // Native evaluates classes against an empty context. Keep size paths
         // out of that pass until the reader knows which row it is drawing.
         let mut sizes = Vec::new();
@@ -406,6 +449,17 @@ impl Lower {
         for (axis, path) in sizes {
             let field = if axis == "h" { "heightBind" } else { "widthBind" };
             known["style"][field] = json!(path);
+        }
+
+        let wrapped = matches!(original, "pre" | "motion") && known["kind"] == "scroll";
+        if wrapped || matches!(original, "ul" | "li") {
+            // Native wraps scrolling content in a stack, but lists own their children directly.
+            let parent = if wrapped { &mut known["children"][0] } else { &mut known };
+            parent["children"] = Value::Array(self.nodes(&element.children)?);
+            if let Some(id) = &element.id {
+                known["style"]["id"] = json!(id);
+            }
+            return Ok(vec![known]);
         }
 
         if TEXT_TAGS.contains(&tag) || tag == "br" {
@@ -594,16 +648,20 @@ impl Lower {
                 "include {path} needs the file it is lowered from"
             )));
         };
-        let beside = dir.join(path);
-        let source = std::fs::read_to_string(&beside).map_err(|error| {
+        let (filename, section) = path.split_once('#').map_or((path, None), |(file, name)| (file, Some(name)));
+        let beside = dir.join(filename);
+        let mut source = std::fs::read_to_string(&beside).map_err(|error| {
             LowerError::Template(format!("include {path} beside {}: {error}", dir.display()))
         })?;
         let file = std::fs::canonicalize(&beside).unwrap_or_else(|_| beside.clone());
-        if let Some(start) = self.open.iter().position(|open| *open == file) {
+        if let Some(start) = self.open.iter().position(|(open, name)| *open == file && name.as_deref() == section) {
             let circle = self.open[start..]
                 .iter()
-                .map(|file| file.display().to_string())
-                .chain(std::iter::once(file.display().to_string()))
+                .chain(std::iter::once(&self.open[start]))
+                .map(|(file, name)| match name {
+                    Some(name) => format!("{}#{name}", file.display()),
+                    None => file.display().to_string(),
+                })
                 .collect::<Vec<_>>()
                 .join(" → ");
             return Err(LowerError::Template(format!("include is a circle: {circle}")));
@@ -613,23 +671,42 @@ impl Lower {
                 "include goes deeper than {MAX_INCLUDE_DEPTH} files"
             )));
         }
-        let nodes = crepuscularity_core::parser::parse_template(&source)
-            .map_err(|error| LowerError::Template(format!("{path}: {error}")))?;
+        let mut props = read_props(props);
+        let supplied = props.len();
+        let nodes = if let Some(name) = section {
+            // Crepus splits at "\n+++", leaving a bare CR at the end of the TOML.
+            if source.contains("\r\n") {
+                source = source.replace("\r\n", "\n");
+            }
+            let mut library = crepuscularity_core::parser::parse_component_file(&source)
+                .map_err(|error| LowerError::Template(format!("{path}: {error}")))?;
+            let component = library.components.remove(name)
+                .ok_or_else(|| LowerError::Template(format!("unknown component {path}")))?;
+            for (key, value) in component.meta.defaults {
+                if !props.iter().any(|prop| prop.name == key) {
+                    let text = literal_text(&value).ok_or_else(|| LowerError::Unsupported(format!("default {key} in {path}")))?;
+                    props.push(Prop { name: key, value: Over::Literal(text), used: false.into() });
+                }
+            }
+            component.nodes
+        } else {
+            crepuscularity_core::parser::parse_template(&source)
+                .map_err(|error| LowerError::Template(format!("{path}: {error}")))?
+        };
         if has_declaration(&nodes) {
             return Err(LowerError::Unsupported("declaration in an included file".into()));
         }
         // Resolve nested files and forwarded slots before leaving the caller's scope.
         let children = self.nodes(children)?;
         let slot = (!children.is_empty()).then_some(Slot { children, used: false });
-        let props = read_props(props);
         let component_dir = file.parent().unwrap_or(Path::new("."));
         let scope = Scope { source: &source, dir: component_dir, slot: slot.as_ref() };
         let nodes = bind_props(&props.iter().collect::<Vec<_>>(), nodes, &scope)?;
-        if let Some(prop) = props.iter().find(|prop| !prop.used.get()) {
+        if let Some(prop) = props[..supplied].iter().find(|prop| !prop.used.get()) {
             return Err(LowerError::Template(format!("{path}: unknown prop `{}`", prop.name)));
         }
         let saved = self.dir.replace(component_dir.to_path_buf());
-        self.open.push(file);
+        self.open.push((file, section.map(str::to_owned)));
         let outer = std::mem::replace(&mut self.slot, slot);
         let lowered = self.nodes(&nodes);
         let slot = std::mem::replace(&mut self.slot, outer);
@@ -880,10 +957,14 @@ impl Lower {
     }
 }
 
+fn overrides_native(dir: &Path, tag: &str) -> bool {
+    matches!(tag, "motion" | "pre" | "ul" | "li") && dir.join(format!("{tag}.crepus")).is_file()
+}
+
 fn native_element(tag: &str) -> bool {
     TEXT_TAGS.contains(&tag) || web::container(tag) || matches!(tag,
         "input" | "textfield" | "textinput" | "textarea" | "div" | "view" | "group" | "stack" |
-        "hstack" | "vstack" | "zstack" | "section" | "list" | "scroll" | "button" |
+        "hstack" | "vstack" | "zstack" | "section" | "list" | "ul" | "li" | "scroll" | "button" |
         "img" | "image" | "hr" | "br" | "spacer" | "divider")
 }
 
@@ -927,6 +1008,18 @@ fn accessibility(element: &Element, node: &mut Value) {
         } else {
             node["style"][key] = value;
         }
+    }
+    // Keep an authored false state in the reader even when all flags are clear.
+    if matches!(tag, "ul" | "li")
+        && node.get("role").is_none()
+        && (node.get("invalid").is_some() || node["style"].get("required").is_some())
+    {
+        node["role"] = match node["kind"].as_str() {
+            Some("stack" | "spacer" | "divider") => json!("group"),
+            Some("scroll") => json!("list"),
+            Some("listItem") => json!("listitem"),
+            _ => node["kind"].clone(),
+        };
     }
 }
 
@@ -1141,6 +1234,9 @@ struct Scope<'a> {
 
 impl Scope<'_> {
     fn accepts_literal(&self, tag: &str, key: &str) -> bool {
+        if overrides_native(self.dir, tag) {
+            return true;
+        }
         if !native_element(tag) {
             return self.dir.join(format!("{tag}.crepus")).is_file();
         }
@@ -1189,7 +1285,7 @@ fn bind_props(props: &[&Prop], nodes: Vec<Node>, scope: &Scope<'_>) -> Result<Ve
 
 fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, LowerError> {
     match node {
-        Node::RawText(expr) => Ok(Node::Text(vec![bind_text(props, expr)?])),
+        Node::RawText(expr) => Ok(Node::RawText(scope.forward(props, &expr, None)?)),
         Node::Text(parts) => Ok(Node::Text(
             parts
                 .into_iter()
@@ -1201,7 +1297,11 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
         )),
         Node::Element(mut element) => {
             // A nested component can consume names such as `value` as ordinary props.
-            let reads = |name: &str| !ignores_metadata(&element.tag, name) || !native_element(&element.tag);
+            let reads = |name: &str| {
+                !ignores_metadata(&element.tag, name)
+                    || !native_element(&element.tag)
+                    || overrides_native(scope.dir, &element.tag)
+            };
             for binding in &mut element.bindings {
                 if !reads(&binding.prop) { continue; }
                 if let Some(path) = expression(&binding.value) {
@@ -1222,6 +1322,16 @@ fn bind_node(props: &[&Prop], node: Node, scope: &Scope<'_>) -> Result<Node, Low
                     } else if element.tag == "a" && key == "href" {
                         rewrite_action(props, class)?;
                     }
+                } else if let Some((prefix, name)) = class.strip_suffix('}').and_then(|s| s.split_once('{'))
+                    && prefix.ends_with('-') && !prefix.contains('=')
+                    && let Some((key, value)) = over(props, name)?
+                {
+                    let text = match value {
+                        Over::Literal(text) => Some(text),
+                        Over::Path(expr) => literal_text(&expr),
+                    }.filter(|s| !s.contains(['{', '}']) && !s.contains(char::is_whitespace))
+                        .ok_or_else(|| LowerError::Unsupported(format!("dynamic class prop {key}")))?;
+                    *class = format!("{prefix}{text}");
                 }
             }
             for handler in &mut element.event_handlers {

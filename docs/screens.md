@@ -18,6 +18,11 @@ list inset
         span "{item.label}"
 ```
 
+For an unordered list, use `ul` with `li` children. Each row keeps its
+own styling and live bindings. Inuit does not add bullet characters.
+Inuit refuses event handlers on `ul` and `li`. Put a button in a row
+to handle a click.
+
 Changing `item.label` changes what the button says. Changing `item.id`
 changes the event the program receives. Use `input #search bind=query` for
 an editable value, `textarea #notes bind=notes` for multiple lines, or
@@ -27,8 +32,16 @@ includes a script that types into the field.
 To reuse a component, put its `.crepus` file beside the template. Use
 `include` or a tag with the file's name. The [include examples](../examples/includes)
 show both forms passing a `key` prop to `tray-label`.
+Use `include library.crepus#Tray` to select a named section. Supplied props
+override that section's literal defaults. A class suffix such as `gap-{spacing}`
+needs a constant value, not a live model path.
 A default `slot` keeps the caller's bindings. Loop variables shadow props
-with the same name.
+with the same name. In the top-level file, `slot` names a sibling `slot.crepus`
+component if one exists. Otherwise the built-in `slot` takes no attributes
+and draws its fallback children in a stack. A scrolling `pre` or static
+`motion` keeps its content stack inside the scroll container, so a row can
+scroll vertically. Responsive direction, gap and alignment apply to that
+inner stack. Inuit refuses animation and event handlers on `motion`.
 
 Live templates can compare numeric paths with each other or with signed
 JSON numbers, as in `if {balance >= -0.25 && balance < 1.5e0}`.
@@ -711,6 +724,13 @@ the wheel, or use the arrow keys. The host chooses the row and calls
 
 Use a width prefix to start a utility at a minimum viewport width in points.
 The boundary counts: `sm:` applies at 640 points on both 1× and 2× screens.
+
+For `motion` and `pre`, Inuit refuses `sm:overflow-x-auto` or `sm:overflow-y-auto`
+on its own because a variant cannot add a scroll container to the element tree.
+Putting `overflow-x-auto` on the base element instead enables horizontal
+scrolling and clips both axes at every width, even below 640 points. Content
+outside the vertical bounds stays out of reach. A variant such as `sm:flex-row`
+can still change the layout inside the scroll container.
 
 | Prefix | `sm:` | `md:` | `lg:` | `xl:` | `2xl:` |
 |---|---:|---:|---:|---:|---:|

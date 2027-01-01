@@ -911,6 +911,9 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
     let mut bounds = links::Bounds::default();
     let mut control_rect = control_rect(frame, ReaderTarget::Software);
     visit(&frame.screen, 0, &mut |index, node| {
+        if frame.screen.is_control_label(node) {
+            return;
+        }
         if let Some(parts) = frame.visible_parts(index, &mut bounds, ReaderTarget::Software) {
             for part in parts {
                 accessibility.push(json!({
@@ -923,6 +926,7 @@ pub fn tree_json(frame: &Frame<'_>) -> Value {
             return;
         }
         if matches!(node.role, Role::Group | Role::Screen) && !node.semantics.is_some_and(|s| !s.html_for.is_empty() || !s.role.is_empty())
+            || matches!(node.role, Role::List | Role::ListItem) && node.semantics.is_none()
             || node.role == Role::Image && node.name.is_empty() {
             return;
         }
@@ -3013,6 +3017,9 @@ mod live {
                 let mut next_control = 0;
                 let mut bounds = links::Bounds::default();
                 visit(&frame.screen, 0, &mut |index, node| {
+                    if frame.screen.is_control_label(node) {
+                        return;
+                    }
                     if let Some(parts) = frame.visible_parts(index, &mut bounds, ReaderTarget::Live) {
                         for (i, part) in parts.enumerate() {
                             let rect = part.rect;
@@ -3041,6 +3048,7 @@ mod live {
                     }
                     if !matches!(node.role, Role::Button | Role::Input | Role::Text)
                         && !(node.role == Role::Image && !node.name.is_empty())
+                        && !(matches!(node.role, Role::List | Role::ListItem) && node.semantics.is_some())
                         && !(node.role == Role::Group && node.semantics.is_some_and(|s| !s.html_for.is_empty() || !s.role.is_empty())) {
                         return;
                     }

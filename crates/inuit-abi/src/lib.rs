@@ -941,6 +941,9 @@ const _: () = assert!(core::mem::size_of::<SceneExport>() == 68);
 const _: () = assert!(core::mem::size_of::<PageExport>() == 32);
 
 #[cfg(test)]
+mod crepus;
+
+#[cfg(test)]
 mod tests {
     extern crate std;
     use super::*;
