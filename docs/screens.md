@@ -144,9 +144,18 @@ reads the paths and adds the terms, so `amount` of 25 gives a value of 30.
 Screen readers get the value clamped between zero and `max`. A missing or null
 path uses the default for that field. Finite numeric strings work as numbers.
 Other live arithmetic fails at lowering. Width and height size the whole
-control. The track itself is 8 points high. A local `progress.crepus`,
-`picker.crepus` or `tabs.crepus` takes precedence over the corresponding
-built-in tag. Inside that file, the same tag refers to the built-in control.
+control. The track itself is 8 points high.
+
+By design, a `progress.crepus`, `picker.crepus` or `tabs.crepus` beside the
+current template takes precedence over the corresponding built-in tag.
+Inside that component file, the same tag refers to the built-in control.
+Inuit refuses the screen if the component does not read every prop supplied
+at the call site or if the caller supplies children without a slot to take
+them. A slot cannot forward `tab` children into a wrapper's built-in `tabs`.
+For example, adding `tabs.crepus` beside a screen that uses `tabs bind=page`
+with `tab` children makes Inuit refuse that screen. Put the `tab` elements
+directly inside the component's built-in `tabs` instead.
+
 An indented `"{caption}"` supplies a live label. With `label="{caption}"`,
 a missing path leaves the label empty.
 A present value must be a string, and the binding must be a path.

@@ -1604,7 +1604,11 @@ it needs.
    A template is made of parts: an `include` names a component in another
    file, found beside the file that includes it, and a tag that is not one of
    the tags of the format names a component in a file of the same name beside
-   the template. The attributes of the include or of the tag are the props of
+   the template. Three built-in tags follow the component rule too: `progress`,
+   `picker` and `tabs` name a component only when its same-named `.crepus`
+   file sits beside the file being lowered. Inside that component file, the
+   same tag names the built-in control so the component can wrap it.
+   The attributes of the include or of the tag are the props of
    the component: a literal becomes the text it fills, and a path is read
    where the include stands, which is inside its loop when it is in one.
    With `item={row}`, both `href="/read/{item.id}/{item.slug}"` and
