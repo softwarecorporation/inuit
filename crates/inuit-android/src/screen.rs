@@ -217,9 +217,9 @@ impl Kept {
     ///
     /// A text inside a button or an input is left out: the name of the control
     /// joins the text inside it, and a child of its own would take the touch
-    /// from the control, and pressing it would do nothing. A text that says
-    /// the same as the input after it is left out too: it is the label of that
-    /// field, which is read once, with the field.
+    /// from the control, and pressing it would do nothing. Omit any record
+    /// with a `label_for` link, regardless of role. Also omit text immediately
+    /// before an input if their names match after trimming both names.
     pub fn controls(&self) -> String {
         let all = self.frames.accessibility();
         let controls: Vec<serde_json::Value> = all
