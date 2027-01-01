@@ -86,6 +86,9 @@ pub(crate) enum Model<'a> {
     Null,
     Bool(bool),
     Num(f64),
+    // Preserve the scanner's rounding for existing bindings and geometry.
+    // Progress needs the same decimal conversion as a numeric string.
+    Decimal { scanned: f64, precise: f64 },
     Integer(&'a str, IntegerPrefix),
     Str(&'a str),
     Arr(&'a [Self]),
@@ -100,6 +103,17 @@ const _: () = {
 };
 
 impl<'a> Model<'a> {
+    fn float(raw: &[u8], scanned: f64) -> Self {
+        if raw.contains(&b'.')
+            && let Ok(text) = core::str::from_utf8(raw)
+            && let Ok(precise) = text.parse::<f64>()
+            && precise != scanned
+        {
+            return Self::Decimal { scanned, precise };
+        }
+        Self::Num(scanned)
+    }
+
     pub(crate) fn field(self, key: &str) -> Option<Self> {
         let Self::Obj(fields) = self else { return None };
         fields.iter().find(|(name, _)| *name == key).map(|(_, value)| *value)
@@ -117,7 +131,7 @@ impl<'a> Model<'a> {
     /// 20-digit unsigned integer whose last digit the floating reader drops.
     pub(crate) fn num(self) -> Option<f64> {
         match self {
-            Self::Num(value) => Some(value),
+            Self::Num(value) | Self::Decimal { scanned: value, .. } => Some(value),
             Self::Integer(text, _) => Reader { source: text.as_bytes(), pos: 0, escaped: None }.number().ok(),
             _ => None,
         }
@@ -136,13 +150,17 @@ impl<'a> Model<'a> {
         // Crepus compares null as empty text, before even a negative number.
         match (self, other) {
             (Self::Null, Self::Null) => return Some(Ordering::Equal),
-            (Self::Null, Self::Num(_) | Self::Integer(..)) => return Some(Ordering::Less),
-            (Self::Num(_) | Self::Integer(..), Self::Null) => return Some(Ordering::Greater),
+            (Self::Null, Self::Num(_) | Self::Decimal { .. } | Self::Integer(..)) => {
+                return Some(Ordering::Less);
+            }
+            (Self::Num(_) | Self::Decimal { .. } | Self::Integer(..), Self::Null) => {
+                return Some(Ordering::Greater);
+            }
             _ => {}
         }
         let number = |v| match v {
             Self::Integer(text, prefix) => Some(ModelNumber::Integer(text, prefix)),
-            Self::Num(n) => Some(ModelNumber::Float(n)),
+            Self::Num(n) | Self::Decimal { scanned: n, .. } => Some(ModelNumber::Float(n)),
             _ => None,
         };
         number(self)?.compare(number(other)?)
@@ -194,7 +212,7 @@ impl<'a> Value<'a> for Model<'a> {
         Some(inuit_inaug::read_model_number(source)?.map(|(number, len)| {
             let value = match number {
                 ModelNumber::Integer(text, prefix) => Self::Integer(text, prefix),
-                ModelNumber::Float(n) => Self::Num(n),
+                ModelNumber::Float(n) => Self::float(&source[..len], n),
             };
             (value, len)
         }))
@@ -209,7 +227,7 @@ impl<'a> Value<'a> for Model<'a> {
         {
             return Self::Integer(text, IntegerPrefix::from_integer(n));
         }
-        Self::Num(value)
+        Self::float(raw, value)
     }
     fn array(items: &'a [Self]) -> Self { Self::Arr(items) }
     fn entry(key: &'a str, value: Self) -> Self::Entry { (key, value) }
