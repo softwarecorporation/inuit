@@ -55,7 +55,7 @@ pub(crate) fn voice_over(controls: &[Control]) -> impl Iterator<Item = (usize, &
         }) {
             return None;
         }
-        if control.role == Role::Text && controls.get(at + 1).is_some_and(|next| next.role == Role::Input && next.name == control.name) {
+        if control.role == Role::Text && controls.get(at + 1).is_some_and(|next| next.role == Role::Input && next.name.trim() == control.name.trim()) {
             return None;
         }
         Some((at, control, matches!(control.role, Role::Button | Role::Input)))
@@ -158,6 +158,20 @@ mod tests {
         assert!(!replaced.contains(&original[0]));
         press();
         assert!(!draw(&mut app, first).contains(&original[0]));
+    }
+
+    #[test]
+    fn voice_over_reads_a_padded_bound_label_once() {
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let ir = br#"{"version":7,"root":[
+            {"kind":"stack","axis":"column","style":{"htmlFor":"qty"},"children":[
+                {"kind":"text","bind":"caption"}]},
+            {"kind":"input","bind":"count","style":{"id":"qty"}}
+        ]}"#;
+        let mut screen = ScreenFrames::from_ir(inuit::Host::new(font.to_vec(), 0).unwrap(), ir.to_vec(), br#"{"caption":" Qty "}"#).unwrap();
+        screen.frame(300., 180., 1., &[], &mut |_| {}).unwrap();
+        let elements = voice_over(screen.accessibility()).map(|(_, c, _)| (c.role, c.name.as_str())).collect::<Vec<_>>();
+        assert_eq!(elements, [(Role::Input, "Qty")]);
     }
 
     #[test]
