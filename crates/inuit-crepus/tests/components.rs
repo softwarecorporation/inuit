@@ -1,5 +1,5 @@
 use crepuscularity_core::{ast::Node, parser::parse_template};
-use inuit_crepus::{LowerError, lower_for_inuit, lower_for_inuit_at};
+use inuit_crepus::{LowerError, lower_for_frame_at, lower_for_inuit, lower_for_inuit_at};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -109,6 +109,39 @@ fn a_field_name_or_a_handler_prefix_is_not_a_prop() {
             "{message}"
         );
     }
+
+    let dir = std::env::temp_dir().join(format!("inuit-props-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let root = dir.join("main.crepus");
+    std::fs::write(
+        dir.join("label.crepus"),
+        r#"for row in {rows}
+  if {row.state && enabled}
+    span "{title.upper}"
+if {title == 'quoted'}
+  span "ok"
+"#,
+    )
+    .unwrap();
+    let data = serde_json::json!({"items":[]});
+    let valid = "include label.crepus rows={items} enabled={true} title=\"hello\"";
+    std::fs::write(&root, format!("$: let items = items\n{valid}\n")).unwrap();
+    lower_for_frame_at(&root, &data).unwrap();
+    for name in ["state", "row", "quoted", "upper", "titel"] {
+        // Check the arguments at both call sites even when the body is cached.
+        std::fs::write(
+            &root,
+            format!("$: let items = items\n{valid} {name}=\"unused\"\n{valid}\n"),
+        )
+        .unwrap();
+        let error = lower_for_frame_at(&root, &data).unwrap_err();
+        assert!(
+            matches!(&error, LowerError::Template(message)
+            if message.contains(&format!("label.crepus: unknown prop `{name}`"))),
+            "{error}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

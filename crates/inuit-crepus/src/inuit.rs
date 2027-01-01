@@ -54,6 +54,29 @@ const HEADER_COLOR: &str = "#71717a";
 /// is reached.
 const MAX_INCLUDE_DEPTH: usize = 64;
 
+pub(crate) fn check_include(open: &[(PathBuf, Option<String>)], file: &Path, section: Option<&str>) -> Result<(), LowerError> {
+    if let Some(start) = open.iter().position(|(path, name)| path == file && name.as_deref() == section) {
+        let circle = open[start..]
+            .iter()
+            .chain(std::iter::once(&open[start]))
+            .map(|(file, name)| match name {
+                Some(name) => format!("{}#{name}", file.display()),
+                None => file.display().to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(" → ");
+        return Err(LowerError::Template(format!("include is a circle: {circle}")));
+    }
+    check_include_depth(open.len() + 1)
+}
+
+pub(crate) fn check_include_depth(depth: usize) -> Result<(), LowerError> {
+    if depth > MAX_INCLUDE_DEPTH {
+        return Err(LowerError::Template(format!("include goes deeper than {MAX_INCLUDE_DEPTH} files")));
+    }
+    Ok(())
+}
+
 /// Lowers an `.inui` file to the tree Inuit draws.
 ///
 /// An `image` or `img` accepts one source, `src` or `href`. Use
@@ -96,8 +119,7 @@ fn lower_file(path: &Path, data: Option<&Value>) -> Result<String, LowerError> {
     let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let nodes = crepuscularity_core::parser::parse_template(&source).map_err(|error| LowerError::Template(error.to_string()))?;
     if let Some(data) = data && has_declaration(&nodes) {
-        let scope = crate::template_context(data)?;
-        return lower_nodes(&crate::snapshot::resolve(&nodes, &scope)?, None);
+        return crate::snapshot::file_frame(&nodes, data, file);
     }
     lower_live(&source, &nodes, Some((dir, file)))
 }
@@ -724,23 +746,7 @@ impl Lower {
             LowerError::Template(format!("include {path} beside {}: {error}", dir.display()))
         })?;
         let file = std::fs::canonicalize(&beside).unwrap_or_else(|_| beside.clone());
-        if let Some(start) = self.open.iter().position(|(open, name)| *open == file && name.as_deref() == section) {
-            let circle = self.open[start..]
-                .iter()
-                .chain(std::iter::once(&self.open[start]))
-                .map(|(file, name)| match name {
-                    Some(name) => format!("{}#{name}", file.display()),
-                    None => file.display().to_string(),
-                })
-                .collect::<Vec<_>>()
-                .join(" → ");
-            return Err(LowerError::Template(format!("include is a circle: {circle}")));
-        }
-        if self.open.len() >= MAX_INCLUDE_DEPTH {
-            return Err(LowerError::Template(format!(
-                "include goes deeper than {MAX_INCLUDE_DEPTH} files"
-            )));
-        }
+        check_include(&self.open, &file, section)?;
         let mut props = read_props(props);
         let supplied = props.len();
         let nodes = if let Some(name) = section {

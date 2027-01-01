@@ -950,6 +950,108 @@ mod tests {
     use std::{format, vec};
 
     #[test]
+    fn checked_includes_draw_the_same_inert_inline_and_block_slots() {
+        use std::{fs, vec::Vec};
+
+        let dir = std::env::temp_dir().join(format!("inuit-abi-slots-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let root = dir.join("main.crepus");
+        fs::write(dir.join("label.crepus"), "span\n  {title}\nslot\n").unwrap();
+        fs::write(
+            &root,
+            r#"$: let title = name.upper
+p
+  include label.crepus title="From "
+    span
+      {title}
+div
+  include label.crepus title="To"
+    span
+      {title}
+"#,
+        )
+        .unwrap();
+        let data = br#"{"name":"Ada"}"#;
+        let ir = inuit_crepus::lower_for_frame_at(&root, &serde_json::from_slice(data).unwrap());
+        fs::remove_dir_all(dir).unwrap();
+        let ir = ir.unwrap();
+        let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
+        let mut host = inuit::Host::new(font.to_vec(), 0).unwrap();
+        let frame = host.frame(ir.as_bytes(), data, 160., 120., 1.).unwrap();
+        // Child ranges need not occur in reading order in the flat arena.
+        let mut labels: Vec<_> = frame
+            .screen
+            .nodes
+            .iter()
+            .zip(frame.layout.nodes)
+            .filter(|(node, _)| !node.text.is_empty())
+            .collect();
+        labels.sort_by(|a, b| a.1.rect.y.total_cmp(&b.1.rect.y));
+        assert_eq!(
+            labels.iter().map(|(node, _)| node.text).collect::<Vec<_>>(),
+            ["From ADA", "To", "ADA"]
+        );
+
+        let mut scratch = vec![0; 512 * 1024];
+        let mut pixels = vec![0; 160 * 120 * 4];
+        let mut request = RenderRequest {
+            view_ir: ir.as_ptr(),
+            view_ir_len: ir.len() as u32,
+            context: data.as_ptr(),
+            context_len: data.len() as u32,
+            width: 160.,
+            height: 120.,
+            scale: 1.,
+            font: font.as_ptr(),
+            font_len: font.len() as u32,
+            font_index: 0,
+            scratch: scratch.as_mut_ptr(),
+            scratch_len: 64,
+            pixels: pixels.as_mut_ptr(),
+            stride: 160 * 4,
+        };
+        let mut report = RenderReport::default();
+        // SAFETY: the slices outlive each call and the first call lends only a prefix.
+        assert_eq!(unsafe { inuit_render(&request, &mut report) }, NO_ROOM);
+        assert!(report.needed > request.scratch_len);
+        request.scratch_len = scratch.len() as u32;
+        // SAFETY: the same buffers now expose the full scratch region.
+        assert_eq!(unsafe { inuit_render(&request, &mut report) }, OK);
+        assert_eq!(report.warnings, 0);
+        assert!(pixels.chunks_exact(4).any(|p| p != &pixels[..4]));
+        assert_eq!(pixels, inuit::software(&frame));
+
+        // Inspect the guest tree before the ABI releases the caller's arena.
+        with_layout(&request, &mut report, |_, screen, layout, _, _| {
+            assert_eq!(screen.nodes, frame.screen.nodes);
+            // Only the host caches per-character editing cells for this plain text.
+            assert_eq!(layout.nodes.len(), frame.layout.nodes.len());
+            for (guest, mut host) in layout.nodes.iter().zip(frame.layout.nodes.iter().copied()) {
+                assert_eq!((guest.scroll, guest.scroll_max, guest.caret), (0., 0., None));
+                if let Some(text) = &mut host.text {
+                    text.cells = &[];
+                }
+                assert_eq!(*guest, host);
+            }
+            Ok(())
+        })
+        .unwrap();
+        for (_, placed) in labels {
+            let rect = placed.rect;
+            let point = [rect.x + rect.w / 2., rect.y + rect.h / 2.];
+            let tap = inuit::tap_line(&frame, point[0], point[1], serde_json::Value::Null);
+            assert_eq!(tap["hit"], false);
+            let mut action = ActionReport::default();
+            // SAFETY: the request still owns the buffers and the point is live.
+            assert_eq!(
+                unsafe { inuit_action_at(&request, &mut action, &point) },
+                OK
+            );
+            assert_eq!(action.handled, 0);
+        }
+    }
+
+    #[test]
     fn invalid_mesh_does_not_publish_offsets() {
         let mesh = DrawRecord {
             op: inuit_scene::op::MESH, color: 0, rect: [0., 0., 1., 1.], clip: [0., 0., 1., 1.],

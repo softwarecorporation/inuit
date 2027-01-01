@@ -34,7 +34,7 @@ includes a script that types into the field.
 To reuse a component, put its `.crepus` file beside the template. Use
 `include` or a tag with the file's name. The [include examples](../examples/includes)
 show both forms passing a `key` prop to `tray-label`.
-Use `include library.crepus#Tray` to select a named section. Supplied props
+In a live template, `include library.crepus#Tray` selects a named section. Supplied props
 override that section's literal defaults. A class suffix such as `gap-{spacing}`
 needs a constant value, not a live model path.
 A default `slot` keeps the caller's bindings. Loop variables shadow props
@@ -66,10 +66,13 @@ For Crepus templates, `inuit render`, `inuit window` and `inuit ir --for-inuit`
 call `inuit_crepus::lower_for_frame_at(path, &data)`. Plain `inuit ir` uses
 Crepuscularity's own lowering. The frame commands use live lowering unless a
 `let` or `default` declaration anywhere in the file requires a display
-snapshot. Snapshots reject includes because included controls could
-change while computed text stays frozen. Live files can include other live
-files, but included files cannot declare locals. Lower again when the data
-changes. Use `lower_for_inuit_at` to require a live template.
+snapshot. File snapshots check each whole file once per frame, even in inactive
+branches. Supply only props the included file reads. A field name or a loop
+variable does not count as a prop. Only display content is allowed: a control
+or handler could otherwise stay live beside frozen text. Supply each included
+`slot` with content, which reads the caller's bindings. Included files cannot
+declare locals. Lower again when the data changes. Use `lower_for_inuit_at`
+to require a live template.
 
 ## Live declarations
 
