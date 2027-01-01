@@ -215,6 +215,7 @@ fn editing_keeps_the_caret_when_a_hint_moves_a_plain_input() {
         assert!(frame.screen.nodes[2].focused);
     })
     .unwrap();
+    let original = view.accessibility()[0].rect;
     view.show(&[Input::Text("x".into())], 160., 96., 1., &mut |frame| {
         assert_eq!(frame.screen.find("title"), Some(3));
         let title = &frame.screen.nodes[3];
@@ -223,10 +224,43 @@ fn editing_keeps_the_caret_when_a_hint_moves_a_plain_input() {
         assert!(title.caret.is_some());
     })
     .unwrap();
+    let title = &view.accessibility()[0];
+    assert!(title.focused);
+    assert_eq!(title.value.as_deref(), Some("x"));
+    assert!(title.rect[1] > original[1]);
     assert!(view.caret_rect().is_some());
     view.show(&[], 180., 96., 1., &mut |_| {}).unwrap();
     assert_eq!(view.field().unwrap().text, "x");
     assert!(view.caret_rect().is_some());
+    view.show(&[Input::Key(Key::Backspace)], 180., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.find("title"), Some(2));
+        let title = &frame.screen.nodes[2];
+        assert!(title.text.is_empty() && title.focused && title.caret.is_some());
+    })
+    .unwrap();
+    let mark = Input::Marked { text: "猫".into(), selected: 0..1 };
+    view.show(&[mark], 180., 96., 1., &mut |frame| {
+        assert_eq!(frame.screen.find("title"), Some(3));
+        let title = &frame.screen.nodes[3];
+        assert!(title.focused && title.caret.unwrap().marked.is_some());
+    })
+    .unwrap();
+    assert_eq!(view.field().unwrap().marked, Some((0, 1)));
+}
+
+#[test]
+fn editing_drops_ambiguous_plain_inputs_instead_of_following_a_twin() {
+    for sibling in ["input #title bind=draft", "if {draft}\n    input #title bind=draft"] {
+        let source = format!("div\n  if {{draft}}\n    div #hint h-4\n  input #title bind=draft\n  {sibling}");
+        let mut view = screen(&source, br#"{"draft":""}"#);
+        view.show(&[], 160., 96., 1., &mut |_| {}).unwrap();
+        assert!(view.accessibility()[0].focused);
+        view.show(&[Input::Text("x".into())], 160., 96., 1., &mut |_| {})
+            .unwrap();
+        assert!(view.field().is_none() && view.caret_rect().is_none());
+        assert_eq!(view.accessibility().len(), 2);
+        assert!(view.accessibility().iter().all(|input| !input.focused && input.value.as_deref() == Some("x")));
+    }
 }
 
 #[test]

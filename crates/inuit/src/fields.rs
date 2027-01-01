@@ -282,6 +282,23 @@ impl Fields {
         context
     }
 
+    /// Resolve the script's editor after an edit changes the tree. Redraw if
+    /// the caret moved to a different node or the field lost focus.
+    pub fn sync_script_editor(&mut self, frame: &Frame<'_>, context: &mut Value) -> bool {
+        let Some(field) = &self.focused else { return false };
+        let mut matches = frame.screen.nodes.iter().enumerate().filter(|(_, node)| {
+            node.kind == Kind::Input && node.path == field.path && node.bind == field.bind
+        });
+        if let Some((index, node)) = matches.next()
+            && matches.next().is_none() && Self::editable(frame, node)
+        {
+            return self.sync(frame, index, false, &mut None);
+        }
+        self.bind_confirmed(context);
+        self.restore_ring(None);
+        true
+    }
+
     pub(super) fn binding(&self) -> Option<&str> {
         self.focused.as_ref().map(|f| f.bind.as_str())
     }
@@ -962,8 +979,9 @@ pub fn replay(frame: &Frame<'_>, fields: &mut Fields, step: &Value) -> Result<Op
         Some(key) => fields.focus_key(frame, key)?,
         // A step that names no field edits the input that has the focus of the keyboard.
         None => {
-            let path = fields.keyboard_focus().ok_or_else(|| format!("a step that types names the field by its key: {step}"))?;
-            let Some(anchor) = fields.anchor().filter(|a| frame.screen.nodes.get(a.node).is_some_and(|node| node.path == path && node.kind == Kind::Input)) else {
+            let Some(anchor) = fields.anchor().filter(|a| frame.screen.nodes.get(a.node).is_some_and(|node| {
+                node.kind == Kind::Input && Some(node.path) == fields.focused_path() && Some(node.bind) == fields.binding()
+            })) else {
                 return Err(format!("a step that types names the field by its key: {step}"));
             };
             fields.focus_node(frame, Some(anchor), |_| {})

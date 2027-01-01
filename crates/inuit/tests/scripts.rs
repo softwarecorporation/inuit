@@ -10,11 +10,15 @@ const FORM: &str = "div p-4\n  input #search bind=query placeholder=\"Search\" w
 /// and the tree of the screen as it is drawn afterwards, when a step changed
 /// the screen.
 fn script(name: &str, steps: Value) -> (Vec<Value>, Option<Value>) {
+    render(name, FORM, r#"{"query":"","other":""}"#, steps)
+}
+
+fn render(name: &str, source: &str, data: &str, steps: Value) -> (Vec<Value>, Option<Value>) {
     let folder = std::env::temp_dir();
     let file = |part: &str| folder.join(format!("inuit-{}-{name}-{part}", std::process::id()));
     let (screen, context, script, after) = (file("screen.inui"), file("context.json"), file("script.json"), file("after.json"));
-    std::fs::write(&screen, FORM).unwrap();
-    std::fs::write(&context, r#"{"query":"","other":""}"#).unwrap();
+    std::fs::write(&screen, source).unwrap();
+    std::fs::write(&context, data).unwrap();
     std::fs::write(&script, steps.to_string()).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_inuit"))
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"))
@@ -45,6 +49,23 @@ fn script(name: &str, steps: Value) -> (Vec<Value>, Option<Value>) {
 /// is an input.
 fn element<'a>(tree: &'a Value, key: &str) -> &'a Value {
     tree["elements"].as_array().unwrap().iter().find(|element| element["key"] == key).unwrap_or_else(|| panic!("no element has the key {key}"))
+}
+
+#[test]
+fn a_script_follows_the_caret_when_a_hint_appears_and_disappears() {
+    let source = "div\n  if {draft}\n    div #hint h-4\n  input #title bind=draft";
+    let mut steps = vec![json!({"key":"title", "type":"x"})];
+    for (name, expected) in [("insert-hint", "x"), ("remove-hint", "")] {
+        let (lines, tree) = render(name, source, r#"{"draft":""}"#, json!(steps));
+        let tree = tree.unwrap();
+        let title = element(&tree, "title");
+        assert_eq!(lines.last().unwrap()["change"], expected);
+        assert_eq!(title["text"], expected);
+        assert_eq!(tree["accessibility"][0]["key"], "title");
+        assert_eq!(tree["accessibility"][0]["focused"], true);
+        assert!(title["caret"]["rect"].is_array());
+        steps.push(json!({"press":"backspace"}));
+    }
 }
 
 #[test]

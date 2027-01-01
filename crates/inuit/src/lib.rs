@@ -2804,7 +2804,8 @@ mod live {
                 if let Some(program) = &mut self.handlers { program.bind(&frame.screen, Some(ids))?; }
                 let resolve = std::mem::take(&mut remap);
                 // A plain input can move on an edit even without a data or viewport change.
-                let plain_editor = matches!(self.keyboard_target, Some(KeyboardTarget::Editor));
+                let plain_editor = matches!(self.keyboard_target, Some(KeyboardTarget::Editor))
+                    || (edited && matches!(self.keyboard_target, Some(KeyboardTarget::Ambiguous)));
                 if self.autofocus || editor.is_some() || ((resolve || plain_editor) && self.fields.focused_path().is_some()) {
                     let field = if self.autofocus {
                         frame.screen.nodes.iter().position(|node| Fields::editable(&frame, node))
