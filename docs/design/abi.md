@@ -486,8 +486,10 @@ These records are a snapshot, not an editable copy of the field.
 
 The reading order includes text, explicit labels, named images, buttons,
 inputs and lists and list items with authored semantics. Crepus `ul` and `li`
-with `required`, `aria-invalid` or `aria-label` use the role string `list` or
-`listitem` unless the author supplies a role. They add no keyboard stops.
+with `required`, `aria-invalid` or `aria-label` normally report `list` or
+`listitem`. A component override reports the role of what it renders: a
+plain container reports `group`, a scroll reports `list` and a button reports
+`button`. An explicit role takes precedence. List metadata adds no keyboard stops.
 Only buttons derive a missing name from their children. Unnamed groups,
 lists and items keep an empty name.
 Decorative images and direct labels of buttons and inputs have no separate

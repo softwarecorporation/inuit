@@ -347,7 +347,9 @@ fn export(
             record.label_for = s.label_for;
             record.labelled_by = s.labelled_by;
             let role = match (s.role, node.role) {
-                ("", Role::List | Role::ListItem) => inuit_layout::role_name(node.role),
+                ("", Role::Group | Role::List | Role::ListItem) => {
+                    inuit_layout::role_name(node.role)
+                }
                 _ => s.role,
             };
             (record.role_offset, record.role_len) = put(role)?;

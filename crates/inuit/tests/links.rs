@@ -18,6 +18,7 @@ fn a_link_inside_a_button_keeps_its_own_reader_action() {
     let rows = tree["accessibility"].as_array().unwrap();
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(rows[0]["role"], "button");
+    assert_eq!(rows[0]["name"], "Open Help");
     assert_eq!(rows[1]["role"], "link");
     assert_eq!(rows[1]["name"], "Help");
 
@@ -27,6 +28,7 @@ fn a_link_inside_a_button_keeps_its_own_reader_action() {
         .on_event(move |line| log.borrow_mut().push(serde_json::from_str::<Value>(line).unwrap()["event"].clone()));
     app.show(&[], 300., 80., 1., &mut |_| {}).unwrap();
     assert_eq!(app.accessibility().len(), 2);
+    assert_eq!(app.accessibility()[0].name, "Open Help");
     let link = &app.accessibility()[1];
     assert_eq!(link.semantics.role, "link");
     assert_eq!(link.path, rows[1]["path"]);

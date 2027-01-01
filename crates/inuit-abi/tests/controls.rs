@@ -611,6 +611,54 @@ fn list_override(component: &str, case: &str) -> String {
 }
 
 #[test]
+fn raw_label_group_in_all_readers() {
+    let ir =
+        inuit_crepus::lower_for_inuit("label for=\"qty\"\n  {\"Quantity\"}\ninput #qty bind=count")
+            .unwrap();
+    check_readers(&ir, [("group", ""), ("text", "Quantity"), ("input", "qty")]);
+}
+
+#[test]
+fn named_list_override_in_all_readers() {
+    let ir = list_override("div aria-label=Choices\n  span\n    \"Item\"", "named-div");
+    check_readers(&ir, [("group", "Choices"), ("text", "Item")]);
+}
+
+#[test]
+fn guest_keeps_inline_link_text_and_the_full_button_name() {
+    let ir = inuit_crepus::lower_for_inuit(
+        r#"<button onClick="open"><span>Open</span><a href="/help">Help</a></button>"#,
+    )
+    .unwrap();
+    let mut scratch = vec![0; 128 * 1024];
+    let req = request(&ir, &mut scratch);
+    let (out, [button, link]) = accessibility::<2>(&req);
+    let name = |r: ControlRecordV2| text(&req, &out, r.base.name_offset, r.base.name_len);
+    assert_eq!(
+        [button, link].map(|r| (r.base.role, r.role_len)),
+        [(1, 0), (4, 0)]
+    );
+    assert_eq!(name(button), b"Open Help");
+    assert_eq!(name(link), b"Help");
+}
+
+#[test]
+fn nested_list_buttons_in_all_readers() {
+    let ir = inuit_crepus::lower_for_inuit(
+        r#"ul
+  li
+    button @click="open"
+      span
+        "Open"
+      button @click="save"
+        span
+          "Save""#,
+    )
+    .unwrap();
+    check_readers(&ir, [("button", "Open Save"), ("button", "Save")]);
+}
+
+#[test]
 fn unnamed_group_does_not_borrow_its_child_name() {
     let ir = list_override("div role=group\n  span\n    \"Item\"", "group");
     check_readers(&ir, [("group", ""), ("text", "Item")]);
@@ -663,6 +711,7 @@ fn plain_lists_leave_only_their_text_in_all_three_readers() {
     );
     assert_eq!(tree["accessibility"].as_array().unwrap().len(), 1);
     assert_eq!(tree["accessibility"][0]["name"], "Item");
+    assert_eq!(tree["accessibility"][0]["role"], "text");
     let mut live = inuit::ScreenFrames::from_ir(
         inuit::Host::new(FONT.to_vec(), 0).unwrap(),
         ir.as_bytes().to_vec(),
@@ -673,7 +722,10 @@ fn plain_lists_leave_only_their_text_in_all_three_readers() {
         .unwrap();
     assert_eq!(live.accessibility().len(), 1);
     assert_eq!(live.accessibility()[0].name, "Item");
+    assert_eq!(inuit::role_name(live.accessibility()[0].role), "text");
+    assert!(live.accessibility()[0].semantics.role.is_empty());
     let (out, [item]) = accessibility::<1>(&req);
+    assert_eq!((item.base.role, item.role_len), (4, 0));
     assert_eq!(
         text(&req, &out, item.base.name_offset, item.base.name_len),
         b"Item"
