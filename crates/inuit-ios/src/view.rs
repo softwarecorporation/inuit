@@ -741,8 +741,9 @@ impl InuitView {
     /// A text inside a button or an input gets no element: the name of the
     /// control joins the text inside it, and an element of its own would take
     /// the touch from the control, and pressing it would do nothing. Records
-    /// with a `label_for` link get no element either. Omit text immediately
-    /// before an input if their names match after trimming both names.
+    /// with a `label_for` link get no element either. Omit a label's text child
+    /// when that link names a button or an input. The control already carries
+    /// the label, even when its own name differs.
     ///
     /// The view itself is the element of the field that has the keyboard. It
     /// is the first responder, and a test of the system finds the keyboard only
