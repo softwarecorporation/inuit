@@ -2808,12 +2808,20 @@ mod live {
                 // A plain input can move on an edit even without a data or viewport change.
                 let text_changed = self.fields.take_change();
                 let target = batch_editor.as_ref().or(self.keyboard_target.as_ref());
+                let composing = self.fields.composing();
                 let plain_editor = matches!(target, Some(KeyboardTarget::Editor))
-                    || (text_changed && matches!(target, Some(KeyboardTarget::Ambiguous)));
+                    || ((text_changed || composing) && matches!(target, Some(KeyboardTarget::Ambiguous)));
                 let mut switched = self.autofocus;
                 if self.autofocus || editor.is_some() || ((resolve || plain_editor) && self.fields.focused_path().is_some()) {
                     let field = if self.autofocus {
                         frame.screen.nodes.iter().position(|node| Fields::editable(&frame, node))
+                    } else if plain_editor && editor.is_none() && composing && !text_changed && !resolve
+                        && let Some(index) = self.fields.anchored_editor(&frame)
+                        && ids.id(index, 0).is_none()
+                    {
+                        // A preview can reveal a twin. Keep the selected slot until
+                        // confirmation, without guessing if the editor moved.
+                        Some(index)
                     } else {
                         editor.as_ref().or(target).and_then(|key| key.resolve(&frame, ids, &self.fields))
                             .map(|(index, _)| index).filter(|&i| Fields::editable(&frame, &frame.screen.nodes[i]))

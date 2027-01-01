@@ -289,6 +289,17 @@ impl Fields {
         self.focused.as_mut().is_some_and(|field| std::mem::take(&mut field.pending_change))
     }
 
+    pub(super) fn composing(&self) -> bool {
+        self.focused.as_ref().is_some_and(|field| field.marked.is_some())
+    }
+
+    pub(super) fn anchored_editor(&self, frame: &Frame<'_>) -> Option<usize> {
+        let field = self.focused.as_ref()?;
+        let index = field.location.node;
+        let node = frame.screen.nodes.get(index)?;
+        (Self::editable(frame, node) && node.path == field.path && node.bind == field.bind).then_some(index)
+    }
+
     /// A twin may disappear on the next frame, leaving a unique but wrong target.
     pub fn prepare_script_edit(&mut self, frame: &Frame<'_>, context: &mut Value) {
         if self.unique_script_editor(frame).is_none() {
@@ -310,10 +321,7 @@ impl Fields {
     /// the caret moved to a different node or the field lost focus.
     pub fn sync_script_editor(&mut self, frame: &Frame<'_>, context: &mut Value, correcting: bool) -> bool {
         let changed = self.take_change();
-        let Some(field) = &self.focused else { return false };
-        if !changed && !correcting && frame.screen.nodes.get(field.location.node).is_some_and(|node| {
-            Self::editable(frame, node) && node.path == field.path && node.bind == field.bind
-        }) {
+        if self.focused.is_none() || (!changed && !correcting && self.anchored_editor(frame).is_some()) {
             return false;
         }
         if let Some(index) = self.unique_script_editor(frame)
