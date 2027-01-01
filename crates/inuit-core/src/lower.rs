@@ -849,13 +849,16 @@ impl<'a> Lower<'a, '_> {
             let authored = !matches!(semantics, Semantics {
                 explicit_name: false, role: "", form_name: "", input_type: "", value: "",
                 min: "", max: "", step: "", required: false, invalid: false, html_for: "",
-                label_for: 0, labelled_by: 0,
+                label_for: 0, labelled_by: 0, edit_events: ["", ""],
             });
             #[cfg(not(target_os = "none"))]
             if let Some(location) = &self.location
-                && (entry.inline.iter().any(|run| run.link.is_some()) || (scope.and_then(Scope::row).is_some()
+                && (semantics.edit_events != ["", ""]
+                    // A declared handler can temporarily resolve to an empty event.
+                    || (kind == Kind::Input && ["onInput", "onChange"].iter().any(|key| node.field(key).and_then(Json::str).is_some()))
+                    || entry.inline.iter().any(|run| run.link.is_some()) || (scope.and_then(Scope::row).is_some()
                     && (matches!(role, Role::Button | Role::Input | Role::Text | Role::Image) || authored))) {
-                // Outside lists, repeated paragraph ids still need a template address.
+                // Even outside lists, links and edit handlers can share an id.
                 let template = scratch.put_slice(&location[1..=depth as usize])?;
                 let items = scope.map_or(&[][..], |scope| scope.items);
                 self.rows.push(scratch, Row { index: at as usize, template, items })?;
@@ -1082,6 +1085,11 @@ impl<'a> Lower<'a, '_> {
             }
             Kind::Input => {
                 self.direct = false;
+                for (event, key) in semantics.edit_events.iter_mut().zip(["onInput", "onChange"]) {
+                    if let Some(handler) = node.field(key).and_then(Json::str) {
+                        *event = self.event(handler, scope, at, scratch)?;
+                    }
+                }
                 let placeholder = self.attribute(node, "placeholder", scope);
                 let label = self.attribute(node, "label", scope);
                 out.name = if label.is_empty() {
@@ -1721,7 +1729,7 @@ impl<'a> Lower<'a, '_> {
         Ok(text)
     }
 
-    /// What a button or link reports when pressed, with each `{name}` replaced by
+    /// What a control reports, with each `{name}` replaced by
     /// the value it names.
     fn event(
         &mut self,

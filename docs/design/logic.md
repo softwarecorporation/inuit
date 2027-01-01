@@ -108,12 +108,36 @@ let screen = screen.with_handlers(program);
 ```
 
 `Handler::Text` takes one declared string, including an empty string.
-Button and link activations use native targets instead of JSON. Other input
-still goes to `on_event`. Without a program every event follows the original
-path. Neither the hosted nor the guest C interface changes.
+`ScreenFrames::new_with_handlers(host, template, data, program)` checks the
+initial resolved events while compiling the screen. Attaching a program with
+`with_handlers` defers the check to layout. Each layout checks again, including
+new rows and changed names. Errors identify the element path, event and name.
+
+For a field with `@input="preview:{id}"` and `@change="save"`, declare the
+whole resolved names, for example `preview:7` and `save`. As for clicks, only
+the declared literal determines whether the export takes an argument. The
+editor confirms the bound value once, then calls each named handler once in
+input, change order. A selection or unconfirmed composition alone calls neither.
+Declared edits, buttons and links use native targets instead of JSON. Unnamed
+edits still go to `on_event`. Without a program every event follows the original
+path. The [replay test](../../crates/inuit/tests/edit_handlers.rs) compares a
+direct edit with a guest `inuit_edit` result applied as a replacement. The host
+owns callbacks on both paths. Neither C interface changes.
 
 For deferred work, call `program.defer` with a function that queues the
 opaque ticket. Each action in one batch has its own single-use ticket.
+For edits inside `show`, the final layout issues tickets only for a matching
+control identity, field path, model binding and resolved event. Two fields can
+share a path and binding without sharing callbacks. A hint inserted before the field
+can move it without losing its callbacks. Before the next keystroke, the editor
+follows that control or loses focus if it disappeared, even within one batch.
+Changing the field's accessible name retires saved reader actions. The editor
+and its deferred callbacks still follow the same template and list item.
+The editor keeps focus across a resize, a data update or a temporarily empty
+event name. A data update retires focus in unkeyed rows because the same
+position can now hold a different item.
+Input that leaves text, composition and selection unchanged needs no additional
+layout pass. Edits between frames issue tickets as soon as the editor confirms them.
 Call `screen.dispatch(ticket)` before the next layout, including an
 internal relayout. A failed layout or cached redraw
 also retires the previous ticket. Use immediate dispatch in a native window.

@@ -446,6 +446,8 @@ pub struct Semantics<'a> {
     pub role: &'a str,
     pub form_name: &'a str,
     pub input_type: &'a str,
+    /// Resolved field events, in input then change order. Neither is a press.
+    pub edit_events: [&'a str; 2],
     pub value: &'a str,
     pub min: &'a str,
     pub max: &'a str,

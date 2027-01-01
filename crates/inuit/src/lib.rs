@@ -2008,6 +2008,7 @@ struct Measurer<'h, 'f> {
 
 #[cfg(test)]
 thread_local! {
+    static FRAME_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static SAVE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static MEASURED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The texts a frame shaped and the texts whose lines it broke, which a
@@ -2107,6 +2108,7 @@ mod live {
     enum KeyboardTarget {
         Button(Box<str>),
         Editor,
+        BoundEditor(reader::EditorKey),
         Ambiguous,
         Row(u64),
     }
@@ -2115,6 +2117,7 @@ mod live {
         fn resolve(&self, frame: &Frame<'_>, ids: &reader::Readers, fields: &Fields) -> Option<(usize, usize)> {
             let (role, path, action) = match self {
                 Self::Row(id) => return ids.target(*id),
+                Self::BoundEditor(key) => return ids.editor_target(key).map(|index| (index, 0)),
                 Self::Ambiguous => return None,
                 Self::Button(event) => (Role::Button, fields.keyboard_focus()?, event.as_ref()),
                 Self::Editor => (Role::Input, fields.focused_path()?, fields.binding()?),
@@ -2320,8 +2323,20 @@ mod live {
             self
         }
 
-        /// Route button and link activations to declared handlers instead of
-        /// JSON. Other events, including edits, still reach `on_event`.
+        /// Compile the template and check its initial resolved events before
+        /// returning a screen. Later layouts check their own resolved names.
+        pub fn new_with_handlers(host: Host, template: &str, data: &[u8], mut program: Handlers) -> Result<Self, String> {
+            let mut view = Self::new(host, template, data)?;
+            let mut scratch = Scratch::new(&mut view.host.arena);
+            let screen = inuit_core::read_view_ir(&view.ir, Some(data), 1., &mut scratch)
+                .map_err(|e| e.to_string())?;
+            program.begin()?;
+            program.bind(&screen, None)?;
+            Ok(view.with_handlers(program))
+        }
+
+        /// Check events at the next layout. Declared presses and field edits
+        /// go to the program instead of JSON. Unnamed edits still reach `on_event`.
         pub fn with_handlers(mut self, handlers: Handlers) -> Self {
             self.redraw.clear();
             self.handlers = Some(Box::new(handlers));
@@ -2434,9 +2449,10 @@ mod live {
 
         /// Delete around the selection in UTF-16 units or Unicode code points.
         pub fn delete_surrounding(&mut self, before: usize, after: usize, code_points: bool) -> Result<(), String> {
+            if let Some(program) = &self.handlers { program.check_bound()?; }
             self.handle.0.borrow_mut().edited = true;
             if let Some(change) = self.fields.delete_surrounding(before, after, code_points) {
-                (self.event)(&change_line(&change, &new_id()?).to_string());
+                Self::report_change(&self.fields, &mut self.event, self.handlers.as_deref_mut(), &self.handle, change, None)?;
             }
             Ok(())
         }
@@ -2491,7 +2507,7 @@ mod live {
                     let frame = self.host.frame(&self.ir, &data, width, height, scale).map_err(|e| e.to_string())?;
                     self.fields.reflow(&frame);
                 }
-                edited = Self::edit(&mut self.fields, &mut self.event, input)?;
+                edited = Self::edit(&mut self.fields, &mut self.event, self.handlers.as_deref_mut(), &self.handle, input, None)?;
             }
             self.handle.0.borrow_mut().edited |= edited;
             Ok(())
@@ -2504,7 +2520,11 @@ mod live {
         ///
         /// The fields and the callback are taken one by one, because a frame
         /// borrows the rest of the screen while its inputs are applied.
-        fn edit(fields: &mut Fields, event: &mut dyn FnMut(&str), input: &Input) -> Result<bool, String> {
+        fn edit(
+            fields: &mut Fields, event: &mut dyn FnMut(&str), program: Option<&mut Handlers>,
+            handle: &ScreenHandle, input: &Input, batch: Option<&mut Vec<handlers::DeferredEdit>>,
+        ) -> Result<bool, String> {
+            if let Some(program) = &program { program.check_bound()?; }
             if let Input::Key(key) = input
                 && !(fields.multiline() && matches!(key, Key::Enter | Key::Up | Key::Down)) {
                 // An arrow key is a key event for the program and never text.
@@ -2521,11 +2541,25 @@ mod live {
                     return Ok(false);
                 }
             }
-            let change = fields.apply(input)?;
-            if let Some(change) = change {
-                event(&change_line(&change, &new_id()?).to_string());
+            let before = fields.edit_state(input);
+            if let Some(change) = fields.apply(input)? {
+                Self::report_change(fields, event, program, handle, change, batch)?;
+                return Ok(true);
             }
-            Ok(true)
+            Ok(before != fields.edit_state(input))
+        }
+
+        fn report_change(
+            fields: &Fields, event: &mut dyn FnMut(&str), program: Option<&mut Handlers>,
+            handle: &ScreenHandle, change: Change, batch: Option<&mut Vec<handlers::DeferredEdit>>,
+        ) -> Result<(), String> {
+            if let Some(program) = program {
+                let field = fields.binding().ok_or("missing field target")?;
+                let index = fields.anchor().ok_or("missing field focus")?.node;
+                if program.edit(index, &change.path, field, handle, batch)? { return Ok(()); }
+            }
+            event(&change_line(&change, &new_id()?).to_string());
+            Ok(())
         }
 
         fn frame_context(&mut self, bind_field: bool) -> Result<Vec<u8>, String> {
@@ -2705,6 +2739,7 @@ mod live {
             let mut activations = activations.iter();
             let capture = self.handle.0.borrow().capture.clone();
             let mut events = focus.iter().chain(input).enumerate().peekable();
+            let mut deferred_edits = Vec::new();
             let mut hovered = false;
             if unchanged && let [Input::PressDown(x, y)] = input
                 && let Some((index, id)) = previous
@@ -2716,6 +2751,8 @@ mod live {
                 hovered = true;
             }
             'frame: loop {
+                #[cfg(test)]
+                FRAME_PASSES.set(FRAME_PASSES.get() + 1);
                 if let Some(program) = &mut self.handlers { program.begin()?; }
                 let context = self.frame_context(!refocus)?;
                 let mut retry = self.retained.as_ref().is_some_and(|r| r.bindings.is_some());
@@ -2738,9 +2775,8 @@ mod live {
                 // Only direct frames exclude fields, whose confirmations can
                 // modify context independently of set_data.
                 if frame.rebound.is_empty() { self.handle.0.borrow_mut().slot = None; }
-                if let Some(program) = &mut self.handlers { program.bind(&frame.screen)?; }
-                let mut deliver = |target: Option<Press<'_>>, event: &mut dyn FnMut(&str)| -> Result<(), String> {
-                    if let (Some(program), Some(target)) = (&mut self.handlers, &target) {
+                let deliver = |target: Option<Press<'_>>, event: &mut dyn FnMut(&str), handlers: &mut Option<Box<Handlers>>| -> Result<(), String> {
+                    if let (Some(program), Some(target)) = (handlers, &target) {
                         let name = match target { Press::Node(n) => n.event, Press::Link(l) => l.event };
                         return program.activate(&frame.screen, name, &self.handle);
                     }
@@ -2750,13 +2786,24 @@ mod live {
                 };
                 let clamped = self.pointer.clamp(&frame, &self.context["inuit"]["scroll"]);
                 let mut changed = false;
+                // An edit can move or remove its own control. Read the identity
+                // while the anchor still indexes the previous layout.
+                let editor = if self.fields.focused_path().is_some() {
+                    self.fields
+                        .anchor()
+                        .and_then(|a| self.readers.editor(a.node))
+                        .map(KeyboardTarget::BoundEditor)
+                } else {
+                    None
+                };
                 let ids = if same_controls { &self.readers } else { self.readers.frame(&self.context, &frame, published) };
+                if let Some(program) = &mut self.handlers { program.bind(&frame.screen, Some(ids))?; }
                 let resolve = std::mem::take(&mut remap);
-                if self.autofocus || (resolve && self.fields.focused_path().is_some()) {
+                if self.autofocus || editor.is_some() || (resolve && self.fields.focused_path().is_some()) {
                     let field = if self.autofocus {
                         frame.screen.nodes.iter().position(|node| Fields::editable(&frame, node))
                     } else {
-                        self.keyboard_target.as_ref().and_then(|key| key.resolve(&frame, ids, &self.fields))
+                        editor.as_ref().or(self.keyboard_target.as_ref()).and_then(|key| key.resolve(&frame, ids, &self.fields))
                             .map(|(index, _)| index).filter(|&i| Fields::editable(&frame, &frame.screen.nodes[i]))
                     };
                     if let Some(index) = field {
@@ -2810,12 +2857,12 @@ mod live {
                 for activation in activations.by_ref() {
                     if let Activation::Keyboard = activation {
                         if let Some(target) = focused_target(&frame, &self.fields, &mut control_rect) {
-                            deliver(Some(target), &mut self.event)?;
+                            deliver(Some(target), &mut self.event, &mut self.handlers)?;
                         }
                         continue;
                     }
                     if let Activation::Key(path) = activation && let Some(link) = frame.link_by_path(path) {
-                        deliver(Some(Press::Link(link)), &mut self.event)?;
+                        deliver(Some(Press::Link(link)), &mut self.event, &mut self.handlers)?;
                         continue;
                     }
                     let (index, node) = if let Activation::Row(id) = activation {
@@ -2825,7 +2872,7 @@ mod live {
                             if !node.disabled && !boxed(&frame.screen, node.parent)
                                 && let Some((_, group, _)) = groups.nth(part)
                                 && let Some(link) = group[0].link {
-                                deliver(Some(Press::Link(link)), &mut self.event)?;
+                                deliver(Some(Press::Link(link)), &mut self.event, &mut self.handlers)?;
                             }
                             continue;
                         }
@@ -2839,7 +2886,7 @@ mod live {
                         continue;
                     }
                     if node.is_pressable() {
-                        deliver(Some(Press::Node(node)), &mut self.event)?;
+                        deliver(Some(Press::Node(node)), &mut self.event, &mut self.handlers)?;
                     }
                     // A queued activation must not read the previous editor's preview.
                     if self.fields.tap(&frame, Some(index), &mut before_focus_change) {
@@ -2880,7 +2927,7 @@ mod live {
                         }
                         Input::PressUp(x, y) => {
                             if self.pointer.up(&frame, ids, *x, *y, scale) {
-                                deliver(tap_target(&frame, *x, *y), &mut self.event)?;
+                                deliver(tap_target(&frame, *x, *y), &mut self.event, &mut self.handlers)?;
                             }
                         }
                         Input::Tap(x, y) | Input::PressDown(x, y) => {
@@ -2891,12 +2938,13 @@ mod live {
                                 continue;
                             }
                             if matches!(input, Input::Tap(..)) {
-                                deliver(tap_target(&frame, *x, *y), &mut self.event)?;
+                                deliver(tap_target(&frame, *x, *y), &mut self.event, &mut self.handlers)?;
                             }
                             let mut change = None;
                             changed |= self.fields.focus_reporting(&frame, *x, *y, &mut change, &mut before_focus_change);
                             if let Some(change) = change {
-                                (self.event)(&change_line(&change, &new_id()?).to_string());
+                                Self::report_change(&self.fields, &mut self.event, self.handlers.as_deref_mut(),
+                                    &self.handle, change, Some(&mut deferred_edits))?;
                             }
                         }
                         Input::Key(key @ (Key::Tab | Key::BackTab)) => {
@@ -2923,15 +2971,20 @@ mod live {
                             if press && let Some(target) = focused_target(&frame, &self.fields, &mut control_rect) {
                                 // The button is pressed now, on the screen that was
                                 // drawn, and the ring of the keyboard stays on it.
-                                deliver(Some(target), &mut self.event)?;
+                                deliver(Some(target), &mut self.event, &mut self.handlers)?;
                                 changed = true;
                                 continue;
                             }
-                            if !Self::edit(&mut self.fields, &mut self.event, input)? {
+                            if !Self::edit(&mut self.fields, &mut self.event, self.handlers.as_deref_mut(),
+                                &self.handle, input, Some(&mut deferred_edits))? {
                                 continue;
                             }
                             edited = true;
                             changed = true;
+                            // Resolve a declared editor again before the next keystroke.
+                            if self.handlers.is_some() && self.fields.anchor().is_some_and(|a| ids.id(a.node, 0).is_some()) {
+                                break;
+                            }
                         }
                     }
                 }
@@ -2941,6 +2994,9 @@ mod live {
                 if !hovered && self.pointer.hover(&frame, ids, scale)? {
                     hovered = true;
                     continue;
+                }
+                if let Some(program) = &mut self.handlers {
+                    program.finish_edits(deferred_edits, &self.handle)?;
                 }
                 self.caret = caret_rect(&frame);
                 self.resync_editor = false;
@@ -3126,7 +3182,7 @@ mod live {
             if input.is_empty() && !self.needs_frame() && !self.autofocus && self.layout.is_none()
                 && !self.redraw.is_empty() && self.retained.as_ref().is_some_and(|r| !r.updating && r.viewport == (width, height, scale)) {
                 self.hovered_row = None;
-                if let Some(program) = &mut self.handlers { program.begin()?; }
+                if let Some(program) = &mut self.handlers { program.retire()?; }
                 let pages: Vec<_> = self.host.atlas.pages().iter().map(|p| MaskPage {
                     width: p.width, height: p.height, pixels: &p.data,
                 }).collect();
@@ -3156,6 +3212,26 @@ mod live {
             let font = include_bytes!("../../../examples/fonts/Geist-Regular.ttf");
             ScreenFrames::new(Host::new(font.to_vec(), 0).unwrap(), template, data)
                 .unwrap().on_event(|_| {})
+        }
+
+        #[test]
+        fn unchanged_editor_batches_do_not_repeat_layout() {
+            if inuit_inaug::handler().is_none() { return; }
+            let program = Handlers::new(&[HandlerBinding { event: "save", export: "save", argument: None }],
+                vec![("save", Handler::Action(Box::new(|_| panic!("unexpected edit"))))]).unwrap();
+            let mut view = screen(r#"input #title bind=draft @input="save""#, br#"{"draft":""}"#).with_handlers(program);
+            view.show(&[], 160., 48., 1., &mut |_| {}).unwrap();
+            assert!(view.field().is_some());
+            for count in [1, 64] {
+                let batch: Vec<_> = (0..count).map(|_| Input::Unmarked).collect();
+                FRAME_PASSES.set(0);
+                view.show(&batch, 160., 48., 1., &mut |_| {}).unwrap();
+                assert_eq!(FRAME_PASSES.get(), 1);
+            }
+            for text in ["x", "y"] {
+                let marked = Input::Marked { text: text.into(), selected: 1..1 };
+                view.show(&[marked], 160., 48., 1., &mut |frame| assert_eq!(frame.screen.nodes[1].text, text)).unwrap();
+            }
         }
 
         #[test]
