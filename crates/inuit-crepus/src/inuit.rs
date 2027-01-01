@@ -957,10 +957,11 @@ fn accessibility(element: &Element, node: &mut Value) {
         && node.get("role").is_none()
         && (node.get("invalid").is_some() || node["style"].get("required").is_some())
     {
-        node["role"] = if node["kind"] == "listItem" {
-            json!("listitem")
-        } else {
-            node["kind"].clone()
+        node["role"] = match node["kind"].as_str() {
+            Some("stack" | "spacer" | "divider") => json!("group"),
+            Some("scroll") => json!("list"),
+            Some("listItem") => json!("listitem"),
+            _ => node["kind"].clone(),
         };
     }
 }

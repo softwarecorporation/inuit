@@ -626,6 +626,24 @@ fn list_override_keeps_button_role_in_all_readers() {
 }
 
 #[test]
+fn list_override_scroll_has_list_role_for_false_state() {
+    let ir = list_override("scroll aria-label=Choices aria-invalid=false", "scroll");
+    check_readers(&ir, [("list", "Choices")]);
+    let plain = list_override("scroll aria-invalid=false", "plain-scroll");
+    check_readers(&plain, [("list", "")]);
+    let explicit = list_override("scroll aria-invalid=false role=listbox", "listbox");
+    check_readers(&explicit, [("listbox", "")]);
+}
+
+#[test]
+fn list_override_div_has_group_role_for_false_state() {
+    let plain = list_override("div aria-invalid=false", "plain-div");
+    check_readers(&plain, [("group", "")]);
+    let ir = list_override("div aria-label=Choices aria-invalid=false", "div");
+    check_readers(&ir, [("group", "Choices")]);
+}
+
+#[test]
 fn plain_lists_leave_only_their_text_in_all_three_readers() {
     use inuit_window::Frames;
     let ir = inuit_crepus::lower_for_inuit("ul\n  li\n    span\n      \"Item\"").unwrap();
