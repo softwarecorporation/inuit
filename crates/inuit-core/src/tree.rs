@@ -483,8 +483,10 @@ pub struct Node<'a> {
     pub classes: &'a [Json<'a>],
     /// The control displays its value but cannot receive input.
     pub disabled: bool,
-    /// Explicit control label or input placeholder. The host joins descendant
-    /// text for an unnamed button, without storing a second copy in the arena.
+    /// Explicit control label or input placeholder. An unnamed label group
+    /// inherits its only child's trimmed name if that child is a text node.
+    /// The host joins descendant text for an unnamed button without storing
+    /// a second copy in the arena.
     pub name: &'a str,
     pub focused: bool,
     /// Only keyboard navigation draws an outline, not a field click.

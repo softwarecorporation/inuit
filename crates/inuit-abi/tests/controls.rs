@@ -551,12 +551,24 @@ fn nested_titles_and_buttons_keep_their_own_reader_records() {
 }
 
 fn check_readers<const N: usize>(ir: &str, expected: [(&str, &str); N]) {
+    check_readers_with_context(ir, CONTEXT, expected);
+}
+
+fn check_readers_with_context<const N: usize>(
+    ir: &str,
+    context: &[u8],
+    expected: [(&str, &str); N],
+) {
     use inuit_window::Frames;
     let mut scratch = vec![0; 128 * 1024];
-    let req = request(ir, &mut scratch);
+    let req = RenderRequest {
+        context: context.as_ptr(),
+        context_len: context.len() as u32,
+        ..request(ir, &mut scratch)
+    };
     let mut host = inuit::Host::new(FONT.to_vec(), 0).unwrap();
     let frame = host
-        .frame(ir.as_bytes(), CONTEXT, req.width, req.height, req.scale)
+        .frame(ir.as_bytes(), context, req.width, req.height, req.scale)
         .unwrap();
     let tree = inuit::tree_json(&frame);
     let json: Vec<_> = tree["accessibility"]
@@ -568,7 +580,7 @@ fn check_readers<const N: usize>(ir: &str, expected: [(&str, &str); N]) {
     let mut live = inuit::ScreenFrames::from_ir(
         inuit::Host::new(FONT.to_vec(), 0).unwrap(),
         ir.as_bytes().to_vec(),
-        CONTEXT,
+        context,
     )
     .unwrap();
     live.frame(req.width, req.height, req.scale, &[], &mut |_| {})
@@ -621,6 +633,57 @@ fn raw_label_group_in_all_readers() {
             ("group", "Quantity"),
             ("text", "Quantity"),
             ("input", "Quantity"),
+        ],
+    );
+}
+
+#[test]
+fn explicit_label_group_name_wins_over_child_text() {
+    let ir = inuit_crepus::lower_for_inuit(
+        "label for=\"qty\" aria-label=\"Amount\"\n  {\"Quantity\"}\ninput #qty bind=count",
+    )
+    .unwrap();
+    check_readers(
+        &ir,
+        [
+            ("group", "Amount"),
+            ("text", "Quantity"),
+            ("input", "Amount"),
+        ],
+    );
+}
+
+#[test]
+fn label_group_trims_bound_names_without_changing_the_text() {
+    let ir = inuit_crepus::lower_for_inuit("label for=\"qty\"\n  {caption}\ninput #qty bind=count")
+        .unwrap();
+    check_readers_with_context(
+        &ir,
+        br#"{"caption":" "}"#,
+        [("group", ""), ("text", " "), ("input", "qty")],
+    );
+    check_readers_with_context(
+        &ir,
+        br#"{"caption":" Qty "}"#,
+        [("group", "Qty"), ("text", " Qty "), ("input", "Qty")],
+    );
+}
+
+#[test]
+fn label_group_does_not_choose_between_two_text_children() {
+    let ir = r#"{"version":7,"root":[
+        {"kind":"stack","axis":"column","style":{"htmlFor":"qty"},"children":[
+            {"kind":"text","content":"Order"}, {"kind":"text","content":"Quantity"}
+        ]},
+        {"kind":"input","style":{"id":"qty"},"bind":"count"}
+    ]}"#;
+    check_readers(
+        ir,
+        [
+            ("group", ""),
+            ("text", "Order"),
+            ("text", "Quantity"),
+            ("input", "qty"),
         ],
     );
 }

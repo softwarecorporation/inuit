@@ -357,8 +357,9 @@ fn link_labels<'a>(nodes: &mut [Node<'a>], scratch: &mut Scratch<'a>) -> Result<
         // A raw expression keeps the label's wrapper around its text.
         if nodes[i].role == Role::Group && nodes[i].name.is_empty() && nodes[i].child_count == 1 {
             let child = &nodes[nodes[i].first_child as usize];
-            if child.role == Role::Text {
-                nodes[i].name = child.name;
+            let name = child.name.trim();
+            if child.role == Role::Text && !name.is_empty() {
+                nodes[i].name = name;
             }
         }
         let key = label.html_for.strip_prefix('#').unwrap_or(label.html_for);

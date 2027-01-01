@@ -491,8 +491,9 @@ with `required`, `aria-invalid` or `aria-label` normally report `list` or
 plain container reports `group`, a scroll reports `list` and a button reports
 `button`. An explicit role takes precedence. List metadata adds no keyboard stops.
 Buttons derive a missing name from their descendants. A label group with
-`htmlFor` and no name uses the name of its sole text child. The linked control
-uses that name unless it has an explicit name. Other unnamed groups, lists
+`htmlFor` and no name inherits a name only when its only child is a text node.
+It trims that name and ignores blank text. The linked control uses the group's
+name unless it has an explicit name. Other unnamed groups, lists
 and items keep an empty name.
 Decorative images and direct labels of buttons and inputs have no separate
 record unless the text contains an inline link. The guest ABI reports that

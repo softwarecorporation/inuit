@@ -587,8 +587,10 @@ queues a tap for the next frame. Pass the full path when keys repeat.
 
 In View IR, put a picture's description in `alt`. Omit it or use `alt: ""`
 for decoration. An image inside a button contributes to its spoken name.
-Set `style.htmlFor` on a text label to the control's `style.id`. The reader
-gets the link in both directions. `style.ariaLabel` takes precedence over a
+Set `style.htmlFor` on a text label or label group to the control's `style.id`.
+If the group has no name and its only child is a text node, the group uses
+the child's trimmed, nonblank name. The reader gets the link in both
+directions. `style.ariaLabel` takes precedence over a
 linked label. A field reports its current value separately from its name,
 with secure values masked. `style.formValue` supplies the initial value when
 the binding is absent.
